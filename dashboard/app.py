@@ -90,11 +90,10 @@ td{padding:10px 8px;border-bottom:1px solid #0f0f0f;color:#bbb}
 .pass{background:#0a1f0a;color:#00c87a}
 .fail{background:#1f0a0a;color:#ff4d4d}
 .win-row td{background:#050f05}.loss-row td{background:#0f0505}
+.episodes{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:14px}
 .ep{border-radius:8px;padding:14px;text-align:center;font-size:11px;font-weight:700;min-height:70px;display:flex;flex-direction:column;justify-content:center;gap:4px}
 .ep.active{background:#1a1400;border:1px solid #FFD700;color:#FFD700}
 .ep.neutral{background:#0d0d0d;border:1px solid #1a1a1a;color:#333}
-.ep.win{background:#0a1f0a;border:1px solid #00c87a;color:#00c87a}
-.episodes{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:14px}
 </style></head><body>
 <div class="sidebar">
   <div class="logo">
@@ -181,11 +180,7 @@ td{padding:10px 8px;border-bottom:1px solid #0f0f0f;color:#bbb}
   <div class="sec" id="episodes">
     <h3>Episodes</h3>
     <div class="episodes">
-      <div class="ep active">
-        <div>Episode 1</div>
-        <div style="font-size:20px">${{"%.0f"|format(r.portfolio_value)}}</div>
-        <div>In progress</div>
-      </div>
+      <div class="ep active"><div>Episode 1</div><div style="font-size:20px">${{"%.0f"|format(r.portfolio_value)}}</div><div>In progress</div></div>
       <div class="ep neutral"><div>Episode 2</div><div style="font-size:10px;margin-top:4px">After goal or reset</div></div>
       <div class="ep neutral"><div>Episode 3</div><div>—</div></div>
     </div>
@@ -193,18 +188,9 @@ td{padding:10px 8px;border-bottom:1px solid #0f0f0f;color:#bbb}
   </div>
   <div class="sec" id="strategies">
     <h3>Active Strategies</h3>
-    <div class="strat">
-      <div><div class="sname">SMA9 / EMA30 Crossover</div><div class="sdesc">+61% · Sharpe 1.06 · Max DD 15.6% · 3yr real XAUUSD data</div></div>
-      <span class="badge pass">✅ PASSED</span>
-    </div>
-    <div class="strat">
-      <div><div class="sname">Trend Filter 200SMA + EMA50</div><div class="sdesc">+63% · Sharpe 1.31 · Max DD 12.2% · 3yr real XAUUSD data</div></div>
-      <span class="badge pass">✅ PASSED</span>
-    </div>
-    <div class="strat">
-      <div><div class="sname">ATR Momentum</div><div class="sdesc">+6.5% · Sharpe 0.23 · failed backtest</div></div>
-      <span class="badge fail">❌ REMOVED</span>
-    </div>
+    <div class="strat"><div><div class="sname">SMA9 / EMA30 Crossover</div><div class="sdesc">+61% · Sharpe 1.06 · Max DD 15.6% · 3yr real XAUUSD data</div></div><span class="badge pass">✅ PASSED</span></div>
+    <div class="strat"><div><div class="sname">Trend Filter 200SMA + EMA50</div><div class="sdesc">+63% · Sharpe 1.31 · Max DD 12.2% · 3yr real XAUUSD data</div></div><span class="badge pass">✅ PASSED</span></div>
+    <div class="strat"><div><div class="sname">ATR Momentum</div><div class="sdesc">+6.5% · Sharpe 0.23 · failed backtest</div></div><span class="badge fail">❌ REMOVED</span></div>
     <p style="font-size:10px;color:#444;margin-top:12px">Both strategies must agree to open. Either triggers close.</p>
   </div>
   <div class="sec" id="trade">
@@ -273,7 +259,6 @@ def api():
     return jsonify(broker.status_report())
 
 if __name__=="__main__":
-    import webbrowser
-    print("\n  Gold Trading Dashboard → http://localhost:5000\n")
-    threading.Timer(1.5, lambda: webbrowser.open("http://localhost:5000")).start()
-    app.run(host="0.0.0.0", port=5000, debug=False)
+    port = int(os.environ.get("PORT", 5000))
+    print(f"\n  Gold Trading Dashboard → http://0.0.0.0:{port}\n")
+    app.run(host="0.0.0.0", port=port, debug=False)
