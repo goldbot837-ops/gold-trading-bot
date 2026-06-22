@@ -1,77 +1,66 @@
-"""
-database.py
-Permanent storage for all trades, learning data, and bot memory.
-Uses PostgreSQL on Railway — survives restarts, never loses data.
-"""
 import os
 import json
 import psycopg2
 from datetime import datetime
 
-DATABASE_URL = os.environ.get(
-    "DATABASE_URL",
-    "postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@postgres.railway.internal:5432/railway"
-)
-
 def get_conn():
-    return psycopg2.connect(DATABASE_URL)
+    return psycopg2.connect(
+        host     = os.environ.get("PGHOST", "localhost"),
+        port     = os.environ.get("PGPORT", "5432"),
+        user     = os.environ.get("PGUSER", "postgres"),
+        password = os.environ.get("PGPASSWORD", ""),
+        dbname   = os.environ.get("PGDATABASE", "railway"),
+    )
 
 def init_db():
-    """Create all tables if they don't exist."""
-    conn = get_conn()
-    cur  = conn.cursor()
-    cur.execute("""
-        CREATE TABLE IF NOT EXISTS trades (
-            id          SERIAL PRIMARY KEY,
-            trade_id    TEXT UNIQUE,
-            symbol      TEXT,
-            side        TEXT,
-            open_price  FLOAT,
-            close_price FLOAT,
-            quantity    FLOAT,
-            pnl         FLOAT,
-            fees        FLOAT,
-            open_time   TEXT,
-            close_time  TEXT,
-            close_reason TEXT,
-            duration_hrs FLOAT,
-            market_conditions JSONB,
-            created_at  TIMESTAMP DEFAULT NOW()
-        );
-        CREATE TABLE IF NOT EXISTS bot_memory (
-            id          SERIAL PRIMARY KEY,
-            key         TEXT UNIQUE,
-            value       JSONB,
-            updated_at  TIMESTAMP DEFAULT NOW()
-        );
-        CREATE TABLE IF NOT EXISTS episodes (
-            id          SERIAL PRIMARY KEY,
-            episode_num INTEGER,
-            start_capital FLOAT,
-            end_capital   FLOAT,
-            total_trades  INTEGER,
-            win_rate      FLOAT,
-            sharpe        FLOAT,
-            max_drawdown  FLOAT,
-            lessons       JSONB,
-            ended_reason  TEXT,
-            started_at    TIMESTAMP DEFAULT NOW(),
-            ended_at      TIMESTAMP
-        );
-        CREATE TABLE IF NOT EXISTS news_events (
-            id          SERIAL PRIMARY KEY,
-            event_time  TEXT,
-            event_name  TEXT,
-            impact      TEXT,
-            actual      TEXT,
-            forecast    TEXT,
-            recorded_at TIMESTAMP DEFAULT NOW()
-        );
-    """)
-    conn.commit()
-    cur.close()
-    conn.close()
-    print("[DB] Tables ready.")
+    try:
+        conn = get_conn()
+        cur  = conn.cursor()
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS trades (
+                id          SERIAL PRIMARY KEY,
+                trade_id    TEXT UNIQUE,
+                symbol      TEXT,
+                side        TEXT,
+                open_price  FLOAT,
+                close_price FLOAT,
+                quantity    FLOAT,
+                pnl         FLOAT,
+                fees        FLOAT,
+                open_time   TEXT,
+                close_time  TEXT,
+                close_reason TEXT,
+                duration_hrs FLOAT,
+                market_conditions JSONB,
+                created_at  TIMESTAMP DEFAULT NOW()
+            );
+            CREATE TABLE IF NOT EXISTS bot_memory (
+                id         SERIAL PRIMARY KEY,
+                key        TEXT UNIQUE,
+                value      JSONB,
+                updated_at TIMESTAMP DEFAULT NOW()
+            );
+            CREATE TABLE IF NOT EXISTS episodes (
+                id            SERIAL PRIMARY KEY,
+                episode_num   INTEGER,
+                start_capital FLOAT,
+                end_capital   FLOAT,
+                total_trades  INTEGER,
+                win_rate      FLOAT,
+                sharpe        FLOAT,
+                max_drawdown  FLOAT,
+                lessons       JSONB,
+                ended_reason  TEXT,
+                started_at    TIMESTAMP DEFAULT NOW(),
+                ended_at      TIMESTAMP
+            );
+        """)
+        conn.commit()
+        cur.close()
+        conn.close()
+        print("[DB] Tables ready.")
+    except Exception as e:
+        print(f"[DB] init_db error: {e}")
 
 def save_trade(trade_data: dict):
     try:
@@ -178,7 +167,3 @@ def get_episodes():
     except Exception as e:
         print(f"[DB] get_episodes error: {e}")
         return []
-
-if __name__ == "__main__":
-    init_db()
-    print("[DB] Database initialized successfully.")
