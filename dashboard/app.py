@@ -6,8 +6,11 @@ from shared_state import feed, broker
 from config import STOP_LOSS_PCT, TAKE_PROFIT_PCT
 from dataclasses import asdict
 from datetime import datetime
+from database import init_db, get_all_trades, get_episodes, load_memory
 
 app = Flask(__name__)
+init_db()
+
 gold_price   = 0.0
 gold_live    = False
 last_updated = "loading..."
@@ -69,7 +72,6 @@ nav a:hover,nav a.active{color:#FFD700;background:#1a1400;border-left-color:#FFD
 .goalbox .row{display:flex;justify-content:space-between;margin-bottom:10px;font-size:13px}
 .track{height:6px;background:#1a1a1a;border-radius:3px;overflow:hidden;margin-bottom:6px}
 .fill{height:100%;background:linear-gradient(90deg,#FFD700,#ff6600);border-radius:3px}
-.hint{font-size:10px;color:#444}
 .chartbox{background:#111;border:1px solid #1a1a1a;border-radius:12px;padding:18px;margin-bottom:20px}
 .chartbox h3{font-size:10px;color:#444;text-transform:uppercase;letter-spacing:1px;margin-bottom:14px}
 .chart{height:90px;display:flex;align-items:flex-end;gap:1px}
@@ -90,22 +92,38 @@ td{padding:10px 8px;border-bottom:1px solid #0f0f0f;color:#bbb}
 .pass{background:#0a1f0a;color:#00c87a}
 .fail{background:#1f0a0a;color:#ff4d4d}
 .win-row td{background:#050f05}.loss-row td{background:#0f0505}
-.episodes{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:14px}
-.ep{border-radius:8px;padding:14px;text-align:center;font-size:11px;font-weight:700;min-height:70px;display:flex;flex-direction:column;justify-content:center;gap:4px}
+.episodes{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;margin-bottom:14px}
+.ep{border-radius:8px;padding:14px;text-align:center;font-size:11px;font-weight:700;min-height:80px;display:flex;flex-direction:column;justify-content:center;gap:4px}
 .ep.active{background:#1a1400;border:1px solid #FFD700;color:#FFD700}
+.ep.win{background:#0a1f0a;border:1px solid #00c87a;color:#00c87a}
+.ep.loss{background:#1f0a0a;border:1px solid #ff4d4d;color:#ff4d4d}
 .ep.neutral{background:#0d0d0d;border:1px solid #1a1a1a;color:#333}
+.lesson{background:#0d0d0d;border-left:3px solid #FFD700;padding:10px 14px;margin-bottom:8px;border-radius:0 6px 6px 0}
+.lesson .lt{font-size:10px;color:#444;margin-bottom:4px}
+.lesson .lm{font-size:12px;color:#ccc}
+.lesson.win-lesson{border-left-color:#00c87a}
+.lesson.loss-lesson{border-left-color:#ff4d4d}
+.world-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-bottom:14px}
+.world-card{background:#0d0d0d;border:1px solid #1a1a1a;border-radius:10px;padding:14px}
+.world-card .wt{font-size:11px;color:#444;margin-bottom:6px;text-transform:uppercase;letter-spacing:1px}
+.world-card .wv{font-size:18px;font-weight:700;color:#FFD700}
+.world-card .ws{font-size:10px;color:#444;margin-top:4px}
+.gen-badge{display:inline-block;background:linear-gradient(135deg,#FFD700,#ff8c00);color:#000;font-size:11px;font-weight:800;padding:3px 10px;border-radius:4px;margin-left:8px}
 </style></head><body>
 <div class="sidebar">
   <div class="logo">
     <div class="avatar">🥇</div>
     <div class="name">Gold Bot</div>
-    <div class="sub">Paper Trading · v1.0</div>
+    <div class="sub">Paper Trading · v2.0</div>
   </div>
   <nav>
     <a href="#overview" class="active">📊 &nbsp;Overview</a>
     <a href="#positions">📌 &nbsp;Positions</a>
     <a href="#episodes">🎯 &nbsp;Episodes</a>
+    <a href="#evolution">🧬 &nbsp;Evolution</a>
+    <a href="#world">🌍 &nbsp;World</a>
     <a href="#strategies">⚡ &nbsp;Strategies</a>
+    <a href="#lessons">📖 &nbsp;Lessons</a>
     <a href="#trades">📋 &nbsp;Trade History</a>
     <a href="#trade">🛒 &nbsp;Manual Trade</a>
   </nav>
@@ -113,11 +131,11 @@ td{padding:10px 8px;border-bottom:1px solid #0f0f0f;color:#bbb}
 </div>
 <div class="main">
   <div class="topbar" id="overview">
-    <h2>🥇 Gold Paper Trading Bot</h2>
+    <h2>🥇 Gold Paper Trading Bot <span class="gen-badge">Gen {{brain.generation}}</span></h2>
     <span class="upd">Real prices · Fake money · Real fees · Refreshes every 15s</span>
   </div>
   <div class="alert">
-    📡 Auto-trader + dashboard share the same broker — every trade shows here instantly &nbsp;·&nbsp;
+    📡 News protection active · Learning system active · Kelly sizing active · Checks every 4 hours &nbsp;·&nbsp;
     Signal: <strong style="color:#FFD700;margin-left:4px">HOLD — waiting for gold to reclaim EMA levels</strong>
   </div>
   <div class="goldcard">
@@ -158,6 +176,8 @@ td{padding:10px 8px;border-bottom:1px solid #0f0f0f;color:#bbb}
       {% endif %}
     </div>
   </div>
+
+  <!-- Positions -->
   <div class="sec" id="positions">
     <h3>Open Positions ({{r.open_positions|length}})</h3>
     {% if r.open_positions %}
@@ -177,33 +197,136 @@ td{padding:10px 8px;border-bottom:1px solid #0f0f0f;color:#bbb}
     </table>
     {% else %}<p style="color:#333;font-size:13px">No open positions. Auto-trader opens when both strategies agree.</p>{% endif %}
   </div>
+
+  <!-- Episodes -->
   <div class="sec" id="episodes">
-    <h3>Episodes</h3>
+    <h3>Episodes — Each run goes until goal is hit or drawdown limit reached</h3>
     <div class="episodes">
-      <div class="ep active"><div>Episode 1</div><div style="font-size:20px">${{"%.0f"|format(r.portfolio_value)}}</div><div>In progress</div></div>
-      <div class="ep neutral"><div>Episode 2</div><div style="font-size:10px;margin-top:4px">After goal or reset</div></div>
-      <div class="ep neutral"><div>Episode 3</div><div>—</div></div>
+      <div class="ep active">
+        <div>Episode {{brain.episode}}</div>
+        <div style="font-size:22px">${{"%.0f"|format(r.portfolio_value)}}</div>
+        <div>In progress</div>
+        <div style="font-size:10px;margin-top:4px">{{"%+.1f"|format(r.return_pct)}}% return</div>
+      </div>
+      {% for ep in episodes[-4:] %}
+      <div class="ep {{'win' if ep.ended_reason=='goal_reached' else 'loss'}}">
+        <div>Episode {{ep.episode_num}}</div>
+        <div style="font-size:16px">${{"%.0f"|format(ep.end_capital)}}</div>
+        <div>{{'✅ Goal' if ep.ended_reason=='goal_reached' else '❌ Reset'}}</div>
+        <div style="font-size:10px;margin-top:4px">{{ep.total_trades}} trades · {{"{:.0f}".format(ep.win_rate*100)}}% win rate</div>
+      </div>
+      {% endfor %}
+      <div class="ep neutral"><div>Future</div><div style="font-size:10px;margin-top:4px">Unlocks after episode ends</div></div>
     </div>
-    <p style="font-size:11px;color:#444">Goal: grow $10,000 → $15,000 (+50%). If drawdown hits 20%, episode resets.</p>
+    <p style="font-size:11px;color:#444">Goal: $10,000 → $15,000 (+50%). Drawdown limit: 20%. Bot evolves after each episode.</p>
   </div>
+
+  <!-- Evolution -->
+  <div class="sec" id="evolution">
+    <h3>Evolution — How the bot has improved across generations</h3>
+    <div class="grid" style="margin-bottom:14px">
+      <div class="card"><div class="lbl">Generation</div><div class="val gold">{{brain.generation}}</div><div class="hint">Evolves every 3 episodes</div></div>
+      <div class="card"><div class="lbl">Stop Loss</div><div class="val w">{{"{:.2f}".format(brain.stop_loss_pct*100)}}%</div><div class="hint">Started at 2.00%</div></div>
+      <div class="card"><div class="lbl">Take Profit</div><div class="val w">{{"{:.2f}".format(brain.take_profit_pct*100)}}%</div><div class="hint">Started at 4.00%</div></div>
+      <div class="card"><div class="lbl">Position Size</div><div class="val w">{{"{:.1f}".format(brain.position_size*100)}}%</div><div class="hint">Kelly adjusted</div></div>
+      <div class="card"><div class="lbl">Total Lessons</div><div class="val gold">{{brain.total_lessons}}</div><div class="hint">Learned from trades</div></div>
+    </div>
+    {% if episodes %}
+    <table>
+      <tr><th>Episode</th><th>Start</th><th>End</th><th>Return</th><th>Trades</th><th>Win Rate</th><th>Result</th></tr>
+      {% for ep in episodes %}
+      <tr class="{{'win-row' if ep.ended_reason=='goal_reached' else 'loss-row'}}">
+        <td class="gold">{{ep.episode_num}}</td>
+        <td>${{"%.0f"|format(ep.start_capital)}}</td>
+        <td>${{"%.0f"|format(ep.end_capital)}}</td>
+        <td class="{{'g' if ep.end_capital>=ep.start_capital else 'r'}}">${{"%+.0f"|format(ep.end_capital-ep.start_capital)}}</td>
+        <td>{{ep.total_trades}}</td>
+        <td>{{"{:.0f}".format(ep.win_rate*100)}}%</td>
+        <td>{{'✅ Goal reached' if ep.ended_reason=='goal_reached' else '❌ Drawdown reset'}}</td>
+      </tr>
+      {% endfor %}
+    </table>
+    {% else %}
+    <p style="color:#333;font-size:13px">No completed episodes yet. First episode in progress.</p>
+    {% endif %}
+  </div>
+
+  <!-- World -->
+  <div class="sec" id="world">
+    <h3>World — Market context that affects gold</h3>
+    <div class="world-grid">
+      <div class="world-card">
+        <div class="wt">Gold Spot Price</div>
+        <div class="wv">${{"%.2f"|format(gprice)}}</div>
+        <div class="ws">Real-time from gold-api.com</div>
+      </div>
+      <div class="world-card">
+        <div class="wt">News Protection</div>
+        <div class="wv" style="color:#00c87a">Active</div>
+        <div class="ws">Blocks trades 2hr before high-impact events</div>
+      </div>
+      <div class="world-card">
+        <div class="wt">Market Hours</div>
+        <div class="wv" style="color:#00c87a">Monitored</div>
+        <div class="ws">Avoids weekends and daily close</div>
+      </div>
+      <div class="world-card">
+        <div class="wt">Events Tracked</div>
+        <div class="wv">Fed · CPI · NFP</div>
+        <div class="ws">USD high-impact events blocked</div>
+      </div>
+      <div class="world-card">
+        <div class="wt">Gold All-Time High</div>
+        <div class="wv">$5,602</div>
+        <div class="ws">Hit Jan 28, 2026</div>
+      </div>
+      <div class="world-card">
+        <div class="wt">Current Trend</div>
+        <div class="wv" style="color:#ff4d4d">Pullback</div>
+        <div class="ws">3rd consecutive weekly decline</div>
+      </div>
+    </div>
+    <p style="font-size:11px;color:#444">Gold is affected by: Fed rate decisions, USD strength, geopolitical risk, inflation data. Bot avoids trading during high-impact windows.</p>
+  </div>
+
+  <!-- Strategies -->
   <div class="sec" id="strategies">
     <h3>Active Strategies</h3>
-    <div class="strat"><div><div class="sname">SMA9 / EMA30 Crossover</div><div class="sdesc">+61% · Sharpe 1.06 · Max DD 15.6% · 3yr real XAUUSD data</div></div><span class="badge pass">✅ PASSED</span></div>
-    <div class="strat"><div><div class="sname">Trend Filter 200SMA + EMA50</div><div class="sdesc">+63% · Sharpe 1.31 · Max DD 12.2% · 3yr real XAUUSD data</div></div><span class="badge pass">✅ PASSED</span></div>
-    <div class="strat"><div><div class="sname">ATR Momentum</div><div class="sdesc">+6.5% · Sharpe 0.23 · failed backtest</div></div><span class="badge fail">❌ REMOVED</span></div>
-    <p style="font-size:10px;color:#444;margin-top:12px">Both strategies must agree to open. Either triggers close.</p>
+    <div class="strat"><div><div class="sname">SMA9 / EMA30 Crossover</div><div class="sdesc">+61% · Sharpe 1.06 · Max DD 15.6% · 3yr real XAUUSD data · parameters auto-evolve</div></div><span class="badge pass">✅ PASSED</span></div>
+    <div class="strat"><div><div class="sname">Trend Filter 200SMA + EMA50</div><div class="sdesc">+63% · Sharpe 1.31 · Max DD 12.2% · 3yr real XAUUSD data · parameters auto-evolve</div></div><span class="badge pass">✅ PASSED</span></div>
+    <div class="strat"><div><div class="sname">ATR Momentum</div><div class="sdesc">+6.5% · Sharpe 0.23 · failed backtest — removed</div></div><span class="badge fail">❌ REMOVED</span></div>
+    <p style="font-size:10px;color:#444;margin-top:12px">Both strategies must agree to open. Either triggers close. Parameters evolve after each episode.</p>
   </div>
+
+  <!-- Lessons -->
+  <div class="sec" id="lessons">
+    <h3>Lessons — What the bot has learned from its trades</h3>
+    {% if lessons %}
+      {% for l in lessons %}
+      <div class="lesson {{'win-lesson' if l.pnl and l.pnl>0 else 'loss-lesson' if l.pnl and l.pnl<0 else ''}}">
+        <div class="lt">{{l.time[:19] if l.time else ""}} · PnL: ${{"%+.2f"|format(l.pnl) if l.pnl else "0.00"}}</div>
+        <div class="lm">{{l.learned if l.learned else "Trade recorded. Learning in progress."}}</div>
+      </div>
+      {% endfor %}
+    {% else %}
+      <p style="color:#333;font-size:13px">No lessons yet. Bot learns after each closed trade.</p>
+    {% endif %}
+  </div>
+
+  <!-- Manual Trade -->
   <div class="sec" id="trade">
     <h3>Manual Trade</h3>
-    <p style="color:#444;font-size:12px;margin-bottom:14px">5% of capital · 2% stop-loss · 4% take-profit · fees + slippage applied</p>
+    <p style="color:#444;font-size:12px;margin-bottom:14px">{{"{:.1f}".format(brain.position_size*100)}}% of capital (Kelly sized) · {{"{:.1f}".format(brain.stop_loss_pct*100)}}% stop · {{"{:.1f}".format(brain.take_profit_pct*100)}}% target · fees + slippage applied</p>
     <a href="/buy/GOLD" class="btn bb">🥇 Buy Gold</a>
     {% for p in r.open_positions %}<a href="/close/{{p.id}}" class="btn bs">Close [{{p.id}}]</a>{% endfor %}
   </div>
+
+  <!-- Trade History -->
   <div class="sec" id="trades">
     <h3>Trade History · {{r.total_trades}} trades · {{r.wins}} wins · {{r.losses}} losses</h3>
     {% if history %}
     <table>
-      <tr><th>#</th><th>Symbol</th><th>Open</th><th>Close</th><th>PnL</th><th>Reason</th><th>Time</th></tr>
+      <tr><th>#</th><th>Symbol</th><th>Open</th><th>Close</th><th>PnL</th><th>Reason</th><th>Duration</th><th>Time</th></tr>
       {% for t in history %}
       <tr class="{{'win-row' if t.pnl>=0 else 'loss-row'}}">
         <td class="gold">{{loop.revindex}}</td><td>{{t.symbol}}</td>
@@ -211,14 +334,16 @@ td{padding:10px 8px;border-bottom:1px solid #0f0f0f;color:#bbb}
         <td>${{"%.2f"|format(t.close_fill.price_final)}}</td>
         <td class="{{'g' if t.pnl>=0 else 'r'}}">${{"%+.4f"|format(t.pnl)}}</td>
         <td>{{t.close_reason}}</td>
-        <td style="color:#444">{{t.close_time[:19] if t.close_time else "-"}}</td>
+        <td style="color:#555">{{t.close_time[:19] if t.close_time else "-"}}</td>
+        <td style="color:#444">{{t.close_time[:10] if t.close_time else "-"}}</td>
       </tr>
       {% endfor %}
     </table>
-    {% else %}<p style="color:#333;font-size:13px">No closed trades yet.</p>{% endif %}
+    {% else %}<p style="color:#333;font-size:13px">No closed trades yet. Bot is waiting for signal.</p>{% endif %}
   </div>
+
   <div style="color:#333;font-size:11px;text-align:center;padding:20px 0">
-    gold-api.com real spot · 0.10% taker fee + 0.05% slippage · Every number is real · Nothing is faked
+    gold-api.com real spot · 0.10% taker fee + 0.05% slippage · News protection active · Learning system active · Nothing is faked
   </div>
 </div>
 </body></html>
@@ -230,22 +355,51 @@ class TV:
         self.open_fill=type("F",(),d["open_fill"])()
         self.close_fill=type("F",(),d["close_fill"])() if d.get("close_fill") else None
 
+class BrainView:
+    def __init__(self, params):
+        self.generation      = params.get("generation", 1)
+        self.episode         = params.get("episode", 1)
+        self.stop_loss_pct   = params.get("stop_loss_pct", 0.02)
+        self.take_profit_pct = params.get("take_profit_pct", 0.04)
+        self.position_size   = params.get("position_size", 0.05)
+        self.total_lessons   = len(params.get("total_lessons", []))
+
+class LessonView:
+    def __init__(self, d):
+        self.time    = d.get("time", "")
+        self.pnl     = d.get("pnl", 0)
+        self.learned = d.get("learned", "")
+
 @app.route("/")
 def index():
     report   = broker.status_report()
     hist     = [TV(asdict(t)) for t in reversed(broker.closed_trades[-50:])]
     progress = max(0, (report["portfolio_value"] - START) / (GOAL - START) * 100)
+    params   = load_memory("bot_params", {})
+    brain    = BrainView(params)
+    episodes = get_episodes()
+    lessons_raw = params.get("total_lessons", [])
+    lessons  = [LessonView(l) for l in reversed(lessons_raw[-10:])]
     return render_template_string(HTML,
         gprice=gold_price, glive=gold_live,
         r=type("R",(),report)(),
         history=hist, upd=last_updated,
         goal=GOAL, progress=progress,
-        equity=equity_history)
+        equity=equity_history,
+        brain=brain,
+        episodes=episodes,
+        lessons=lessons)
 
 @app.route("/buy/GOLD")
 def buy():
-    try: broker.open_position("GOLD","LONG",0.05,STOP_LOSS_PCT,TAKE_PROFIT_PCT)
-    except Exception as e: print(f"Buy error: {e}")
+    try:
+        params = load_memory("bot_params", {})
+        sl = params.get("stop_loss_pct", STOP_LOSS_PCT)
+        tp = params.get("take_profit_pct", TAKE_PROFIT_PCT)
+        sz = params.get("position_size", 0.05)
+        broker.open_position("GOLD","LONG",sz,sl,tp)
+    except Exception as e:
+        print(f"Buy error: {e}")
     return redirect("/")
 
 @app.route("/close/<pos_id>")
