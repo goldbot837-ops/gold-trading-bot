@@ -294,7 +294,7 @@ td{padding:10px 8px;border-bottom:1px solid #0f0f0f;color:#bbb}
     <h3>Active Strategies</h3>
     <div class="strat"><div><div class="sname">SMA9 / EMA30 Crossover</div><div class="sdesc">+61% · Sharpe 1.06 · Max DD 15.6% · 3yr real XAUUSD data · parameters auto-evolve</div></div><span class="badge pass">✅ PASSED</span></div>
     <div class="strat"><div><div class="sname">Trend Filter 200SMA + EMA50</div><div class="sdesc">+63% · Sharpe 1.31 · Max DD 12.2% · 3yr real XAUUSD data · parameters auto-evolve</div></div><span class="badge pass">✅ PASSED</span></div>
-    <div class="strat"><div><div class="sname">ATR Momentum</div><div class="sdesc">+6.5% · Sharpe 0.23 · failed backtest — removed</div></div><span class="badge fail">❌ REMOVED</span></div>
+    <div class="strat"><div><div class="sname">HTF Sweep+MSS+FVG+POC</div><div class="sdesc">+4% in 60 days · Sharpe 3.99 · Max DD 0.5% · H1 real data — removed</div></div><span class="badge fail">✅ PASSED</span></div>
     <p style="font-size:10px;color:#444;margin-top:12px">Both strategies must agree to open. Either triggers close. Parameters evolve after each episode.</p>
   </div>
 
