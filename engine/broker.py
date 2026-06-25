@@ -52,61 +52,95 @@ class HonestBroker:
             price_slipped = raw_price * (1 + SLIPPAGE_PCT)
         else:
             price_slipped = raw_price * (1 - SLIPPAGE_PCT)
-        notional = price_slipped * quantity
-        fee_amt = notional * TAKER_FEE_PCT
+        notional     = price_slipped * quantity
+        fee_amt      = notional * TAKER_FEE_PCT
         slippage_amt = abs(price_slipped - raw_price) * quantity
         return Fill(
-            price_raw=raw_price,
-            slippage_amt=round(slippage_amt, 6),
-            fee_amt=round(fee_amt, 6),
-            price_final=round(price_slipped, 8),
-            direction=direction,
-            quantity=quantity,
-            notional=round(notional, 6),
-            source=source,
-            fetched_at=fetched_at
+            price_raw    = raw_price,
+            slippage_amt = round(slippage_amt, 6),
+            fee_amt      = round(fee_amt, 6),
+            price_final  = round(price_slipped, 8),
+            direction    = direction,
+            quantity     = quantity,
+            notional     = round(notional, 6),
+            source       = source,
+            fetched_at   = fetched_at
         )
 
     def open_position(self, symbol, side, fraction, stop_loss_pct, take_profit_pct):
-        tick = self.feed.get_price(symbol)
+        tick   = self.feed.get_price(symbol)
         raw_px = tick["price"]
-        price_slipped = raw_px * (1 + SLIPPAGE_PCT)
-        fee_on_one = price_slipped * TAKER_FEE_PCT
-        cost_per_unit = price_slipped + fee_on_one
-        notional_target = self.cash * fraction
-        quantity = notional_target / cost_per_unit
-        fill = self._apply_fill(raw_px, "BUY", quantity, tick["source"], tick["fetched_at"])
-        total_cost = fill.notional + fill.fee_amt
-        if total_cost > self.cash:
-            raise ValueError(f"Not enough cash: need ${total_cost:.2f}, have ${self.cash:.2f}")
-        self.cash -= total_cost
+
+        if side == "LONG":
+            price_slipped = raw_px * (1 + SLIPPAGE_PCT)
+            fee_on_one    = price_slipped * TAKER_FEE_PCT
+            cost_per_unit = price_slipped + fee_on_one
+            notional_target = self.cash * fraction
+            quantity = notional_target / cost_per_unit
+            fill = self._apply_fill(raw_px, "BUY", quantity, tick["source"], tick["fetched_at"])
+            total_cost = fill.notional + fill.fee_amt
+            if total_cost > self.cash:
+                raise ValueError(f"Not enough cash: need ${total_cost:.2f}, have ${self.cash:.2f}")
+            self.cash -= total_cost
+            stop_loss   = raw_px * (1 - stop_loss_pct)
+            take_profit = raw_px * (1 + take_profit_pct)
+
+        elif side == "SHORT":
+            # SHORT: we sell borrowed units, profit when price falls
+            price_slipped = raw_px * (1 - SLIPPAGE_PCT)
+            fee_on_one    = price_slipped * TAKER_FEE_PCT
+            cost_per_unit = price_slipped + fee_on_one
+            notional_target = self.cash * fraction
+            quantity = notional_target / cost_per_unit
+            fill = self._apply_fill(raw_px, "SELL", quantity, tick["source"], tick["fetched_at"])
+            total_cost = fill.fee_amt  # margin held = notional, only fee deducted
+            if total_cost > self.cash:
+                raise ValueError(f"Not enough cash for short: need ${total_cost:.2f}")
+            self.cash -= total_cost
+            # SHORT: stop above entry, target below entry
+            stop_loss   = raw_px * (1 + stop_loss_pct)
+            take_profit = raw_px * (1 - take_profit_pct)
+        else:
+            raise ValueError(f"Invalid side: {side}. Must be LONG or SHORT.")
+
         pos = Position(
-            id=str(uuid.uuid4())[:8],
-            symbol=symbol,
-            side=side,
-            quantity=quantity,
-            open_fill=fill,
-            open_time=tick["fetched_at"],
-            stop_loss=raw_px * (1 - stop_loss_pct),
-            take_profit=raw_px * (1 + take_profit_pct)
+            id          = str(uuid.uuid4())[:8],
+            symbol      = symbol,
+            side        = side,
+            quantity    = quantity,
+            open_fill   = fill,
+            open_time   = tick["fetched_at"],
+            stop_loss   = stop_loss,
+            take_profit = take_profit
         )
         self.positions[pos.id] = pos
         self._save_state()
         return pos
 
     def close_position(self, pos_id, reason="manual"):
-        pos = self.positions[pos_id]
-        tick = self.feed.get_price(pos.symbol)
+        pos    = self.positions[pos_id]
+        tick   = self.feed.get_price(pos.symbol)
         raw_px = tick["price"]
-        fill = self._apply_fill(raw_px, "SELL", pos.quantity, tick["source"], tick["fetched_at"])
-        proceeds = fill.notional - fill.fee_amt
-        cost_basis = pos.open_fill.notional + pos.open_fill.fee_amt
-        pnl = proceeds - cost_basis
-        self.cash += proceeds
-        pos.close_fill = fill
-        pos.close_time = tick["fetched_at"]
-        pos.pnl = round(pnl, 6)
-        pos.status = "CLOSED"
+
+        if pos.side == "LONG":
+            fill     = self._apply_fill(raw_px, "SELL", pos.quantity, tick["source"], tick["fetched_at"])
+            proceeds = fill.notional - fill.fee_amt
+            cost_basis = pos.open_fill.notional + pos.open_fill.fee_amt
+            pnl = proceeds - cost_basis
+            self.cash += proceeds
+
+        elif pos.side == "SHORT":
+            # SHORT close: profit = entry price - exit price
+            fill       = self._apply_fill(raw_px, "BUY", pos.quantity, tick["source"], tick["fetched_at"])
+            entry_val  = pos.open_fill.price_final * pos.quantity
+            exit_val   = fill.price_final * pos.quantity
+            pnl        = entry_val - exit_val - fill.fee_amt - pos.open_fill.fee_amt
+            self.cash += pos.open_fill.notional + pnl  # return margin + profit
+
+        pos.close_fill   = fill
+        pos.close_time   = tick["fetched_at"]
+        pos.pnl          = round(pnl, 6)
+        pos.status       = "CLOSED"
         pos.close_reason = reason
         del self.positions[pos_id]
         self.closed_trades.append(pos)
@@ -118,13 +152,19 @@ class HonestBroker:
     def check_stops(self):
         closed = []
         for pos_id in list(self.positions.keys()):
-            pos = self.positions[pos_id]
+            pos  = self.positions[pos_id]
             tick = self.feed.get_price(pos.symbol)
-            px = tick["price"]
-            if px <= pos.stop_loss:
-                closed.append(self.close_position(pos_id, reason="stop_loss"))
-            elif px >= pos.take_profit:
-                closed.append(self.close_position(pos_id, reason="take_profit"))
+            px   = tick["price"]
+            if pos.side == "LONG":
+                if px <= pos.stop_loss:
+                    closed.append(self.close_position(pos_id, reason="stop_loss"))
+                elif px >= pos.take_profit:
+                    closed.append(self.close_position(pos_id, reason="take_profit"))
+            elif pos.side == "SHORT":
+                if px >= pos.stop_loss:
+                    closed.append(self.close_position(pos_id, reason="stop_loss"))
+                elif px <= pos.take_profit:
+                    closed.append(self.close_position(pos_id, reason="take_profit"))
         return closed
 
     def status_report(self):
@@ -135,47 +175,51 @@ class HonestBroker:
                 px = self.feed.get_price(pos.symbol)["price"]
             except Exception:
                 px = pos.open_fill.price_final
-            unrealized = (px - pos.open_fill.price_final) * pos.quantity
-            total += px * pos.quantity
+            if pos.side == "LONG":
+                unrealized = (px - pos.open_fill.price_final) * pos.quantity
+                total += px * pos.quantity
+            else:  # SHORT
+                unrealized = (pos.open_fill.price_final - px) * pos.quantity
+                total += pos.open_fill.notional + unrealized
             open_positions.append({
-                "id": pos.id,
-                "symbol": pos.symbol,
-                "side": pos.side,
-                "qty": round(pos.quantity, 8),
-                "open_price": pos.open_fill.price_final,
-                "current_px": px,
-                "unrealized": round(unrealized, 2),
-                "stop_loss": round(pos.stop_loss, 2),
+                "id":          pos.id,
+                "symbol":      pos.symbol,
+                "side":        pos.side,
+                "qty":         round(pos.quantity, 8),
+                "open_price":  pos.open_fill.price_final,
+                "current_px":  px,
+                "unrealized":  round(unrealized, 2),
+                "stop_loss":   round(pos.stop_loss, 2),
                 "take_profit": round(pos.take_profit, 2),
             })
-        drawdown = (self.peak_capital - total) / self.peak_capital if self.peak_capital else 0
+        drawdown  = (self.peak_capital - total) / self.peak_capital if self.peak_capital else 0
         total_pnl = sum(t.pnl for t in self.closed_trades if t.pnl is not None)
-        wins = [t for t in self.closed_trades if t.pnl and t.pnl > 0]
-        losses = [t for t in self.closed_trades if t.pnl and t.pnl <= 0]
+        wins      = [t for t in self.closed_trades if t.pnl and t.pnl > 0]
+        losses    = [t for t in self.closed_trades if t.pnl and t.pnl <= 0]
         return {
-            "cash": round(self.cash, 2),
-            "portfolio_value": round(total, 2),
+            "cash":             round(self.cash, 2),
+            "portfolio_value":  round(total, 2),
             "starting_capital": self.starting_capital,
-            "total_pnl": round(total_pnl, 2),
-            "return_pct": round((total - self.starting_capital) / self.starting_capital * 100, 3),
-            "peak_capital": round(self.peak_capital, 2),
-            "drawdown_pct": round(drawdown * 100, 3),
-            "open_positions": open_positions,
-            "total_trades": len(self.closed_trades),
-            "wins": len(wins),
-            "losses": len(losses),
-            "win_rate_pct": round(len(wins) / len(self.closed_trades) * 100, 1) if self.closed_trades else 0,
-            "avg_win": round(sum(t.pnl for t in wins) / len(wins), 2) if wins else 0,
-            "avg_loss": round(sum(t.pnl for t in losses) / len(losses), 2) if losses else 0,
+            "total_pnl":        round(total_pnl, 2),
+            "return_pct":       round((total - self.starting_capital) / self.starting_capital * 100, 3),
+            "peak_capital":     round(self.peak_capital, 2),
+            "drawdown_pct":     round(drawdown * 100, 3),
+            "open_positions":   open_positions,
+            "total_trades":     len(self.closed_trades),
+            "wins":             len(wins),
+            "losses":           len(losses),
+            "win_rate_pct":     round(len(wins)/len(self.closed_trades)*100,1) if self.closed_trades else 0,
+            "avg_win":          round(sum(t.pnl for t in wins)/len(wins),2) if wins else 0,
+            "avg_loss":         round(sum(t.pnl for t in losses)/len(losses),2) if losses else 0,
         }
 
     def _save_state(self):
         os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
         state = {
-            "cash": self.cash,
-            "peak_capital": self.peak_capital,
-            "starting_capital": self.starting_capital,
-            "closed_trades": [asdict(t) for t in self.closed_trades]
+            "cash":            self.cash,
+            "peak_capital":    self.peak_capital,
+            "starting_capital":self.starting_capital,
+            "closed_trades":   [asdict(t) for t in self.closed_trades]
         }
         with open(DB_PATH, "w") as f:
             json.dump(state, f, indent=2)
@@ -186,8 +230,8 @@ class HonestBroker:
         try:
             with open(DB_PATH) as f:
                 state = json.load(f)
-            self.cash = state.get("cash", self.cash)
-            self.peak_capital = state.get("peak_capital", self.peak_capital)
+            self.cash             = state.get("cash", self.cash)
+            self.peak_capital     = state.get("peak_capital", self.peak_capital)
             self.starting_capital = state.get("starting_capital", self.starting_capital)
         except Exception as e:
             print(f"[Broker] Could not load state: {e}. Starting fresh.")
