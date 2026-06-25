@@ -1,0 +1,94 @@
+import urllib.request
+import json
+from datetime import datetime, timedelta, timezone
+
+BLOCK_BEFORE_HRS = 2
+BLOCK_AFTER_HRS  = 1
+
+HIGH_IMPACT_KEYWORDS = [
+    "fed", "fomc", "interest rate", "cpi", "inflation",
+    "nfp", "non-farm", "gdp", "unemployment", "payroll",
+    "powell", "warsh", "federal reserve", "rate decision"
+]
+
+def _fetch_ff_calendar():
+    try:
+        url = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        r   = urllib.request.urlopen(req, timeout=8)
+        return json.loads(r.read())
+    except Exception as e:
+        print(f"[NewsGuard] Calendar fetch failed: {e}")
+        return []
+
+def get_upcoming_high_impact():
+    events  = _fetch_ff_calendar()
+    now     = datetime.now(timezone.utc)
+    horizon = now + timedelta(hours=48)
+    results = []
+    for e in events:
+        if e.get("country","").upper() != "USD":
+            continue
+        if e.get("impact","").lower() != "high":
+            continue
+        title = e.get("title","").lower()
+        if not any(kw in title for kw in HIGH_IMPACT_KEYWORDS):
+            continue
+        try:
+            event_time = datetime.fromisoformat(e["date"].replace("Z","+00:00"))
+            if now <= event_time <= horizon:
+                results.append({
+                    "title":  e.get("title"),
+                    "time":   event_time.strftime("%Y-%m-%d %H:%M UTC"),
+                    "impact": e.get("impact"),
+                })
+        except Exception:
+            continue
+    return results
+
+def is_news_blackout():
+    events = _fetch_ff_calendar()
+    now    = datetime.now(timezone.utc)
+    for e in events:
+        if e.get("country","").upper() != "USD":
+            continue
+        if e.get("impact","").lower() != "high":
+            continue
+        title = e.get("title","").lower()
+        if not any(kw in title for kw in HIGH_IMPACT_KEYWORDS):
+            continue
+        try:
+            event_time  = datetime.fromisoformat(e["date"].replace("Z","+00:00"))
+            block_start = event_time - timedelta(hours=BLOCK_BEFORE_HRS)
+            block_end   = event_time + timedelta(hours=BLOCK_AFTER_HRS)
+            if block_start <= now <= block_end:
+                return True, f"News blackout: {e.get('title')} at {event_time.strftime('%H:%M UTC')}"
+        except Exception:
+            continue
+    return False, ""
+
+def is_market_hours():
+    now     = datetime.now(timezone.utc)
+    weekday = now.weekday()
+    hour    = now.hour
+    minute  = now.minute
+    if weekday == 5:
+        return False, "Weekend — gold market closed"
+    if weekday == 6 and hour < 22:
+        return False, "Weekend — gold market closed"
+    if weekday == 4 and hour >= 22:
+        return False, "Weekend — gold market closed"
+    if hour == 21 and minute >= 55:
+        return False, "Daily market close — low liquidity"
+    if hour == 22 and minute <= 5:
+        return False, "Daily market open — low liquidity"
+    return True, ""
+
+def safe_to_trade():
+    ok, reason = is_market_hours()
+    if not ok:
+        return False, reason
+    blackout, reason = is_news_blackout()
+    if blackout:
+        return False, reason
+    return True, ""
