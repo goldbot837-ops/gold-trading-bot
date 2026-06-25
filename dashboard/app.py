@@ -166,12 +166,12 @@ td{padding:10px 8px;border-bottom:1px solid #0f0f0f;color:#bbb}
     <span class="upd">Real prices · Fake money · Real fees · Refreshes every 15s</span>
   </div>
 
-  {% if cb_status.triggered_today or cb_status.triggered_week or cb_status.paused_until %}
+  {% if cb_status["triggered_today"] or cb_status["triggered_week"] or cb_status["paused_until"] %}
   <div class="cb-alert">
     🚨 CIRCUIT BREAKER ACTIVE —
-    {% if cb_status.triggered_today %}Daily loss limit hit ({{cb_status.daily_loss_pct:.2f}}%){% endif %}
-    {% if cb_status.triggered_week %}Weekly loss limit hit ({{cb_status.weekly_loss_pct:.2f}}%){% endif %}
-    {% if cb_status.paused_until %}Price spike pause active{% endif %}
+    {% if cb_status["triggered_today"] %}Daily loss limit hit ({{cb_status["daily_loss_pct"]:.2f}}%){% endif %}
+    {% if cb_status["triggered_week"] %}Weekly loss limit hit ({{cb_status["weekly_loss_pct"]:.2f}}%){% endif %}
+    {% if cb_status["paused_until"] %}Price spike pause active{% endif %}
     — No new trades until reset.
   </div>
   {% endif %}
@@ -282,15 +282,15 @@ td{padding:10px 8px;border-bottom:1px solid #0f0f0f;color:#bbb}
     <div class="cb-grid">
       <div class="cb-card">
         <div class="cl">Daily Loss</div>
-        <div class="cv {{'r' if cb_status.daily_loss_pct>1 else 'g'}}">{{cb_status.daily_loss_pct:.2f}}% / {{cb_status.max_daily_pct:.0f}}%</div>
+        <div class="cv {{'r' if cb_status["daily_loss_pct"]>1 else 'g'}}">{{cb_status["daily_loss_pct"]:.2f}}% / {{cb_status["max_daily_pct"]:.0f}}%</div>
       </div>
       <div class="cb-card">
         <div class="cl">Weekly Loss</div>
-        <div class="cv {{'r' if cb_status.weekly_loss_pct>2 else 'g'}}">{{cb_status.weekly_loss_pct:.2f}}% / {{cb_status.max_weekly_pct:.0f}}%</div>
+        <div class="cv {{'r' if cb_status["weekly_loss_pct"]>2 else 'g'}}">{{cb_status["weekly_loss_pct"]:.2f}}% / {{cb_status["max_weekly_pct"]:.0f}}%</div>
       </div>
       <div class="cb-card">
         <div class="cl">Price Spike</div>
-        <div class="cv {{'r' if cb_status.paused_until else 'g'}}">{{'PAUSED' if cb_status.paused_until else 'Normal'}}</div>
+        <div class="cv {{'r' if cb_status["paused_until"] else 'g'}}">{{'PAUSED' if cb_status["paused_until"] else 'Normal'}}</div>
       </div>
       <div class="cb-card">
         <div class="cl">News Guard</div>
@@ -298,7 +298,7 @@ td{padding:10px 8px;border-bottom:1px solid #0f0f0f;color:#bbb}
       </div>
       <div class="cb-card">
         <div class="cl">Max Hourly Move</div>
-        <div class="cv w">{{cb_status.max_hourly_move:.1f}}%</div>
+        <div class="cv w">{{cb_status["max_hourly_move"]:.1f}}%</div>
       </div>
       <div class="cb-card">
         <div class="cl">Market Hours</div>
@@ -424,7 +424,7 @@ def index():
         goal=GOAL, progress=progress,
         equity=equity_history,
         brain=brain, episodes=episodes,
-        lessons=lessons, cb_status=type("CB",(),cb_status)())
+        lessons=lessons, cb_status=cb_status)
 
 @app.route("/buy/GOLD")
 def buy():
