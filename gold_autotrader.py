@@ -107,3 +107,32 @@ if __name__ == "__main__":
     print("  Checks every 4 hours")
     print("="*55)
     start()
+
+
+# ── HTF Strategy integration ─────────────────────────────────────────────────
+def run_htf_check():
+    """Runs HTF strategy check on H1 data separately from main strategies."""
+    try:
+        import yfinance as yf
+        from strategies.htf_strategy import HTFStrategy
+        now = datetime.now().strftime("%Y-%m-%d %H:%M")
+        print(f"\n[{now}] HTF Strategy Check...")
+        df = yf.download("GC=F", period="60d", interval="1h",
+                         auto_adjust=True, progress=False)
+        if isinstance(df.columns, __import__('pandas').MultiIndex):
+            df.columns = df.columns.get_level_values(0)
+        if df.empty:
+            print("  HTF: No H1 data.")
+            return
+        strat   = HTFStrategy()
+        signals = strat.generate_signals(df)
+        latest  = signals.iloc[-1]
+        price   = float(df["Close"].iloc[-1])
+        print(f"  HTF Signal: {'SELL' if latest==-1 else 'BUY' if latest==1 else 'HOLD'}")
+        print(f"  HTF Price : ${price:,.2f}")
+        if latest == -1:
+            print("  HTF → SHORT signal fired. Manual review recommended.")
+        elif latest == 1:
+            print("  HTF → LONG signal fired. Manual review recommended.")
+    except Exception as e:
+        print(f"  HTF error: {e}")
