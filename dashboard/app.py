@@ -411,12 +411,21 @@ def index():
     report   = broker.status_report()
     hist     = [TV(asdict(t)) for t in reversed(broker.closed_trades[-50:])]
     progress = max(0, (report["portfolio_value"] - START) / (GOAL - START) * 100)
-    params   = load_memory("bot_params", {})
+    try:
+        params = load_memory("bot_params", {}) or {}
+    except Exception:
+        params = {}
     brain    = BrainView(params)
-    episodes = get_episodes()
+    try:
+        episodes = get_episodes()
+    except Exception:
+        episodes = []
     lessons_raw = params.get("total_lessons", [])
     lessons  = [LessonView(l) for l in reversed(lessons_raw[-10:])]
-    cb_status = cb.get_status()
+    try:
+        cb_status = cb.get_status()
+    except Exception:
+        cb_status = {"daily_loss_pct":0,"weekly_loss_pct":0,"paused_until":None,"triggered_today":False,"triggered_week":False,"max_daily_pct":1.5,"max_weekly_pct":4.0,"max_hourly_move":1.5}
     return render_template_string(HTML,
         gprice=gold_price, glive=gold_live,
         r=type("R",(),report)(),
