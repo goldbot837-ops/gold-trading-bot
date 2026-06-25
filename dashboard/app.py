@@ -264,11 +264,11 @@ td{padding:9px 8px;border-bottom:1px solid #0f0f0f;color:#bbb}
   <div class="sec" id="protection">
     <h3>Protection Systems</h3>
     <div class="cb-grid">
-      <div class="cb-card"><div class="cl">Daily Loss</div><div class="cv {{'r' if cb.daily_loss_pct>1 else 'g'}}">{{cb.daily_loss_pct:.2f}}% / {{cb.max_daily_pct:.0f}}%</div></div>
-      <div class="cb-card"><div class="cl">Weekly Loss</div><div class="cv {{'r' if cb.weekly_loss_pct>2 else 'g'}}">{{cb.weekly_loss_pct:.2f}}% / {{cb.max_weekly_pct:.0f}}%</div></div>
+      <div class="cb-card"><div class="cl">Daily Loss</div><div class="cv {{'r' if cb.daily_loss_pct>1 else 'g'}}">{{"%.2f"|format(cb.daily_loss_pct)}}% / {{"%.0f"|format(cb.max_daily_pct)}}%</div></div>
+      <div class="cb-card"><div class="cl">Weekly Loss</div><div class="cv {{'r' if cb.weekly_loss_pct>2 else 'g'}}">{{"%.2f"|format(cb.weekly_loss_pct)}}% / {{"%.0f"|format(cb.max_weekly_pct)}}%</div></div>
       <div class="cb-card"><div class="cl">Price Spike</div><div class="cv {{'r' if cb.paused_until else 'g'}}">{{'PAUSED' if cb.paused_until else 'Normal'}}</div></div>
       <div class="cb-card"><div class="cl">News Guard</div><div class="cv g">Active</div></div>
-      <div class="cb-card"><div class="cl">Max Hourly Move</div><div class="cv w">{{cb.max_hourly_move:.1f}}%</div></div>
+      <div class="cb-card"><div class="cl">Max Hourly Move</div><div class="cv w">{{"%.1f"|format(cb.max_hourly_move)}}%</div></div>
       <div class="cb-card"><div class="cl">Market Hours</div><div class="cv g">Monitored</div></div>
     </div>
   </div>
