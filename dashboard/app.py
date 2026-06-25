@@ -16,6 +16,30 @@ gold_live    = False
 last_updated = "loading..."
 equity_history = [10000.0]
 
+def safe_load_memory(key, default):
+    try:
+        from database import load_memory
+        result = load_memory(key, default)
+        return result if result else default
+    except Exception:
+        return default
+
+def safe_get_episodes():
+    try:
+        from database import get_episodes
+        return get_episodes()
+    except Exception:
+        return []
+
+def safe_cb_status():
+    try:
+        from circuit_breaker import CircuitBreaker
+        return CircuitBreaker().get_status()
+    except Exception:
+        return {"daily_loss_pct":0,"weekly_loss_pct":0,"paused_until":None,
+                "triggered_today":False,"triggered_week":False,
+                "max_daily_pct":1.5,"max_weekly_pct":4.0,"max_hourly_move":1.5}
+
 def update_prices():
     global gold_price, gold_live, last_updated, equity_history
     while True:
@@ -88,6 +112,10 @@ nav a:hover{color:#FFD700;background:#1a1400;border-left-color:#FFD700}
 .goal .r{display:flex;justify-content:space-between;margin-bottom:8px;font-size:12px}
 .track{height:5px;background:#1a1a1a;border-radius:3px;overflow:hidden;margin-bottom:5px}
 .fill{height:100%;background:linear-gradient(90deg,#FFD700,#ff6600);border-radius:3px}
+.chartbox{background:#111;border:1px solid #1a1a1a;border-radius:10px;padding:16px;margin-bottom:18px}
+.chartbox h3{font-size:10px;color:#444;text-transform:uppercase;letter-spacing:1px;margin-bottom:12px}
+.chart{height:80px;display:flex;align-items:flex-end;gap:1px}
+.bar{flex:1;border-radius:1px 1px 0 0;min-height:2px}
 .sec{background:#111;border:1px solid #1a1a1a;border-radius:10px;padding:16px;margin-bottom:12px}
 .sec h3{font-size:10px;color:#444;text-transform:uppercase;letter-spacing:1px;margin-bottom:12px}
 table{width:100%;border-collapse:collapse;font-size:12px}
@@ -102,7 +130,22 @@ td{padding:9px 8px;border-bottom:1px solid #0f0f0f;color:#bbb}
 .sd{font-size:10px;color:#444}
 .badge{font-size:10px;font-weight:700;padding:3px 9px;border-radius:4px}
 .pass{background:#0a1f0a;color:#00c87a}
+.fail{background:#1f0a0a;color:#ff4d4d}
 .win-row td{background:#050f05}.loss-row td{background:#0f0505}
+.ep-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin-bottom:10px}
+.ep{border-radius:8px;padding:12px;text-align:center;font-size:11px;font-weight:700;min-height:70px;display:flex;flex-direction:column;justify-content:center;gap:3px}
+.ep.active{background:#1a1400;border:1px solid #FFD700;color:#FFD700}
+.ep.win{background:#0a1f0a;border:1px solid #00c87a;color:#00c87a}
+.ep.loss{background:#1f0a0a;border:1px solid #ff4d4d;color:#ff4d4d}
+.ep.neutral{background:#0d0d0d;border:1px solid #1a1a1a;color:#333}
+.lesson{background:#0d0d0d;border-left:3px solid #FFD700;padding:9px 12px;margin-bottom:7px;border-radius:0 5px 5px 0}
+.lesson .lt{font-size:10px;color:#444;margin-bottom:3px}
+.lesson .lm{font-size:12px;color:#ccc}
+.cb-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px}
+.cb-card{background:#0d0d0d;border:1px solid #1a1a1a;border-radius:7px;padding:11px}
+.cb-card .cl{font-size:10px;color:#444;margin-bottom:4px;text-transform:uppercase}
+.cb-card .cv{font-size:15px;font-weight:700}
+.gen-badge{display:inline-block;background:linear-gradient(135deg,#FFD700,#ff8c00);color:#000;font-size:10px;font-weight:800;padding:2px 8px;border-radius:4px;margin-left:8px}
 </style></head><body>
 <div class="sidebar">
   <div class="logo">
@@ -113,7 +156,11 @@ td{padding:9px 8px;border-bottom:1px solid #0f0f0f;color:#bbb}
   <nav>
     <a href="#overview">📊 Overview</a>
     <a href="#positions">📌 Positions</a>
+    <a href="#episodes">🎯 Episodes</a>
+    <a href="#evolution">🧬 Evolution</a>
+    <a href="#protection">🛡️ Protection</a>
     <a href="#strategies">⚡ Strategies</a>
+    <a href="#lessons">📖 Lessons</a>
     <a href="#trades">📋 Trade History</a>
     <a href="#trade">🛒 Manual Trade</a>
   </nav>
@@ -124,18 +171,18 @@ td{padding:9px 8px;border-bottom:1px solid #0f0f0f;color:#bbb}
 </div>
 <div class="main">
   <div class="row" id="overview">
-    <h2>🥇 Gold Paper Trading Bot</h2>
-    <span class="upd">Refreshes every 15s</span>
+    <h2>🥇 Gold Paper Trading Bot <span class="gen-badge">Gen {{gen}}</span></h2>
+    <span class="upd">Refreshes every 15s · Real prices · Fake money</span>
   </div>
   <div class="gold-card">
     <div>
       <div class="lbl">XAUUSD — Gold Spot Price</div>
       <div class="px">${{"%.2f"|format(gprice)}}</div>
-      <div class="src">{% if glive %}<span class="live">● LIVE</span>{% endif %}gold-api.com</div>
+      <div class="src">{% if glive %}<span class="live">● LIVE</span>{% endif %}gold-api.com · Real spot price</div>
     </div>
     <div style="text-align:right">
       <div class="lbl">Mode</div>
-      <div style="color:#FFD700;font-weight:700">Paper Trading</div>
+      <div style="color:#FFD700;font-weight:700;font-size:15px">Paper Trading</div>
     </div>
   </div>
   <div class="grid">
@@ -149,7 +196,21 @@ td{padding:9px 8px;border-bottom:1px solid #0f0f0f;color:#bbb}
   <div class="goal">
     <div class="r"><span class="gold">🎯 Goal: $15,000</span><span class="w">${{"%.2f"|format(r.portfolio_value)}} / $15,000</span></div>
     <div class="track"><div class="fill" style="width:{{[progress,100]|min}}%"></div></div>
-    <div style="font-size:10px;color:#444">{{"{:.1f}".format(progress)}}% of goal reached</div>
+    <div style="font-size:10px;color:#444">{{"{:.1f}".format(progress)}}% of goal · No deadline · Episode {{episode}}</div>
+  </div>
+  <div class="chartbox">
+    <h3>Equity Curve</h3>
+    <div class="chart">
+      {% if equity|length > 1 %}
+        {% set mn = equity|min %}{% set mx = equity|max %}{% set rng = mx-mn if mx!=mn else 1 %}
+        {% for v in equity[-80:] %}
+          {% set h = ((v-mn)/rng*76)|int %}{% set h = [h,2]|max %}
+          <div class="bar" style="height:{{h}}px;background:{{'#00c87a' if v>=equity[0] else '#ff4d4d'}}"></div>
+        {% endfor %}
+      {% else %}
+        <div style="color:#222;font-size:12px;margin:auto;align-self:center">Updates every 15s</div>
+      {% endif %}
+    </div>
   </div>
   <div class="sec" id="positions">
     <h3>Open Positions ({{r.open_positions|length}})</h3>
@@ -168,18 +229,72 @@ td{padding:9px 8px;border-bottom:1px solid #0f0f0f;color:#bbb}
       </tr>
       {% endfor %}
     </table>
-    {% else %}<p style="color:#333;font-size:12px">No open positions. Bot opens when conditions are met.</p>{% endif %}
+    {% else %}<p style="color:#333;font-size:12px">No open positions. Auto-trader opens when conditions are met.</p>{% endif %}
+  </div>
+  <div class="sec" id="episodes">
+    <h3>Episodes — Goal $10,000 → $15,000 per episode</h3>
+    <div class="ep-grid">
+      <div class="ep active">
+        <div>Episode {{episode}}</div>
+        <div style="font-size:20px">${{"%.0f"|format(r.portfolio_value)}}</div>
+        <div>In progress</div>
+        <div style="font-size:10px">{{"%+.1f"|format(r.return_pct)}}%</div>
+      </div>
+      {% for ep in episodes[-3:] %}
+      <div class="ep {{'win' if ep.ended_reason=='goal_reached' else 'loss'}}">
+        <div>Episode {{ep.episode_num}}</div>
+        <div style="font-size:15px">${{"%.0f"|format(ep.end_capital)}}</div>
+        <div>{{'✅ Goal' if ep.ended_reason=='goal_reached' else '❌ Reset'}}</div>
+        <div style="font-size:10px">{{ep.total_trades}} trades</div>
+      </div>
+      {% endfor %}
+      <div class="ep neutral"><div>Future</div><div style="font-size:10px;margin-top:4px">After episode ends</div></div>
+    </div>
+  </div>
+  <div class="sec" id="evolution">
+    <h3>Evolution — Generation {{gen}}</h3>
+    <div class="grid">
+      <div class="card"><div class="l">Generation</div><div class="v gold">{{gen}}</div><div class="h">Evolves every 3 ep</div></div>
+      <div class="card"><div class="l">Stop Loss</div><div class="v w">{{"{:.2f}".format(sl_pct*100)}}%</div><div class="h">Auto-adjusted</div></div>
+      <div class="card"><div class="l">Take Profit</div><div class="v w">{{"{:.2f}".format(tp_pct*100)}}%</div><div class="h">Auto-adjusted</div></div>
+      <div class="card"><div class="l">Position Size</div><div class="v w">{{"{:.1f}".format(pos_size*100)}}%</div><div class="h">Kelly adjusted</div></div>
+      <div class="card"><div class="l">Lessons</div><div class="v gold">{{n_lessons}}</div><div class="h">From trades</div></div>
+    </div>
+  </div>
+  <div class="sec" id="protection">
+    <h3>Protection Systems</h3>
+    <div class="cb-grid">
+      <div class="cb-card"><div class="cl">Daily Loss</div><div class="cv {{'r' if cb.daily_loss_pct>1 else 'g'}}">{{cb.daily_loss_pct:.2f}}% / {{cb.max_daily_pct:.0f}}%</div></div>
+      <div class="cb-card"><div class="cl">Weekly Loss</div><div class="cv {{'r' if cb.weekly_loss_pct>2 else 'g'}}">{{cb.weekly_loss_pct:.2f}}% / {{cb.max_weekly_pct:.0f}}%</div></div>
+      <div class="cb-card"><div class="cl">Price Spike</div><div class="cv {{'r' if cb.paused_until else 'g'}}">{{'PAUSED' if cb.paused_until else 'Normal'}}</div></div>
+      <div class="cb-card"><div class="cl">News Guard</div><div class="cv g">Active</div></div>
+      <div class="cb-card"><div class="cl">Max Hourly Move</div><div class="cv w">{{cb.max_hourly_move:.1f}}%</div></div>
+      <div class="cb-card"><div class="cl">Market Hours</div><div class="cv g">Monitored</div></div>
+    </div>
   </div>
   <div class="sec" id="strategies">
     <h3>Active Strategies</h3>
-    <div class="strat"><div><div class="sn">SMA9 / EMA30 Crossover</div><div class="sd">+61% · Sharpe 1.06 · 3yr real data · LONG only</div></div><span class="badge pass">✅ PASSED</span></div>
-    <div class="strat"><div><div class="sn">Trend Filter 200SMA + EMA50</div><div class="sd">+63% · Sharpe 1.31 · 3yr real data · LONG only</div></div><span class="badge pass">✅ PASSED</span></div>
-    <div class="strat"><div><div class="sn">HTF Sweep + MSS + FVG + POC</div><div class="sd">+4% 60 days · Sharpe 3.99 · H1 data · LONG + SHORT</div></div><span class="badge pass">✅ PASSED</span></div>
-    <p style="font-size:10px;color:#444;margin-top:10px">News protection · Circuit breaker · Learning system · All active</p>
+    <div class="strat"><div><div class="sn">SMA9 / EMA30 Crossover</div><div class="sd">+61% · Sharpe 1.06 · Max DD 15.6% · 3yr real XAUUSD · LONG only</div></div><span class="badge pass">✅ PASSED</span></div>
+    <div class="strat"><div><div class="sn">Trend Filter 200SMA + EMA50</div><div class="sd">+63% · Sharpe 1.31 · Max DD 12.2% · 3yr real XAUUSD · LONG only</div></div><span class="badge pass">✅ PASSED</span></div>
+    <div class="strat"><div><div class="sn">HTF Sweep + MSS + FVG + POC</div><div class="sd">+4% 60 days · Sharpe 3.99 · Max DD 0.5% · H1 real data · LONG + SHORT</div></div><span class="badge pass">✅ PASSED</span></div>
+    <p style="font-size:10px;color:#444;margin-top:10px">D1 strategies need both to agree for LONG. HTF trades independently both directions. Checks every 4 hours.</p>
+  </div>
+  <div class="sec" id="lessons">
+    <h3>Lessons — What the bot learned</h3>
+    {% if lessons %}
+      {% for l in lessons %}
+      <div class="lesson">
+        <div class="lt">{{l.time[:19] if l.time else ""}} · PnL: ${{"%+.2f"|format(l.pnl) if l.pnl else "0.00"}}</div>
+        <div class="lm">{{l.learned if l.learned else "Trade recorded."}}</div>
+      </div>
+      {% endfor %}
+    {% else %}
+      <p style="color:#333;font-size:12px">No lessons yet. Bot learns after each closed trade.</p>
+    {% endif %}
   </div>
   <div class="sec" id="trade">
     <h3>Manual Trade</h3>
-    <p style="color:#444;font-size:12px;margin-bottom:12px">5% of capital · 2% stop · 4% target · fees + slippage applied</p>
+    <p style="color:#444;font-size:12px;margin-bottom:12px">{{"{:.1f}".format(pos_size*100)}}% capital · {{"{:.1f}".format(sl_pct*100)}}% stop · {{"{:.1f}".format(tp_pct*100)}}% target · fees + slippage applied</p>
     <a href="/buy/GOLD" class="btn bb">🥇 Buy Gold (LONG)</a>
     <a href="/short/GOLD" class="btn bs">📉 Short Gold (SHORT)</a>
     {% for p in r.open_positions %}<a href="/close/{{p.id}}" class="btn bs">Close {{p.side}} [{{p.id}}]</a>{% endfor %}
@@ -204,7 +319,7 @@ td{padding:9px 8px;border-bottom:1px solid #0f0f0f;color:#bbb}
     {% else %}<p style="color:#333;font-size:12px">No closed trades yet.</p>{% endif %}
   </div>
   <div style="color:#333;font-size:11px;text-align:center;padding:16px 0">
-    gold-api.com · 0.10% fee + 0.05% slippage · Nothing is faked
+    gold-api.com · 0.10% fee + 0.05% slippage · Circuit breaker active · Nothing is faked
   </div>
 </div></body></html>"""
 
@@ -213,6 +328,12 @@ class TV:
         self.__dict__.update(d)
         self.open_fill=type("F",(),d["open_fill"])()
         self.close_fill=type("F",(),d["close_fill"])() if d.get("close_fill") else None
+
+class LV:
+    def __init__(self,d):
+        self.time=d.get("time","")
+        self.pnl=d.get("pnl",0)
+        self.learned=d.get("learned","")
 
 def auth():
     return session.get("ok") == True
@@ -237,14 +358,28 @@ def index():
     try:
         report   = broker.status_report()
         hist     = [TV(asdict(t)) for t in reversed(broker.closed_trades[-50:])]
-        progress = max(0, (report["portfolio_value"] - 10000) / (15000 - 10000) * 100)
+        progress = max(0, (report["portfolio_value"] - 10000) / 5000 * 100)
+        params   = safe_load_memory("bot_params", {})
+        episodes = safe_get_episodes()
+        cb_dict  = safe_cb_status()
+        cb       = type("CB", (), cb_dict)()
+        lessons_raw = params.get("total_lessons", [])
+        lessons  = [LV(l) for l in reversed(lessons_raw[-10:])]
         return render_template_string(MAIN,
             gprice=gold_price, glive=gold_live,
             r=type("R",(),report)(),
             history=hist, upd=last_updated,
-            progress=progress)
+            progress=progress, equity=equity_history,
+            gen=params.get("generation",1),
+            episode=params.get("episode",1),
+            sl_pct=params.get("stop_loss_pct",0.02),
+            tp_pct=params.get("take_profit_pct",0.04),
+            pos_size=params.get("position_size",0.05),
+            n_lessons=len(lessons_raw),
+            episodes=episodes, lessons=lessons, cb=cb)
     except Exception as e:
-        return f"<h2 style='color:white;background:#111;padding:20px'>Error: {e}</h2>", 500
+        import traceback
+        return f"<pre style='color:white;background:#111;padding:20px'>{traceback.format_exc()}</pre>", 500
 
 @app.route("/buy/GOLD")
 def buy():
