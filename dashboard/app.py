@@ -424,7 +424,7 @@ def index():
         goal=GOAL, progress=progress,
         equity=equity_history,
         brain=brain, episodes=episodes,
-        lessons=lessons, cb_status=cb_status)
+        lessons=lessons, cb_status=type("CB",(),{k: v for k,v in cb_status.items()})()
 
 @app.route("/buy/GOLD")
 def buy():
