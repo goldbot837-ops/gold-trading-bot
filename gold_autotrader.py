@@ -5,6 +5,7 @@ from shared_state import feed, broker
 from config import STOP_LOSS_PCT, TAKE_PROFIT_PCT
 from strategies.gold_strategies import GoldSMACrossover, GoldTrendFilter
 from strategies.htf_strategy import HTFStrategy
+from strategies.poc_strategy import POCStrategy
 from news_guard import safe_to_trade, get_upcoming_high_impact
 from brain import BotBrain
 from database import init_db, get_all_trades
@@ -17,7 +18,9 @@ brain  = BotBrain()
 strat1 = GoldSMACrossover()
 strat2 = GoldTrendFilter()
 htf    = HTFStrategy()
+poc    = POCStrategy()
 CHECK_INTERVAL = 60 * 60 * 4
+POC_BUFFER     = 5.0
 GOLD_TICKER    = "GOLD"
 START_CAPITAL  = 10000.0
 
@@ -89,12 +92,52 @@ def run_once():
     skip_all = regime in ["RANGING", "CHOPPY"]
 
     if skip_all:
-        print(f"  [Regime] Market is {regime} — no trades. Sitting out.")
-        # Still check stops on open positions
-        stopped = broker.check_stops()
-        for c in stopped:
-            tag = "PROFIT" if c.pnl > 0 else "LOSS"
-            print(f"  → Stop hit: ${c.close_fill.price_final:,.2f} | PnL: ${c.pnl:+.2f} ({tag})")
+        print(f"  [Regime] Market is {regime} — running POC mean reversion.")
+        try:
+            df_h1 = get_gold_history_h1()
+            if not df_h1.empty:
+                from strategies.poc_strategy import POCStrategy
+                poc_s   = POCStrategy()
+                levels  = poc_s.get_levels(df_h1)
+                signals = poc_s.generate_signals(df_h1)
+                latest  = signals.iloc[-1]
+                price   = float(df_h1["Close"].iloc[-1])
+                if levels:
+                    print(f"  [POC] POC=${levels['poc']:,.2f} VAH=${levels['vah']:,.2f} VAL=${levels['val']:,.2f}")
+                print(f"  [POC] Signal: {'BUY' if latest==1 else 'SELL' if latest==-1 else 'HOLD'}")
+                if latest == 1 and not has_open_position(GOLD_TICKER, "LONG"):
+                    sl_pct = POC_BUFFER / price
+                    tp_pct = abs(levels["vah"] - price) / price if levels else 0.004
+                    pos = broker.open_position(GOLD_TICKER, "LONG", 0.005, sl_pct, tp_pct)
+                    brain.record_trade({
+                        "trade_id": pos.id, "symbol": GOLD_TICKER, "side": "LONG",
+                        "open_price": pos.open_fill.price_final, "quantity": pos.quantity,
+                        "fees": pos.open_fill.fee_amt, "open_time": pos.open_time,
+                        "market_conditions": {"regime": regime, "strategy": "POC"},
+                    })
+                    print(f"  [POC] → Opened LONG at ${pos.open_fill.price_final:,.2f}")
+                    print(f"          Stop: ${pos.stop_loss:,.2f} | Target: ${pos.take_profit:,.2f}")
+                elif latest == -1 and not has_open_position(GOLD_TICKER, "SHORT"):
+                    sl_pct = POC_BUFFER / price
+                    tp_pct = abs(price - levels["val"]) / price if levels else 0.004
+                    pos = broker.open_position(GOLD_TICKER, "SHORT", 0.005, sl_pct, tp_pct)
+                    brain.record_trade({
+                        "trade_id": pos.id, "symbol": GOLD_TICKER, "side": "SHORT",
+                        "open_price": pos.open_fill.price_final, "quantity": pos.quantity,
+                        "fees": pos.open_fill.fee_amt, "open_time": pos.open_time,
+                        "market_conditions": {"regime": regime, "strategy": "POC"},
+                    })
+                    print(f"  [POC] → Opened SHORT at ${pos.open_fill.price_final:,.2f}")
+                    print(f"          Stop: ${pos.stop_loss:,.2f} | Target: ${pos.take_profit:,.2f}")
+                else:
+                    stopped = broker.check_stops()
+                    for c in stopped:
+                        tag = "PROFIT" if c.pnl > 0 else "LOSS"
+                        print(f"  [POC] → Stop hit | PnL: ${c.pnl:+.2f} ({tag})")
+                    if not stopped:
+                        print(f"  [POC] → HOLD. Price not at POC level.")
+        except Exception as e:
+            print(f"  [POC] Error: {e}")
         report = broker.status_report()
         print(f"\n  Portfolio: ${report['portfolio_value']:,.2f} | PnL: ${report['total_pnl']:+.2f} | Trades: {report['total_trades']}")
         print(f"\n  Next check in 4 hours...")
