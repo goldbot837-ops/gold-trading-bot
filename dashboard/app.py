@@ -59,37 +59,45 @@ def update_prices():
 threading.Thread(target=update_prices, daemon=True).start()
 
 LOGIN = """<!DOCTYPE html><html><head><title>SAMEER — Gold Trading System</title>
+<link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Share+Tech+Mono&display=swap" rel="stylesheet">
 <style>
-@import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Share+Tech+Mono&display=swap');
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:'Share Tech Mono',monospace;background:#000;display:flex;align-items:center;justify-content:center;min-height:100vh;overflow:hidden}
 body::before{content:'';position:fixed;top:0;left:0;width:100%;height:100%;background:radial-gradient(ellipse at center,#001a0a 0%,#000 70%);z-index:0}
 .scanlines{position:fixed;top:0;left:0;width:100%;height:100%;background:repeating-linear-gradient(0deg,transparent,transparent 2px,rgba(0,255,100,0.015) 2px,rgba(0,255,100,0.015) 4px);pointer-events:none;z-index:1}
-.box{position:relative;z-index:2;border:1px solid #00ff6620;border-radius:4px;padding:48px;width:380px;text-align:center;background:rgba(0,10,5,0.95);box-shadow:0 0 40px #00ff6615,inset 0 0 40px #00ff6605}
-.box::before{content:'';position:absolute;top:-1px;left:20%;width:60%;height:1px;background:linear-gradient(90deg,transparent,#00ff66,transparent)}
-.logo{font-family:'Orbitron',monospace;font-size:28px;font-weight:900;color:#00ff66;letter-spacing:6px;margin-bottom:4px;text-shadow:0 0 20px #00ff66}
-.sub{font-size:10px;color:#00ff6650;letter-spacing:3px;margin-bottom:32px}
-.line{width:100%;height:1px;background:linear-gradient(90deg,transparent,#00ff6630,transparent);margin:20px 0}
-label{display:block;text-align:left;font-size:10px;color:#00ff6680;letter-spacing:2px;margin-bottom:6px}
-input{width:100%;padding:12px 16px;background:transparent;border:1px solid #00ff6630;border-radius:2px;color:#00ff66;font-size:13px;font-family:'Share Tech Mono',monospace;letter-spacing:2px;outline:none;transition:all 0.3s}
+.box{position:relative;z-index:2;border:1px solid #00ff6620;border-radius:4px;padding:48px;width:400px;text-align:center;background:rgba(0,10,5,0.95);box-shadow:0 0 40px #00ff6615,inset 0 0 40px #00ff6605}
+.corner{position:absolute;width:12px;height:12px;border-color:#00ff66;border-style:solid}
+.corner.tl{top:8px;left:8px;border-width:1px 0 0 1px}
+.corner.tr{top:8px;right:8px;border-width:1px 1px 0 0}
+.corner.bl{bottom:8px;left:8px;border-width:0 0 1px 1px}
+.corner.br{bottom:8px;right:8px;border-width:0 1px 1px 0}
+.logo{font-family:'Orbitron',monospace;font-size:32px;font-weight:900;color:#00ff66;letter-spacing:8px;text-shadow:0 0 20px #00ff66,0 0 40px #00ff6640}
+.sub{font-size:9px;color:#00ff6640;letter-spacing:4px;margin-bottom:32px;margin-top:4px}
+.radar{width:80px;height:80px;border-radius:50%;border:1px solid #00ff6630;margin:0 auto 24px;position:relative;display:flex;align-items:center;justify-content:center}
+.radar::before{content:'';position:absolute;width:100%;height:100%;border-radius:50%;border:1px solid #00ff6615}
+.radar::after{content:'';position:absolute;width:50%;height:1px;background:linear-gradient(90deg,transparent,#00ff66);top:50%;left:50%;transform-origin:left center;animation:scan 2s linear infinite}
+@keyframes scan{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
+.radar-dot{width:4px;height:4px;border-radius:50%;background:#00ff66;box-shadow:0 0 6px #00ff66}
+input{width:100%;padding:12px 16px;background:transparent;border:1px solid #00ff6630;border-radius:2px;color:#00ff66;font-size:13px;font-family:'Share Tech Mono',monospace;letter-spacing:2px;outline:none;margin-bottom:12px}
 input:focus{border-color:#00ff66;box-shadow:0 0 15px #00ff6620}
-button{width:100%;padding:14px;margin-top:16px;background:transparent;border:1px solid #00ff66;border-radius:2px;color:#00ff66;font-size:12px;font-family:'Orbitron',monospace;letter-spacing:4px;cursor:pointer;transition:all 0.3s;text-transform:uppercase}
+button{width:100%;padding:14px;background:transparent;border:1px solid #00ff66;border-radius:2px;color:#00ff66;font-size:11px;font-family:'Orbitron',monospace;letter-spacing:4px;cursor:pointer}
 button:hover{background:#00ff6610;box-shadow:0 0 20px #00ff6630}
 .err{color:#ff4444;font-size:11px;margin-top:12px;letter-spacing:1px}
-.status{font-size:10px;color:#00ff6640;margin-top:20px;letter-spacing:1px}
+.line{height:1px;background:linear-gradient(90deg,transparent,#00ff6630,transparent);margin:20px 0}
 </style></head><body>
 <div class="scanlines"></div>
 <div class="box">
+  <div class="corner tl"></div><div class="corner tr"></div>
+  <div class="corner bl"></div><div class="corner br"></div>
+  <div class="radar"><div class="radar-dot"></div></div>
   <div class="logo">SAMEER</div>
-  <div class="sub">GOLD TRADING INTELLIGENCE SYSTEM</div>
+  <div class="sub">GOLD TRADING INTELLIGENCE SYSTEM v3.0</div>
   <div class="line"></div>
-  <label>SECURITY CLEARANCE REQUIRED</label>
   <form method="POST" action="/login">
     <input type="password" name="password" placeholder="ENTER ACCESS CODE" autofocus>
     <button type="submit">INITIALIZE SYSTEM</button>
   </form>
   {% if error %}<div class="err">⚠ {{error}}</div>{% endif %}
-  <div class="status">SYSTEM ONLINE · XAUUSD MONITORING ACTIVE</div>
 </div>
 </body></html>"""
 
@@ -101,231 +109,365 @@ MAIN = """<!DOCTYPE html><html><head>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 :root{
-  --green:#00ff66;--green-dim:#00ff6640;--green-glow:#00ff6620;
-  --gold:#ffd700;--gold-dim:#ffd70040;
-  --red:#ff4444;--red-dim:#ff444430;
-  --blue:#00aaff;--blue-dim:#00aaff30;
+  --g:#00ff66;--gd:#00ff6640;--gg:#00ff6618;--gl:#00ff6608;
+  --gold:#ffd700;--goldd:#ffd70040;
+  --r:#ff4444;--rd:#ff444430;
+  --b:#00aaff;--bd:#00aaff30;
+  --c:#00ffff;--cd:#00ffff30;
   --bg:#000;--bg2:#010d04;--bg3:#011a08;
-  --border:#00ff6618;--border2:#00ff6630;
+  --brd:#00ff6618;--brd2:#00ff6630;
 }
-body{font-family:'Share Tech Mono',monospace;background:var(--bg);color:#aaa;min-height:100vh;overflow-x:hidden}
-body::before{content:'';position:fixed;top:0;left:0;width:100%;height:100%;background:radial-gradient(ellipse at 20% 50%,#001a0820 0%,transparent 60%),radial-gradient(ellipse at 80% 50%,#001a0810 0%,transparent 60%);pointer-events:none;z-index:0}
-.scanlines{position:fixed;top:0;left:0;width:100%;height:100%;background:repeating-linear-gradient(0deg,transparent,transparent 2px,rgba(0,255,100,0.008) 2px,rgba(0,255,100,0.008) 4px);pointer-events:none;z-index:1}
+body{font-family:'Share Tech Mono',monospace;background:var(--bg);color:#666;min-height:100vh;overflow-x:hidden}
+body::before{content:'';position:fixed;top:0;left:0;width:100%;height:100%;
+  background:radial-gradient(ellipse at 15% 40%,#001a0820,transparent 50%),
+             radial-gradient(ellipse at 85% 60%,#001a0815,transparent 50%),
+             radial-gradient(ellipse at 50% 100%,#001a0810,transparent 50%);
+  pointer-events:none;z-index:0}
+.scanlines{position:fixed;top:0;left:0;width:100%;height:100%;
+  background:repeating-linear-gradient(0deg,transparent,transparent 2px,rgba(0,255,100,0.006) 2px,rgba(0,255,100,0.006) 4px);
+  pointer-events:none;z-index:1}
 .layout{display:flex;min-height:100vh;position:relative;z-index:2}
 
 /* SIDEBAR */
-.sidebar{width:220px;min-height:100vh;background:rgba(0,8,3,0.98);border-right:1px solid var(--border);position:fixed;top:0;left:0;bottom:0;display:flex;flex-direction:column;z-index:10}
-.sidebar-top{padding:24px 20px;border-bottom:1px solid var(--border)}
-.jarvis-logo{font-family:'Orbitron',monospace;font-size:18px;font-weight:900;color:var(--green);letter-spacing:4px;text-shadow:0 0 15px var(--green);margin-bottom:2px}
-.jarvis-sub{font-size:9px;color:var(--green-dim);letter-spacing:2px}
-.gold-mini{margin-top:16px;padding:10px;border:1px solid var(--border2);border-radius:2px;background:var(--bg3)}
-.gold-mini .lbl{font-size:8px;color:var(--green-dim);letter-spacing:2px;margin-bottom:4px}
-.gold-mini .px{font-size:20px;font-weight:700;color:var(--gold);font-family:'Orbitron',monospace;text-shadow:0 0 10px var(--gold)}
-.gold-mini .chg{font-size:9px;margin-top:2px}
-nav{flex:1;padding:12px 0;overflow-y:auto}
-.nav-section{font-size:8px;color:var(--green-dim);letter-spacing:2px;padding:12px 20px 4px}
-nav a{display:flex;align-items:center;gap:8px;padding:9px 20px;color:#444;text-decoration:none;font-size:11px;letter-spacing:1px;border-left:2px solid transparent;transition:all 0.2s}
-nav a:hover,nav a.active{color:var(--green);background:var(--green-glow);border-left-color:var(--green)}
-nav a .icon{font-size:12px;width:16px}
-.sidebar-status{padding:16px 20px;border-top:1px solid var(--border)}
-.status-row{display:flex;align-items:center;gap:6px;font-size:9px;color:#333;margin-bottom:4px}
-.dot{width:6px;height:6px;border-radius:50%;background:var(--green);box-shadow:0 0 6px var(--green);animation:pulse 2s infinite}
-@keyframes pulse{0%,100%{opacity:1}50%{opacity:0.4}}
-.logout-btn{display:block;padding:8px 20px;color:var(--red);font-size:10px;text-decoration:none;letter-spacing:1px;border-top:1px solid var(--border);margin-top:8px}
+.sidebar{width:200px;min-height:100vh;background:rgba(0,5,2,0.98);border-right:1px solid var(--brd);position:fixed;top:0;left:0;bottom:0;display:flex;flex-direction:column;z-index:10}
+.sidebar-top{padding:20px 16px;border-bottom:1px solid var(--brd)}
+.s-logo{font-family:'Orbitron',monospace;font-size:20px;font-weight:900;color:var(--g);letter-spacing:4px;text-shadow:0 0 15px var(--g)}
+.s-sub{font-size:8px;color:var(--gd);letter-spacing:2px;margin-top:2px}
+.s-price{margin-top:14px;padding:10px;border:1px solid var(--brd2);position:relative;overflow:hidden}
+.s-price::before{content:'';position:absolute;top:0;left:0;width:100%;height:1px;background:linear-gradient(90deg,transparent,var(--gold),transparent)}
+.s-price .pl{font-size:8px;color:var(--gd);letter-spacing:2px;margin-bottom:4px}
+.s-price .pv{font-size:22px;font-weight:700;color:var(--gold);font-family:'Orbitron',monospace;text-shadow:0 0 10px var(--gold)}
+.s-price .pm{font-size:9px;color:#00ff6660;margin-top:3px}
+nav{flex:1;padding:10px 0;overflow-y:auto}
+.ns{font-size:8px;color:var(--gd);letter-spacing:2px;padding:10px 16px 3px}
+nav a{display:flex;align-items:center;gap:8px;padding:8px 16px;color:#333;text-decoration:none;font-size:10px;letter-spacing:1px;border-left:2px solid transparent;transition:all 0.2s}
+nav a:hover{color:var(--g);background:var(--gg);border-left-color:var(--g)}
+.s-foot{padding:12px 16px;border-top:1px solid var(--brd)}
+.s-stat{display:flex;align-items:center;gap:6px;font-size:8px;color:#222;margin-bottom:3px}
+.dot{width:5px;height:5px;border-radius:50%;background:var(--g);box-shadow:0 0 5px var(--g);animation:pulse 2s infinite}
+.dot-r{width:5px;height:5px;border-radius:50%;background:var(--r);box-shadow:0 0 5px var(--r)}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:0.3}}
+.logout{display:block;padding:8px 16px;color:var(--r);font-size:9px;text-decoration:none;letter-spacing:1px;border-top:1px solid var(--brd);margin-top:8px}
 
 /* MAIN */
-.main{margin-left:220px;padding:20px 24px;flex:1}
+.main{margin-left:200px;padding:16px 20px;flex:1}
 
 /* TOPBAR */
-.topbar{display:flex;justify-content:space-between;align-items:center;margin-bottom:20px;padding-bottom:16px;border-bottom:1px solid var(--border)}
-.topbar-left .title{font-family:'Orbitron',monospace;font-size:16px;color:var(--green);letter-spacing:3px;text-shadow:0 0 10px var(--green)}
-.topbar-left .subtitle{font-size:9px;color:#333;letter-spacing:2px;margin-top:2px}
-.topbar-right{display:flex;gap:12px;align-items:center}
-.badge{font-size:9px;letter-spacing:2px;padding:4px 10px;border-radius:2px}
-.badge-green{border:1px solid var(--green-dim);color:var(--green);background:var(--green-glow)}
-.badge-gold{border:1px solid var(--gold-dim);color:var(--gold);background:#ffd70010}
+.topbar{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;padding-bottom:12px;border-bottom:1px solid var(--brd)}
+.tb-left .title{font-family:'Orbitron',monospace;font-size:14px;color:var(--g);letter-spacing:3px;text-shadow:0 0 10px var(--g)}
+.tb-left .sub{font-size:8px;color:#222;letter-spacing:2px;margin-top:2px}
+.tb-right{display:flex;gap:8px}
+.chip{font-size:8px;letter-spacing:2px;padding:3px 8px;border-radius:2px;border:1px solid var(--brd2);color:var(--g)}
+.chip-gold{border-color:var(--goldd);color:var(--gold)}
+
+/* PANEL (generic container with corner brackets) */
+.panel{background:var(--bg2);border:1px solid var(--brd);border-radius:2px;padding:14px;position:relative;margin-bottom:12px}
+.panel::before{content:'';position:absolute;top:0;left:0;width:100%;height:1px;background:linear-gradient(90deg,transparent,var(--brd2),transparent)}
+.panel .c{position:absolute;width:8px;height:8px;border-color:var(--brd2);border-style:solid}
+.panel .c.tl{top:4px;left:4px;border-width:1px 0 0 1px}
+.panel .c.tr{top:4px;right:4px;border-width:1px 1px 0 0}
+.panel .c.bl{bottom:4px;left:4px;border-width:0 0 1px 1px}
+.panel .c.br{bottom:4px;right:4px;border-width:0 1px 1px 0}
+.ph{font-size:8px;color:var(--gd);letter-spacing:3px;margin-bottom:12px;display:flex;justify-content:space-between}
+.ph span{color:#222}
+
+/* TOP ROW: gold card + radar + world */
+.top-row{display:grid;grid-template-columns:1fr 140px 140px;gap:10px;margin-bottom:12px}
 
 /* GOLD CARD */
-.gold-card{background:linear-gradient(135deg,#010a03,#011505);border:1px solid var(--border2);border-radius:3px;padding:24px 28px;margin-bottom:20px;position:relative;overflow:hidden}
-.gold-card::before{content:'';position:absolute;top:0;left:0;width:100%;height:1px;background:linear-gradient(90deg,transparent,var(--gold),transparent)}
-.gold-card::after{content:'XAUUSD';position:absolute;right:24px;top:50%;transform:translateY(-50%);font-family:'Orbitron',monospace;font-size:48px;color:rgba(255,215,0,0.04);font-weight:900;letter-spacing:4px}
-.gold-card .lbl{font-size:9px;color:var(--green-dim);letter-spacing:3px;margin-bottom:8px}
-.gold-card .price{font-family:'Orbitron',monospace;font-size:52px;font-weight:900;color:var(--gold);text-shadow:0 0 30px var(--gold);letter-spacing:-1px;line-height:1}
-.gold-card .meta{display:flex;gap:16px;margin-top:10px;font-size:10px;color:#333}
-.gold-card .live-tag{color:var(--green);letter-spacing:2px}
-.gold-card .mode-tag{color:var(--gold);letter-spacing:2px}
+.gold-panel{background:linear-gradient(135deg,#010a03,#011505);border:1px solid var(--brd2);border-radius:2px;padding:20px;position:relative;overflow:hidden}
+.gold-panel::before{content:'';position:absolute;top:0;left:0;width:100%;height:1px;background:linear-gradient(90deg,transparent,var(--gold),transparent)}
+.gold-panel::after{content:'XAUUSD';position:absolute;right:16px;top:50%;transform:translateY(-50%);font-family:'Orbitron',monospace;font-size:36px;color:rgba(255,215,0,0.05);font-weight:900}
+.gp-lbl{font-size:8px;color:var(--gd);letter-spacing:3px;margin-bottom:6px}
+.gp-price{font-family:'Orbitron',monospace;font-size:44px;font-weight:900;color:var(--gold);text-shadow:0 0 25px var(--gold);line-height:1}
+.gp-meta{display:flex;gap:12px;margin-top:8px;font-size:9px;color:#333}
+.gp-live{color:var(--g);letter-spacing:2px}
 
-/* STATS GRID */
-.stats-grid{display:grid;grid-template-columns:repeat(6,1fr);gap:10px;margin-bottom:20px}
-.stat{background:var(--bg2);border:1px solid var(--border);border-radius:2px;padding:14px;position:relative;overflow:hidden}
-.stat::before{content:'';position:absolute;top:0;left:0;width:100%;height:1px;background:linear-gradient(90deg,transparent,var(--border2),transparent)}
-.stat .l{font-size:8px;color:#333;letter-spacing:2px;margin-bottom:6px}
-.stat .v{font-size:20px;font-weight:700;font-family:'Orbitron',monospace}
-.stat .h{font-size:9px;color:#333;margin-top:4px}
-.v-green{color:var(--green);text-shadow:0 0 10px var(--green)}
-.v-gold{color:var(--gold);text-shadow:0 0 10px var(--gold)}
-.v-red{color:var(--red);text-shadow:0 0 10px var(--red)}
-.v-white{color:#ccc}
+/* RADAR */
+.radar-panel{display:flex;flex-direction:column;align-items:center;justify-content:center;padding:14px;background:var(--bg2);border:1px solid var(--brd);border-radius:2px;position:relative}
+.radar-panel::before{content:'';position:absolute;top:0;left:0;width:100%;height:1px;background:linear-gradient(90deg,transparent,var(--brd2),transparent)}
+.radar-lbl{font-size:8px;color:var(--gd);letter-spacing:2px;margin-bottom:8px}
+.radar{width:90px;height:90px;border-radius:50%;border:1px solid #00ff6625;position:relative;display:flex;align-items:center;justify-content:center}
+.radar .r1{position:absolute;width:70%;height:70%;border-radius:50%;border:1px solid #00ff6618}
+.radar .r2{position:absolute;width:40%;height:40%;border-radius:50%;border:1px solid #00ff6620}
+.radar .sweep{position:absolute;width:50%;height:1px;top:50%;left:50%;transform-origin:left center;background:linear-gradient(90deg,#00ff6680,transparent);animation:sweep 3s linear infinite}
+.radar .cross-h{position:absolute;width:100%;height:1px;background:#00ff6610}
+.radar .cross-v{position:absolute;width:1px;height:100%;background:#00ff6610}
+.radar .blip{position:absolute;width:4px;height:4px;border-radius:50%;background:var(--g);box-shadow:0 0 8px var(--g)}
+.radar .blip.b1{top:25%;left:60%}
+.radar .blip.b2{top:65%;left:35%}
+.radar .blip.b3{top:40%;left:20%}
+@keyframes sweep{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
+.radar-status{font-size:8px;color:var(--g);letter-spacing:1px;margin-top:8px}
+
+/* WORLD MAP */
+.world-panel{background:var(--bg2);border:1px solid var(--brd);border-radius:2px;padding:14px;position:relative;overflow:hidden}
+.world-panel::before{content:'';position:absolute;top:0;left:0;width:100%;height:1px;background:linear-gradient(90deg,transparent,var(--brd2),transparent)}
+.world-lbl{font-size:8px;color:var(--gd);letter-spacing:2px;margin-bottom:8px}
+.world-svg{width:100%;height:80px}
+.world-points{display:flex;flex-direction:column;gap:4px;margin-top:6px}
+.wp{display:flex;justify-content:space-between;font-size:8px}
+.wp .wn{color:#333;letter-spacing:1px}
+.wp .wv{color:var(--g)}
+
+/* STATS ROW */
+.stats-row{display:grid;grid-template-columns:repeat(6,1fr);gap:8px;margin-bottom:12px}
+.stat{background:var(--bg2);border:1px solid var(--brd);border-radius:2px;padding:12px;position:relative;overflow:hidden}
+.stat::before{content:'';position:absolute;top:0;left:0;width:100%;height:1px;background:linear-gradient(90deg,transparent,var(--brd2),transparent)}
+.stat .c{position:absolute;width:6px;height:6px;border-color:var(--brd);border-style:solid}
+.stat .c.tl{top:3px;left:3px;border-width:1px 0 0 1px}
+.stat .c.br{bottom:3px;right:3px;border-width:0 1px 1px 0}
+.stat .l{font-size:7px;color:#222;letter-spacing:2px;margin-bottom:5px}
+.stat .v{font-size:18px;font-weight:700;font-family:'Orbitron',monospace}
+.stat .h{font-size:8px;color:#222;margin-top:3px}
+.vg{color:var(--g);text-shadow:0 0 8px var(--g)}
+.vgold{color:var(--gold);text-shadow:0 0 8px var(--gold)}
+.vr{color:var(--r);text-shadow:0 0 8px var(--r)}
+.vw{color:#888}
 
 /* GOAL */
-.goal-bar{background:var(--bg2);border:1px solid var(--border);border-radius:2px;padding:16px;margin-bottom:20px}
-.goal-bar .row{display:flex;justify-content:space-between;font-size:10px;margin-bottom:8px}
-.goal-bar .row span:first-child{color:var(--gold);letter-spacing:2px}
-.goal-bar .row span:last-child{color:#555}
-.track{height:4px;background:#111;border-radius:2px;overflow:hidden;margin-bottom:6px;position:relative}
-.fill{height:100%;background:linear-gradient(90deg,var(--green),var(--gold));border-radius:2px;position:relative}
-.fill::after{content:'';position:absolute;right:0;top:-2px;width:8px;height:8px;border-radius:50%;background:var(--gold);box-shadow:0 0 8px var(--gold)}
-.goal-bar .info{font-size:9px;color:#333;letter-spacing:1px}
+.goal-panel{background:var(--bg2);border:1px solid var(--brd);border-radius:2px;padding:14px;margin-bottom:12px;position:relative}
+.goal-panel::before{content:'';position:absolute;top:0;left:0;width:100%;height:1px;background:linear-gradient(90deg,transparent,var(--gold),transparent)}
+.goal-row{display:flex;justify-content:space-between;font-size:9px;margin-bottom:8px}
+.goal-row span:first-child{color:var(--gold);letter-spacing:2px}
+.goal-row span:last-child{color:#333}
+.track{height:3px;background:#111;border-radius:2px;overflow:hidden;margin-bottom:5px;position:relative}
+.fill{height:100%;background:linear-gradient(90deg,var(--g),var(--gold));border-radius:2px}
+.goal-info{font-size:8px;color:#222;letter-spacing:1px}
 
-/* EQUITY CURVE */
-.chart-box{background:var(--bg2);border:1px solid var(--border);border-radius:2px;padding:16px;margin-bottom:20px}
-.chart-box .ch{font-size:9px;color:#333;letter-spacing:2px;margin-bottom:12px;display:flex;justify-content:space-between}
-.chart{height:80px;display:flex;align-items:flex-end;gap:1px}
-.bar{flex:1;border-radius:1px 1px 0 0;min-height:2px;transition:height 0.3s}
+/* MIDDLE ROW: chart + waveform */
+.mid-row{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}
+.chart-box{background:var(--bg2);border:1px solid var(--brd);border-radius:2px;padding:14px;position:relative}
+.chart-box::before{content:'';position:absolute;top:0;left:0;width:100%;height:1px;background:linear-gradient(90deg,transparent,var(--brd2),transparent)}
+.chart-h{font-size:8px;color:var(--gd);letter-spacing:2px;margin-bottom:10px;display:flex;justify-content:space-between}
+.chart{height:70px;display:flex;align-items:flex-end;gap:1px}
+.bar{flex:1;border-radius:1px 1px 0 0;min-height:2px}
+.wave-box{background:var(--bg2);border:1px solid var(--brd);border-radius:2px;padding:14px;position:relative;overflow:hidden}
+.wave-box::before{content:'';position:absolute;top:0;left:0;width:100%;height:1px;background:linear-gradient(90deg,transparent,var(--brd2),transparent)}
+.wave-h{font-size:8px;color:var(--gd);letter-spacing:2px;margin-bottom:10px}
+.wave{width:100%;height:70px}
 
-/* SECTIONS */
-.sec{background:var(--bg2);border:1px solid var(--border);border-radius:2px;padding:16px;margin-bottom:12px;position:relative}
-.sec::before{content:'';position:absolute;top:0;left:0;width:100%;height:1px;background:linear-gradient(90deg,transparent,var(--border2),transparent)}
-.sec-title{font-size:9px;color:var(--green-dim);letter-spacing:3px;margin-bottom:14px;display:flex;justify-content:space-between;align-items:center}
-.sec-title span{color:#333}
+/* 3-COL ROW */
+.three-row{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-bottom:12px}
 
-/* TABLE */
-table{width:100%;border-collapse:collapse;font-size:11px}
-th{text-align:left;color:#222;padding:6px 8px;border-bottom:1px solid var(--border);font-size:9px;letter-spacing:2px}
-td{padding:8px 8px;border-bottom:1px solid #050d07;color:#555}
-tr:hover td{background:#010d04;color:#888}
-.win-row td{background:#001a0810}
-.loss-row td{background:#1a000010}
+/* PROTECTION GRID */
+.prot-grid{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.pc{background:#010a03;border:1px solid var(--brd);border-radius:2px;padding:10px}
+.pc .cl{font-size:7px;color:#222;letter-spacing:2px;margin-bottom:4px}
+.pc .cv{font-size:14px;font-weight:700;font-family:'Orbitron',monospace}
 
 /* STRATEGIES */
-.strat{background:#010a03;border:1px solid var(--border);border-radius:2px;padding:12px 16px;margin-bottom:6px;display:flex;justify-content:space-between;align-items:center}
-.strat .sn{font-size:11px;color:#666;margin-bottom:2px;letter-spacing:1px}
-.strat .sd{font-size:9px;color:#333;letter-spacing:1px}
-.badge-pass{font-size:9px;font-weight:700;padding:3px 10px;border-radius:2px;border:1px solid #00ff6640;color:var(--green);letter-spacing:1px}
-.badge-poc{font-size:9px;font-weight:700;padding:3px 10px;border-radius:2px;border:1px solid var(--gold-dim);color:var(--gold);letter-spacing:1px}
+.strat{background:#010a03;border:1px solid var(--brd);border-radius:2px;padding:10px 12px;margin-bottom:5px;display:flex;justify-content:space-between;align-items:center;position:relative}
+.strat::before{content:'';position:absolute;left:0;top:0;bottom:0;width:2px;background:var(--g)}
+.sn{font-size:10px;color:#555;margin-bottom:2px;letter-spacing:1px}
+.sd{font-size:8px;color:#222;letter-spacing:1px}
+.bp{font-size:8px;padding:2px 8px;border-radius:2px;border:1px solid #00ff6640;color:var(--g);letter-spacing:1px}
+.bpoc{font-size:8px;padding:2px 8px;border-radius:2px;border:1px solid var(--goldd);color:var(--gold);letter-spacing:1px}
 
 /* EPISODES */
-.ep-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin-bottom:10px}
-.ep{border-radius:2px;padding:14px;text-align:center;font-size:10px;font-weight:700;min-height:80px;display:flex;flex-direction:column;justify-content:center;gap:4px;letter-spacing:1px}
-.ep.active{background:#010d04;border:1px solid var(--green-dim);color:var(--green)}
-.ep.win{background:#010d04;border:1px solid #00ff6620;color:#00ff6680}
-.ep.neutral{background:#050505;border:1px solid #111;color:#222}
-
-/* PROTECTION */
-.prot-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
-.prot-card{background:#010a03;border:1px solid var(--border);border-radius:2px;padding:12px}
-.prot-card .cl{font-size:8px;color:#333;letter-spacing:2px;margin-bottom:6px}
-.prot-card .cv{font-size:15px;font-weight:700;font-family:'Orbitron',monospace}
+.ep-grid{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.ep{border-radius:2px;padding:12px;text-align:center;font-size:9px;display:flex;flex-direction:column;justify-content:center;gap:3px;letter-spacing:1px;position:relative}
+.ep .c{position:absolute;width:6px;height:6px;border-color:var(--brd2);border-style:solid}
+.ep .c.tl{top:3px;left:3px;border-width:1px 0 0 1px}
+.ep .c.br{bottom:3px;right:3px;border-width:0 1px 1px 0}
+.ep.active{background:#010d04;border:1px solid var(--gd);color:var(--g)}
+.ep.win{background:#010d04;border:1px solid #00ff6615;color:#00ff6660}
+.ep.neutral{background:#050505;border:1px solid #111;color:#111}
 
 /* LESSONS */
-.lesson{background:#010a03;border-left:2px solid var(--green-dim);padding:10px 14px;margin-bottom:6px;border-radius:0 2px 2px 0}
-.lesson .lt{font-size:9px;color:#333;margin-bottom:3px;letter-spacing:1px}
-.lesson .lm{font-size:11px;color:#555}
+.lesson{background:#010a03;border-left:2px solid var(--gd);padding:8px 12px;margin-bottom:5px;border-radius:0 2px 2px 0}
+.lt{font-size:8px;color:#222;margin-bottom:2px;letter-spacing:1px}
+.lm{font-size:10px;color:#444}
 
-/* MANUAL TRADE */
-.trade-btn{display:inline-block;padding:10px 24px;border-radius:2px;font-size:10px;font-weight:700;cursor:pointer;border:none;margin:4px;text-decoration:none;letter-spacing:2px;font-family:'Orbitron',monospace;transition:all 0.3s}
-.tb-long{background:transparent;border:1px solid var(--green);color:var(--green)}
-.tb-long:hover{background:var(--green-glow);box-shadow:0 0 15px var(--green-glow)}
-.tb-short{background:transparent;border:1px solid var(--red);color:var(--red)}
-.tb-short:hover{background:var(--red-dim);box-shadow:0 0 15px var(--red-dim)}
-.tb-close{background:transparent;border:1px solid #444;color:#666}
+/* TABLE */
+table{width:100%;border-collapse:collapse;font-size:10px}
+th{text-align:left;color:#1a1a1a;padding:5px 6px;border-bottom:1px solid var(--brd);font-size:7px;letter-spacing:2px}
+td{padding:7px 6px;border-bottom:1px solid #050d07;color:#444}
+tr:hover td{background:#010d04;color:#666}
+.win-row td{background:#001a0808}
+.loss-row td{background:#1a000008}
 
-/* DIVIDER */
-.divider{height:1px;background:linear-gradient(90deg,transparent,var(--border2),transparent);margin:20px 0}
+/* TRADE BUTTONS */
+.tb{display:inline-block;padding:9px 20px;border-radius:2px;font-size:9px;font-weight:700;cursor:pointer;border:none;margin:3px;text-decoration:none;letter-spacing:2px;font-family:'Orbitron',monospace;position:relative;overflow:hidden}
+.tb::before{content:'';position:absolute;top:0;left:-100%;width:100%;height:100%;background:linear-gradient(90deg,transparent,rgba(255,255,255,0.05),transparent);transition:0.5s}
+.tb:hover::before{left:100%}
+.tbl{background:transparent;border:1px solid var(--g);color:var(--g)}
+.tbs{background:transparent;border:1px solid var(--r);color:var(--r)}
+.tbc{background:transparent;border:1px solid #333;color:#444}
+
+/* POSITIONS */
+.pos-empty{color:#111;font-size:9px;letter-spacing:2px;padding:8px 0}
 </style></head><body>
 <div class="scanlines"></div>
 <div class="layout">
 
+<!-- SIDEBAR -->
 <div class="sidebar">
   <div class="sidebar-top">
-    <div class="jarvis-logo">SAMEER</div>
-    <div class="jarvis-sub">GOLD TRADING INTELLIGENCE</div>
-    <div class="gold-mini">
-      <div class="lbl">XAUUSD LIVE</div>
-      <div class="px">${{"%.2f"|format(gprice)}}</div>
-      <div class="chg" style="color:{{'#00ff66' if gprice>4000 else '#ff4444'}}">● LIVE · {{upd}}</div>
+    <div class="s-logo">SAMEER</div>
+    <div class="s-sub">GOLD TRADING INTELLIGENCE</div>
+    <div class="s-price">
+      <div class="pl">XAUUSD LIVE FEED</div>
+      <div class="pv">${{"%.2f"|format(gprice)}}</div>
+      <div class="pm">{% if glive %}● LIVE{% else %}○ SYNC{% endif %} · {{upd}}</div>
     </div>
   </div>
   <nav>
-    <div class="nav-section">SYSTEMS</div>
-    <a href="#overview"><span class="icon">◈</span> OVERVIEW</a>
-    <a href="#positions"><span class="icon">◉</span> POSITIONS</a>
-    <a href="#episodes"><span class="icon">◎</span> EPISODES</a>
-    <a href="#evolution"><span class="icon">◈</span> EVOLUTION</a>
-    <div class="nav-section">INTELLIGENCE</div>
-    <a href="#protection"><span class="icon">◉</span> PROTECTION</a>
-    <a href="#strategies"><span class="icon">⚡</span> STRATEGIES</a>
-    <a href="#lessons"><span class="icon">◎</span> LESSONS</a>
-    <div class="nav-section">TRADING</div>
-    <a href="#trades"><span class="icon">◈</span> TRADE LOG</a>
-    <a href="#trade"><span class="icon">◉</span> EXECUTE</a>
+    <div class="ns">SYSTEMS</div>
+    <a href="#top">◈ OVERVIEW</a>
+    <a href="#positions">◉ POSITIONS</a>
+    <a href="#episodes">◎ EPISODES</a>
+    <a href="#evolution">◈ EVOLUTION</a>
+    <div class="ns">INTELLIGENCE</div>
+    <a href="#protection">◉ PROTECTION</a>
+    <a href="#strategies">⚡ STRATEGIES</a>
+    <a href="#lessons">◎ LESSONS</a>
+    <div class="ns">TRADING</div>
+    <a href="#trades">◈ TRADE LOG</a>
+    <a href="#execute">◉ EXECUTE</a>
   </nav>
-  <div class="sidebar-status">
-    <div class="status-row"><span class="dot"></span> SYSTEM ONLINE</div>
-    <div class="status-row" style="color:#222">◈ POC CHECK · 30MIN</div>
-    <div class="status-row" style="color:#222">◈ TREND CHECK · 4HR</div>
-    <a href="/logout" class="logout-btn">⊘ TERMINATE SESSION</a>
+  <div class="s-foot">
+    <div class="s-stat"><span class="dot"></span> SYSTEM ONLINE</div>
+    <div class="s-stat" style="color:#111">◈ POC · 30MIN SCAN</div>
+    <div class="s-stat" style="color:#111">◈ TREND · 4HR CHECK</div>
+    <div class="s-stat" style="color:#111">◈ NEWS · ACTIVE</div>
+    <a href="/logout" class="logout">⊘ TERMINATE SESSION</a>
   </div>
 </div>
 
-<div class="main" id="overview">
+<!-- MAIN -->
+<div class="main" id="top">
+
+  <!-- TOPBAR -->
   <div class="topbar">
-    <div class="topbar-left">
-      <div class="title">GOLD TRADING INTELLIGENCE</div>
-      <div class="subtitle">PAPER TRADING · REAL PRICES · REAL FEES · AUTONOMOUS OPERATION</div>
+    <div class="tb-left">
+      <div class="title">GOLD TRADING INTELLIGENCE SYSTEM</div>
+      <div class="sub">AUTONOMOUS · REAL PRICES · REAL FEES · PAPER TRADING MODE</div>
     </div>
-    <div class="topbar-right">
-      <span class="badge badge-gold">GEN {{gen}}</span>
-      <span class="badge badge-green">EP {{episode}}</span>
-      <span class="badge badge-green">AUTONOMOUS</span>
-    </div>
-  </div>
-
-  <div class="gold-card">
-    <div class="lbl">GOLD SPOT PRICE · XAUUSD</div>
-    <div class="price">${{"%.2f"|format(gprice)}}</div>
-    <div class="meta">
-      <span class="live-tag">{% if glive %}● LIVE{% else %}○ CACHED{% endif %}</span>
-      <span>gold-api.com</span>
-      <span>·</span>
-      <span class="mode-tag">PAPER TRADING MODE</span>
-      <span>·</span>
-      <span>{{upd}}</span>
+    <div class="tb-right">
+      <span class="chip chip-gold">GEN {{gen}}</span>
+      <span class="chip">EP {{episode}}</span>
+      <span class="chip">AUTONOMOUS</span>
+      <span class="chip">● ONLINE</span>
     </div>
   </div>
 
-  <div class="stats-grid">
-    <div class="stat"><div class="l">PORTFOLIO</div><div class="v v-white">${{"%.0f"|format(r.portfolio_value)}}</div><div class="h">Started $10,000</div></div>
-    <div class="stat"><div class="l">TOTAL PnL</div><div class="v {{'v-green' if r.total_pnl>=0 else 'v-red'}}">${{"%+.2f"|format(r.total_pnl)}}</div><div class="h">{{"%+.3f"|format(r.return_pct)}}%</div></div>
-    <div class="stat"><div class="l">CASH</div><div class="v v-white">${{"%.0f"|format(r.cash)}}</div><div class="h">Available</div></div>
-    <div class="stat"><div class="l">DRAWDOWN</div><div class="v {{'v-red' if r.drawdown_pct>10 else 'v-white'}}">{{"%-.1f"|format(r.drawdown_pct)}}%</div><div class="h">Peak ${{"{:,.0f}".format(r.peak_capital)}}</div></div>
-    <div class="stat"><div class="l">WIN RATE</div><div class="v {{'v-green' if r.win_rate_pct>=50 else 'v-gold'}}">{{r.win_rate_pct}}%</div><div class="h">{{r.wins}}W · {{r.losses}}L</div></div>
-    <div class="stat"><div class="l">TRADES</div><div class="v v-gold">{{r.total_trades}}</div><div class="h">Total closed</div></div>
+  <!-- TOP ROW: gold + radar + world -->
+  <div class="top-row">
+    <div class="gold-panel">
+      <div class="c tl"></div><div class="c tr"></div>
+      <div class="c bl"></div><div class="c br"></div>
+      <div class="gp-lbl">GOLD SPOT PRICE · XAUUSD</div>
+      <div class="gp-price">${{"%.2f"|format(gprice)}}</div>
+      <div class="gp-meta">
+        <span class="gp-live">{% if glive %}● LIVE{% else %}○ CACHED{% endif %}</span>
+        <span>gold-api.com</span>
+        <span>·</span>
+        <span>PAPER MODE</span>
+        <span>·</span>
+        <span>{{upd}}</span>
+      </div>
+    </div>
+    <div class="radar-panel">
+      <div class="radar-lbl">MARKET SCANNER</div>
+      <div class="radar">
+        <div class="r1"></div>
+        <div class="r2"></div>
+        <div class="cross-h"></div>
+        <div class="cross-v"></div>
+        <div class="sweep"></div>
+        <div class="blip b1"></div>
+        <div class="blip b2"></div>
+        <div class="blip b3"></div>
+      </div>
+      <div class="radar-status">◈ SCANNING</div>
+    </div>
+    <div class="world-panel">
+      <div class="c tl"></div><div class="c tr"></div>
+      <div class="c bl"></div><div class="c br"></div>
+      <div class="world-lbl">MARKET CONTEXT</div>
+      <svg class="world-svg" viewBox="0 0 120 60">
+        <rect width="120" height="60" fill="none"/>
+        <!-- simplified world map dots -->
+        <g fill="#00ff6620" stroke="none">
+          <rect x="10" y="15" width="20" height="12" rx="1"/>
+          <rect x="45" y="10" width="15" height="18" rx="1"/>
+          <rect x="55" y="20" width="10" height="20" rx="1"/>
+          <rect x="70" y="12" width="25" height="15" rx="1"/>
+          <rect x="85" y="22" width="12" height="18" rx="1"/>
+          <rect x="95" y="30" width="18" height="20" rx="1"/>
+        </g>
+        <circle cx="15" cy="18" r="2" fill="#00ff66" opacity="0.8"/>
+        <circle cx="50" cy="14" r="2" fill="#ffd700" opacity="0.8"/>
+        <circle cx="75" cy="16" r="2" fill="#00ff66" opacity="0.6"/>
+        <line x1="15" y1="18" x2="50" y2="14" stroke="#00ff6620" stroke-width="0.5"/>
+        <line x1="50" y1="14" x2="75" y2="16" stroke="#ffd70020" stroke-width="0.5"/>
+      </svg>
+      <div class="world-points">
+        <div class="wp"><span class="wn">LONDON</span><span class="wv">OPEN</span></div>
+        <div class="wp"><span class="wn">NEW YORK</span><span class="wv">OPEN</span></div>
+        <div class="wp"><span class="wn">TOKYO</span><span class="wv">CLOSED</span></div>
+      </div>
+    </div>
   </div>
 
-  <div class="goal-bar">
-    <div class="row"><span>◈ TARGET: $15,000</span><span>${{"%.2f"|format(r.portfolio_value)}} / $15,000 · {{"{:.1f}".format(progress)}}%</span></div>
+  <!-- STATS ROW -->
+  <div class="stats-row">
+    <div class="stat"><div class="c tl"></div><div class="c br"></div><div class="l">PORTFOLIO</div><div class="v vw">${{"%.0f"|format(r.portfolio_value)}}</div><div class="h">Started $10K</div></div>
+    <div class="stat"><div class="c tl"></div><div class="c br"></div><div class="l">TOTAL PnL</div><div class="v {{'vg' if r.total_pnl>=0 else 'vr'}}">${{"%+.2f"|format(r.total_pnl)}}</div><div class="h">{{"%+.2f"|format(r.return_pct)}}%</div></div>
+    <div class="stat"><div class="c tl"></div><div class="c br"></div><div class="l">CASH</div><div class="v vw">${{"%.0f"|format(r.cash)}}</div><div class="h">Available</div></div>
+    <div class="stat"><div class="c tl"></div><div class="c br"></div><div class="l">DRAWDOWN</div><div class="v {{'vr' if r.drawdown_pct>10 else 'vw'}}">{{"%-.1f"|format(r.drawdown_pct)}}%</div><div class="h">Peak ${{"{:,.0f}".format(r.peak_capital)}}</div></div>
+    <div class="stat"><div class="c tl"></div><div class="c br"></div><div class="l">WIN RATE</div><div class="v {{'vg' if r.win_rate_pct>=50 else 'vgold'}}">{{r.win_rate_pct}}%</div><div class="h">{{r.wins}}W {{r.losses}}L</div></div>
+    <div class="stat"><div class="c tl"></div><div class="c br"></div><div class="l">TRADES</div><div class="v vgold">{{r.total_trades}}</div><div class="h">Total closed</div></div>
+  </div>
+
+  <!-- GOAL -->
+  <div class="goal-panel">
+    <div class="c tl"></div><div class="c tr"></div><div class="c bl"></div><div class="c br"></div>
+    <div class="goal-row"><span>◈ EPISODE TARGET: $15,000</span><span>${{"%.2f"|format(r.portfolio_value)}} / $15,000 · {{"{:.1f}".format(progress)}}% COMPLETE</span></div>
     <div class="track"><div class="fill" style="width:{{[progress,100]|min}}%"></div></div>
-    <div class="info">EPISODE {{episode}} · NO DEADLINE · AUTONOMOUS OPERATION</div>
+    <div class="goal-info">EPISODE {{episode}} · GENERATION {{gen}} · NO DEADLINE · AUTONOMOUS OPERATION · 30MIN POC SCAN · 4HR TREND CHECK</div>
   </div>
 
-  <div class="chart-box">
-    <div class="ch"><span>◈ EQUITY CURVE</span><span>{{equity|length}} DATA POINTS</span></div>
-    <div class="chart">
-      {% if equity|length > 1 %}
-        {% set mn = equity|min %}{% set mx = equity|max %}{% set rng = mx-mn if mx!=mn else 1 %}
-        {% for v in equity[-100:] %}
-          {% set h = ((v-mn)/rng*76)|int %}{% set h = [h,2]|max %}
-          <div class="bar" style="height:{{h}}px;background:{{'#00ff66' if v>=equity[0] else '#ff4444'}};opacity:{{'0.8' if v==equity[-1] else '0.4'}}"></div>
-        {% endfor %}
-      {% else %}
-        <div style="color:#111;font-size:10px;margin:auto;align-self:center;letter-spacing:2px">AWAITING DATA</div>
-      {% endif %}
+  <!-- CHART + WAVEFORM -->
+  <div class="mid-row">
+    <div class="chart-box">
+      <div class="c tl"></div><div class="c tr"></div><div class="c bl"></div><div class="c br"></div>
+      <div class="chart-h"><span>◈ EQUITY CURVE</span><span>{{equity|length}} POINTS</span></div>
+      <div class="chart">
+        {% if equity|length > 1 %}
+          {% set mn = equity|min %}{% set mx = equity|max %}{% set rng = mx-mn if mx!=mn else 1 %}
+          {% for v in equity[-80:] %}
+            {% set h = ((v-mn)/rng*66)|int %}{% set h = [h,2]|max %}
+            <div class="bar" style="height:{{h}}px;background:{{'#00ff66' if v>=equity[0] else '#ff4444'}};opacity:{{'0.9' if loop.last else '0.35'}}"></div>
+          {% endfor %}
+        {% else %}
+          <div style="color:#111;font-size:9px;margin:auto;align-self:center;letter-spacing:2px">AWAITING DATA</div>
+        {% endif %}
+      </div>
+    </div>
+    <div class="wave-box">
+      <div class="c tl"></div><div class="c tr"></div><div class="c bl"></div><div class="c br"></div>
+      <div class="wave-h">◈ MARKET SIGNAL WAVEFORM</div>
+      <svg class="wave" viewBox="0 0 300 70" preserveAspectRatio="none">
+        <defs>
+          <linearGradient id="wg" x1="0%" y1="0%" x2="100%" y2="0%">
+            <stop offset="0%" style="stop-color:#00ff6600"/>
+            <stop offset="50%" style="stop-color:#00ff66"/>
+            <stop offset="100%" style="stop-color:#00ff6600"/>
+          </linearGradient>
+        </defs>
+        <polyline points="0,35 15,28 30,42 45,20 60,50 75,15 90,45 105,30 120,38 135,22 150,48 165,18 180,40 195,25 210,45 225,20 240,38 255,30 270,42 285,22 300,35" fill="none" stroke="url(#wg)" stroke-width="1.5"/>
+        <polyline points="0,35 15,28 30,42 45,20 60,50 75,15 90,45 105,30 120,38 135,22 150,48 165,18 180,40 195,25 210,45 225,20 240,38 255,30 270,42 285,22 300,35" fill="none" stroke="#00ff6620" stroke-width="4"/>
+        <line x1="0" y1="35" x2="300" y2="35" stroke="#00ff6610" stroke-width="0.5" stroke-dasharray="4,4"/>
+      </svg>
     </div>
   </div>
 
-  <div class="sec" id="positions">
-    <div class="sec-title">◉ OPEN POSITIONS <span>{{r.open_positions|length}} ACTIVE</span></div>
+  <!-- POSITIONS -->
+  <div class="panel" id="positions">
+    <div class="c tl"></div><div class="c tr"></div><div class="c bl"></div><div class="c br"></div>
+    <div class="ph">◉ OPEN POSITIONS <span>{{r.open_positions|length}} ACTIVE</span></div>
     {% if r.open_positions %}
     <table>
       <tr><th>ID</th><th>SIDE</th><th>ENTRY</th><th>CURRENT</th><th>UNREALIZED</th><th>STOP</th><th>TARGET</th></tr>
@@ -342,68 +484,82 @@ tr:hover td{background:#010d04;color:#888}
       {% endfor %}
     </table>
     {% else %}
-    <div style="color:#222;font-size:11px;letter-spacing:2px;padding:8px 0">NO ACTIVE POSITIONS · MONITORING MARKET CONDITIONS</div>
+    <div class="pos-empty">NO ACTIVE POSITIONS · SYSTEM MONITORING · AWAITING SIGNAL CONDITIONS</div>
     {% endif %}
   </div>
 
-  <div class="sec" id="episodes">
-    <div class="sec-title">◎ EPISODES <span>GOAL $10K → $15K</span></div>
-    <div class="ep-grid">
-      <div class="ep active">
-        <div style="font-size:9px;letter-spacing:2px">EPISODE {{episode}}</div>
-        <div style="font-size:22px;font-family:'Orbitron',monospace">${{"%.0f"|format(r.portfolio_value)}}</div>
-        <div style="font-size:9px">IN PROGRESS</div>
-        <div style="font-size:10px">{{"%+.1f"|format(r.return_pct)}}%</div>
+  <!-- 3 COL: episodes + evolution + protection -->
+  <div class="three-row">
+    <div class="panel" id="episodes">
+      <div class="c tl"></div><div class="c tr"></div><div class="c bl"></div><div class="c br"></div>
+      <div class="ph">◎ EPISODES <span>$10K→$15K</span></div>
+      <div class="ep-grid">
+        <div class="ep active">
+          <div class="c tl"></div><div class="c br"></div>
+          <div style="font-size:8px">EP {{episode}}</div>
+          <div style="font-size:18px;font-family:'Orbitron',monospace">${{"%.0f"|format(r.portfolio_value)}}</div>
+          <div style="font-size:8px">ACTIVE</div>
+          <div style="font-size:9px">{{"%+.1f"|format(r.return_pct)}}%</div>
+        </div>
+        {% for ep in episodes[-1:] %}
+        <div class="ep win">
+          <div class="c tl"></div><div class="c br"></div>
+          <div style="font-size:8px">EP {{ep.episode_num}}</div>
+          <div style="font-size:14px;font-family:'Orbitron',monospace">${{"%.0f"|format(ep.end_capital)}}</div>
+          <div style="font-size:8px">{{'GOAL' if ep.ended_reason=='goal_reached' else 'RESET'}}</div>
+        </div>
+        {% endfor %}
+        <div class="ep neutral">
+          <div class="c tl"></div><div class="c br"></div>
+          <div style="font-size:8px">FUTURE</div>
+          <div style="font-size:8px;margin-top:4px">PENDING</div>
+        </div>
+        <div class="ep neutral">
+          <div class="c tl"></div><div class="c br"></div>
+          <div style="font-size:8px">FUTURE</div>
+          <div style="font-size:8px;margin-top:4px">PENDING</div>
+        </div>
       </div>
-      {% for ep in episodes[-3:] %}
-      <div class="ep win">
-        <div style="font-size:9px;letter-spacing:2px">EP {{ep.episode_num}}</div>
-        <div style="font-size:16px;font-family:'Orbitron',monospace">${{"%.0f"|format(ep.end_capital)}}</div>
-        <div style="font-size:9px">{{'GOAL HIT' if ep.ended_reason=='goal_reached' else 'RESET'}}</div>
-        <div style="font-size:9px">{{ep.total_trades}} TRADES</div>
+    </div>
+    <div class="panel" id="evolution">
+      <div class="c tl"></div><div class="c tr"></div><div class="c bl"></div><div class="c br"></div>
+      <div class="ph">◈ EVOLUTION <span>GEN {{gen}}</span></div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+        <div class="stat"><div class="l">GENERATION</div><div class="v vgold" style="font-size:16px">{{gen}}</div></div>
+        <div class="stat"><div class="l">STOP LOSS</div><div class="v vw" style="font-size:16px">{{"{:.1f}".format(sl_pct*100)}}%</div></div>
+        <div class="stat"><div class="l">TAKE PROFIT</div><div class="v vw" style="font-size:16px">{{"{:.1f}".format(tp_pct*100)}}%</div></div>
+        <div class="stat"><div class="l">POSITION</div><div class="v vw" style="font-size:16px">{{"{:.1f}".format(pos_size*100)}}%</div></div>
+        <div class="stat" style="grid-column:1/-1"><div class="l">LESSONS LEARNED</div><div class="v vg" style="font-size:16px">{{n_lessons}}</div></div>
       </div>
-      {% endfor %}
-      <div class="ep neutral">
-        <div style="font-size:9px;letter-spacing:2px">FUTURE</div>
-        <div style="font-size:9px;margin-top:4px">UNLOCKS AFTER<br>EPISODE ENDS</div>
+    </div>
+    <div class="panel" id="protection">
+      <div class="c tl"></div><div class="c tr"></div><div class="c bl"></div><div class="c br"></div>
+      <div class="ph">◉ PROTECTION <span>ALL ACTIVE</span></div>
+      <div class="prot-grid">
+        <div class="pc"><div class="cl">DAILY LOSS</div><div class="cv" style="color:{{'#ff4444' if cb.daily_loss_pct>1 else '#00ff66'}};font-size:12px">{{"%.2f"|format(cb.daily_loss_pct)}}%/{{"%.0f"|format(cb.max_daily_pct)}}%</div></div>
+        <div class="pc"><div class="cl">WEEKLY LOSS</div><div class="cv" style="color:{{'#ff4444' if cb.weekly_loss_pct>2 else '#00ff66'}};font-size:12px">{{"%.2f"|format(cb.weekly_loss_pct)}}%/{{"%.0f"|format(cb.max_weekly_pct)}}%</div></div>
+        <div class="pc"><div class="cl">PRICE SPIKE</div><div class="cv" style="color:{{'#ff4444' if cb.paused_until else '#00ff66'}};font-size:12px">{{'PAUSED' if cb.paused_until else 'NORMAL'}}</div></div>
+        <div class="pc"><div class="cl">NEWS GUARD</div><div class="cv" style="color:#00ff66;font-size:12px">ACTIVE</div></div>
+        <div class="pc"><div class="cl">MAX MOVE/HR</div><div class="cv" style="color:#888;font-size:12px">{{"%.1f"|format(cb.max_hourly_move)}}%</div></div>
+        <div class="pc"><div class="cl">MKT HOURS</div><div class="cv" style="color:#00ff66;font-size:12px">ON</div></div>
       </div>
     </div>
   </div>
 
-  <div class="sec" id="evolution">
-    <div class="sec-title">◈ EVOLUTION <span>GEN {{gen}} · SELF-OPTIMIZING</span></div>
-    <div class="stats-grid" style="grid-template-columns:repeat(5,1fr)">
-      <div class="stat"><div class="l">GENERATION</div><div class="v v-gold">{{gen}}</div><div class="h">Every 3 ep</div></div>
-      <div class="stat"><div class="l">STOP LOSS</div><div class="v v-white">{{"{:.2f}".format(sl_pct*100)}}%</div><div class="h">Auto-adjusted</div></div>
-      <div class="stat"><div class="l">TAKE PROFIT</div><div class="v v-white">{{"{:.2f}".format(tp_pct*100)}}%</div><div class="h">Auto-adjusted</div></div>
-      <div class="stat"><div class="l">POSITION</div><div class="v v-white">{{"{:.1f}".format(pos_size*100)}}%</div><div class="h">Kelly sized</div></div>
-      <div class="stat"><div class="l">LESSONS</div><div class="v v-green">{{n_lessons}}</div><div class="h">Learned</div></div>
-    </div>
+  <!-- STRATEGIES -->
+  <div class="panel" id="strategies">
+    <div class="c tl"></div><div class="c tr"></div><div class="c bl"></div><div class="c br"></div>
+    <div class="ph">⚡ ACTIVE STRATEGIES <span>REGIME-AWARE · AUTO-SELECT</span></div>
+    <div class="strat"><div><div class="sn">SMA9 / EMA30 CROSSOVER</div><div class="sd">+61% · SHARPE 1.06 · 3YR REAL DATA · TRENDING_UP REGIME ONLY</div></div><span class="bp">✓ PASS</span></div>
+    <div class="strat"><div><div class="sn">TREND FILTER 200SMA + EMA50</div><div class="sd">+63% · SHARPE 1.31 · 3YR REAL DATA · TRENDING_UP REGIME ONLY</div></div><span class="bp">✓ PASS</span></div>
+    <div class="strat"><div><div class="sn">HTF SWEEP + MSS + FVG + POC</div><div class="sd">+4% 60D · SHARPE 3.99 · H1 DATA · TRENDING_DOWN SHORTS ONLY</div></div><span class="bp">✓ PASS</span></div>
+    <div class="strat" style="border-left-color:var(--gold)"><div><div class="sn">POC MEAN REVERSION</div><div class="sd">VAH/POC/VAL · 30MIN SCAN · RANGING/CHOPPY MARKETS · LONG+SHORT</div></div><span class="bpoc">◈ ACTIVE</span></div>
   </div>
 
-  <div class="sec" id="protection">
-    <div class="sec-title">◉ PROTECTION SYSTEMS <span>ALL ACTIVE</span></div>
-    <div class="prot-grid">
-      <div class="prot-card"><div class="cl">DAILY LOSS</div><div class="cv" style="color:{{'#ff4444' if cb.daily_loss_pct>1 else '#00ff66'}}">{{"%.2f"|format(cb.daily_loss_pct)}}% / {{"%.0f"|format(cb.max_daily_pct)}}%</div></div>
-      <div class="prot-card"><div class="cl">WEEKLY LOSS</div><div class="cv" style="color:{{'#ff4444' if cb.weekly_loss_pct>2 else '#00ff66'}}">{{"%.2f"|format(cb.weekly_loss_pct)}}% / {{"%.0f"|format(cb.max_weekly_pct)}}%</div></div>
-      <div class="prot-card"><div class="cl">PRICE SPIKE</div><div class="cv" style="color:{{'#ff4444' if cb.paused_until else '#00ff66'}}">{{'PAUSED' if cb.paused_until else 'NORMAL'}}</div></div>
-      <div class="prot-card"><div class="cl">NEWS GUARD</div><div class="cv" style="color:#00ff66">ACTIVE</div></div>
-      <div class="prot-card"><div class="cl">MAX MOVE/HR</div><div class="cv" style="color:#ccc">{{"%.1f"|format(cb.max_hourly_move)}}%</div></div>
-      <div class="prot-card"><div class="cl">MARKET HRS</div><div class="cv" style="color:#00ff66">MONITORED</div></div>
-    </div>
-  </div>
-
-  <div class="sec" id="strategies">
-    <div class="sec-title">⚡ ACTIVE STRATEGIES <span>REGIME-AWARE</span></div>
-    <div class="strat"><div><div class="sn">SMA9 / EMA30 CROSSOVER</div><div class="sd">+61% · SHARPE 1.06 · 3YR REAL DATA · TRENDING_UP ONLY</div></div><span class="badge-pass">✓ PASS</span></div>
-    <div class="strat"><div><div class="sn">TREND FILTER 200SMA + EMA50</div><div class="sd">+63% · SHARPE 1.31 · 3YR REAL DATA · TRENDING_UP ONLY</div></div><span class="badge-pass">✓ PASS</span></div>
-    <div class="strat"><div><div class="sn">HTF SWEEP + MSS + FVG + POC</div><div class="sd">+4% 60D · SHARPE 3.99 · H1 DATA · TRENDING_DOWN SHORTS</div></div><span class="badge-pass">✓ PASS</span></div>
-    <div class="strat"><div><div class="sn">POC MEAN REVERSION</div><div class="sd">VAH/POC/VAL LEVELS · 30MIN CHECKS · RANGING/CHOPPY MARKETS</div></div><span class="badge-poc">◈ ACTIVE</span></div>
-    <div style="font-size:9px;color:#222;margin-top:10px;letter-spacing:1px">REGIME DETECTION ACTIVE · WRONG STRATEGIES AUTOMATICALLY DISABLED · ALL SYSTEMS AUTONOMOUS</div>
-  </div>
-
-  <div class="sec" id="lessons">
-    <div class="sec-title">◎ INTELLIGENCE LOG <span>{{n_lessons}} LESSONS LEARNED</span></div>
+  <!-- LESSONS -->
+  <div class="panel" id="lessons">
+    <div class="c tl"></div><div class="c tr"></div><div class="c bl"></div><div class="c br"></div>
+    <div class="ph">◎ INTELLIGENCE LOG <span>{{n_lessons}} LESSONS</span></div>
     {% if lessons %}
       {% for l in lessons %}
       <div class="lesson">
@@ -412,20 +568,24 @@ tr:hover td{background:#010d04;color:#888}
       </div>
       {% endfor %}
     {% else %}
-      <div style="color:#222;font-size:10px;letter-spacing:2px">NO LESSONS YET · SYSTEM LEARNS AFTER EACH CLOSED TRADE</div>
+      <div style="color:#111;font-size:9px;letter-spacing:2px">AWAITING FIRST TRADE · SYSTEM LEARNS AFTER EACH CLOSED POSITION</div>
     {% endif %}
   </div>
 
-  <div class="sec" id="trade">
-    <div class="sec-title">◉ MANUAL EXECUTION <span>OVERRIDE MODE</span></div>
-    <div style="font-size:9px;color:#333;letter-spacing:1px;margin-bottom:14px">{{"{:.1f}".format(pos_size*100)}}% CAPITAL · {{"{:.1f}".format(sl_pct*100)}}% STOP · {{"{:.1f}".format(tp_pct*100)}}% TARGET · FEES + SLIPPAGE APPLIED</div>
-    <a href="/buy/GOLD" class="trade-btn tb-long">▲ LONG GOLD</a>
-    <a href="/short/GOLD" class="trade-btn tb-short">▼ SHORT GOLD</a>
-    {% for p in r.open_positions %}<a href="/close/{{p.id}}" class="trade-btn tb-close">✕ CLOSE {{p.side}} [{{p.id}}]</a>{% endfor %}
+  <!-- EXECUTE -->
+  <div class="panel" id="execute">
+    <div class="c tl"></div><div class="c tr"></div><div class="c bl"></div><div class="c br"></div>
+    <div class="ph">◉ MANUAL EXECUTION <span>OVERRIDE MODE</span></div>
+    <div style="font-size:8px;color:#222;letter-spacing:1px;margin-bottom:12px">{{"{:.1f}".format(pos_size*100)}}% CAPITAL · {{"{:.1f}".format(sl_pct*100)}}% STOP · {{"{:.1f}".format(tp_pct*100)}}% TARGET · FEES APPLIED</div>
+    <a href="/buy/GOLD" class="tb tbl">▲ LONG GOLD</a>
+    <a href="/short/GOLD" class="tb tbs">▼ SHORT GOLD</a>
+    {% for p in r.open_positions %}<a href="/close/{{p.id}}" class="tb tbc">✕ CLOSE {{p.side}} [{{p.id}}]</a>{% endfor %}
   </div>
 
-  <div class="sec" id="trades">
-    <div class="sec-title">◈ TRADE LOG <span>{{r.total_trades}} TRADES · {{r.wins}}W · {{r.losses}}L</span></div>
+  <!-- TRADE LOG -->
+  <div class="panel" id="trades">
+    <div class="c tl"></div><div class="c tr"></div><div class="c bl"></div><div class="c br"></div>
+    <div class="ph">◈ TRADE LOG <span>{{r.total_trades}} TRADES · {{r.wins}}W · {{r.losses}}L</span></div>
     {% if history %}
     <table>
       <tr><th>#</th><th>SIDE</th><th>ENTRY</th><th>EXIT</th><th>PnL</th><th>REASON</th><th>DATE</th></tr>
@@ -436,18 +596,18 @@ tr:hover td{background:#010d04;color:#888}
         <td>${{"%.2f"|format(t.open_fill.price_final)}}</td>
         <td>${{"%.2f"|format(t.close_fill.price_final)}}</td>
         <td style="color:{{'#00ff66' if t.pnl>=0 else '#ff4444'}}">${{"%+.4f"|format(t.pnl)}}</td>
-        <td style="color:#333">{{t.close_reason}}</td>
-        <td style="color:#222">{{t.close_time[:10] if t.close_time else "-"}}</td>
+        <td style="color:#222">{{t.close_reason}}</td>
+        <td style="color:#111">{{t.close_time[:10] if t.close_time else "-"}}</td>
       </tr>
       {% endfor %}
     </table>
     {% else %}
-    <div style="color:#222;font-size:10px;letter-spacing:2px">NO TRADES EXECUTED · SYSTEM MONITORING · AWAITING SIGNAL</div>
+    <div style="color:#111;font-size:9px;letter-spacing:2px">NO TRADES EXECUTED · MONITORING · AWAITING SIGNAL</div>
     {% endif %}
   </div>
 
-  <div style="color:#111;font-size:9px;text-align:center;padding:20px 0;letter-spacing:2px">
-    SAMEER · GOLD TRADING INTELLIGENCE · gold-api.com · 0.10% FEE + 0.05% SLIPPAGE · NOTHING IS FAKED
+  <div style="color:#0a0a0a;font-size:8px;text-align:center;padding:16px 0;letter-spacing:3px">
+    SAMEER GOLD TRADING INTELLIGENCE · gold-api.com · 0.10% FEE + 0.05% SLIPPAGE · AUTONOMOUS OPERATION · NOTHING IS FAKED
   </div>
 </div>
 </div>
@@ -474,7 +634,7 @@ def login():
         if request.form.get("password","") == PASSWORD:
             session["ok"] = True
             return redirect("/")
-        return render_template_string(LOGIN, error="ACCESS DENIED — INVALID CODE")
+        return render_template_string(LOGIN, error="ACCESS DENIED")
     return render_template_string(LOGIN, error=None)
 
 @app.route("/logout")
@@ -494,7 +654,7 @@ def index():
         cb_dict  = safe_cb_status()
         cb       = type("CB", (), cb_dict)()
         lessons_raw = params.get("total_lessons", [])
-        lessons  = [LV(l) for l in reversed(lessons_raw[-10:])]
+        lessons  = [LV(l) for l in reversed(lessons_raw[-8:])]
         return render_template_string(MAIN,
             gprice=gold_price, glive=gold_live,
             r=type("R",(),report)(),
@@ -509,7 +669,7 @@ def index():
             episodes=episodes, lessons=lessons, cb=cb)
     except Exception as e:
         import traceback
-        return f"<pre style='color:#00ff66;background:#000;padding:20px;font-family:monospace'>{traceback.format_exc()}</pre>", 500
+        return f"<pre style='color:#00ff66;background:#000;padding:20px;font-family:monospace;font-size:11px'>{traceback.format_exc()}</pre>", 500
 
 @app.route("/buy/GOLD")
 def buy():
