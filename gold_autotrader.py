@@ -20,7 +20,7 @@ strat2 = GoldTrendFilter()
 htf    = HTFStrategy()
 poc    = POCStrategy()
 CHECK_INTERVAL = 60 * 60 * 4
-POC_BUFFER     = 5.0
+POC_BUFFER     = 15.0
 GOLD_TICKER    = "GOLD"
 START_CAPITAL  = 10000.0
 
