@@ -271,10 +271,64 @@ def run_once():
         traceback.print_exc()
 
 def loop():
+    poc_counter = 0
     while True:
-        print(f"\n  Next check in 4 hours...")
-        time.sleep(CHECK_INTERVAL)
-        run_once()
+        # POC checks every 30 minutes
+        time.sleep(POC_CHECK_INTERVAL)
+        poc_counter += 1
+
+        # Run POC check every 30 minutes
+        regime = get_regime()
+        if regime in ["RANGING", "CHOPPY"]:
+            print(f"\n[POC Check] {datetime.now().strftime('%H:%M')} — CHOPPY market, running POC...")
+            try:
+                df_h1 = get_gold_history_h1()
+                if not df_h1.empty:
+                    from strategies.poc_strategy import POCStrategy
+                    poc_s   = POCStrategy()
+                    levels  = poc_s.get_levels(df_h1)
+                    signals = poc_s.generate_signals(df_h1)
+                    latest  = signals.iloc[-1]
+                    price   = float(df_h1["Close"].iloc[-1])
+                    if levels:
+                        print(f"  [POC] POC=${levels['poc']:,.2f} VAH=${levels['vah']:,.2f} VAL=${levels['val']:,.2f}")
+                    print(f"  [POC] Signal: {'BUY' if latest==1 else 'SELL' if latest==-1 else 'HOLD'}")
+                    if latest == 1 and not has_open_position(GOLD_TICKER, "LONG"):
+                        sl_pct = POC_BUFFER / price
+                        tp_pct = abs(levels["vah"] - price) / price if levels else 0.004
+                        pos = broker.open_position(GOLD_TICKER, "LONG", 0.02, sl_pct, tp_pct)
+                        brain.record_trade({
+                            "trade_id": pos.id, "symbol": GOLD_TICKER, "side": "LONG",
+                            "open_price": pos.open_fill.price_final, "quantity": pos.quantity,
+                            "fees": pos.open_fill.fee_amt, "open_time": pos.open_time,
+                            "market_conditions": {"regime": regime, "strategy": "POC"},
+                        })
+                        print(f"  [POC] → Opened LONG at ${pos.open_fill.price_final:,.2f}")
+                    elif latest == -1 and not has_open_position(GOLD_TICKER, "SHORT"):
+                        sl_pct = POC_BUFFER / price
+                        tp_pct = abs(price - levels["val"]) / price if levels else 0.004
+                        pos = broker.open_position(GOLD_TICKER, "SHORT", 0.02, sl_pct, tp_pct)
+                        brain.record_trade({
+                            "trade_id": pos.id, "symbol": GOLD_TICKER, "side": "SHORT",
+                            "open_price": pos.open_fill.price_final, "quantity": pos.quantity,
+                            "fees": pos.open_fill.fee_amt, "open_time": pos.open_time,
+                            "market_conditions": {"regime": regime, "strategy": "POC"},
+                        })
+                        print(f"  [POC] → Opened SHORT at ${pos.open_fill.price_final:,.2f}")
+                    else:
+                        stopped = broker.check_stops()
+                        for c in stopped:
+                            tag = "PROFIT" if c.pnl > 0 else "LOSS"
+                            print(f"  [POC] → Stop hit | PnL: ${c.pnl:+.2f} ({tag})")
+                        if not stopped:
+                            print(f"  [POC] → HOLD.")
+            except Exception as e:
+                print(f"  [POC] Error: {e}")
+
+        # Full strategy check every 4 hours (8 × 30min)
+        if poc_counter >= 8:
+            poc_counter = 0
+            run_once()
 
 if __name__ == "__main__":
     print("\n" + "="*55)
