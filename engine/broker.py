@@ -238,6 +238,19 @@ class HonestBroker:
             json.dump(state, f, indent=2)
 
     def _load_state(self):
+        # Try PostgreSQL first (survives restarts)
+        try:
+            from database import load_memory
+            state = load_memory("broker_state", None)
+            if state:
+                self.cash             = state.get("cash", self.cash)
+                self.peak_capital     = state.get("peak_capital", self.peak_capital)
+                self.starting_capital = state.get("starting_capital", self.starting_capital)
+                print(f"[Broker] Restored from DB: cash=${self.cash:.2f}")
+                return
+        except Exception as e:
+            print(f"[Broker] DB load error: {e}")
+        # Fallback to local file
         if not os.path.exists(DB_PATH):
             return
         try:
