@@ -274,7 +274,7 @@ def loop():
     poc_counter = 0
     while True:
         # POC checks every 30 minutes
-        time.sleep(POC_CHECK_INTERVAL)
+        time.sleep(60 * 30)
         poc_counter += 1
 
         # Run POC check every 30 minutes
