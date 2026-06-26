@@ -13,7 +13,7 @@ import numpy as np
 from abc import ABC, abstractmethod
 
 POC_BUFFER   = 5.0    # $5 buffer below/above POC for stop loss
-TOUCH_BUFFER = 0.002  # 0.2% — how close price must be to POC to trigger
+TOUCH_BUFFER = 0.010  # 1.0% — how close price must be to POC to trigger
 LOOKBACK     = 50     # bars to calculate volume profile
 
 class Strategy(ABC):
