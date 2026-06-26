@@ -358,6 +358,12 @@ def index():
     if not auth(): return redirect("/login")
     try:
         report   = broker.status_report()
+        # Also sync closed trades from database
+        try:
+            from database import get_all_trades
+            db_trades = get_all_trades()
+        except Exception:
+            db_trades = []
         hist     = [TV(asdict(t)) for t in reversed(broker.closed_trades[-50:])]
         progress = max(0, (report["portfolio_value"] - 10000) / 5000 * 100)
         params   = safe_load_memory("bot_params", {})

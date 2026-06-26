@@ -115,6 +115,19 @@ class HonestBroker:
         )
         self.positions[pos.id] = pos
         self._save_state()
+        # Save open position to database
+        try:
+            from database import save_memory
+            open_pos = {pid: {
+                "id": p.id, "symbol": p.symbol, "side": p.side,
+                "qty": p.quantity,
+                "open_price": p.open_fill.price_final,
+                "stop_loss": p.stop_loss, "take_profit": p.take_profit,
+                "open_time": p.open_time,
+            } for pid, p in self.positions.items()}
+            save_memory("open_positions", open_pos)
+        except Exception as e:
+            print(f"[Broker] DB sync error: {e}")
         return pos
 
     def close_position(self, pos_id, reason="manual"):
