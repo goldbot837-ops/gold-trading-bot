@@ -320,6 +320,25 @@ def loop():
                         for c in stopped:
                             tag = "PROFIT" if c.pnl > 0 else "LOSS"
                             print(f"  [POC] → Stop hit | PnL: ${c.pnl:+.2f} ({tag})")
+                            brain.record_trade({
+                                "trade_id": c.id, "symbol": c.symbol,
+                                "side": c.side,
+                                "open_price": c.open_fill.price_final,
+                                "close_price": c.close_fill.price_final,
+                                "quantity": c.quantity, "pnl": c.pnl,
+                                "fees": c.open_fill.fee_amt + c.close_fill.fee_amt,
+                                "open_time": c.open_time,
+                                "close_time": c.close_time,
+                                "close_reason": c.close_reason,
+                                "duration_hrs": 0,
+                                "market_conditions": {"strategy": "POC"},
+                            })
+                            # Clear open position from DB
+                            try:
+                                from database import save_memory
+                                save_memory("open_positions", {})
+                            except Exception:
+                                pass
                         if not stopped:
                             print(f"  [POC] → HOLD.")
             except Exception as e:
