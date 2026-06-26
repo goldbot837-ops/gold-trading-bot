@@ -58,7 +58,7 @@ def update_prices():
 
 threading.Thread(target=update_prices, daemon=True).start()
 
-LOGIN = """<!DOCTYPE html><html><head><title>JARVIS — Gold Trading System</title>
+LOGIN = """<!DOCTYPE html><html><head><title>SAMEER — Gold Trading System</title>
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Share+Tech+Mono&display=swap');
 *{box-sizing:border-box;margin:0;padding:0}
@@ -80,7 +80,7 @@ button:hover{background:#00ff6610;box-shadow:0 0 20px #00ff6630}
 </style></head><body>
 <div class="scanlines"></div>
 <div class="box">
-  <div class="logo">J.A.R.V.I.S</div>
+  <div class="logo">SAMEER</div>
   <div class="sub">GOLD TRADING INTELLIGENCE SYSTEM</div>
   <div class="line"></div>
   <label>SECURITY CLEARANCE REQUIRED</label>
@@ -94,7 +94,7 @@ button:hover{background:#00ff6610;box-shadow:0 0 20px #00ff6630}
 </body></html>"""
 
 MAIN = """<!DOCTYPE html><html><head>
-<title>JARVIS — Gold Trading Intelligence</title>
+<title>SAMEER — Gold Trading Intelligence</title>
 <meta charset="utf-8">
 <meta http-equiv="refresh" content="15">
 <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Share+Tech+Mono&display=swap" rel="stylesheet">
@@ -238,7 +238,7 @@ tr:hover td{background:#010d04;color:#888}
 
 <div class="sidebar">
   <div class="sidebar-top">
-    <div class="jarvis-logo">J.A.R.V.I.S</div>
+    <div class="jarvis-logo">SAMEER</div>
     <div class="jarvis-sub">GOLD TRADING INTELLIGENCE</div>
     <div class="gold-mini">
       <div class="lbl">XAUUSD LIVE</div>
@@ -447,7 +447,7 @@ tr:hover td{background:#010d04;color:#888}
   </div>
 
   <div style="color:#111;font-size:9px;text-align:center;padding:20px 0;letter-spacing:2px">
-    J.A.R.V.I.S · GOLD TRADING INTELLIGENCE · gold-api.com · 0.10% FEE + 0.05% SLIPPAGE · NOTHING IS FAKED
+    SAMEER · GOLD TRADING INTELLIGENCE · gold-api.com · 0.10% FEE + 0.05% SLIPPAGE · NOTHING IS FAKED
   </div>
 </div>
 </div>
@@ -539,5 +539,5 @@ def api():
 
 if __name__=="__main__":
     port = int(os.environ.get("PORT", 5000))
-    print(f"\n  JARVIS Gold Trading Dashboard → http://0.0.0.0:{port}\n")
+    print(f"\n  SAMEER Gold Trading Dashboard → http://0.0.0.0:{port}\n")
     app.run(host="0.0.0.0", port=port, debug=False)
