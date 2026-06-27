@@ -76,6 +76,14 @@ def get_h1():
     return df
 
 
+def get_15m():
+    df = yf.download("GC=F", period="30d", interval="15m",
+                     auto_adjust=True, progress=False)
+    if isinstance(df.columns, pd.MultiIndex):
+        df.columns = df.columns.get_level_values(0)
+    return df
+
+
 def has_pos(side=None):
     for p in broker.positions.values():
         if p.symbol == GOLD_TICKER:
@@ -196,7 +204,7 @@ def run_london(regime):  # ← EDIT 3: entire new function
     """
     print(f"\n[LONDON] {datetime.now().strftime('%H:%M')} — Killzone check")
     try:
-        df = get_h1()
+        df = get_15m()
         if df.empty:
             return
 
