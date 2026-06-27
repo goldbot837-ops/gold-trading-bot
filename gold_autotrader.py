@@ -196,14 +196,23 @@ def run_poc(regime):
         traceback.print_exc()
 
 
-def run_london(regime):  # ← EDIT 3: entire new function
+def run_london(regime):
     """
     London Killzone: one high-quality trade per day.
-    Runs on H1 data. Fires only 07:00-10:30 UTC.
+    Runs on 15m data. Fires only 07:00-10:30 UTC.
     Locks out for rest of UTC day after first trade.
+    Skips if any position already open.
+    Respects news guard.
+    Runs in ALL regimes — sweeps happen in trending markets too.
     """
     print(f"\n[LONDON] {datetime.now().strftime('%H:%M')} — Killzone check")
     try:
+        # News guard check inside London too
+        safe, reason = safe_to_trade()
+        if not safe:
+            print(f"  [LONDON] ⛔ NOT SAFE: {reason}")
+            return
+
         df = get_15m()
         if df.empty:
             return
@@ -227,14 +236,17 @@ def run_london(regime):  # ← EDIT 3: entire new function
         if stopped:
             return
 
-        long_open  = has_pos("LONG")  or db_has_pos("LONG")
-        short_open = has_pos("SHORT") or db_has_pos("SHORT")
+        # Skip if ANY position is open — prevent conflicting trades
+        any_open = has_pos() or db_has_pos()
+        if any_open:
+            print(f"  [LONDON] → SKIP. Position already open — no conflicting trade.")
+            return
 
         atr    = float((df["High"] - df["Low"]).rolling(14).mean().iloc[-1])
         sl_pct = (atr * 1.5) / price
         tp_pct = (atr * 2.5) / price   # 2.5:1 RR minimum
 
-        if latest == 1 and not long_open:
+        if latest == 1:
             pos = broker.open_position(GOLD_TICKER, "LONG", POC_SIZE, sl_pct, tp_pct)
             brain.record_trade({
                 "trade_id": pos.id, "symbol": GOLD_TICKER, "side": "LONG",
@@ -251,7 +263,7 @@ def run_london(regime):  # ← EDIT 3: entire new function
             print(f"  [LONDON] → Opened LONG at ${pos.open_fill.price_final:,.2f}")
             print(f"             Stop: ${pos.stop_loss:,.2f} | Target: ${pos.take_profit:,.2f}")
 
-        elif latest == -1 and not short_open:
+        elif latest == -1:
             pos = broker.open_position(GOLD_TICKER, "SHORT", POC_SIZE, sl_pct, tp_pct)
             brain.record_trade({
                 "trade_id": pos.id, "symbol": GOLD_TICKER, "side": "SHORT",
@@ -297,7 +309,7 @@ def run_once():
     # RANGING/CHOPPY → POC + London Killzone
     if regime in ["RANGING", "CHOPPY"]:
         run_poc(regime)
-        run_london(regime)  # ← EDIT 4a
+        run_london(regime)
         report = broker.status_report()
         print(f"\n  Portfolio: ${report['portfolio_value']:,.2f} | PnL: ${report['total_pnl']:+.2f} | Trades: {report['total_trades']}")
         return
@@ -409,6 +421,10 @@ def run_once():
         ended, reason = brain.check_episode_end(portfolio, START_CAPITAL)
         if ended:
             brain.end_episode(portfolio, START_CAPITAL, reason)
+
+        # London runs in ALL regimes — trending days have best sweeps
+        run_london(regime)
+
         print(f"\n  Portfolio: ${portfolio:,.2f} | PnL: ${report['total_pnl']:+.2f} | Trades: {report['total_trades']}")
 
     except Exception as e:
@@ -425,16 +441,19 @@ def loop():
 
         regime = get_regime()
 
-        # POC + London check every 5 minutes in choppy/ranging markets
+        # POC check every 5 minutes in choppy/ranging markets
         if regime in ["RANGING", "CHOPPY"]:
             run_poc(regime)
-            run_london(regime)  # ← EDIT 4b
 
         # Always check stops every 5 minutes regardless of regime
         else:
             stopped = check_and_save_stops()
             for c in stopped:
                 print(f"  → Closed {c.side} | PnL: ${c.pnl:+.2f}")
+
+        # London runs every 5 minutes in ALL regimes
+        # (has its own killzone time gate + news guard inside)
+        run_london(regime)
 
         # Full strategy check every 4 hours (48 × 5min)
         if poc_counter >= 48:
@@ -444,10 +463,11 @@ def loop():
 
 if __name__ == "__main__":
     print("\n" + "="*55)
-    print("  GOLD AUTO-TRADER v3.0 — ALL FIXES APPLIED")
-    print("  TRENDING_UP    → D1 LONG + HTF LONG")
-    print("  TRENDING_DOWN  → HTF SHORT only")
+    print("  GOLD AUTO-TRADER v4.0 — ALL FIXES APPLIED")
+    print("  TRENDING_UP    → D1 LONG + HTF LONG + London")
+    print("  TRENDING_DOWN  → HTF SHORT + London")
     print("  RANGING/CHOPPY → POC + London Killzone")
+    print("  London: 15m candles, 12:30-16:00 IST, 1 trade/day")
     print("  All trades saved to PostgreSQL")
     print("  Stops checked every 5 minutes")
     print("="*55)
