@@ -45,7 +45,7 @@ SWEEP_BUFFER     = 0.0005   # 0.05% of price
 # POC must be on the opposite side of sweep by at least this much
 POC_SIDE_BUFFER  = 2.0      # $2 minimum distance
 
-LOOKBACK_POC     = 50       # bars for POC calculation (same as poc_strategy.py)
+LOOKBACK_POC     = 200      # bars for POC calculation (50 H1 bars × 4 = 200 15m bars)
 
 
 class LondonKillzoneStrategy(Strategy):
@@ -55,7 +55,7 @@ class LondonKillzoneStrategy(Strategy):
     Locks out after first trade each UTC day.
     """
     name = "London_Killzone_POC"
-    min_periods = LOOKBACK_POC + 24   # need at least 50 bars + 1 day history
+    min_periods = LOOKBACK_POC + 96   # 200 bars + 1 day of 15m bars (96 per day)
 
     def __init__(self):
         self._daily_fired = {}   # {date_str: True} — in-memory lockout per UTC day
@@ -103,7 +103,7 @@ class LondonKillzoneStrategy(Strategy):
             current_date = current_ts.date()
 
             asian_bars = []
-            for j in range(i - 1, max(0, i - 24), -1):
+            for j in range(i - 1, max(0, i - 96), -1):  # 96 15m bars = 24 hours
                 ts = df.index[j]
                 bar_date = ts.date()
                 bar_hour = ts.hour
