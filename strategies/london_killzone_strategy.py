@@ -19,6 +19,13 @@ import numpy as np
 from abc import ABC, abstractmethod
 from datetime import datetime, timezone
 
+# Database persistence — same functions used by rest of bot
+try:
+    from database import save_memory, load_memory
+    _DB_AVAILABLE = True
+except Exception:
+    _DB_AVAILABLE = False
+
 # --- reuse the same abstract base used in poc_strategy.py ---
 class Strategy(ABC):
     @property
@@ -58,34 +65,52 @@ class LondonKillzoneStrategy(Strategy):
     min_periods = LOOKBACK_POC + 96   # 200 bars + 1 day of 15m bars (96 per day)
 
     def __init__(self):
-        self._daily_fired = {}   # {date_str: True} — in-memory lockout per UTC day
+        self._daily_fired = {}   # in-memory cache — DB is source of truth
+
+    def _db_key(self, date_key: str) -> str:
+        return f"london_lockout_{date_key}"
 
     def _is_london_killzone(self, ts) -> bool:
         """Check if timestamp is inside London killzone (UTC)."""
         try:
-            if hasattr(ts, 'tz_localize'):
-                utc_ts = ts
-            else:
-                utc_ts = ts
-            hour = utc_ts.hour
+            hour = ts.hour
             return LONDON_START_UTC <= hour < LONDON_END_UTC
         except Exception:
             return False
 
     def _already_traded_today(self, ts) -> bool:
-        """Check if we already fired a trade today (UTC date)."""
+        """
+        Check if we already fired a trade today (UTC date).
+        Checks PostgreSQL first — survives Railway restarts.
+        Falls back to in-memory cache if DB unavailable.
+        """
         try:
             date_key = str(ts.date()) if hasattr(ts, 'date') else str(ts)[:10]
-            return self._daily_fired.get(date_key, False)
+            # Check in-memory cache first (fast)
+            if self._daily_fired.get(date_key, False):
+                return True
+            # Check PostgreSQL (survives restarts)
+            if _DB_AVAILABLE:
+                db_val = load_memory(self._db_key(date_key), False)
+                if db_val:
+                    self._daily_fired[date_key] = True  # warm cache
+                    return True
+            return False
         except Exception:
             return False
 
     def _mark_traded(self, ts):
-        """Mark today as traded — lockout for rest of UTC day."""
+        """
+        Mark today as traded — saved to PostgreSQL so restarts
+        don't reset the lockout mid-day.
+        """
         try:
             date_key = str(ts.date()) if hasattr(ts, 'date') else str(ts)[:10]
             self._daily_fired[date_key] = True
-            # Keep only last 7 days to avoid memory leak
+            # Persist to DB
+            if _DB_AVAILABLE:
+                save_memory(self._db_key(date_key), True)
+            # Keep only last 7 days in memory
             if len(self._daily_fired) > 7:
                 oldest = sorted(self._daily_fired.keys())[0]
                 del self._daily_fired[oldest]
