@@ -412,6 +412,15 @@ def close(pos_id):
     except Exception as e: print(f"Close error: {e}")
     return redirect("/")
 
+@app.route("/api/debug")
+def api_debug():
+    try:
+        from database import load_memory
+        db_open = load_memory("open_positions", {})
+        return jsonify({"db_open": db_open, "broker_positions": len(broker.positions), "gold_price": gold_price})
+    except Exception as e:
+        return jsonify({"error": str(e)})
+
 @app.route("/api/status")
 def api():
     if not auth(): return jsonify({"error":"unauthorized"}), 401
