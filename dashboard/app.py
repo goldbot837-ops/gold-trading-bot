@@ -415,7 +415,23 @@ def close(pos_id):
 @app.route("/api/status")
 def api():
     if not auth(): return jsonify({"error":"unauthorized"}), 401
-    return jsonify(broker.status_report())
+    report = broker.status_report()
+    try:
+        from database import load_memory
+        db_open = load_memory("open_positions", {})
+        if db_open:
+            px = gold_price or 0
+            report["open_positions"] = [
+                {"id": p["id"], "symbol": p.get("symbol","GOLD"),
+                 "side": p["side"], "qty": round(p["qty"],8),
+                 "open_price": p["open_price"], "current_px": round(px,2),
+                 "stop_loss": round(p["stop_loss"],2),
+                 "take_profit": round(p["take_profit"],2),
+                 "unrealized": round((px-p["open_price"])*p["qty"] if p["side"]=="LONG" else (p["open_price"]-px)*p["qty"],2)}
+                for p in db_open.values()]
+    except Exception as e:
+        print(f"[API] open_positions error: {e}")
+    return jsonify(report)
 
 if __name__=="__main__":
     port = int(os.environ.get("PORT", 5000))
