@@ -656,8 +656,28 @@ def short():
 @app.route("/close/<pos_id>")
 def close(pos_id):
     if not auth(): return redirect("/login")
-    try: broker.close_position(pos_id, reason="manual")
-    except Exception as e: print(f"Close error: {e}")
+    try:
+        # Try broker memory first
+        broker.close_position(pos_id, reason="manual")
+    except Exception:
+        pass
+    try:
+        # Also clear from DB so worker stops tracking it
+        import psycopg2, json
+        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        cur = conn.cursor()
+        cur.execute("SELECT value FROM bot_memory WHERE key='open_positions'")
+        row = cur.fetchone()
+        if row and row[0]:
+            positions = row[0]
+            if pos_id in positions:
+                del positions[pos_id]
+                cur.execute("UPDATE bot_memory SET value=%s, updated_at=NOW() WHERE key='open_positions'", (json.dumps(positions),))
+                conn.commit()
+                print(f"[Manual Close] Removed position {pos_id} from DB")
+        cur.close(); conn.close()
+    except Exception as e:
+        print(f"[Manual Close] DB error: {e}")
     return redirect("/")
 
 @app.route("/live-pnl")
