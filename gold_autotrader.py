@@ -10,6 +10,7 @@ from strategies.london_killzone_strategy import LondonKillzoneStrategy
 from strategies.poc_5m_candle_strategy import POC5mCandleStrategy, fetch_5m_data
 from strategies.poc_single_candle_strategy import POCSingleCandleStrategy
 from notifier import notify_trade_opened, notify_trade_closed
+from notifier import notify_trade_opened, notify_trade_closed
 from news_guard import safe_to_trade, get_upcoming_high_impact
 from brain import BotBrain
 from database import init_db, get_all_trades, save_memory, load_memory
@@ -186,6 +187,9 @@ def run_poc(regime):
             }})
             print(f"  [POC] → Opened LONG at ${pos.open_fill.price_final:,.2f}")
             print(f"          Stop: ${pos.stop_loss:,.2f} | Target: ${pos.take_profit:,.2f}")
+            try:
+                notify_trade_opened(side="LONG", price=pos.open_fill.price_final, sl=pos.stop_loss, tp=pos.take_profit, qty=pos.quantity, strategy="POC")
+            except Exception as _ne: print(f"  [Notifier] {_ne}")
 
         elif latest == -1 and not short_open:
             sl_pct = POC_BUFFER / price
@@ -205,6 +209,9 @@ def run_poc(regime):
             }})
             print(f"  [POC] → Opened SHORT at ${pos.open_fill.price_final:,.2f}")
             print(f"          Stop: ${pos.stop_loss:,.2f} | Target: ${pos.take_profit:,.2f}")
+            try:
+                notify_trade_opened(side="SHORT", price=pos.open_fill.price_final, sl=pos.stop_loss, tp=pos.take_profit, qty=pos.quantity, strategy="POC")
+            except Exception as _ne: print(f"  [Notifier] {_ne}")
         else:
             print(f"  [POC] → HOLD. No signal or position already open.")
 
@@ -270,6 +277,9 @@ def run_london(regime):
             }})
             print(f"  [LONDON] → Opened LONG at ${pos.open_fill.price_final:,.2f}")
             print(f"             Stop: ${pos.stop_loss:,.2f} | Target: ${pos.take_profit:,.2f}")
+            try:
+                notify_trade_opened(side="LONG", price=pos.open_fill.price_final, sl=pos.stop_loss, tp=pos.take_profit, qty=pos.quantity, strategy="LONDON")
+            except Exception as _ne: print(f"  [Notifier] {_ne}")
 
         elif latest == -1:
             pos = broker.open_position(GOLD_TICKER, "SHORT", get_lot_size(), sl_pct, tp_pct)
@@ -287,6 +297,9 @@ def run_london(regime):
             }})
             print(f"  [LONDON] → Opened SHORT at ${pos.open_fill.price_final:,.2f}")
             print(f"             Stop: ${pos.stop_loss:,.2f} | Target: ${pos.take_profit:,.2f}")
+            try:
+                notify_trade_opened(side="SHORT", price=pos.open_fill.price_final, sl=pos.stop_loss, tp=pos.take_profit, qty=pos.quantity, strategy="LONDON")
+            except Exception as _ne: print(f"  [Notifier] {_ne}")
         else:
             print(f"  [LONDON] → HOLD. No sweep setup or position open.")
 
@@ -344,6 +357,9 @@ def run_poc_single(regime):
                 "open_time": pos.open_time, "strategy": "POC_SINGLE",
             }})
             print(f"  [POC_SINGLE] → LONG at ${pos.open_fill.price_final:,.2f} | SL=${pos.stop_loss:,.2f} | TP=${pos.take_profit:,.2f}")
+            try:
+                notify_trade_opened(side="LONG", price=pos.open_fill.price_final, sl=pos.stop_loss, tp=pos.take_profit, qty=pos.quantity, strategy="POC_SINGLE")
+            except Exception as _ne: print(f"  [Notifier] {_ne}")
 
         elif signal == -1:
             pos = broker.open_position(GOLD_TICKER, "SHORT", get_lot_size(), sl_pct, tp_pct)
@@ -360,6 +376,9 @@ def run_poc_single(regime):
                 "open_time": pos.open_time, "strategy": "POC_SINGLE",
             }})
             print(f"  [POC_SINGLE] → SHORT at ${pos.open_fill.price_final:,.2f} | SL=${pos.stop_loss:,.2f} | TP=${pos.take_profit:,.2f}")
+            try:
+                notify_trade_opened(side="SHORT", price=pos.open_fill.price_final, sl=pos.stop_loss, tp=pos.take_profit, qty=pos.quantity, strategy="POC_SINGLE")
+            except Exception as _ne: print(f"  [Notifier] {_ne}")
         else:
             print(f"  [POC_SINGLE] → HOLD.")
 
@@ -411,6 +430,9 @@ def run_poc_5m(regime):
                 "open_time": pos.open_time, "strategy": "POC_5M",
             }})
             print(f"  [POC_5M] → LONG at ${pos.open_fill.price_final:,.2f} | SL=${pos.stop_loss:,.2f} | TP=${pos.take_profit:,.2f}")
+            try:
+                notify_trade_opened(side="LONG", price=pos.open_fill.price_final, sl=pos.stop_loss, tp=pos.take_profit, qty=pos.quantity, strategy="POC_5M")
+            except Exception as _ne: print(f"  [Notifier] {_ne}")
 
         elif signal == -1:
             pos = broker.open_position(GOLD_TICKER, "SHORT", get_lot_size(), sl_pct, tp_pct)
@@ -427,6 +449,9 @@ def run_poc_5m(regime):
                 "open_time": pos.open_time, "strategy": "POC_5M",
             }})
             print(f"  [POC_5M] → SHORT at ${pos.open_fill.price_final:,.2f} | SL=${pos.stop_loss:,.2f} | TP=${pos.take_profit:,.2f}")
+            try:
+                notify_trade_opened(side="SHORT", price=pos.open_fill.price_final, sl=pos.stop_loss, tp=pos.take_profit, qty=pos.quantity, strategy="POC_5M")
+            except Exception as _ne: print(f"  [Notifier] {_ne}")
         else:
             print(f"  [POC_5M] → HOLD.")
 

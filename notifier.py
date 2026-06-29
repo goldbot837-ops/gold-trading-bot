@@ -9,7 +9,7 @@ from email.mime.multipart import MIMEMultipart
 from datetime import datetime
 
 SENDER_EMAIL   = "goldbot837@gmail.com"
-SENDER_PASS    = "mp43A0R_sy!-ovo-"
+SENDER_PASS    = "nrprokgjcnzmrvqw"
 RECEIVER_EMAIL = "lokanayakuduaparichitudu@gmail.com"
 
 
