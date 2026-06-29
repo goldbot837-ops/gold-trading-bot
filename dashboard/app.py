@@ -360,29 +360,7 @@ def index():
     if not auth(): return redirect("/login")
     try:
         report   = broker.status_report()
-        # Always read open positions from DB (worker has the real positions)
-        try:
-            from database import load_memory
-            db_open = load_memory("open_positions", {})
-            if db_open:
-                merged = []
-                for p in db_open.values():
-                    px = gold_price if gold_price else p["open_price"]
-                    unreal = (px - p["open_price"]) * p["qty"] if p["side"] == "LONG" else (p["open_price"] - px) * p["qty"]
-                    merged.append({
-                        "id":          p["id"],
-                        "symbol":      p.get("symbol", "GOLD"),
-                        "side":        p["side"],
-                        "qty":         round(p["qty"], 8),
-                        "open_price":  p["open_price"],
-                        "current_px":  round(px, 2),
-                        "stop_loss":   round(p["stop_loss"], 2),
-                        "take_profit": round(p["take_profit"], 2),
-                        "unrealized":  round(unreal, 2),
-                    })
-                report["open_positions"] = merged
-        except Exception as e:
-            print(f"[Dashboard] open_positions DB read error: {e}")
+
         # Also sync closed trades from database
         try:
             from database import get_all_trades
