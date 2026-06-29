@@ -212,13 +212,10 @@ td{padding:9px 8px;border-bottom:1px solid #0f0f0f;color:#bbb}
       {% endif %}
     </div>
   </div>
-  <!-- LIVE PNL WIDGET -->
+  <!-- LIVE TRADE TERMINAL -->
   <div class="sec" id="live-pnl-section" style="border:1px solid #1a1a1a;border-radius:12px;padding:20px;margin-bottom:16px;background:#0a0a0a">
-    <h3 style="margin-bottom:16px">⚡ Live P&amp;L <span id="live-price" style="font-size:13px;color:#888;font-weight:normal;margin-left:8px"></span></h3>
-    <div id="live-pnl-container">
-      <div style="color:#333;font-size:12px">Waiting for open position...</div>
-    </div>
-    <div id="live-total" style="margin-top:12px;font-size:22px;font-weight:700;display:none"></div>
+    <h3 style="margin-bottom:16px">⚡ Open Trade <span id="live-price" style="font-size:12px;color:#555;font-weight:normal;margin-left:8px"></span></h3>
+    <div id="live-pnl-container"><div style="color:#333;font-size:12px">No open position</div></div>
   </div>
 
   <script>
@@ -226,52 +223,113 @@ td{padding:9px 8px;border-bottom:1px solid #0f0f0f;color:#bbb}
     fetch('/live-pnl')
     .then(r => r.json())
     .then(data => {
-      document.getElementById('live-price').textContent = data.gold_price ? '(XAU/USD $' + data.gold_price.toFixed(2) + ')' : '';
+      var priceEl = document.getElementById('live-price');
+      priceEl.textContent = data.gold_price ? 'XAU/USD $' + data.gold_price.toFixed(2) : '';
 
+      var container = document.getElementById('live-pnl-container');
       if (!data.positions || data.positions.length === 0) {
-        document.getElementById('live-pnl-container').innerHTML = '<div style="color:#333;font-size:12px">No open position</div>';
-        document.getElementById('live-total').style.display = 'none';
+        container.innerHTML = '<div style="color:#333;font-size:12px">No open position — bot is scanning for signals</div>';
         return;
       }
 
-      let html = '';
-      data.positions.forEach(p => {
-        const profit = p.pnl_dollar >= 0;
-        const color  = profit ? '#00e676' : '#ff1744';
-        const sign   = profit ? '+' : '';
-        const arrow  = profit ? '▲' : '▼';
-        html += `
-        <div style="background:#111;border-radius:8px;padding:14px;margin-bottom:10px;border-left:3px solid ${color}">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
-            <span style="color:#888;font-size:11px">${p.id} · ${p.side}</span>
-            <span style="color:${color};font-size:28px;font-weight:700;font-family:monospace">${sign}$${Math.abs(p.pnl_dollar).toFixed(2)}</span>
-          </div>
-          <div style="display:flex;gap:20px;font-size:11px;color:#555">
-            <span>Entry <span style="color:#888">$${p.entry.toFixed(2)}</span></span>
-            <span>Now <span style="color:#fff">$${p.current.toFixed(2)}</span></span>
-            <span>${arrow} <span style="color:${color}">${sign}${p.pnl_pct.toFixed(3)}%</span></span>
-          </div>
-          <div style="margin-top:8px">
-            <div style="display:flex;justify-content:space-between;font-size:10px;color:#444;margin-bottom:4px">
-              <span>SL $${p.sl.toFixed(2)} (-$${p.risk_dollar.toFixed(2)})</span>
-              <span>TP $${p.tp.toFixed(2)} (+$${p.reward_dollar.toFixed(2)})</span>
-            </div>
-            <div style="background:#1a1a1a;border-radius:4px;height:4px;position:relative">
-              <div style="position:absolute;left:0;top:0;height:100%;border-radius:4px;background:${color};width:${Math.min(100,Math.max(0,((p.current-p.sl)/(p.tp-p.sl))*100)).toFixed(1)}%"></div>
-            </div>
-          </div>
-        </div>`;
+      var html = '';
+      data.positions.forEach(function(p) {
+        var profit  = p.pnl_dollar >= 0;
+        var color   = profit ? '#00e676' : '#ff1744';
+        var sign    = profit ? '+' : '';
+        var arrow   = profit ? '▲' : '▼';
+        var pct     = Math.min(100, Math.max(0, ((p.current - p.sl) / (p.tp - p.sl)) * 100));
+
+        // Duration calculation
+        var openTime = new Date(data.open_times ? data.open_times[p.id] : null);
+        var duration = '';
+        if (data.open_times && data.open_times[p.id]) {
+          var diff = Math.floor((Date.now() - new Date(data.open_times[p.id]).getTime()) / 1000);
+          var h = Math.floor(diff / 3600);
+          var m = Math.floor((diff % 3600) / 60);
+          var s = diff % 60;
+          duration = (h > 0 ? h + 'h ' : '') + m + 'm ' + s + 's';
+        }
+
+        html += '<div style="background:#111;border-radius:10px;padding:16px;margin-bottom:12px;border-left:4px solid ' + color + '">';
+
+        // Header row
+        html += '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">';
+        html += '<div>';
+        html += '<span style="color:#f5c518;font-size:15px;font-weight:700">GOLD (XAU/USD)</span>';
+        html += '<span style="margin-left:10px;background:' + (p.side === "LONG" ? "#00e676" : "#ff1744") + ';color:#000;font-size:10px;font-weight:700;padding:2px 8px;border-radius:4px">' + p.side + '</span>';
+        html += '</div>';
+        html += '<div style="color:' + color + ';font-size:32px;font-weight:700;font-family:monospace">' + sign + '$' + Math.abs(p.pnl_dollar).toFixed(2) + '</div>';
+        html += '</div>';
+
+        // Trade details grid
+        html += '<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-bottom:12px">';
+
+        html += '<div style="background:#0d0d0d;border-radius:6px;padding:10px">';
+        html += '<div style="color:#555;font-size:10px;margin-bottom:3px">LOT SIZE</div>';
+        html += '<div style="color:#fff;font-size:14px;font-weight:600">' + p.qty.toFixed(4) + '</div>';
+        html += '</div>';
+
+        html += '<div style="background:#0d0d0d;border-radius:6px;padding:10px">';
+        html += '<div style="color:#555;font-size:10px;margin-bottom:3px">OPEN TIME</div>';
+        html += '<div style="color:#fff;font-size:11px;font-weight:600">' + (data.open_times && data.open_times[p.id] ? new Date(data.open_times[p.id]).toLocaleTimeString() : p.id) + '</div>';
+        html += '</div>';
+
+        html += '<div style="background:#0d0d0d;border-radius:6px;padding:10px">';
+        html += '<div style="color:#555;font-size:10px;margin-bottom:3px">DURATION</div>';
+        html += '<div style="color:#fff;font-size:12px;font-weight:600" id="dur-' + p.id + '">' + (duration || '—') + '</div>';
+        html += '</div>';
+
+        html += '<div style="background:#0d0d0d;border-radius:6px;padding:10px">';
+        html += '<div style="color:#555;font-size:10px;margin-bottom:3px">ENTRY PRICE</div>';
+        html += '<div style="color:#888;font-size:14px;font-weight:600">$' + p.entry.toFixed(2) + '</div>';
+        html += '</div>';
+
+        html += '<div style="background:#0d0d0d;border-radius:6px;padding:10px">';
+        html += '<div style="color:#555;font-size:10px;margin-bottom:3px">CURRENT PRICE</div>';
+        html += '<div style="color:#fff;font-size:14px;font-weight:600">$' + p.current.toFixed(2) + '</div>';
+        html += '</div>';
+
+        html += '<div style="background:#0d0d0d;border-radius:6px;padding:10px">';
+        html += '<div style="color:#555;font-size:10px;margin-bottom:3px">P&L %</div>';
+        html += '<div style="color:' + color + ';font-size:14px;font-weight:600">' + sign + p.pnl_pct.toFixed(3) + '%</div>';
+        html += '</div>';
+
+        html += '<div style="background:#0d0d0d;border-radius:6px;padding:10px">';
+        html += '<div style="color:#555;font-size:10px;margin-bottom:3px">STOP LOSS</div>';
+        html += '<div style="color:#ff1744;font-size:14px;font-weight:600">$' + p.sl.toFixed(2) + '</div>';
+        html += '<div style="color:#555;font-size:10px">-$' + p.risk_dollar.toFixed(2) + ' if hit</div>';
+        html += '</div>';
+
+        html += '<div style="background:#0d0d0d;border-radius:6px;padding:10px">';
+        html += '<div style="color:#555;font-size:10px;margin-bottom:3px">TAKE PROFIT</div>';
+        html += '<div style="color:#00e676;font-size:14px;font-weight:600">$' + p.tp.toFixed(2) + '</div>';
+        html += '<div style="color:#555;font-size:10px">+$' + p.reward_dollar.toFixed(2) + ' if hit</div>';
+        html += '</div>';
+
+        html += '<div style="background:#0d0d0d;border-radius:6px;padding:10px">';
+        html += '<div style="color:#555;font-size:10px;margin-bottom:3px">R:R RATIO</div>';
+        html += '<div style="color:#f5c518;font-size:14px;font-weight:600">1 : ' + p.rr.toFixed(2) + '</div>';
+        html += '</div>';
+
+        html += '</div>';
+
+        // Progress bar SL → TP
+        html += '<div style="margin-top:4px">';
+        html += '<div style="display:flex;justify-content:space-between;font-size:10px;color:#444;margin-bottom:4px">';
+        html += '<span>SL $' + p.sl.toFixed(2) + '</span><span style="color:' + color + '">' + arrow + ' $' + p.current.toFixed(2) + '</span><span>TP $' + p.tp.toFixed(2) + '</span>';
+        html += '</div>';
+        html += '<div style="background:#1a1a1a;border-radius:4px;height:6px;position:relative">';
+        html += '<div style="position:absolute;left:0;top:0;height:100%;border-radius:4px;background:' + color + ';width:' + pct.toFixed(1) + '%;transition:width 0.5s"></div>';
+        html += '</div>';
+        html += '</div>';
+
+        html += '</div>';
       });
 
-      document.getElementById('live-pnl-container').innerHTML = html;
-
-      const total = data.total_pnl;
-      const totalEl = document.getElementById('live-total');
-      totalEl.style.display = 'block';
-      totalEl.style.color = total >= 0 ? '#00e676' : '#ff1744';
-      totalEl.textContent = (total >= 0 ? '+' : '') + '$' + total.toFixed(2) + ' total';
+      container.innerHTML = html;
     })
-    .catch(() => {});
+    .catch(function() {});
   }
   updateLivePnl();
   setInterval(updateLivePnl, 3000);
@@ -553,7 +611,8 @@ def live_pnl():
                     "sl": round(sl, 2), "tp": round(tp, 2),
                     "rr": round(reward / risk, 2) if risk > 0 else 0,
                 })
-            return jsonify({"positions": positions, "total_pnl": round(total_pnl, 2), "gold_price": round(px, 2)})
+            open_times = {p["id"]: p["open_time"] for p in row[0].values()}
+            return jsonify({"positions": positions, "total_pnl": round(total_pnl, 2), "gold_price": round(px, 2), "open_times": open_times})
         return jsonify({"positions": [], "total_pnl": 0, "gold_price": round(px, 2)})
     except Exception as e:
         return jsonify({"error": str(e), "positions": [], "total_pnl": 0})
