@@ -870,12 +870,15 @@ def tv_poc_webhook():
 @app.route("/settings/lot-size", methods=["POST"])
 def set_lot_size():
     try:
+        import psycopg2, json
         data = request.get_json(force=True)
         lot = float(data.get("lot_size", 0.02))
         if lot < 0.01 or lot > 1.0:
             return jsonify({"error": "Lot size must be between 0.01 and 1.0"}), 400
-        from database import save_memory
-        save_memory("user_settings", {"lot_size": lot})
+        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        cur = conn.cursor()
+        cur.execute("INSERT INTO bot_memory (key, value, updated_at) VALUES (%s, %s, NOW()) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_at=NOW()", ("user_settings", json.dumps({"lot_size": lot})))
+        conn.commit(); cur.close(); conn.close()
         print(f"[Settings] Lot size updated to {lot}")
         return jsonify({"status": "saved", "lot_size": lot})
     except Exception as e:
@@ -883,11 +886,16 @@ def set_lot_size():
 
 @app.route("/settings/lot-size", methods=["GET"])
 def get_lot_size():
-    if not auth(): return jsonify({"error": "unauthorized"}), 401
     try:
-        from database import load_memory
-        settings = load_memory("user_settings", {"lot_size": 0.02})
-        return jsonify({"lot_size": settings.get("lot_size", 0.02)})
+        import psycopg2
+        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        cur = conn.cursor()
+        cur.execute("SELECT value FROM bot_memory WHERE key='user_settings'")
+        row = cur.fetchone()
+        cur.close(); conn.close()
+        if row and row[0]:
+            return jsonify({"lot_size": row[0].get("lot_size", 0.02)})
+        return jsonify({"lot_size": 0.02})
     except Exception as e:
         return jsonify({"lot_size": 0.02})
 
