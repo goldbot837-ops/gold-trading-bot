@@ -32,7 +32,7 @@ START_CAPITAL   = 10000.0
 def get_lot_size():
     """Read lot size from database — set by user in dashboard."""
     try:
-        settings = load_memory("user_settings", {"lot_size": 0.02})
+        settings = load_memory("user_settings", {"lot_size": 0.01})
         lot = float(settings.get("lot_size", 0.02))
         return max(0.01, min(1.0, lot))
     except Exception:
