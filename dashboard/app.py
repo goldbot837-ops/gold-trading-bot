@@ -533,3 +533,4 @@ def clear_positions():
         return jsonify({"status": "cleared"})
     except Exception as e:
         return jsonify({"error": str(e)}), 500
+# force redeploy Mon Jun 29 17:23:26 IST 2026
