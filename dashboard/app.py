@@ -212,6 +212,113 @@ td{padding:9px 8px;border-bottom:1px solid #0f0f0f;color:#bbb}
       {% endif %}
     </div>
   </div>
+  <!-- TRADINGVIEW CHART -->
+  <div class="sec" id="chart-section" style="border:1px solid #1a1a1a;border-radius:12px;padding:20px;margin-bottom:16px;background:#0a0a0a">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+      <h3>📈 GOLD (XAU/USD) Live Chart</h3>
+      <div style="display:flex;gap:6px">
+        <button onclick="setTF('1')"   style="background:#1a1a1a;color:#888;border:1px solid #333;padding:4px 10px;border-radius:4px;cursor:pointer;font-size:11px">1m</button>
+        <button onclick="setTF('5')"   style="background:#f5c518;color:#000;border:none;padding:4px 10px;border-radius:4px;cursor:pointer;font-size:11px;font-weight:700">5m</button>
+        <button onclick="setTF('15')"  style="background:#1a1a1a;color:#888;border:1px solid #333;padding:4px 10px;border-radius:4px;cursor:pointer;font-size:11px">15m</button>
+        <button onclick="setTF('60')"  style="background:#1a1a1a;color:#888;border:1px solid #333;padding:4px 10px;border-radius:4px;cursor:pointer;font-size:11px">1h</button>
+        <button onclick="setTF('D')"   style="background:#1a1a1a;color:#888;border:1px solid #333;padding:4px 10px;border-radius:4px;cursor:pointer;font-size:11px">1D</button>
+      </div>
+    </div>
+
+    <!-- TradingView Widget -->
+    <div id="tv-chart-container" style="position:relative">
+      <div id="tradingview_chart" style="border-radius:8px;overflow:hidden"></div>
+
+      <!-- Trade levels overlay -->
+      <div id="trade-overlay" style="position:absolute;right:10px;top:10px;display:flex;flex-direction:column;gap:6px;z-index:10"></div>
+    </div>
+  </div>
+
+  <script type="text/javascript" src="https://s3.tradingview.com/tv.js"></script>
+  <script>
+  var tvWidget = null;
+  var currentTF = '5';
+
+  function buildChart(tf) {
+    currentTF = tf;
+    document.getElementById('tradingview_chart').innerHTML = '';
+    tvWidget = new TradingView.widget({
+      container_id: 'tradingview_chart',
+      symbol: 'OANDA:XAUUSD',
+      interval: tf,
+      timezone: 'Asia/Kolkata',
+      theme: 'dark',
+      style: '1',
+      locale: 'en',
+      toolbar_bg: '#0d0d0d',
+      enable_publishing: false,
+      hide_top_toolbar: false,
+      hide_legend: false,
+      save_image: false,
+      height: 450,
+      width: '100%',
+      studies: ['RSI@tv-basicstudies', 'MACD@tv-basicstudies'],
+      overrides: {
+        'paneProperties.background': '#0d0d0d',
+        'paneProperties.backgroundType': 'solid',
+        'scalesProperties.textColor': '#888',
+        'gridProperties.color': '#1a1a1a',
+      }
+    });
+  }
+
+  function setTF(tf) {
+    document.querySelectorAll('#chart-section button').forEach(b => {
+      b.style.background = '#1a1a1a';
+      b.style.color = '#888';
+      b.style.border = '1px solid #333';
+      b.style.fontWeight = 'normal';
+    });
+    event.target.style.background = '#f5c518';
+    event.target.style.color = '#000';
+    event.target.style.border = 'none';
+    event.target.style.fontWeight = '700';
+    buildChart(tf);
+  }
+
+  function updateTradeOverlay() {
+    fetch('/live-pnl')
+    .then(r => r.json())
+    .then(data => {
+      var overlay = document.getElementById('trade-overlay');
+      if (!data.positions || data.positions.length === 0) {
+        overlay.innerHTML = '';
+        return;
+      }
+      var html = '';
+      data.positions.forEach(function(p) {
+        var profit = p.pnl_dollar >= 0;
+        var color  = profit ? '#00e676' : '#ff1744';
+        var sign   = profit ? '+' : '';
+
+        html += '<div style="background:rgba(0,0,0,0.85);border:1px solid #333;border-radius:6px;padding:8px 12px;font-size:11px;min-width:180px">';
+        html += '<div style="color:#f5c518;font-weight:700;margin-bottom:6px">' + p.side + ' ' + p.qty.toFixed(4) + ' lots</div>';
+        html += '<div style="display:flex;justify-content:space-between;margin-bottom:3px">';
+        html += '<span style="color:#555">Entry</span><span style="color:#888">$' + p.entry.toFixed(2) + '</span></div>';
+        html += '<div style="display:flex;justify-content:space-between;margin-bottom:3px">';
+        html += '<span style="color:#555">Current</span><span style="color:#fff">$' + p.current.toFixed(2) + '</span></div>';
+        html += '<div style="display:flex;justify-content:space-between;margin-bottom:3px">';
+        html += '<span style="color:#ff1744">Stop Loss</span><span style="color:#ff1744">$' + p.sl.toFixed(2) + '</span></div>';
+        html += '<div style="display:flex;justify-content:space-between;margin-bottom:6px">';
+        html += '<span style="color:#00e676">Take Profit</span><span style="color:#00e676">$' + p.tp.toFixed(2) + '</span></div>';
+        html += '<div style="border-top:1px solid #222;padding-top:6px;text-align:center;color:' + color + ';font-size:15px;font-weight:700">';
+        html += sign + '$' + Math.abs(p.pnl_dollar).toFixed(2) + ' (' + sign + p.points + ' pts)</div>';
+        html += '</div>';
+      });
+      overlay.innerHTML = html;
+    }).catch(function() {});
+  }
+
+  buildChart('5');
+  updateTradeOverlay();
+  setInterval(updateTradeOverlay, 3000);
+  </script>
+
   <!-- LIVE TRADE TERMINAL -->
   <div class="sec" id="live-pnl-section" style="border:1px solid #1a1a1a;border-radius:12px;padding:20px;margin-bottom:16px;background:#0a0a0a">
     <h3 style="margin-bottom:16px">⚡ Open Trade <span id="live-price" style="font-size:12px;color:#555;font-weight:normal;margin-left:8px"></span></h3>
