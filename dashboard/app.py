@@ -212,111 +212,152 @@ td{padding:9px 8px;border-bottom:1px solid #0f0f0f;color:#bbb}
       {% endif %}
     </div>
   </div>
-  <!-- TRADINGVIEW CHART -->
+  <!-- LIGHTWEIGHT CHART -->
   <div class="sec" id="chart-section" style="border:1px solid #1a1a1a;border-radius:12px;padding:20px;margin-bottom:16px;background:#0a0a0a">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
       <h3>📈 GOLD (XAU/USD) Live Chart</h3>
-      <div style="display:flex;gap:6px">
-        <button onclick="setTF('1')"   style="background:#1a1a1a;color:#888;border:1px solid #333;padding:4px 10px;border-radius:4px;cursor:pointer;font-size:11px">1m</button>
-        <button onclick="setTF('5')"   style="background:#f5c518;color:#000;border:none;padding:4px 10px;border-radius:4px;cursor:pointer;font-size:11px;font-weight:700">5m</button>
-        <button onclick="setTF('15')"  style="background:#1a1a1a;color:#888;border:1px solid #333;padding:4px 10px;border-radius:4px;cursor:pointer;font-size:11px">15m</button>
-        <button onclick="setTF('60')"  style="background:#1a1a1a;color:#888;border:1px solid #333;padding:4px 10px;border-radius:4px;cursor:pointer;font-size:11px">1h</button>
-        <button onclick="setTF('D')"   style="background:#1a1a1a;color:#888;border:1px solid #333;padding:4px 10px;border-radius:4px;cursor:pointer;font-size:11px">1D</button>
+      <div style="display:flex;gap:6px" id="tf-buttons">
+        <button onclick="switchTF(this,'1min')"  style="background:#1a1a1a;color:#888;border:1px solid #333;padding:4px 10px;border-radius:4px;cursor:pointer;font-size:11px">1m</button>
+        <button onclick="switchTF(this,'5min')"  style="background:#f5c518;color:#000;border:none;padding:4px 10px;border-radius:4px;cursor:pointer;font-size:11px;font-weight:700">5m</button>
+        <button onclick="switchTF(this,'15min')" style="background:#1a1a1a;color:#888;border:1px solid #333;padding:4px 10px;border-radius:4px;cursor:pointer;font-size:11px">15m</button>
+        <button onclick="switchTF(this,'1h')"    style="background:#1a1a1a;color:#888;border:1px solid #333;padding:4px 10px;border-radius:4px;cursor:pointer;font-size:11px">1h</button>
+        <button onclick="switchTF(this,'1day')"  style="background:#1a1a1a;color:#888;border:1px solid #333;padding:4px 10px;border-radius:4px;cursor:pointer;font-size:11px">1D</button>
       </div>
     </div>
-
-    <!-- TradingView Widget -->
-    <div id="tv-chart-container" style="position:relative">
-      <div id="tradingview_chart" style="border-radius:8px;overflow:hidden"></div>
-
-      <!-- Trade levels overlay -->
-      <div id="trade-overlay" style="position:absolute;right:10px;top:10px;display:flex;flex-direction:column;gap:6px;z-index:10"></div>
-    </div>
+    <div id="lwchart" style="width:100%;height:450px;border-radius:8px;overflow:hidden"></div>
   </div>
 
-  <script type="text/javascript" src="https://s3.tradingview.com/tv.js"></script>
+  <script>window._tdkey='{{ tdkey }}';</script>
+  <script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
   <script>
-  var tvWidget = null;
-  var currentTF = '5';
+  var lwChart = null;
+  var candleSeries = null;
+  var lineSeries = {};
+  var currentInterval = '5min';
+  var API_KEY = '{{twelve_api_key}}';
 
-  function buildChart(tf) {
-    currentTF = tf;
-    document.getElementById('tradingview_chart').innerHTML = '';
-    tvWidget = new TradingView.widget({
-      container_id: 'tradingview_chart',
-      symbol: 'OANDA:XAUUSD',
-      interval: tf,
-      timezone: 'Asia/Kolkata',
-      theme: 'dark',
-      style: '1',
-      locale: 'en',
-      toolbar_bg: '#0d0d0d',
-      enable_publishing: false,
-      hide_top_toolbar: false,
-      hide_legend: false,
-      save_image: false,
+  function initChart() {
+    var container = document.getElementById('lwchart');
+    lwChart = LightweightCharts.createChart(container, {
+      width: container.clientWidth,
       height: 450,
-      width: '100%',
-      studies: ['RSI@tv-basicstudies', 'MACD@tv-basicstudies'],
-      overrides: {
-        'paneProperties.background': '#0d0d0d',
-        'paneProperties.backgroundType': 'solid',
-        'scalesProperties.textColor': '#888',
-        'gridProperties.color': '#1a1a1a',
-      }
+      layout: { background: { color: '#0d0d0d' }, textColor: '#888' },
+      grid: { vertLines: { color: '#1a1a1a' }, horzLines: { color: '#1a1a1a' } },
+      crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
+      rightPriceScale: { borderColor: '#1a1a1a' },
+      timeScale: { borderColor: '#1a1a1a', timeVisible: true, secondsVisible: false },
     });
+    candleSeries = lwChart.addCandlestickSeries({
+      upColor: '#00e676', downColor: '#ff1744',
+      borderUpColor: '#00e676', borderDownColor: '#ff1744',
+      wickUpColor: '#00e676', wickDownColor: '#ff1744',
+    });
+    loadCandles(currentInterval);
+    setInterval(function() { loadCandles(currentInterval); }, 60000);
+    setInterval(updateTradeLevels, 3000);
   }
 
-  function setTF(tf) {
-    document.querySelectorAll('#chart-section button').forEach(b => {
+  function loadCandles(interval) {
+    fetch('https://api.twelvedata.com/time_series?symbol=XAU/USD&interval=' + interval + '&outputsize=100&apikey=' + (window._tdkey||'') + '&format=JSON')
+    .then(r => r.json())
+    .then(data => {
+      if (!data.values) return;
+      var candles = data.values.map(function(d) {
+        return {
+          time: Math.floor(new Date(d.datetime).getTime() / 1000),
+          open: parseFloat(d.open),
+          high: parseFloat(d.high),
+          low: parseFloat(d.low),
+          close: parseFloat(d.close),
+        };
+      }).reverse();
+      candleSeries.setData(candles);
+      lwChart.timeScale().fitContent();
+    }).catch(function(e) { console.log('Chart data error:', e); });
+  }
+
+  function updateTradeLevels() {
+    fetch('/live-pnl')
+    .then(r => r.json())
+    .then(data => {
+      // Remove old lines
+      Object.values(lineSeries).forEach(function(s) { try { lwChart.removeSeries(s); } catch(e){} });
+      lineSeries = {};
+
+      if (!data.positions || data.positions.length === 0) return;
+
+      data.positions.forEach(function(p) {
+        var profit = p.pnl_dollar >= 0;
+        var sign   = profit ? '+' : '';
+
+        // Entry line - blue
+        lineSeries['entry'] = lwChart.addLineSeries({
+          color: '#2196f3', lineWidth: 2, lineStyle: 1,
+          lastValueVisible: true, priceLineVisible: false,
+          title: 'ENTRY $' + p.entry.toFixed(2),
+        });
+        lineSeries['entry'].setData([
+          {time: Math.floor(Date.now()/1000) - 86400, value: p.entry},
+          {time: Math.floor(Date.now()/1000), value: p.entry}
+        ]);
+
+        // Stop Loss line - red
+        lineSeries['sl'] = lwChart.addLineSeries({
+          color: '#ff1744', lineWidth: 2, lineStyle: 2,
+          lastValueVisible: true, priceLineVisible: false,
+          title: 'SL $' + p.sl.toFixed(2),
+        });
+        lineSeries['sl'].setData([
+          {time: Math.floor(Date.now()/1000) - 86400, value: p.sl},
+          {time: Math.floor(Date.now()/1000), value: p.sl}
+        ]);
+
+        // Take Profit line - green
+        lineSeries['tp'] = lwChart.addLineSeries({
+          color: '#00e676', lineWidth: 2, lineStyle: 2,
+          lastValueVisible: true, priceLineVisible: false,
+          title: 'TP $' + p.tp.toFixed(2),
+        });
+        lineSeries['tp'].setData([
+          {time: Math.floor(Date.now()/1000) - 86400, value: p.tp},
+          {time: Math.floor(Date.now()/1000), value: p.tp}
+        ]);
+
+        // Current P&L line
+        lineSeries['current'] = lwChart.addLineSeries({
+          color: profit ? '#00e676' : '#ff1744',
+          lineWidth: 1, lineStyle: 0,
+          lastValueVisible: true, priceLineVisible: false,
+          title: sign + '$' + Math.abs(p.pnl_dollar).toFixed(2) + ' (' + sign + p.points + 'pts)',
+        });
+        lineSeries['current'].setData([
+          {time: Math.floor(Date.now()/1000) - 86400, value: p.current},
+          {time: Math.floor(Date.now()/1000), value: p.current}
+        ]);
+      });
+    }).catch(function(){});
+  }
+
+  function switchTF(btn, interval) {
+    document.querySelectorAll('#tf-buttons button').forEach(function(b) {
       b.style.background = '#1a1a1a';
       b.style.color = '#888';
       b.style.border = '1px solid #333';
       b.style.fontWeight = 'normal';
     });
-    event.target.style.background = '#f5c518';
-    event.target.style.color = '#000';
-    event.target.style.border = 'none';
-    event.target.style.fontWeight = '700';
-    buildChart(tf);
+    btn.style.background = '#f5c518';
+    btn.style.color = '#000';
+    btn.style.border = 'none';
+    btn.style.fontWeight = '700';
+    currentInterval = interval;
+    loadCandles(interval);
   }
 
-  function updateTradeOverlay() {
-    fetch('/live-pnl')
-    .then(r => r.json())
-    .then(data => {
-      var overlay = document.getElementById('trade-overlay');
-      if (!data.positions || data.positions.length === 0) {
-        overlay.innerHTML = '';
-        return;
-      }
-      var html = '';
-      data.positions.forEach(function(p) {
-        var profit = p.pnl_dollar >= 0;
-        var color  = profit ? '#00e676' : '#ff1744';
-        var sign   = profit ? '+' : '';
+  window.addEventListener('resize', function() {
+    if (lwChart) lwChart.applyOptions({ width: document.getElementById('lwchart').clientWidth });
+  });
 
-        html += '<div style="background:rgba(0,0,0,0.85);border:1px solid #333;border-radius:6px;padding:8px 12px;font-size:11px;min-width:180px">';
-        html += '<div style="color:#f5c518;font-weight:700;margin-bottom:6px">' + p.side + ' ' + p.qty.toFixed(4) + ' lots</div>';
-        html += '<div style="display:flex;justify-content:space-between;margin-bottom:3px">';
-        html += '<span style="color:#555">Entry</span><span style="color:#888">$' + p.entry.toFixed(2) + '</span></div>';
-        html += '<div style="display:flex;justify-content:space-between;margin-bottom:3px">';
-        html += '<span style="color:#555">Current</span><span style="color:#fff">$' + p.current.toFixed(2) + '</span></div>';
-        html += '<div style="display:flex;justify-content:space-between;margin-bottom:3px">';
-        html += '<span style="color:#ff1744">Stop Loss</span><span style="color:#ff1744">$' + p.sl.toFixed(2) + '</span></div>';
-        html += '<div style="display:flex;justify-content:space-between;margin-bottom:6px">';
-        html += '<span style="color:#00e676">Take Profit</span><span style="color:#00e676">$' + p.tp.toFixed(2) + '</span></div>';
-        html += '<div style="border-top:1px solid #222;padding-top:6px;text-align:center;color:' + color + ';font-size:15px;font-weight:700">';
-        html += sign + '$' + Math.abs(p.pnl_dollar).toFixed(2) + ' (' + sign + p.points + ' pts)</div>';
-        html += '</div>';
-      });
-      overlay.innerHTML = html;
-    }).catch(function() {});
-  }
-
-  buildChart('5');
-  updateTradeOverlay();
-  setInterval(updateTradeOverlay, 3000);
+  initChart();
   </script>
 
   <!-- LIVE TRADE TERMINAL -->
@@ -787,8 +828,9 @@ def index():
         cb       = type("CB", (), cb_dict)()
         lessons_raw = params.get("total_lessons", [])
         lessons  = [LV(l) for l in reversed(lessons_raw[-10:])]
+        tdkey = os.environ.get('TWELVE_DATA_API_KEY', '')
         return render_template_string(MAIN,
-            gprice=gold_price, glive=gold_live,
+            tdkey=tdkey, gprice=gold_price, glive=gold_live,
             r=type("R",(),report)(),
             history=hist, upd=last_updated,
             progress=progress, equity=equity_history,
