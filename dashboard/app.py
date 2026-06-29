@@ -212,6 +212,71 @@ td{padding:9px 8px;border-bottom:1px solid #0f0f0f;color:#bbb}
       {% endif %}
     </div>
   </div>
+  <!-- LIVE PNL WIDGET -->
+  <div class="sec" id="live-pnl-section" style="border:1px solid #1a1a1a;border-radius:12px;padding:20px;margin-bottom:16px;background:#0a0a0a">
+    <h3 style="margin-bottom:16px">⚡ Live P&amp;L <span id="live-price" style="font-size:13px;color:#888;font-weight:normal;margin-left:8px"></span></h3>
+    <div id="live-pnl-container">
+      <div style="color:#333;font-size:12px">Waiting for open position...</div>
+    </div>
+    <div id="live-total" style="margin-top:12px;font-size:22px;font-weight:700;display:none"></div>
+  </div>
+
+  <script>
+  function updateLivePnl() {
+    fetch('/live-pnl')
+    .then(r => r.json())
+    .then(data => {
+      document.getElementById('live-price').textContent = data.gold_price ? '(XAU/USD $' + data.gold_price.toFixed(2) + ')' : '';
+
+      if (!data.positions || data.positions.length === 0) {
+        document.getElementById('live-pnl-container').innerHTML = '<div style="color:#333;font-size:12px">No open position</div>';
+        document.getElementById('live-total').style.display = 'none';
+        return;
+      }
+
+      let html = '';
+      data.positions.forEach(p => {
+        const profit = p.pnl_dollar >= 0;
+        const color  = profit ? '#00e676' : '#ff1744';
+        const sign   = profit ? '+' : '';
+        const arrow  = profit ? '▲' : '▼';
+        html += `
+        <div style="background:#111;border-radius:8px;padding:14px;margin-bottom:10px;border-left:3px solid ${color}">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+            <span style="color:#888;font-size:11px">${p.id} · ${p.side}</span>
+            <span style="color:${color};font-size:28px;font-weight:700;font-family:monospace">${sign}$${Math.abs(p.pnl_dollar).toFixed(2)}</span>
+          </div>
+          <div style="display:flex;gap:20px;font-size:11px;color:#555">
+            <span>Entry <span style="color:#888">$${p.entry.toFixed(2)}</span></span>
+            <span>Now <span style="color:#fff">$${p.current.toFixed(2)}</span></span>
+            <span>${arrow} <span style="color:${color}">${sign}${p.pnl_pct.toFixed(3)}%</span></span>
+          </div>
+          <div style="margin-top:8px">
+            <div style="display:flex;justify-content:space-between;font-size:10px;color:#444;margin-bottom:4px">
+              <span>SL $${p.sl.toFixed(2)} (-$${p.risk_dollar.toFixed(2)})</span>
+              <span>TP $${p.tp.toFixed(2)} (+$${p.reward_dollar.toFixed(2)})</span>
+            </div>
+            <div style="background:#1a1a1a;border-radius:4px;height:4px;position:relative">
+              <div style="position:absolute;left:0;top:0;height:100%;border-radius:4px;background:${color};width:${Math.min(100,Math.max(0,((p.current-p.sl)/(p.tp-p.sl))*100)).toFixed(1)}%"></div>
+            </div>
+          </div>
+        </div>`;
+      });
+
+      document.getElementById('live-pnl-container').innerHTML = html;
+
+      const total = data.total_pnl;
+      const totalEl = document.getElementById('live-total');
+      totalEl.style.display = 'block';
+      totalEl.style.color = total >= 0 ? '#00e676' : '#ff1744';
+      totalEl.textContent = (total >= 0 ? '+' : '') + '$' + total.toFixed(2) + ' total';
+    })
+    .catch(() => {});
+  }
+  updateLivePnl();
+  setInterval(updateLivePnl, 3000);
+  </script>
+
   <div class="sec" id="positions">
     <h3>Open Positions (<span id="pos-count">...</span>)</h3>
     <div id="positions-container">Loading...</div>
@@ -448,6 +513,50 @@ def close(pos_id):
     try: broker.close_position(pos_id, reason="manual")
     except Exception as e: print(f"Close error: {e}")
     return redirect("/")
+
+@app.route("/live-pnl")
+def live_pnl():
+    try:
+        import psycopg2
+        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        cur = conn.cursor()
+        cur.execute("SELECT value FROM bot_memory WHERE key='open_positions'")
+        row = cur.fetchone()
+        cur.close(); conn.close()
+        px = gold_price or 0
+        if row and row[0]:
+            positions = []
+            total_pnl = 0
+            for p in row[0].values():
+                qty   = p["qty"]
+                entry = p["open_price"]
+                side  = p["side"]
+                sl    = p["stop_loss"]
+                tp    = p["take_profit"]
+                if side == "LONG":
+                    pnl_dollar = (px - entry) * qty
+                    risk       = (entry - sl) * qty
+                    reward     = (tp - entry) * qty
+                else:
+                    pnl_dollar = (entry - px) * qty
+                    risk       = (sl - entry) * qty
+                    reward     = (entry - tp) * qty
+                total_pnl += pnl_dollar
+                positions.append({
+                    "id": p["id"], "side": side,
+                    "entry": round(entry, 2), "current": round(px, 2),
+                    "qty": round(qty, 5),
+                    "pnl_dollar": round(pnl_dollar, 2),
+                    "pnl_pct": round((pnl_dollar / (entry * qty)) * 100, 3),
+                    "risk_dollar": round(risk, 2),
+                    "reward_dollar": round(reward, 2),
+                    "sl": round(sl, 2), "tp": round(tp, 2),
+                    "rr": round(reward / risk, 2) if risk > 0 else 0,
+                })
+            return jsonify({"positions": positions, "total_pnl": round(total_pnl, 2), "gold_price": round(px, 2)})
+        return jsonify({"positions": [], "total_pnl": 0, "gold_price": round(px, 2)})
+    except Exception as e:
+        return jsonify({"error": str(e), "positions": [], "total_pnl": 0})
 
 @app.route("/positions-data")
 def positions_data():
