@@ -4,3 +4,7 @@ requests
 pandas
 numpy
 psycopg2-binary
+ta
+httpx
+schedule
+python-dotenv
