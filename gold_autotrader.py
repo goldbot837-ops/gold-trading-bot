@@ -454,7 +454,7 @@ def loop():
         # London runs every 5 minutes in ALL regimes
         # (has its own killzone time gate + news guard inside)
         run_london(regime)
-run_poc_5m(regime)
+        run_poc_5m(regime)
 
         # Full strategy check every 4 hours (48 × 5min)
         if poc_counter >= 48:
