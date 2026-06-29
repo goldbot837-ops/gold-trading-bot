@@ -592,6 +592,10 @@ def live_pnl():
         row = cur.fetchone()
         cur.close(); conn.close()
         px = gold_price or 0
+
+        SPREAD_POINTS = 25
+        POINT_VALUE   = 0.01  # $ per point per 0.01 lot
+
         if row and row[0]:
             positions = []
             total_pnl = 0
@@ -601,28 +605,53 @@ def live_pnl():
                 side  = p["side"]
                 sl    = p["stop_loss"]
                 tp    = p["take_profit"]
+
+                point_value  = (qty / 0.01) * POINT_VALUE
+                spread_cost  = SPREAD_POINTS * point_value
+
                 if side == "LONG":
-                    pnl_dollar = (px - entry) * qty
-                    risk       = (entry - sl) * qty
-                    reward     = (tp - entry) * qty
+                    points     = round((px - entry) * 100)
+                    pnl_dollar = points * point_value - spread_cost
+                    sl_points  = round((entry - sl) * 100)
+                    tp_points  = round((tp - entry) * 100)
+                    risk       = sl_points * point_value + spread_cost
+                    reward     = tp_points * point_value - spread_cost
                 else:
-                    pnl_dollar = (entry - px) * qty
-                    risk       = (sl - entry) * qty
-                    reward     = (entry - tp) * qty
+                    points     = round((entry - px) * 100)
+                    pnl_dollar = points * point_value - spread_cost
+                    sl_points  = round((sl - entry) * 100)
+                    tp_points  = round((entry - tp) * 100)
+                    risk       = sl_points * point_value + spread_cost
+                    reward     = tp_points * point_value - spread_cost
+
                 total_pnl += pnl_dollar
                 positions.append({
-                    "id": p["id"], "side": side,
-                    "entry": round(entry, 2), "current": round(px, 2),
-                    "qty": round(qty, 5),
-                    "pnl_dollar": round(pnl_dollar, 2),
-                    "pnl_pct": round((pnl_dollar / (entry * qty)) * 100, 3),
-                    "risk_dollar": round(risk, 2),
-                    "reward_dollar": round(reward, 2),
-                    "sl": round(sl, 2), "tp": round(tp, 2),
-                    "rr": round(reward / risk, 2) if risk > 0 else 0,
+                    "id":           p["id"],
+                    "side":         side,
+                    "entry":        round(entry, 2),
+                    "current":      round(px, 2),
+                    "qty":          round(qty, 4),
+                    "points":       points,
+                    "pnl_dollar":   round(pnl_dollar, 2),
+                    "pnl_pct":      round((pnl_dollar / (entry * qty)) * 100, 3),
+                    "spread_pts":   SPREAD_POINTS,
+                    "spread_dollar":round(spread_cost, 2),
+                    "point_value":  round(point_value, 4),
+                    "sl":           round(sl, 2),
+                    "tp":           round(tp, 2),
+                    "sl_points":    sl_points,
+                    "tp_points":    tp_points,
+                    "risk_dollar":  round(risk, 2),
+                    "reward_dollar":round(reward, 2),
+                    "rr":           round(reward / risk, 2) if risk > 0 else 0,
+                    "open_time":    p["open_time"],
                 })
-            open_times = {p["id"]: p["open_time"] for p in row[0].values()}
-            return jsonify({"positions": positions, "total_pnl": round(total_pnl, 2), "gold_price": round(px, 2), "open_times": open_times})
+            return jsonify({
+                "positions":  positions,
+                "total_pnl":  round(total_pnl, 2),
+                "gold_price": round(px, 2),
+                "open_times": {p["id"]: p["open_time"] for p in row[0].values()}
+            })
         return jsonify({"positions": [], "total_pnl": 0, "gold_price": round(px, 2)})
     except Exception as e:
         return jsonify({"error": str(e), "positions": [], "total_pnl": 0})
