@@ -212,155 +212,40 @@ td{padding:9px 8px;border-bottom:1px solid #0f0f0f;color:#bbb}
       {% endif %}
     </div>
   </div>
-  <!-- LIGHTWEIGHT CHART -->
+  <!-- TRADINGVIEW CHART -->
   <div class="sec" id="chart-section" style="border:1px solid #1a1a1a;border-radius:12px;padding:20px;margin-bottom:16px;background:#0a0a0a">
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
-      <h3>📈 GOLD (XAU/USD) Live Chart</h3>
-      <div style="display:flex;gap:6px" id="tf-buttons">
-        <button onclick="switchTF(this,'1min')"  style="background:#1a1a1a;color:#888;border:1px solid #333;padding:4px 10px;border-radius:4px;cursor:pointer;font-size:11px">1m</button>
-        <button onclick="switchTF(this,'5min')"  style="background:#f5c518;color:#000;border:none;padding:4px 10px;border-radius:4px;cursor:pointer;font-size:11px;font-weight:700">5m</button>
-        <button onclick="switchTF(this,'15min')" style="background:#1a1a1a;color:#888;border:1px solid #333;padding:4px 10px;border-radius:4px;cursor:pointer;font-size:11px">15m</button>
-        <button onclick="switchTF(this,'1h')"    style="background:#1a1a1a;color:#888;border:1px solid #333;padding:4px 10px;border-radius:4px;cursor:pointer;font-size:11px">1h</button>
-        <button onclick="switchTF(this,'1day')"  style="background:#1a1a1a;color:#888;border:1px solid #333;padding:4px 10px;border-radius:4px;cursor:pointer;font-size:11px">1D</button>
-      </div>
-    </div>
-    <div id="lwchart" style="width:100%;height:450px;border-radius:8px;overflow:hidden"></div>
+    <h3 style="margin-bottom:12px">📈 GOLD (XAU/USD) Live Chart</h3>
+    <div id="tradingview_chart"></div>
   </div>
 
-  <script>window._tdkey='{{ tdkey }}';</script>
-  <script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
+  <script type="text/javascript" src="https://s3.tradingview.com/tv.js"></script>
   <script>
-  var lwChart = null;
-  var candleSeries = null;
-  var lineSeries = {};
-  var currentInterval = '5min';
-  var API_KEY = '{{twelve_api_key}}';
-
-  function initChart() {
-    var container = document.getElementById('lwchart');
-    lwChart = LightweightCharts.createChart(container, {
-      width: container.clientWidth,
-      height: 450,
-      layout: { background: { color: '#0d0d0d' }, textColor: '#888' },
-      grid: { vertLines: { color: '#1a1a1a' }, horzLines: { color: '#1a1a1a' } },
-      crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
-      rightPriceScale: { borderColor: '#1a1a1a' },
-      timeScale: { borderColor: '#1a1a1a', timeVisible: true, secondsVisible: false },
-    });
-    candleSeries = lwChart.addCandlestickSeries({
-      upColor: '#00e676', downColor: '#ff1744',
-      borderUpColor: '#00e676', borderDownColor: '#ff1744',
-      wickUpColor: '#00e676', wickDownColor: '#ff1744',
-    });
-    loadCandles(currentInterval);
-    setInterval(function() { loadCandles(currentInterval); }, 60000);
-    setInterval(updateTradeLevels, 3000);
-  }
-
-  function loadCandles(interval) {
-    fetch('https://api.twelvedata.com/time_series?symbol=XAU/USD&interval=' + interval + '&outputsize=100&apikey=' + (window._tdkey||'') + '&format=JSON')
-    .then(r => r.json())
-    .then(data => {
-      if (!data.values) return;
-      var candles = data.values.map(function(d) {
-        return {
-          time: Math.floor(new Date(d.datetime).getTime() / 1000),
-          open: parseFloat(d.open),
-          high: parseFloat(d.high),
-          low: parseFloat(d.low),
-          close: parseFloat(d.close),
-        };
-      }).reverse();
-      candleSeries.setData(candles);
-      lwChart.timeScale().fitContent();
-    }).catch(function(e) { console.log('Chart data error:', e); });
-  }
-
-  function updateTradeLevels() {
-    fetch('/live-pnl')
-    .then(r => r.json())
-    .then(data => {
-      // Remove old lines
-      Object.values(lineSeries).forEach(function(s) { try { lwChart.removeSeries(s); } catch(e){} });
-      lineSeries = {};
-
-      if (!data.positions || data.positions.length === 0) return;
-
-      data.positions.forEach(function(p) {
-        var profit = p.pnl_dollar >= 0;
-        var sign   = profit ? '+' : '';
-
-        // Entry line - blue
-        lineSeries['entry'] = lwChart.addLineSeries({
-          color: '#2196f3', lineWidth: 2, lineStyle: 1,
-          lastValueVisible: true, priceLineVisible: false,
-          title: 'ENTRY $' + p.entry.toFixed(2),
-        });
-        lineSeries['entry'].setData([
-          {time: Math.floor(Date.now()/1000) - 86400, value: p.entry},
-          {time: Math.floor(Date.now()/1000), value: p.entry}
-        ]);
-
-        // Stop Loss line - red
-        lineSeries['sl'] = lwChart.addLineSeries({
-          color: '#ff1744', lineWidth: 2, lineStyle: 2,
-          lastValueVisible: true, priceLineVisible: false,
-          title: 'SL $' + p.sl.toFixed(2),
-        });
-        lineSeries['sl'].setData([
-          {time: Math.floor(Date.now()/1000) - 86400, value: p.sl},
-          {time: Math.floor(Date.now()/1000), value: p.sl}
-        ]);
-
-        // Take Profit line - green
-        lineSeries['tp'] = lwChart.addLineSeries({
-          color: '#00e676', lineWidth: 2, lineStyle: 2,
-          lastValueVisible: true, priceLineVisible: false,
-          title: 'TP $' + p.tp.toFixed(2),
-        });
-        lineSeries['tp'].setData([
-          {time: Math.floor(Date.now()/1000) - 86400, value: p.tp},
-          {time: Math.floor(Date.now()/1000), value: p.tp}
-        ]);
-
-        // Current P&L line
-        lineSeries['current'] = lwChart.addLineSeries({
-          color: profit ? '#00e676' : '#ff1744',
-          lineWidth: 1, lineStyle: 0,
-          lastValueVisible: true, priceLineVisible: false,
-          title: sign + '$' + Math.abs(p.pnl_dollar).toFixed(2) + ' (' + sign + p.points + 'pts)',
-        });
-        lineSeries['current'].setData([
-          {time: Math.floor(Date.now()/1000) - 86400, value: p.current},
-          {time: Math.floor(Date.now()/1000), value: p.current}
-        ]);
-      });
-    }).catch(function(){});
-  }
-
-  function switchTF(btn, interval) {
-    document.querySelectorAll('#tf-buttons button').forEach(function(b) {
-      b.style.background = '#1a1a1a';
-      b.style.color = '#888';
-      b.style.border = '1px solid #333';
-      b.style.fontWeight = 'normal';
-    });
-    btn.style.background = '#f5c518';
-    btn.style.color = '#000';
-    btn.style.border = 'none';
-    btn.style.fontWeight = '700';
-    currentInterval = interval;
-    loadCandles(interval);
-  }
-
-  window.addEventListener('resize', function() {
-    if (lwChart) lwChart.applyOptions({ width: document.getElementById('lwchart').clientWidth });
+  new TradingView.widget({
+    container_id: "tradingview_chart",
+    symbol: "OANDA:XAUUSD",
+    interval: "5",
+    timezone: "Asia/Kolkata",
+    theme: "dark",
+    style: "1",
+    locale: "en",
+    toolbar_bg: "#0d0d0d",
+    enable_publishing: false,
+    hide_top_toolbar: false,
+    hide_legend: false,
+    save_image: false,
+    studies: [],
+    height: 450,
+    width: "100%",
+    overrides: {
+      "paneProperties.background": "#0d0d0d",
+      "paneProperties.backgroundType": "solid",
+      "scalesProperties.textColor": "#888",
+      "gridProperties.color": "#1a1a1a",
+    }
   });
-
-  initChart();
   </script>
 
-  <!-- LIVE TRADE TERMINAL -->
+    <!-- LIVE TRADE TERMINAL -->
   <div class="sec" id="live-pnl-section" style="border:1px solid #1a1a1a;border-radius:12px;padding:20px;margin-bottom:16px;background:#0a0a0a">
     <h3 style="margin-bottom:16px">⚡ Open Trade <span id="live-price" style="font-size:12px;color:#555;font-weight:normal;margin-left:8px"></span></h3>
     <div id="live-pnl-container"><div style="color:#333;font-size:12px">No open position</div></div>
