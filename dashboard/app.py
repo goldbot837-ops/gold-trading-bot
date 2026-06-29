@@ -213,21 +213,35 @@ td{padding:9px 8px;border-bottom:1px solid #0f0f0f;color:#bbb}
     </div>
   </div>
   <div class="sec" id="positions">
-    <h3>Open Positions ({{r.open_positions|length}})</h3>
-    {% if r.open_positions %}
-    <table>
-      <tr><th>ID</th><th>Side</th><th>Open Price</th><th>Current</th><th>Unrealized</th><th>Stop</th><th>Target</th></tr>
-      {% for p in r.open_positions %}
-      <tr>
-        <td class="gold">{{p.id}}</td>
-        <td class="{{'g' if p.side=='LONG' else 'r'}}">{{p.side}}</td>
-        <td>${{"%.2f"|format(p.open_price)}}</td>
-        <td>${{"%.2f"|format(p.current_px)}}</td>
-        <td class="{{'g' if p.unrealized>=0 else 'r'}}">${{"%+.2f"|format(p.unrealized)}}</td>
-        <td class="r">${{"%.2f"|format(p.stop_loss)}}</td>
-        <td class="g">${{"%.2f"|format(p.take_profit)}}</td>
-      </tr>
-      {% endfor %}
+    <h3>Open Positions (<span id="pos-count">...</span>)</h3>
+    <div id="positions-container">Loading...</div>
+    <script>
+    function loadPositions() {
+        fetch('/positions-data')
+        .then(r => r.json())
+        .then(data => {
+            document.getElementById('pos-count').textContent = data.count;
+            if (data.count === 0) {
+                document.getElementById('positions-container').innerHTML = '<p style="color:#333;font-size:12px">No open positions. Auto-trader opens when conditions are met.</p>';
+            } else {
+                let html = '<table><tr><th>ID</th><th>Side</th><th>Open Price</th><th>Current</th><th>Unrealized</th><th>Stop</th><th>Target</th></tr>';
+                data.positions.forEach(p => {
+                    const cls = p.side === 'LONG' ? 'g' : 'r';
+                    const unrCls = p.unrealized >= 0 ? 'g' : 'r';
+                    html += `<tr><td class="gold">${p.id}</td><td class="${cls}">${p.side}</td><td>$${p.open_price.toFixed(2)}</td><td>$${p.current_px.toFixed(2)}</td><td class="${unrCls}">$${p.unrealized >= 0 ? '+' : ''}${p.unrealized.toFixed(2)}</td><td class="r">$${p.stop_loss.toFixed(2)}</td><td class="g">$${p.take_profit.toFixed(2)}</td></tr>`;
+                });
+                html += '</table>';
+                document.getElementById('positions-container').innerHTML = html;
+            }
+        })
+        .catch(e => {
+            document.getElementById('positions-container').innerHTML = '<p style="color:#555">Error loading positions</p>';
+        });
+    }
+    loadPositions();
+    setInterval(loadPositions, 15000);
+    </script>
+    {% if False %}
     </table>
     {% else %}<p style="color:#333;font-size:12px">No open positions. Auto-trader opens when conditions are met.</p>{% endif %}
   </div>
@@ -434,6 +448,31 @@ def close(pos_id):
     try: broker.close_position(pos_id, reason="manual")
     except Exception as e: print(f"Close error: {e}")
     return redirect("/")
+
+@app.route("/positions-data")
+def positions_data():
+    """Direct DB read for open positions - no broker memory involved."""
+    try:
+        import psycopg2
+        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@postgres.railway.internal:5432/railway")
+        cur = conn.cursor()
+        cur.execute("SELECT value FROM bot_memory WHERE key='open_positions'")
+        row = cur.fetchone()
+        cur.close(); conn.close()
+        px = gold_price or 0
+        if row and row[0]:
+            positions = [
+                {"id": p["id"], "symbol": p.get("symbol","GOLD"),
+                 "side": p["side"], "qty": round(p["qty"],8),
+                 "open_price": p["open_price"], "current_px": round(px,2),
+                 "stop_loss": round(p["stop_loss"],2),
+                 "take_profit": round(p["take_profit"],2),
+                 "unrealized": round((px-p["open_price"])*p["qty"] if p["side"]=="LONG" else (p["open_price"]-px)*p["qty"],2)}
+                for p in row[0].values()]
+            return jsonify({"positions": positions, "count": len(positions)})
+        return jsonify({"positions": [], "count": 0})
+    except Exception as e:
+        return jsonify({"error": str(e), "positions": [], "count": 0})
 
 @app.route("/api/debug")
 def api_debug():
