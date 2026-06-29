@@ -4,6 +4,9 @@ import psycopg2
 from datetime import datetime
 
 def get_conn():
+    database_url = os.environ.get("DATABASE_URL", "")
+    if database_url:
+        return psycopg2.connect(database_url)
     return psycopg2.connect(
         host     = os.environ.get("PGHOST", "localhost"),
         port     = os.environ.get("PGPORT", "5432"),
