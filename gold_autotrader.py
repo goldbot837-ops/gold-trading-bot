@@ -521,5 +521,8 @@ if __name__ == "__main__":
     print("  All trades saved to PostgreSQL")
     print("  Stops checked every 5 minutes")
     print("="*55)
+    import time
+    print("[Startup] Waiting 10s before first run to allow DB sync...")
+    time.sleep(10)
     run_once()
     loop()
