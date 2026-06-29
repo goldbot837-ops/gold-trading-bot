@@ -11,15 +11,26 @@ HIGH_IMPACT_KEYWORDS = [
     "powell", "warsh", "federal reserve", "rate decision"
 ]
 
+_calendar_cache = []
+_calendar_fetched_at = None
+CACHE_MINUTES = 60
+
 def _fetch_ff_calendar():
+    global _calendar_cache, _calendar_fetched_at
+    now = datetime.now(timezone.utc)
+    if _calendar_fetched_at and (now - _calendar_fetched_at).seconds < CACHE_MINUTES * 60:
+        return _calendar_cache
     try:
         url = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
         req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
         r   = urllib.request.urlopen(req, timeout=8)
-        return json.loads(r.read())
+        _calendar_cache = json.loads(r.read())
+        _calendar_fetched_at = now
+        print(f"[NewsGuard] Calendar refreshed — {len(_calendar_cache)} events loaded")
+        return _calendar_cache
     except Exception as e:
         print(f"[NewsGuard] Calendar fetch failed: {e}")
-        return []
+        return _calendar_cache
 
 def get_upcoming_high_impact():
     events  = _fetch_ff_calendar()
