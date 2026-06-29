@@ -418,3 +418,76 @@ if __name__=="__main__":
     port = int(os.environ.get("PORT", 5000))
     print(f"\n  Gold Trading Dashboard → http://0.0.0.0:{port}\n")
     app.run(host="0.0.0.0", port=port, debug=False)
+
+
+# ─────────────────────────────────────────────
+#  TradingView POC 5min Webhook
+#  TradingView alert message format (JSON):
+#  {"action": "buy", "price": 3345.50, "poc": 3340.00}
+#  {"action": "sell", "price": 3338.20, "poc": 3340.00}
+# ─────────────────────────────────────────────
+@app.route("/webhook/tv-poc", methods=["POST"])
+def tv_poc_webhook():
+    try:
+        # Verify webhook secret
+        secret = request.args.get("secret", "")
+        expected = os.environ.get("WEBHOOK_SECRET", "sameer-poc-2026")
+        if secret != expected:
+            return jsonify({"error": "unauthorized"}), 401
+
+        data   = request.get_json(force=True)
+        action = data.get("action", "").lower()   # "buy" or "sell"
+        price  = float(data.get("price", 0))
+        poc    = float(data.get("poc", 0))
+
+        if action not in ("buy", "sell"):
+            return jsonify({"error": "invalid action"}), 400
+        if price <= 0:
+            return jsonify({"error": "invalid price"}), 400
+
+        print(f"\n[TV_POC WEBHOOK] {datetime.now().strftime('%H:%M:%S')} | action={action} | price=${price:,.2f} | poc=${poc:,.2f}")
+
+        # Import here to avoid circular imports
+        from strategies.tv_poc_5m_strategy import TVPoc5mStrategy
+        from database import save_memory, load_memory
+        from brain import BotBrain
+        from news_guard import safe_to_trade
+
+        # News guard check
+        safe, reason = safe_to_trade()
+        if not safe:
+            print(f"  [TV_POC] ⛔ Blocked by news guard: {reason}")
+            return jsonify({"status": "blocked", "reason": reason}), 200
+
+        # Check if position already open
+        any_open = any(
+            p.symbol == "GOLD"
+            for p in broker.positions.values()
+        )
+        db_open = load_memory("open_positions", {})
+        if any_open or db_open:
+            print(f"  [TV_POC] ⛔ Position already open — skipping")
+            return jsonify({"status": "skipped", "reason": "position already open"}), 200
+
+        # Get regime
+        try:
+            from regime_detector import detect_regime
+            regime = detect_regime()["regime"]
+        except Exception:
+            regime = "UNKNOWN"
+
+        brain = BotBrain()
+        strat = TVPoc5mStrategy(broker, brain, save_memory)
+
+        if action == "buy":
+            result = strat.execute_buy(price, poc, regime)
+        else:
+            result = strat.execute_sell(price, poc, regime)
+
+        return jsonify({"status": "ok", "result": result}), 200
+
+    except Exception as e:
+        import traceback
+        print(f"  [TV_POC WEBHOOK] Error: {e}")
+        traceback.print_exc()
+        return jsonify({"error": str(e)}), 500
