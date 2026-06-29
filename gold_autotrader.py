@@ -26,10 +26,20 @@ poc_5m = POC5mCandleStrategy()
 CHECK_INTERVAL  = 60 * 60 * 4  # 4 hours for trend strategies
 POC_INTERVAL    = 60 * 5       # 5 minutes for POC
 POC_BUFFER      = 15.0         # $15 stop buffer
-POC_SIZE        = 0.02         # 2% position size for POC
-POSITION_SIZE   = 0.02         # 2% position size for POC 5m
 GOLD_TICKER     = "GOLD"
 START_CAPITAL   = 10000.0
+
+def get_lot_size():
+    """Read lot size from database — set by user in dashboard."""
+    try:
+        settings = load_memory("user_settings", {"lot_size": 0.02})
+        lot = float(settings.get("lot_size", 0.02))
+        return max(0.01, min(1.0, lot))
+    except Exception:
+        return 0.02
+
+POC_SIZE      = get_lot_size()
+POSITION_SIZE = get_lot_size()
 
 
 def save_record(c):
@@ -158,7 +168,7 @@ def run_poc(regime):
         if latest == 1 and not long_open:
             sl_pct = POC_BUFFER / price
             tp_pct = abs(levels["vah"] - price) / price if levels else 0.004
-            pos = broker.open_position(GOLD_TICKER, "LONG", POC_SIZE, sl_pct, tp_pct)
+            pos = broker.open_position(GOLD_TICKER, "LONG", get_lot_size(), sl_pct, tp_pct)
             brain.record_trade({
                 "trade_id": pos.id, "symbol": GOLD_TICKER, "side": "LONG",
                 "open_price": pos.open_fill.price_final, "quantity": pos.quantity,
@@ -177,7 +187,7 @@ def run_poc(regime):
         elif latest == -1 and not short_open:
             sl_pct = POC_BUFFER / price
             tp_pct = abs(price - levels["val"]) / price if levels else 0.004
-            pos = broker.open_position(GOLD_TICKER, "SHORT", POC_SIZE, sl_pct, tp_pct)
+            pos = broker.open_position(GOLD_TICKER, "SHORT", get_lot_size(), sl_pct, tp_pct)
             brain.record_trade({
                 "trade_id": pos.id, "symbol": GOLD_TICKER, "side": "SHORT",
                 "open_price": pos.open_fill.price_final, "quantity": pos.quantity,
@@ -242,7 +252,7 @@ def run_london(regime):
         tp_pct = (atr * 2.5) / price
 
         if latest == 1:
-            pos = broker.open_position(GOLD_TICKER, "LONG", POC_SIZE, sl_pct, tp_pct)
+            pos = broker.open_position(GOLD_TICKER, "LONG", get_lot_size(), sl_pct, tp_pct)
             brain.record_trade({
                 "trade_id": pos.id, "symbol": GOLD_TICKER, "side": "LONG",
                 "open_price": pos.open_fill.price_final, "quantity": pos.quantity,
@@ -259,7 +269,7 @@ def run_london(regime):
             print(f"             Stop: ${pos.stop_loss:,.2f} | Target: ${pos.take_profit:,.2f}")
 
         elif latest == -1:
-            pos = broker.open_position(GOLD_TICKER, "SHORT", POC_SIZE, sl_pct, tp_pct)
+            pos = broker.open_position(GOLD_TICKER, "SHORT", get_lot_size(), sl_pct, tp_pct)
             brain.record_trade({
                 "trade_id": pos.id, "symbol": GOLD_TICKER, "side": "SHORT",
                 "open_price": pos.open_fill.price_final, "quantity": pos.quantity,
@@ -312,7 +322,7 @@ def run_poc_5m(regime):
             return
 
         if signal == 1:
-            pos = broker.open_position(GOLD_TICKER, "LONG", POSITION_SIZE, sl_pct, tp_pct)
+            pos = broker.open_position(GOLD_TICKER, "LONG", get_lot_size(), sl_pct, tp_pct)
             brain.record_trade({
                 "trade_id": pos.id, "symbol": GOLD_TICKER, "side": "LONG",
                 "open_price": pos.open_fill.price_final, "quantity": pos.quantity,
@@ -328,7 +338,7 @@ def run_poc_5m(regime):
             print(f"  [POC_5M] → LONG at ${pos.open_fill.price_final:,.2f} | SL=${pos.stop_loss:,.2f} | TP=${pos.take_profit:,.2f}")
 
         elif signal == -1:
-            pos = broker.open_position(GOLD_TICKER, "SHORT", POSITION_SIZE, sl_pct, tp_pct)
+            pos = broker.open_position(GOLD_TICKER, "SHORT", get_lot_size(), sl_pct, tp_pct)
             brain.record_trade({
                 "trade_id": pos.id, "symbol": GOLD_TICKER, "side": "SHORT",
                 "open_price": pos.open_fill.price_final, "quantity": pos.quantity,

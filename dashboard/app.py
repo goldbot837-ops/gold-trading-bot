@@ -419,6 +419,84 @@ td{padding:9px 8px;border-bottom:1px solid #0f0f0f;color:#bbb}
       <div class="cb-card"><div class="cl">Market Hours</div><div class="cv g">Monitored</div></div>
     </div>
   </div>
+  <!-- LOT SIZE SETTINGS PANEL -->
+  <div class="sec" id="settings" style="border:1px solid #1a1a1a;border-radius:12px;padding:20px;margin-bottom:16px;background:#0a0a0a">
+    <h3 style="margin-bottom:16px">⚙️ Trade Settings</h3>
+    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+      <div>
+        <div style="color:#555;font-size:11px;margin-bottom:6px">LOT SIZE (all strategies)</div>
+        <div style="display:flex;align-items:center;gap:8px">
+          <input id="lot-input" type="number" step="0.01" min="0.01" max="1.0"
+            style="background:#111;border:1px solid #333;color:#fff;padding:8px 12px;border-radius:6px;font-size:16px;width:100px;font-family:monospace"
+            placeholder="0.02" />
+          <button onclick="saveLotSize()"
+            style="background:#f5c518;color:#000;border:none;padding:9px 20px;border-radius:6px;font-size:13px;font-weight:700;cursor:pointer">
+            SAVE
+          </button>
+          <span id="lot-status" style="font-size:12px;color:#555"></span>
+        </div>
+      </div>
+      <div style="background:#111;border-radius:8px;padding:12px 16px;font-size:11px;color:#555;max-width:300px">
+        <div style="color:#888;margin-bottom:4px">Quick select:</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button onclick="setLot(0.01)" style="background:#1a1a1a;color:#888;border:1px solid #333;padding:4px 10px;border-radius:4px;cursor:pointer;font-size:11px">0.01</button>
+          <button onclick="setLot(0.02)" style="background:#1a1a1a;color:#888;border:1px solid #333;padding:4px 10px;border-radius:4px;cursor:pointer;font-size:11px">0.02</button>
+          <button onclick="setLot(0.05)" style="background:#1a1a1a;color:#888;border:1px solid #333;padding:4px 10px;border-radius:4px;cursor:pointer;font-size:11px">0.05</button>
+          <button onclick="setLot(0.10)" style="background:#1a1a1a;color:#888;border:1px solid #333;padding:4px 10px;border-radius:4px;cursor:pointer;font-size:11px">0.10</button>
+          <button onclick="setLot(0.20)" style="background:#1a1a1a;color:#888;border:1px solid #333;padding:4px 10px;border-radius:4px;cursor:pointer;font-size:11px">0.20</button>
+          <button onclick="setLot(0.50)" style="background:#1a1a1a;color:#888;border:1px solid #333;padding:4px 10px;border-radius:4px;cursor:pointer;font-size:11px">0.50</button>
+        </div>
+        <div style="margin-top:8px;color:#444">Min: 0.01 &nbsp;|&nbsp; Max: 1.00 &nbsp;|&nbsp; Current: <span id="current-lot" style="color:#f5c518">loading...</span></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+  function loadCurrentLot() {
+    fetch('/settings/lot-size')
+    .then(r => r.json())
+    .then(data => {
+      document.getElementById('lot-input').value = data.lot_size;
+      document.getElementById('current-lot').textContent = data.lot_size;
+    }).catch(() => {});
+  }
+
+  function setLot(val) {
+    document.getElementById('lot-input').value = val;
+  }
+
+  function saveLotSize() {
+    var lot = parseFloat(document.getElementById('lot-input').value);
+    if (isNaN(lot) || lot < 0.01 || lot > 1.0) {
+      document.getElementById('lot-status').textContent = '❌ Must be 0.01 - 1.0';
+      document.getElementById('lot-status').style.color = '#ff1744';
+      return;
+    }
+    document.getElementById('lot-status').textContent = 'Saving...';
+    fetch('/settings/lot-size', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({lot_size: lot})
+    })
+    .then(r => r.json())
+    .then(data => {
+      if (data.status === 'saved') {
+        document.getElementById('lot-status').textContent = '✅ Saved! Next trade uses ' + data.lot_size + ' lots';
+        document.getElementById('lot-status').style.color = '#00e676';
+        document.getElementById('current-lot').textContent = data.lot_size;
+      } else {
+        document.getElementById('lot-status').textContent = '❌ ' + (data.error || 'Error');
+        document.getElementById('lot-status').style.color = '#ff1744';
+      }
+    }).catch(() => {
+      document.getElementById('lot-status').textContent = '❌ Connection error';
+      document.getElementById('lot-status').style.color = '#ff1744';
+    });
+  }
+
+  loadCurrentLot();
+  </script>
+
   <div class="sec" id="strategies">
     <h3>Active Strategies</h3>
     <div class="strat"><div><div class="sn">SMA9 / EMA30 Crossover</div><div class="sd">+61% · Sharpe 1.06 · Max DD 15.6% · 3yr real XAUUSD · LONG only</div></div><span class="badge pass">✅ PASSED</span></div>
@@ -788,6 +866,31 @@ def tv_poc_webhook():
         print(f"  [TV_POC WEBHOOK] Error: {e}")
         traceback.print_exc()
         return jsonify({"error": str(e)}), 500
+
+@app.route("/settings/lot-size", methods=["POST"])
+def set_lot_size():
+    if not auth(): return jsonify({"error": "unauthorized"}), 401
+    try:
+        data = request.get_json(force=True)
+        lot = float(data.get("lot_size", 0.02))
+        if lot < 0.01 or lot > 1.0:
+            return jsonify({"error": "Lot size must be between 0.01 and 1.0"}), 400
+        from database import save_memory
+        save_memory("user_settings", {"lot_size": lot})
+        print(f"[Settings] Lot size updated to {lot}")
+        return jsonify({"status": "saved", "lot_size": lot})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+@app.route("/settings/lot-size", methods=["GET"])
+def get_lot_size():
+    if not auth(): return jsonify({"error": "unauthorized"}), 401
+    try:
+        from database import load_memory
+        settings = load_memory("user_settings", {"lot_size": 0.02})
+        return jsonify({"lot_size": settings.get("lot_size", 0.02)})
+    except Exception as e:
+        return jsonify({"lot_size": 0.02})
 
 @app.route("/clear-positions", methods=["POST"])
 def clear_positions():
