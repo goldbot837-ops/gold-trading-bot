@@ -212,38 +212,18 @@ td{padding:9px 8px;border-bottom:1px solid #0f0f0f;color:#bbb}
       {% endif %}
     </div>
   </div>
-  <!-- TRADINGVIEW CHART -->
+  <!-- TRADINGVIEW CHART - loads once, never reloads -->
   <div class="sec" id="chart-section" style="border:1px solid #1a1a1a;border-radius:12px;padding:20px;margin-bottom:16px;background:#0a0a0a">
     <h3 style="margin-bottom:12px">📈 GOLD (XAU/USD) Live Chart</h3>
-    <div id="tradingview_chart"></div>
+    <iframe
+      src="https://s.tradingview.com/widgetembed/?frameElementId=tradingview_chart&symbol=OANDA%3AXAUUSD&interval=5&hidesidetoolbar=0&symboledit=1&saveimage=0&toolbarbg=0d0d0d&studies=%5B%5D&theme=dark&style=1&timezone=Asia%2FKolkata&studies_overrides=%7B%7D&overrides=%7B%22paneProperties.background%22%3A%22%230d0d0d%22%7D&enabled_features=%5B%5D&disabled_features=%5B%5D&locale=en"
+      id="tradingview_chart"
+      style="width:100%;height:450px;border:none;border-radius:8px"
+      allowtransparency="true"
+      scrolling="no"
+      allowfullscreen="">
+    </iframe>
   </div>
-
-  <script type="text/javascript" src="https://s3.tradingview.com/tv.js"></script>
-  <script>
-  new TradingView.widget({
-    container_id: "tradingview_chart",
-    symbol: "OANDA:XAUUSD",
-    interval: "5",
-    timezone: "Asia/Kolkata",
-    theme: "dark",
-    style: "1",
-    locale: "en",
-    toolbar_bg: "#0d0d0d",
-    enable_publishing: false,
-    hide_top_toolbar: false,
-    hide_legend: false,
-    save_image: false,
-    studies: [],
-    height: 450,
-    width: "100%",
-    overrides: {
-      "paneProperties.background": "#0d0d0d",
-      "paneProperties.backgroundType": "solid",
-      "scalesProperties.textColor": "#888",
-      "gridProperties.color": "#1a1a1a",
-    }
-  });
-  </script>
 
     <!-- LIVE TRADE TERMINAL -->
   <div class="sec" id="live-pnl-section" style="border:1px solid #1a1a1a;border-radius:12px;padding:20px;margin-bottom:16px;background:#0a0a0a">
