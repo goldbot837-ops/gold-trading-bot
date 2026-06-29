@@ -81,7 +81,7 @@ button{width:100%;padding:12px;background:#FFD700;color:#000;border:none;border-
 </div></body></html>"""
 
 MAIN = """<!DOCTYPE html><html><head><title>Gold Trading Bot</title>
-<meta charset="utf-8"><meta http-equiv="refresh" content="15">
+<meta charset="utf-8">
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:-apple-system,sans-serif;background:#0d0d0d;color:#e0e0e0;display:flex;min-height:100vh}
