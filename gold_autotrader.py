@@ -16,6 +16,9 @@ import pandas as pd
 from datetime import datetime
 
 init_db()
+save_memory("open_positions", {})
+broker.positions.clear()
+print("[Startup] Ghost positions cleared.")
 brain  = BotBrain()
 strat1 = GoldSMACrossover()
 strat2 = GoldTrendFilter()
