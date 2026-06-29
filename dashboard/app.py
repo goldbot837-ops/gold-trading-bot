@@ -240,11 +240,9 @@ td{padding:9px 8px;border-bottom:1px solid #0f0f0f;color:#bbb}
         var arrow   = profit ? '▲' : '▼';
         var pct     = Math.min(100, Math.max(0, ((p.current - p.sl) / (p.tp - p.sl)) * 100));
 
-        // Duration calculation
-        var openTime = new Date(data.open_times ? data.open_times[p.id] : null);
         var duration = '';
-        if (data.open_times && data.open_times[p.id]) {
-          var diff = Math.floor((Date.now() - new Date(data.open_times[p.id]).getTime()) / 1000);
+        if (p.open_time) {
+          var diff = Math.floor((Date.now() - new Date(p.open_time).getTime()) / 1000);
           var h = Math.floor(diff / 3600);
           var m = Math.floor((diff % 3600) / 60);
           var s = diff % 60;
@@ -253,16 +251,26 @@ td{padding:9px 8px;border-bottom:1px solid #0f0f0f;color:#bbb}
 
         html += '<div style="background:#111;border-radius:10px;padding:16px;margin-bottom:12px;border-left:4px solid ' + color + '">';
 
-        // Header row
+        // Header
         html += '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">';
         html += '<div>';
         html += '<span style="color:#f5c518;font-size:15px;font-weight:700">GOLD (XAU/USD)</span>';
-        html += '<span style="margin-left:10px;background:' + (p.side === "LONG" ? "#00e676" : "#ff1744") + ';color:#000;font-size:10px;font-weight:700;padding:2px 8px;border-radius:4px">' + p.side + '</span>';
+        html += '<span style="margin-left:10px;background:' + (p.side==="LONG"?"#00e676":"#ff1744") + ';color:#000;font-size:10px;font-weight:700;padding:2px 8px;border-radius:4px">' + p.side + '</span>';
         html += '</div>';
+        html += '<div style="text-align:right">';
         html += '<div style="color:' + color + ';font-size:32px;font-weight:700;font-family:monospace">' + sign + '$' + Math.abs(p.pnl_dollar).toFixed(2) + '</div>';
+        html += '<div style="color:' + color + ';font-size:12px">' + sign + p.points + ' pts &nbsp;|&nbsp; ' + sign + p.pnl_pct.toFixed(3) + '%</div>';
+        html += '</div>';
         html += '</div>';
 
-        // Trade details grid
+        // Spread banner
+        html += '<div style="background:#1a1100;border:1px solid #332200;border-radius:6px;padding:8px 12px;margin-bottom:12px;display:flex;justify-content:space-between;font-size:11px">';
+        html += '<span style="color:#888">Spread: <span style="color:#f5c518">' + p.spread_pts + ' pts</span></span>';
+        html += '<span style="color:#888">Spread cost: <span style="color:#ff9800">-$' + p.spread_dollar.toFixed(2) + '</span></span>';
+        html += '<span style="color:#888">Point value: <span style="color:#fff">$' + p.point_value.toFixed(4) + '/pt</span></span>';
+        html += '</div>';
+
+        // Grid
         html += '<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-bottom:12px">';
 
         html += '<div style="background:#0d0d0d;border-radius:6px;padding:10px">';
@@ -272,39 +280,39 @@ td{padding:9px 8px;border-bottom:1px solid #0f0f0f;color:#bbb}
 
         html += '<div style="background:#0d0d0d;border-radius:6px;padding:10px">';
         html += '<div style="color:#555;font-size:10px;margin-bottom:3px">OPEN TIME</div>';
-        html += '<div style="color:#fff;font-size:11px;font-weight:600">' + (data.open_times && data.open_times[p.id] ? new Date(data.open_times[p.id]).toLocaleTimeString() : p.id) + '</div>';
+        html += '<div style="color:#fff;font-size:11px;font-weight:600">' + (p.open_time ? new Date(p.open_time).toLocaleTimeString() : '—') + '</div>';
         html += '</div>';
 
         html += '<div style="background:#0d0d0d;border-radius:6px;padding:10px">';
         html += '<div style="color:#555;font-size:10px;margin-bottom:3px">DURATION</div>';
-        html += '<div style="color:#fff;font-size:12px;font-weight:600" id="dur-' + p.id + '">' + (duration || '—') + '</div>';
+        html += '<div style="color:#fff;font-size:12px;font-weight:600">' + (duration || '—') + '</div>';
         html += '</div>';
 
         html += '<div style="background:#0d0d0d;border-radius:6px;padding:10px">';
-        html += '<div style="color:#555;font-size:10px;margin-bottom:3px">ENTRY PRICE</div>';
+        html += '<div style="color:#555;font-size:10px;margin-bottom:3px">ENTRY (ASK)</div>';
         html += '<div style="color:#888;font-size:14px;font-weight:600">$' + p.entry.toFixed(2) + '</div>';
         html += '</div>';
 
         html += '<div style="background:#0d0d0d;border-radius:6px;padding:10px">';
-        html += '<div style="color:#555;font-size:10px;margin-bottom:3px">CURRENT PRICE</div>';
+        html += '<div style="color:#555;font-size:10px;margin-bottom:3px">CURRENT (BID)</div>';
         html += '<div style="color:#fff;font-size:14px;font-weight:600">$' + p.current.toFixed(2) + '</div>';
         html += '</div>';
 
         html += '<div style="background:#0d0d0d;border-radius:6px;padding:10px">';
-        html += '<div style="color:#555;font-size:10px;margin-bottom:3px">P&L %</div>';
-        html += '<div style="color:' + color + ';font-size:14px;font-weight:600">' + sign + p.pnl_pct.toFixed(3) + '%</div>';
+        html += '<div style="color:#555;font-size:10px;margin-bottom:3px">POINTS</div>';
+        html += '<div style="color:' + color + ';font-size:14px;font-weight:600">' + sign + p.points + ' pts</div>';
         html += '</div>';
 
         html += '<div style="background:#0d0d0d;border-radius:6px;padding:10px">';
         html += '<div style="color:#555;font-size:10px;margin-bottom:3px">STOP LOSS</div>';
-        html += '<div style="color:#ff1744;font-size:14px;font-weight:600">$' + p.sl.toFixed(2) + '</div>';
-        html += '<div style="color:#555;font-size:10px">-$' + p.risk_dollar.toFixed(2) + ' if hit</div>';
+        html += '<div style="color:#ff1744;font-size:13px;font-weight:600">$' + p.sl.toFixed(2) + '</div>';
+        html += '<div style="color:#555;font-size:10px">-' + p.sl_points + ' pts &nbsp;/&nbsp; -$' + p.risk_dollar.toFixed(2) + '</div>';
         html += '</div>';
 
         html += '<div style="background:#0d0d0d;border-radius:6px;padding:10px">';
         html += '<div style="color:#555;font-size:10px;margin-bottom:3px">TAKE PROFIT</div>';
-        html += '<div style="color:#00e676;font-size:14px;font-weight:600">$' + p.tp.toFixed(2) + '</div>';
-        html += '<div style="color:#555;font-size:10px">+$' + p.reward_dollar.toFixed(2) + ' if hit</div>';
+        html += '<div style="color:#00e676;font-size:13px;font-weight:600">$' + p.tp.toFixed(2) + '</div>';
+        html += '<div style="color:#555;font-size:10px">+' + p.tp_points + ' pts &nbsp;/&nbsp; +$' + p.reward_dollar.toFixed(2) + '</div>';
         html += '</div>';
 
         html += '<div style="background:#0d0d0d;border-radius:6px;padding:10px">';
@@ -314,10 +322,12 @@ td{padding:9px 8px;border-bottom:1px solid #0f0f0f;color:#bbb}
 
         html += '</div>';
 
-        // Progress bar SL → TP
+        // Progress bar
         html += '<div style="margin-top:4px">';
         html += '<div style="display:flex;justify-content:space-between;font-size:10px;color:#444;margin-bottom:4px">';
-        html += '<span>SL $' + p.sl.toFixed(2) + '</span><span style="color:' + color + '">' + arrow + ' $' + p.current.toFixed(2) + '</span><span>TP $' + p.tp.toFixed(2) + '</span>';
+        html += '<span>SL $' + p.sl.toFixed(2) + ' (-' + p.sl_points + ' pts)</span>';
+        html += '<span style="color:' + color + '">' + arrow + ' $' + p.current.toFixed(2) + ' (' + sign + p.points + ' pts)</span>';
+        html += '<span>TP $' + p.tp.toFixed(2) + ' (+' + p.tp_points + ' pts)</span>';
         html += '</div>';
         html += '<div style="background:#1a1a1a;border-radius:4px;height:6px;position:relative">';
         html += '<div style="position:absolute;left:0;top:0;height:100%;border-radius:4px;background:' + color + ';width:' + pct.toFixed(1) + '%;transition:width 0.5s"></div>';
