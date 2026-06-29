@@ -6,7 +6,7 @@ from config import STOP_LOSS_PCT, TAKE_PROFIT_PCT
 from strategies.gold_strategies import GoldSMACrossover, GoldTrendFilter
 from strategies.htf_strategy import HTFStrategy
 from strategies.poc_strategy import POCStrategy
-from strategies.london_killzone_strategy import LondonKillzoneStrategy  # ← EDIT 1
+from strategies.london_killzone_strategy import LondonKillzoneStrategy
 from strategies.poc_5m_candle_strategy import POC5mCandleStrategy, fetch_5m_data
 from news_guard import safe_to_trade, get_upcoming_high_impact
 from brain import BotBrain
@@ -20,13 +20,14 @@ brain  = BotBrain()
 strat1 = GoldSMACrossover()
 strat2 = GoldTrendFilter()
 htf    = HTFStrategy()
-london = LondonKillzoneStrategy()  # ← EDIT 2
+london = LondonKillzoneStrategy()
 poc_5m = POC5mCandleStrategy()
 
 CHECK_INTERVAL  = 60 * 60 * 4  # 4 hours for trend strategies
 POC_INTERVAL    = 60 * 5       # 5 minutes for POC
 POC_BUFFER      = 15.0         # $15 stop buffer
 POC_SIZE        = 0.02         # 2% position size for POC
+POSITION_SIZE   = 0.02         # 2% position size for POC 5m
 GOLD_TICKER     = "GOLD"
 START_CAPITAL   = 10000.0
 
@@ -142,12 +143,10 @@ def run_poc(regime):
             print(f"  [POC] POC=${levels['poc']:,.2f} VAH=${levels['vah']:,.2f} VAL=${levels['val']:,.2f}")
         print(f"  [POC] Price=${price:,.2f} Signal={'BUY' if latest==1 else 'SELL' if latest==-1 else 'HOLD'}")
 
-        # Always check stops first
         stopped = check_and_save_stops()
         if stopped:
             return
 
-        # Check if position already open (in memory or DB)
         long_open  = has_pos("LONG")  or db_has_pos("LONG")
         short_open = has_pos("SHORT") or db_has_pos("SHORT")
 
@@ -161,7 +160,6 @@ def run_poc(regime):
                 "fees": pos.open_fill.fee_amt, "open_time": pos.open_time,
                 "market_conditions": {"regime": regime, "strategy": "POC"},
             })
-            # Save to DB for persistence
             save_memory("open_positions", {pos.id: {
                 "id": pos.id, "symbol": GOLD_TICKER, "side": "LONG",
                 "qty": pos.quantity, "open_price": pos.open_fill.price_final,
@@ -199,17 +197,9 @@ def run_poc(regime):
 
 
 def run_london(regime):
-    """
-    London Killzone: one high-quality trade per day.
-    Runs on 15m data. Fires only 07:00-10:30 UTC.
-    Locks out for rest of UTC day after first trade.
-    Skips if any position already open.
-    Respects news guard.
-    Runs in ALL regimes — sweeps happen in trending markets too.
-    """
+    """London Killzone: one high-quality trade per day."""
     print(f"\n[LONDON] {datetime.now().strftime('%H:%M')} — Killzone check")
     try:
-        # News guard check inside London too
         safe, reason = safe_to_trade()
         if not safe:
             print(f"  [LONDON] ⛔ NOT SAFE: {reason}")
@@ -233,12 +223,10 @@ def run_london(regime):
         print(f"  [LONDON] Price       : ${price:,.2f}")
         print(f"  [LONDON] Signal      : {'BUY' if latest==1 else 'SELL' if latest==-1 else 'HOLD'}")
 
-        # Always check stops first
         stopped = check_and_save_stops()
         if stopped:
             return
 
-        # Skip if ANY position is open — prevent conflicting trades
         any_open = has_pos() or db_has_pos()
         if any_open:
             print(f"  [LONDON] → SKIP. Position already open — no conflicting trade.")
@@ -246,7 +234,7 @@ def run_london(regime):
 
         atr    = float((df["High"] - df["Low"]).rolling(14).mean().iloc[-1])
         sl_pct = (atr * 1.5) / price
-        tp_pct = (atr * 2.5) / price   # 2.5:1 RR minimum
+        tp_pct = (atr * 2.5) / price
 
         if latest == 1:
             pos = broker.open_position(GOLD_TICKER, "LONG", POC_SIZE, sl_pct, tp_pct)
@@ -290,6 +278,74 @@ def run_london(regime):
         traceback.print_exc()
 
 
+def run_poc_5m(regime):
+    """Run POC 5min candle crossover check."""
+    print(f"\n[POC_5M] {datetime.now().strftime('%H:%M')} — {regime} market")
+    try:
+        df = fetch_5m_data()
+        if df.empty or len(df) < poc_5m.min_periods:
+            print(f"  [POC_5M] Not enough data ({len(df)} bars)")
+            return
+
+        signal, price, poc = poc_5m.get_current_signal(df)
+        sl_pct, tp_pct     = poc_5m.get_sl_tp(df, price)
+
+        print(f"  [POC_5M] Price=${price:,.2f} | POC=${poc:,.2f} | Signal={'BUY' if signal==1 else 'SELL' if signal==-1 else 'HOLD'}")
+
+        stopped = check_and_save_stops()
+        if stopped:
+            return
+
+        any_open = has_pos() or db_has_pos()
+        if any_open:
+            print(f"  [POC_5M] → SKIP. Position already open.")
+            return
+
+        safe, reason = safe_to_trade()
+        if not safe:
+            print(f"  [POC_5M] ⛔ {reason}")
+            return
+
+        if signal == 1:
+            pos = broker.open_position(GOLD_TICKER, "LONG", POSITION_SIZE, sl_pct, tp_pct)
+            brain.record_trade({
+                "trade_id": pos.id, "symbol": GOLD_TICKER, "side": "LONG",
+                "open_price": pos.open_fill.price_final, "quantity": pos.quantity,
+                "fees": pos.open_fill.fee_amt, "open_time": pos.open_time,
+                "market_conditions": {"regime": regime, "strategy": "POC_5M", "poc": poc},
+            })
+            save_memory("open_positions", {pos.id: {
+                "id": pos.id, "symbol": GOLD_TICKER, "side": "LONG",
+                "qty": pos.quantity, "open_price": pos.open_fill.price_final,
+                "stop_loss": pos.stop_loss, "take_profit": pos.take_profit,
+                "open_time": pos.open_time, "strategy": "POC_5M",
+            }})
+            print(f"  [POC_5M] → LONG at ${pos.open_fill.price_final:,.2f} | SL=${pos.stop_loss:,.2f} | TP=${pos.take_profit:,.2f}")
+
+        elif signal == -1:
+            pos = broker.open_position(GOLD_TICKER, "SHORT", POSITION_SIZE, sl_pct, tp_pct)
+            brain.record_trade({
+                "trade_id": pos.id, "symbol": GOLD_TICKER, "side": "SHORT",
+                "open_price": pos.open_fill.price_final, "quantity": pos.quantity,
+                "fees": pos.open_fill.fee_amt, "open_time": pos.open_time,
+                "market_conditions": {"regime": regime, "strategy": "POC_5M", "poc": poc},
+            })
+            save_memory("open_positions", {pos.id: {
+                "id": pos.id, "symbol": GOLD_TICKER, "side": "SHORT",
+                "qty": pos.quantity, "open_price": pos.open_fill.price_final,
+                "stop_loss": pos.stop_loss, "take_profit": pos.take_profit,
+                "open_time": pos.open_time, "strategy": "POC_5M",
+            }})
+            print(f"  [POC_5M] → SHORT at ${pos.open_fill.price_final:,.2f} | SL=${pos.stop_loss:,.2f} | TP=${pos.take_profit:,.2f}")
+        else:
+            print(f"  [POC_5M] → HOLD.")
+
+    except Exception as e:
+        import traceback
+        print(f"  [POC_5M] Error: {e}")
+        traceback.print_exc()
+
+
 def run_once():
     now = datetime.now().strftime("%Y-%m-%d %H:%M")
     print(f"\n{'='*55}")
@@ -308,10 +364,10 @@ def run_once():
     regime = get_regime()
     print(f"\n  [Regime] Current market: {regime}")
 
-    # RANGING/CHOPPY → POC + London Killzone
     if regime in ["RANGING", "CHOPPY"]:
         run_poc(regime)
         run_london(regime)
+        run_poc_5m(regime)
         report = broker.status_report()
         print(f"\n  Portfolio: ${report['portfolio_value']:,.2f} | PnL: ${report['total_pnl']:+.2f} | Trades: {report['total_trades']}")
         return
@@ -329,7 +385,6 @@ def run_once():
         price         = tick["price"]
         position_size = brain.get_position_size(price, recent_pnls)
 
-        # D1 strategies
         if run_d1:
             df_d1 = get_daily()
             if not df_d1.empty:
@@ -368,7 +423,6 @@ def run_once():
                     if not stopped:
                         print(f"  [D1] → HOLD.")
 
-        # HTF strategy
         if run_htf_long or run_htf_short:
             df_h1 = get_h1()
             if not df_h1.empty:
@@ -424,8 +478,8 @@ def run_once():
         if ended:
             brain.end_episode(portfolio, START_CAPITAL, reason)
 
-        # London runs in ALL regimes — trending days have best sweeps
         run_london(regime)
+        run_poc_5m(regime)
 
         print(f"\n  Portfolio: ${portfolio:,.2f} | PnL: ${report['total_pnl']:+.2f} | Trades: {report['total_trades']}")
 
@@ -443,22 +497,16 @@ def loop():
 
         regime = get_regime()
 
-        # POC check every 5 minutes in choppy/ranging markets
         if regime in ["RANGING", "CHOPPY"]:
             run_poc(regime)
-
-        # Always check stops every 5 minutes regardless of regime
         else:
             stopped = check_and_save_stops()
             for c in stopped:
                 print(f"  → Closed {c.side} | PnL: ${c.pnl:+.2f}")
 
-        # London runs every 5 minutes in ALL regimes
-        # (has its own killzone time gate + news guard inside)
         run_london(regime)
         run_poc_5m(regime)
 
-        # Full strategy check every 4 hours (48 × 5min)
         if poc_counter >= 48:
             poc_counter = 0
             run_once()
@@ -467,87 +515,12 @@ def loop():
 if __name__ == "__main__":
     print("\n" + "="*55)
     print("  GOLD AUTO-TRADER v4.0 — ALL FIXES APPLIED")
-    print("  TRENDING_UP    → D1 LONG + HTF LONG + London")
-    print("  TRENDING_DOWN  → HTF SHORT + London")
-    print("  RANGING/CHOPPY → POC + London Killzone")
-    print("  London: 15m candles, 12:30-16:00 IST, 1 trade/day")
+    print("  TRENDING_UP    → D1 LONG + HTF LONG + London + POC_5M")
+    print("  TRENDING_DOWN  → HTF SHORT + London + POC_5M")
+    print("  RANGING/CHOPPY → POC + London Killzone + POC_5M")
+    print("  POC_5M: 5min candles, runs every 5 minutes, ALL regimes")
     print("  All trades saved to PostgreSQL")
     print("  Stops checked every 5 minutes")
     print("="*55)
     run_once()
     loop()
-
-
-# ─────────────────────────────────────────────
-#  POC 5min Candle Strategy runner
-# ─────────────────────────────────────────────
-
-def run_poc_5m(regime):
-    """Run POC 5min candle crossover check."""
-    print(f"\n[POC_5M] {datetime.now().strftime('%H:%M')} — {regime} market")
-    try:
-        df = fetch_5m_data()
-        if df.empty or len(df) < poc_5m.min_periods:
-            print(f"  [POC_5M] Not enough data ({len(df)} bars)")
-            return
-
-        signal, price, poc = poc_5m.get_current_signal(df)
-        sl_pct, tp_pct     = poc_5m.get_sl_tp(df, price)
-
-        print(f"  [POC_5M] Price=${price:,.2f} | POC=${poc:,.2f} | Signal={'BUY' if signal==1 else 'SELL' if signal==-1 else 'HOLD'}")
-
-        # Always check stops first
-        stopped = check_and_save_stops()
-        if stopped:
-            return
-
-        # Skip if position already open
-        any_open = has_pos() or db_has_pos()
-        if any_open:
-            print(f"  [POC_5M] → SKIP. Position already open.")
-            return
-
-        # News guard
-        safe, reason = safe_to_trade()
-        if not safe:
-            print(f"  [POC_5M] ⛔ {reason}")
-            return
-
-        if signal == 1:
-            pos = broker.open_position(GOLD_TICKER, "LONG", POSITION_SIZE, sl_pct, tp_pct)
-            brain.record_trade({
-                "trade_id": pos.id, "symbol": GOLD_TICKER, "side": "LONG",
-                "open_price": pos.open_fill.price_final, "quantity": pos.quantity,
-                "fees": pos.open_fill.fee_amt, "open_time": pos.open_time,
-                "market_conditions": {"regime": regime, "strategy": "POC_5M", "poc": poc},
-            })
-            save_memory("open_positions", {pos.id: {
-                "id": pos.id, "symbol": GOLD_TICKER, "side": "LONG",
-                "qty": pos.quantity, "open_price": pos.open_fill.price_final,
-                "stop_loss": pos.stop_loss, "take_profit": pos.take_profit,
-                "open_time": pos.open_time, "strategy": "POC_5M",
-            }})
-            print(f"  [POC_5M] → LONG at ${pos.open_fill.price_final:,.2f} | SL=${pos.stop_loss:,.2f} | TP=${pos.take_profit:,.2f}")
-
-        elif signal == -1:
-            pos = broker.open_position(GOLD_TICKER, "SHORT", POSITION_SIZE, sl_pct, tp_pct)
-            brain.record_trade({
-                "trade_id": pos.id, "symbol": GOLD_TICKER, "side": "SHORT",
-                "open_price": pos.open_fill.price_final, "quantity": pos.quantity,
-                "fees": pos.open_fill.fee_amt, "open_time": pos.open_time,
-                "market_conditions": {"regime": regime, "strategy": "POC_5M", "poc": poc},
-            })
-            save_memory("open_positions", {pos.id: {
-                "id": pos.id, "symbol": GOLD_TICKER, "side": "SHORT",
-                "qty": pos.quantity, "open_price": pos.open_fill.price_final,
-                "stop_loss": pos.stop_loss, "take_profit": pos.take_profit,
-                "open_time": pos.open_time, "strategy": "POC_5M",
-            }})
-            print(f"  [POC_5M] → SHORT at ${pos.open_fill.price_final:,.2f} | SL=${pos.stop_loss:,.2f} | TP=${pos.take_profit:,.2f}")
-        else:
-            print(f"  [POC_5M] → HOLD.")
-
-    except Exception as e:
-        import traceback
-        print(f"  [POC_5M] Error: {e}")
-        traceback.print_exc()
