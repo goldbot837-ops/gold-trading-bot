@@ -681,6 +681,23 @@ def index():
         except Exception as e:
             print(f"[Dashboard] Stats DB error: {e}")
             report = broker.status_report()
+            # Update equity history from DB
+            try:
+                import psycopg2
+                conn_eq = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+                cur_eq = conn_eq.cursor()
+                cur_eq.execute("SELECT pnl FROM trades WHERE close_price IS NOT NULL AND pnl IS NOT NULL ORDER BY id ASC")
+                rows_eq = cur_eq.fetchall()
+                cur_eq.close(); conn_eq.close()
+                if rows_eq:
+                    bal = 10000.0
+                    equity_history.clear()
+                    equity_history.append(bal)
+                    for r in rows_eq:
+                        bal += r[0]
+                        equity_history.append(round(bal, 2))
+            except Exception:
+                pass
         # Force read open positions directly from DB
         try:
             import psycopg2
