@@ -584,7 +584,64 @@ def logout():
 def index():
     if not auth(): return redirect("/login")
     try:
-        report   = broker.status_report()
+        # Read all stats from database — single source of truth
+        try:
+            import psycopg2
+            conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+            cur = conn.cursor()
+
+            # Open positions
+            cur.execute("SELECT value FROM bot_memory WHERE key='open_positions'")
+            row = cur.fetchone()
+            db_positions = row[0] if row and row[0] else {}
+
+            # Closed trades
+            cur.execute("SELECT pnl, close_reason FROM trades WHERE close_price IS NOT NULL AND pnl IS NOT NULL")
+            closed = cur.fetchall()
+
+            # Broker state (cash)
+            cur.execute("SELECT value FROM bot_memory WHERE key='broker_state'")
+            bs = cur.fetchone()
+            cash = float(bs[0].get("cash", 10000)) if bs and bs[0] else 10000.0
+
+            cur.close(); conn.close()
+
+            total_pnl = sum(r[0] for r in closed)
+            wins = [r for r in closed if r[0] > 0]
+            losses = [r for r in closed if r[0] <= 0]
+            portfolio = cash + sum((gold_price - p["open_price"]) * p["qty"] if p["side"] == "LONG" else (p["open_price"] - gold_price) * p["qty"] for p in db_positions.values()) if db_positions else cash
+            starting = 10000.0
+            peak = max(portfolio, cash)
+
+            px = gold_price or 0
+            open_pos_list = [
+                {"id": p["id"], "symbol": p.get("symbol","GOLD"),
+                 "side": p["side"], "qty": round(p["qty"],8),
+                 "open_price": p["open_price"], "current_px": round(px,2),
+                 "stop_loss": round(p["stop_loss"],2),
+                 "take_profit": round(p["take_profit"],2),
+                 "unrealized": round((px-p["open_price"])*p["qty"] if p["side"]=="LONG" else (p["open_price"]-px)*p["qty"],2)}
+                for p in db_positions.values()]
+
+            report = {
+                "cash": round(cash, 2),
+                "portfolio_value": round(portfolio, 2),
+                "starting_capital": starting,
+                "total_pnl": round(total_pnl, 2),
+                "return_pct": round((portfolio - starting) / starting * 100, 3),
+                "peak_capital": round(peak, 2),
+                "drawdown_pct": round((peak - portfolio) / peak * 100, 3) if peak > 0 else 0,
+                "open_positions": open_pos_list,
+                "total_trades": len(closed),
+                "wins": len(wins),
+                "losses": len(losses),
+                "win_rate_pct": round(len(wins)/len(closed)*100,1) if closed else 0,
+                "avg_win": round(sum(r[0] for r in wins)/len(wins),2) if wins else 0,
+                "avg_loss": round(sum(r[0] for r in losses)/len(losses),2) if losses else 0,
+            }
+        except Exception as e:
+            print(f"[Dashboard] Stats DB error: {e}")
+            report = broker.status_report()
         # Force read open positions directly from DB
         try:
             import psycopg2
