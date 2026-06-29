@@ -377,7 +377,7 @@ def index():
         # Force read open positions directly from DB
         try:
             import psycopg2
-            db_url = "postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@postgres.railway.internal:5432/railway"
+            db_url = "postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway"
             conn = psycopg2.connect(db_url)
             cur = conn.cursor()
             cur.execute("SELECT value FROM bot_memory WHERE key='open_positions'")
@@ -454,7 +454,7 @@ def positions_data():
     """Direct DB read for open positions - no broker memory involved."""
     try:
         import psycopg2
-        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@postgres.railway.internal:5432/railway")
+        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
         cur = conn.cursor()
         cur.execute("SELECT value FROM bot_memory WHERE key='open_positions'")
         row = cur.fetchone()
