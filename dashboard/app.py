@@ -360,6 +360,20 @@ def index():
     if not auth(): return redirect("/login")
     try:
         report   = broker.status_report()
+        # Merge open positions from DB (worker broker has them)
+        try:
+            db_open = load_memory("open_positions", {})
+            if db_open and not report["open_positions"]:
+                report["open_positions"] = [
+                    {"id": p["id"], "symbol": p["symbol"], "side": p["side"],
+                     "qty": round(p["qty"], 8), "open_price": p["open_price"],
+                     "current_px": gold_price, "stop_loss": round(p["stop_loss"], 2),
+                     "take_profit": round(p["take_profit"], 2),
+                     "unrealized": round((gold_price - p["open_price"]) * p["qty"] if p["side"] == "LONG" else (p["open_price"] - gold_price) * p["qty"], 2)}
+                    for p in db_open.values()
+                ]
+        except Exception:
+            pass
         # Also sync closed trades from database
         try:
             from database import get_all_trades
