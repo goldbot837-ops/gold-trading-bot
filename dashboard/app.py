@@ -360,6 +360,29 @@ def index():
     if not auth(): return redirect("/login")
     try:
         report   = broker.status_report()
+        # Force read open positions directly from DB
+        try:
+            import psycopg2
+            db_url = "postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@postgres.railway.internal:5432/railway"
+            conn = psycopg2.connect(db_url)
+            cur = conn.cursor()
+            cur.execute("SELECT value FROM bot_memory WHERE key='open_positions'")
+            row = cur.fetchone()
+            cur.close()
+            conn.close()
+            if row and row[0]:
+                db_pos = row[0]
+                px = gold_price or 0
+                report["open_positions"] = [
+                    {"id": p["id"], "symbol": p.get("symbol","GOLD"),
+                     "side": p["side"], "qty": round(p["qty"],8),
+                     "open_price": p["open_price"], "current_px": round(px,2),
+                     "stop_loss": round(p["stop_loss"],2),
+                     "take_profit": round(p["take_profit"],2),
+                     "unrealized": round((px-p["open_price"])*p["qty"] if p["side"]=="LONG" else (p["open_price"]-px)*p["qty"],2)}
+                    for p in db_pos.values()]
+        except Exception as e:
+            print(f"[Dashboard] Direct DB read error: {e}")
 
         # Also sync closed trades from database
         try:
