@@ -7,6 +7,7 @@ from strategies.gold_strategies import GoldSMACrossover, GoldTrendFilter
 from strategies.htf_strategy import HTFStrategy
 from strategies.poc_strategy import POCStrategy
 from strategies.london_killzone_strategy import LondonKillzoneStrategy  # ← EDIT 1
+from strategies.poc_5m_candle_strategy import POC5mCandleStrategy, fetch_5m_data
 from news_guard import safe_to_trade, get_upcoming_high_impact
 from brain import BotBrain
 from database import init_db, get_all_trades, save_memory, load_memory
@@ -20,6 +21,7 @@ strat1 = GoldSMACrossover()
 strat2 = GoldTrendFilter()
 htf    = HTFStrategy()
 london = LondonKillzoneStrategy()  # ← EDIT 2
+poc_5m = POC5mCandleStrategy()
 
 CHECK_INTERVAL  = 60 * 60 * 4  # 4 hours for trend strategies
 POC_INTERVAL    = 60 * 5       # 5 minutes for POC
@@ -479,9 +481,6 @@ if __name__ == "__main__":
 # ─────────────────────────────────────────────
 #  POC 5min Candle Strategy runner
 # ─────────────────────────────────────────────
-from strategies.poc_5m_candle_strategy import POC5mCandleStrategy, fetch_5m_data
-
-poc_5m = POC5mCandleStrategy()
 
 def run_poc_5m(regime):
     """Run POC 5min candle crossover check."""
