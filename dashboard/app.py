@@ -362,6 +362,7 @@ def index():
         report   = broker.status_report()
         # Merge open positions from DB (worker broker has them)
         try:
+            from database import load_memory
             db_open = load_memory("open_positions", {})
             if db_open and not report["open_positions"]:
                 report["open_positions"] = [
