@@ -298,6 +298,7 @@ td{padding:9px 8px;border-bottom:1px solid #0f0f0f;color:#bbb}
     <h3>Manual Trade</h3>
     <p style="color:#444;font-size:12px;margin-bottom:12px">{{"{:.1f}".format(pos_size*100)}}% capital · {{"{:.1f}".format(sl_pct*100)}}% stop · {{"{:.1f}".format(tp_pct*100)}}% target · fees + slippage applied</p>
     <a href="/buy/GOLD" class="btn bb">🥇 Buy Gold (LONG)</a>
+    <button onclick="fetch('/clear-positions',{method:'POST'}).then(()=>location.reload())" style="background:#ff4444;color:#fff;border:none;padding:10px 20px;border-radius:8px;cursor:pointer;font-size:14px">🗑️ Clear Stuck Positions</button>
     <a href="/short/GOLD" class="btn bs">📉 Short Gold (SHORT)</a>
     {% for p in r.open_positions %}<a href="/close/{{p.id}}" class="btn bs">Close {{p.side}} [{{p.id}}]</a>{% endfor %}
   </div>
@@ -491,4 +492,18 @@ def tv_poc_webhook():
         import traceback
         print(f"  [TV_POC WEBHOOK] Error: {e}")
         traceback.print_exc()
+        return jsonify({"error": str(e)}), 500
+
+@app.route("/clear-positions", methods=["POST"])
+def clear_positions():
+    if not session.get("authenticated"):
+        return redirect("/")
+    try:
+        from database import save_memory
+        save_memory("open_positions", {})
+        # Also clear broker memory
+        broker.positions.clear()
+        print("[Admin] Positions manually cleared")
+        return jsonify({"status": "cleared"})
+    except Exception as e:
         return jsonify({"error": str(e)}), 500
