@@ -544,16 +544,16 @@ td{padding:9px 8px;border-bottom:1px solid #0f0f0f;color:#bbb}
     <h3>Trade History · {{r.total_trades}} trades · {{r.wins}} wins · {{r.losses}} losses</h3>
     {% if history %}
     <table>
-      <tr><th>#</th><th>Side</th><th>Open</th><th>Close</th><th>PnL</th><th>Reason</th><th>Date</th></tr>
+      <tr><th>#</th><th>Side</th><th>Entry</th><th>Exit</th><th>P&L (USD)</th><th>Strategy</th><th>Date</th></tr>
       {% for t in history %}
       <tr class="{{'win-row' if t.pnl>=0 else 'loss-row'}}">
         <td class="gold">{{loop.revindex}}</td>
         <td class="{{'g' if t.side=='LONG' else 'r'}}">{{t.side}}</td>
-        <td>${{"%.2f"|format(t.open_fill.price_final)}}</td>
-        <td>${{"%.2f"|format(t.close_fill.price_final)}}</td>
-        <td class="{{'g' if t.pnl>=0 else 'r'}}">${{"%+.4f"|format(t.pnl)}}</td>
-        <td>{{t.close_reason}}</td>
-        <td style="color:#444">{{t.close_time[:10] if t.close_time else "-"}}</td>
+        <td>${{"%.2f"|format(t.open_price)}}</td>
+        <td>${{"%.2f"|format(t.close_price)}}</td>
+        <td class="{{'g' if t.pnl>=0 else 'r'}}">${{"%+.2f"|format(t.pnl)}}</td>
+        <td style="color:#888;font-size:11px">{{t.strategy}}</td>
+        <td style="color:#444">{{t.open_time[:10] if t.open_time else "-"}}</td>
       </tr>
       {% endfor %}
     </table>
@@ -685,7 +685,37 @@ def index():
             db_trades = get_all_trades()
         except Exception:
             db_trades = []
-        hist     = [TV(asdict(t)) for t in reversed(broker.closed_trades[-50:])]
+        # Read trade history from database
+        try:
+            import psycopg2
+            conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+            cur = conn.cursor()
+            cur.execute("""
+                SELECT trade_id, side, open_price, close_price, pnl,
+                       close_reason, market_conditions, created_at
+                FROM trades
+                WHERE close_price IS NOT NULL AND pnl IS NOT NULL
+                ORDER BY id DESC LIMIT 50
+            """)
+            rows = cur.fetchall()
+            cur.close(); conn.close()
+            hist = []
+            for row in rows:
+                mc = row[6] or {}
+                strategy = mc.get("strategy", row[5] or "unknown")
+                hist.append(type("T", (), {
+                    "id":          row[0],
+                    "side":        row[1],
+                    "open_price":  row[2],
+                    "close_price": row[3],
+                    "pnl":         row[4],
+                    "close_reason":row[5],
+                    "strategy":    strategy,
+                    "open_time":   str(row[7]),
+                })())
+        except Exception as e:
+            print(f"[Dashboard] Trade history error: {e}")
+            hist = []
         progress = max(0, (report["portfolio_value"] - 10000) / 5000 * 100)
         params   = safe_load_memory("bot_params", {})
         episodes = safe_get_episodes()

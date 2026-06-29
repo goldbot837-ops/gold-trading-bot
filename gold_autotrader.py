@@ -9,6 +9,7 @@ from strategies.poc_strategy import POCStrategy
 from strategies.london_killzone_strategy import LondonKillzoneStrategy
 from strategies.poc_5m_candle_strategy import POC5mCandleStrategy, fetch_5m_data
 from strategies.poc_single_candle_strategy import POCSingleCandleStrategy
+from notifier import notify_trade_opened, notify_trade_closed
 from news_guard import safe_to_trade, get_upcoming_high_impact
 from brain import BotBrain
 from database import init_db, get_all_trades, save_memory, load_memory
