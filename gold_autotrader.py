@@ -8,6 +8,7 @@ from strategies.htf_strategy import HTFStrategy
 from strategies.poc_strategy import POCStrategy
 from strategies.london_killzone_strategy import LondonKillzoneStrategy
 from strategies.poc_5m_candle_strategy import POC5mCandleStrategy, fetch_5m_data
+from strategies.poc_single_candle_strategy import POCSingleCandleStrategy
 from news_guard import safe_to_trade, get_upcoming_high_impact
 from brain import BotBrain
 from database import init_db, get_all_trades, save_memory, load_memory
@@ -22,6 +23,7 @@ strat2 = GoldTrendFilter()
 htf    = HTFStrategy()
 london = LondonKillzoneStrategy()
 poc_5m = POC5mCandleStrategy()
+poc_single = POCSingleCandleStrategy()
 
 CHECK_INTERVAL  = 60 * 60 * 4  # 4 hours for trend strategies
 POC_INTERVAL    = 60 * 5       # 5 minutes for POC
@@ -293,6 +295,78 @@ def run_london(regime):
         traceback.print_exc()
 
 
+def run_poc_single(regime):
+    """Run POC Single Candle strategy — fires on every closed 5min candle."""
+    print(f"\n[POC_SINGLE] {datetime.now().strftime('%H:%M')} — {regime} market")
+    try:
+        import yfinance as yf
+        df = yf.download("GC=F", period="2d", interval="5m", auto_adjust=True, progress=False)
+        if isinstance(df.columns, pd.MultiIndex):
+            df.columns = df.columns.get_level_values(0)
+        df = df.dropna()
+
+        if len(df) < poc_single.min_periods:
+            print(f"  [POC_SINGLE] Not enough data ({len(df)} bars)")
+            return
+
+        signal, price, poc = poc_single.get_current_signal(df)
+        sl_pct, tp_pct     = poc_single.get_sl_tp(df, price)
+
+        print(f"  [POC_SINGLE] Price=${price:,.2f} | POC=${poc:,.2f} | Signal={'BUY' if signal==1 else 'SELL' if signal==-1 else 'HOLD'}")
+
+        stopped = check_and_save_stops()
+        if stopped:
+            return
+
+        any_open = has_pos() or db_has_pos()
+        if any_open:
+            print(f"  [POC_SINGLE] → SKIP. Position already open.")
+            return
+
+        safe, reason = safe_to_trade()
+        if not safe:
+            print(f"  [POC_SINGLE] ⛔ {reason}")
+            return
+
+        if signal == 1:
+            pos = broker.open_position(GOLD_TICKER, "LONG", get_lot_size(), sl_pct, tp_pct)
+            brain.record_trade({
+                "trade_id": pos.id, "symbol": GOLD_TICKER, "side": "LONG",
+                "open_price": pos.open_fill.price_final, "quantity": pos.quantity,
+                "fees": pos.open_fill.fee_amt, "open_time": pos.open_time,
+                "market_conditions": {"regime": regime, "strategy": "POC_SINGLE", "poc": poc},
+            })
+            save_memory("open_positions", {pos.id: {
+                "id": pos.id, "symbol": GOLD_TICKER, "side": "LONG",
+                "qty": pos.quantity, "open_price": pos.open_fill.price_final,
+                "stop_loss": pos.stop_loss, "take_profit": pos.take_profit,
+                "open_time": pos.open_time, "strategy": "POC_SINGLE",
+            }})
+            print(f"  [POC_SINGLE] → LONG at ${pos.open_fill.price_final:,.2f} | SL=${pos.stop_loss:,.2f} | TP=${pos.take_profit:,.2f}")
+
+        elif signal == -1:
+            pos = broker.open_position(GOLD_TICKER, "SHORT", get_lot_size(), sl_pct, tp_pct)
+            brain.record_trade({
+                "trade_id": pos.id, "symbol": GOLD_TICKER, "side": "SHORT",
+                "open_price": pos.open_fill.price_final, "quantity": pos.quantity,
+                "fees": pos.open_fill.fee_amt, "open_time": pos.open_time,
+                "market_conditions": {"regime": regime, "strategy": "POC_SINGLE", "poc": poc},
+            })
+            save_memory("open_positions", {pos.id: {
+                "id": pos.id, "symbol": GOLD_TICKER, "side": "SHORT",
+                "qty": pos.quantity, "open_price": pos.open_fill.price_final,
+                "stop_loss": pos.stop_loss, "take_profit": pos.take_profit,
+                "open_time": pos.open_time, "strategy": "POC_SINGLE",
+            }})
+            print(f"  [POC_SINGLE] → SHORT at ${pos.open_fill.price_final:,.2f} | SL=${pos.stop_loss:,.2f} | TP=${pos.take_profit:,.2f}")
+        else:
+            print(f"  [POC_SINGLE] → HOLD.")
+
+    except Exception as e:
+        import traceback
+        print(f"  [POC_SINGLE] Error: {e}")
+        traceback.print_exc()
+
 def run_poc_5m(regime):
     """Run POC 5min candle crossover check."""
     print(f"\n[POC_5M] {datetime.now().strftime('%H:%M')} — {regime} market")
@@ -383,6 +457,7 @@ def run_once():
         run_poc(regime)
         run_london(regime)
         run_poc_5m(regime)
+        run_poc_single(regime)
         report = broker.status_report()
         print(f"\n  Portfolio: ${report['portfolio_value']:,.2f} | PnL: ${report['total_pnl']:+.2f} | Trades: {report['total_trades']}")
         return
@@ -495,6 +570,7 @@ def run_once():
 
         run_london(regime)
         run_poc_5m(regime)
+        run_poc_single(regime)
 
         print(f"\n  Portfolio: ${portfolio:,.2f} | PnL: ${report['total_pnl']:+.2f} | Trades: {report['total_trades']}")
 
@@ -521,6 +597,7 @@ def loop():
 
         run_london(regime)
         run_poc_5m(regime)
+        run_poc_single(regime)
 
         if poc_counter >= 48:
             poc_counter = 0
