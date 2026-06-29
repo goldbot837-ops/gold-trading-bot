@@ -277,7 +277,8 @@ td{padding:9px 8px;border-bottom:1px solid #0f0f0f;color:#bbb}
     <div class="strat"><div><div class="sn">SMA9 / EMA30 Crossover</div><div class="sd">+61% · Sharpe 1.06 · Max DD 15.6% · 3yr real XAUUSD · LONG only</div></div><span class="badge pass">✅ PASSED</span></div>
     <div class="strat"><div><div class="sn">Trend Filter 200SMA + EMA50</div><div class="sd">+63% · Sharpe 1.31 · Max DD 12.2% · 3yr real XAUUSD · LONG only</div></div><span class="badge pass">✅ PASSED</span></div>
     <div class="strat"><div><div class="sn">HTF Sweep + MSS + FVG + POC</div><div class="sd">+4% 60 days · Sharpe 3.99 · Max DD 0.5% · H1 real data · LONG + SHORT</div></div><span class="badge pass">✅ PASSED</span></div>
-    <div class="strat"><div><div class="sn">POC Mean Reversion</div><div class="sd">VAH/POC/VAL levels · 30min scan · RANGING/CHOPPY markets · LONG + SHORT</div></div><span class="badge pass">✅ ACTIVE</span></div>
+    <div class="strat"><div><div class="sn">POC Mean Reversion</div><div class="sd">VAH/POC/VAL
+<div class="strat"><div><div class="sn">POC 5min Candle Crossover</div><div class="sd">Close above/below POC · 5min scan · ALL markets · LONG + SHORT</div></div><span class="badge pass">✅ ACTIVE</span></div> levels · 30min scan · RANGING/CHOPPY markets · LONG + SHORT</div></div><span class="badge pass">✅ ACTIVE</span></div>
     <p style="font-size:10px;color:#444;margin-top:10px">D1 strategies need both to agree for LONG. HTF trades independently. POC checks every 30 minutes.</p>
   </div>
   <div class="sec" id="lessons">
