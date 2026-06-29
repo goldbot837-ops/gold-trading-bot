@@ -886,6 +886,21 @@ def close(pos_id):
         print(f"[Manual Close] DB error: {e}")
     return redirect("/")
 
+@app.route("/chart-data")
+def chart_data():
+    try:
+        import requests, os
+        interval = request.args.get("interval", "5min")
+        api_key  = os.environ.get("TWELVE_DATA_API_KEY", "")
+        resp = requests.get(
+            "https://api.twelvedata.com/time_series",
+            params={"symbol":"XAU/USD","interval":interval,"outputsize":100,"apikey":api_key,"format":"JSON"},
+            timeout=10
+        )
+        return jsonify(resp.json())
+    except Exception as e:
+        return jsonify({"error": str(e)})
+
 @app.route("/live-pnl")
 def live_pnl():
     try:
