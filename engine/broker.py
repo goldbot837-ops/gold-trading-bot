@@ -86,18 +86,16 @@ class HonestBroker:
             take_profit = raw_px * (1 + take_profit_pct)
 
         elif side == "SHORT":
-            # SHORT: we sell borrowed units, profit when price falls
             price_slipped = raw_px * (1 - SLIPPAGE_PCT)
             fee_on_one    = price_slipped * TAKER_FEE_PCT
             cost_per_unit = price_slipped + fee_on_one
             notional_target = self.cash * fraction
             quantity = notional_target / cost_per_unit
             fill = self._apply_fill(raw_px, "SELL", quantity, tick["source"], tick["fetched_at"])
-            total_cost = fill.fee_amt  # margin held = notional, only fee deducted
+            total_cost = fill.fee_amt
             if total_cost > self.cash:
                 raise ValueError(f"Not enough cash for short: need ${total_cost:.2f}")
             self.cash -= total_cost
-            # SHORT: stop above entry, target below entry
             stop_loss   = raw_px * (1 + stop_loss_pct)
             take_profit = raw_px * (1 - take_profit_pct)
         else:
@@ -115,19 +113,7 @@ class HonestBroker:
         )
         self.positions[pos.id] = pos
         self._save_state()
-        # Save open position to database
-        try:
-            from database import save_memory
-            open_pos = {pid: {
-                "id": p.id, "symbol": p.symbol, "side": p.side,
-                "qty": p.quantity,
-                "open_price": p.open_fill.price_final,
-                "stop_loss": p.stop_loss, "take_profit": p.take_profit,
-                "open_time": p.open_time,
-            } for pid, p in self.positions.items()}
-            save_memory("open_positions", open_pos)
-        except Exception as e:
-            print(f"[Broker] DB sync error: {e}")
+        self._sync_positions_to_db()
         return pos
 
     def close_position(self, pos_id, reason="manual"):
@@ -136,19 +122,18 @@ class HonestBroker:
         raw_px = tick["price"]
 
         if pos.side == "LONG":
-            fill     = self._apply_fill(raw_px, "SELL", pos.quantity, tick["source"], tick["fetched_at"])
-            proceeds = fill.notional - fill.fee_amt
+            fill       = self._apply_fill(raw_px, "SELL", pos.quantity, tick["source"], tick["fetched_at"])
+            proceeds   = fill.notional - fill.fee_amt
             cost_basis = pos.open_fill.notional + pos.open_fill.fee_amt
-            pnl = proceeds - cost_basis
+            pnl        = proceeds - cost_basis
             self.cash += proceeds
 
         elif pos.side == "SHORT":
-            # SHORT close: profit = entry price - exit price
-            fill       = self._apply_fill(raw_px, "BUY", pos.quantity, tick["source"], tick["fetched_at"])
-            entry_val  = pos.open_fill.price_final * pos.quantity
-            exit_val   = fill.price_final * pos.quantity
-            pnl        = entry_val - exit_val - fill.fee_amt - pos.open_fill.fee_amt
-            self.cash += pos.open_fill.notional + pnl  # return margin + profit
+            fill      = self._apply_fill(raw_px, "BUY", pos.quantity, tick["source"], tick["fetched_at"])
+            entry_val = pos.open_fill.price_final * pos.quantity
+            exit_val  = fill.price_final * pos.quantity
+            pnl       = entry_val - exit_val - fill.fee_amt - pos.open_fill.fee_amt
+            self.cash += pos.open_fill.notional + pnl
 
         pos.close_fill   = fill
         pos.close_time   = tick["fetched_at"]
@@ -160,6 +145,7 @@ class HonestBroker:
         if self.cash > self.peak_capital:
             self.peak_capital = self.cash
         self._save_state()
+        self._sync_positions_to_db()
         return pos
 
     def check_stops(self):
@@ -191,7 +177,7 @@ class HonestBroker:
             if pos.side == "LONG":
                 unrealized = (px - pos.open_fill.price_final) * pos.quantity
                 total += px * pos.quantity
-            else:  # SHORT
+            else:
                 unrealized = (pos.open_fill.price_final - px) * pos.quantity
                 total += pos.open_fill.notional + unrealized
             open_positions.append({
@@ -226,6 +212,75 @@ class HonestBroker:
             "avg_loss":         round(sum(t.pnl for t in losses)/len(losses),2) if losses else 0,
         }
 
+    def _sync_positions_to_db(self):
+        """Sync current in-memory positions to database."""
+        try:
+            from database import save_memory
+            open_pos = {pid: {
+                "id":         p.id,
+                "symbol":     p.symbol,
+                "side":       p.side,
+                "qty":        p.quantity,
+                "open_price": p.open_fill.price_final,
+                "stop_loss":  p.stop_loss,
+                "take_profit":p.take_profit,
+                "open_time":  p.open_time,
+                # Store fill details for restoration
+                "fill_price_raw":    p.open_fill.price_raw,
+                "fill_slippage_amt": p.open_fill.slippage_amt,
+                "fill_fee_amt":      p.open_fill.fee_amt,
+                "fill_direction":    p.open_fill.direction,
+                "fill_quantity":     p.open_fill.quantity,
+                "fill_notional":     p.open_fill.notional,
+                "fill_source":       p.open_fill.source,
+                "fill_fetched_at":   p.open_fill.fetched_at,
+            } for pid, p in self.positions.items()}
+            save_memory("open_positions", open_pos)
+        except Exception as e:
+            print(f"[Broker] DB sync error: {e}")
+
+    def _restore_positions_from_db(self):
+        """Restore open positions from database after restart."""
+        try:
+            from database import load_memory
+            db_positions = load_memory("open_positions", {})
+            if not db_positions:
+                return
+            restored = 0
+            for pid, p in db_positions.items():
+                if pid in self.positions:
+                    continue  # already in memory
+                try:
+                    fill = Fill(
+                        price_raw    = p.get("fill_price_raw", p["open_price"]),
+                        slippage_amt = p.get("fill_slippage_amt", 0.0),
+                        fee_amt      = p.get("fill_fee_amt", 0.0),
+                        price_final  = p["open_price"],
+                        direction    = p.get("fill_direction", "BUY" if p["side"] == "LONG" else "SELL"),
+                        quantity     = p["qty"],
+                        notional     = p.get("fill_notional", p["open_price"] * p["qty"]),
+                        source       = p.get("fill_source", "restored"),
+                        fetched_at   = p.get("fill_fetched_at", p["open_time"]),
+                    )
+                    pos = Position(
+                        id          = p["id"],
+                        symbol      = p["symbol"],
+                        side        = p["side"],
+                        quantity    = p["qty"],
+                        open_fill   = fill,
+                        open_time   = p["open_time"],
+                        stop_loss   = p["stop_loss"],
+                        take_profit = p["take_profit"],
+                    )
+                    self.positions[pos.id] = pos
+                    restored += 1
+                except Exception as e:
+                    print(f"[Broker] Could not restore position {pid}: {e}")
+            if restored > 0:
+                print(f"[Broker] ✅ Restored {restored} open position(s) from database")
+        except Exception as e:
+            print(f"[Broker] Position restore error: {e}")
+
     def _save_state(self):
         os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
         state = {
@@ -247,11 +302,14 @@ class HonestBroker:
                 self.peak_capital     = state.get("peak_capital", self.peak_capital)
                 self.starting_capital = state.get("starting_capital", self.starting_capital)
                 print(f"[Broker] Restored from DB: cash=${self.cash:.2f}")
+                # Restore open positions after cash is restored
+                self._restore_positions_from_db()
                 return
         except Exception as e:
             print(f"[Broker] DB load error: {e}")
         # Fallback to local file
         if not os.path.exists(DB_PATH):
+            self._restore_positions_from_db()
             return
         try:
             with open(DB_PATH) as f:
@@ -261,3 +319,5 @@ class HonestBroker:
             self.starting_capital = state.get("starting_capital", self.starting_capital)
         except Exception as e:
             print(f"[Broker] Could not load state: {e}. Starting fresh.")
+        # Always try to restore positions
+        self._restore_positions_from_db()
