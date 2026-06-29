@@ -394,7 +394,7 @@ def run_once():
                 print(f"  [D1] TrendFilter : {'BUY' if sig2==1 else 'SELL' if sig2==-1 else 'HOLD'}")
                 combined = 1 if (sig1==1 and sig2==1) else -1 if (sig1==-1 or sig2==-1) else 0
 
-                if combined == 1 and not has_pos("LONG"):
+                if combined == 1 and not has_pos("LONG") and not db_has_pos("LONG"):
                     pos = broker.open_position(GOLD_TICKER, "LONG", position_size,
                                                brain.params["stop_loss_pct"],
                                                brain.params["take_profit_pct"])
@@ -412,7 +412,7 @@ def run_once():
                     }})
                     print(f"  [D1] → Opened LONG at ${pos.open_fill.price_final:,.2f}")
 
-                elif combined == -1 and has_pos("LONG"):
+                elif combined == -1 and (has_pos("LONG") or db_has_pos("LONG")):
                     pid = get_open_id("LONG")
                     closed = broker.close_position(pid, reason="d1_signal")
                     save_record(closed)
@@ -433,7 +433,7 @@ def run_once():
                 tp_pct = atr * 3.0 / htf_price
                 print(f"\n  [HTF] Signal: {'SELL' if htf_latest==-1 else 'BUY' if htf_latest==1 else 'HOLD'}")
 
-                if htf_latest == -1 and run_htf_short and not has_pos("SHORT"):
+                if htf_latest == -1 and run_htf_short and not has_pos("SHORT") and not db_has_pos("SHORT"):
                     pos = broker.open_position(GOLD_TICKER, "SHORT",
                                                brain.params["position_size"], sl_pct, tp_pct)
                     brain.record_trade({
@@ -450,7 +450,7 @@ def run_once():
                     }})
                     print(f"  [HTF] → Opened SHORT at ${pos.open_fill.price_final:,.2f}")
 
-                elif htf_latest == 1 and run_htf_long and not has_pos("LONG"):
+                elif htf_latest == 1 and run_htf_long and not has_pos("LONG") and not db_has_pos("LONG"):
                     pos = broker.open_position(GOLD_TICKER, "LONG",
                                                brain.params["position_size"], sl_pct, tp_pct)
                     brain.record_trade({
