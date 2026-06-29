@@ -4,9 +4,12 @@ import psycopg2
 from datetime import datetime
 
 def get_conn():
-    database_url = os.environ.get("DATABASE_URL", "")
+    database_url = os.environ.get("DATABASE_URL") or os.environ.get("RAILWAY_DATABASE_URL")
     if database_url:
-        return psycopg2.connect(database_url)
+        import urllib.parse
+        return psycopg2.connect(database_url, sslmode="require")
+    database_url = "postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@postgres.railway.internal:5432/railway"
+    return psycopg2.connect(database_url)
     return psycopg2.connect(
         host     = os.environ.get("PGHOST", "localhost"),
         port     = os.environ.get("PGPORT", "5432"),
