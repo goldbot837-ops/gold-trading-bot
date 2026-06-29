@@ -869,7 +869,6 @@ def tv_poc_webhook():
 
 @app.route("/settings/lot-size", methods=["POST"])
 def set_lot_size():
-    if not auth(): return jsonify({"error": "unauthorized"}), 401
     try:
         data = request.get_json(force=True)
         lot = float(data.get("lot_size", 0.02))
