@@ -541,6 +541,32 @@ td{padding:9px 8px;border-bottom:1px solid #0f0f0f;color:#bbb}
     {% for p in r.open_positions %}<a href="/close/{{p.id}}" class="btn bs">Close {{p.side}} [{{p.id}}]</a>{% endfor %}
   </div>
   <div class="sec" id="trades">
+    <!-- DAILY PERFORMANCE SUMMARY -->
+    <div id="daily-summary" style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:20px"></div>
+    <script>
+    function loadDailySummary() {
+      fetch('/daily-summary')
+      .then(r => r.json())
+      .then(d => {
+        var el = document.getElementById('daily-summary');
+        function card(label, value, color) {
+          return '<div style="background:#0d0d0d;border-radius:8px;padding:12px;border:1px solid #1a1a1a">' +
+            '<div style="color:#555;font-size:10px;margin-bottom:4px">' + label + '</div>' +
+            '<div style="color:' + (color||'#fff') + ';font-size:18px;font-weight:700">' + value + '</div></div>';
+        }
+        var todayColor = d.today_pnl >= 0 ? '#00e676' : '#ff1744';
+        var weekColor  = d.week_pnl  >= 0 ? '#00e676' : '#ff1744';
+        el.innerHTML =
+          card("TODAY'S P&L", (d.today_pnl>=0?'+':'') + '$' + d.today_pnl.toFixed(2), todayColor) +
+          card("THIS WEEK", (d.week_pnl>=0?'+':'') + '$' + d.week_pnl.toFixed(2), weekColor) +
+          card("BEST TRADE", '+$' + d.best_trade.toFixed(2), '#00e676') +
+          card("WORST TRADE", '-$' + Math.abs(d.worst_trade).toFixed(2), '#ff1744');
+      }).catch(function(){});
+    }
+    loadDailySummary();
+    setInterval(loadDailySummary, 30000);
+    </script>
+
     <h3>Trade History · {{r.total_trades}} trades · {{r.wins}} wins · {{r.losses}} losses</h3>
     {% if history %}
     <table>
@@ -780,6 +806,38 @@ def close(pos_id):
     except Exception as e:
         print(f"[Manual Close] DB error: {e}")
     return redirect("/")
+
+@app.route("/daily-summary")
+def daily_summary():
+    try:
+        import psycopg2
+        from datetime import datetime, timedelta
+        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        cur = conn.cursor()
+
+        today = datetime.utcnow().date()
+        week_start = today - timedelta(days=today.weekday())
+
+        cur.execute("SELECT pnl FROM trades WHERE close_price IS NOT NULL AND pnl IS NOT NULL AND created_at::date = %s", (today,))
+        today_trades = [r[0] for r in cur.fetchall()]
+
+        cur.execute("SELECT pnl FROM trades WHERE close_price IS NOT NULL AND pnl IS NOT NULL AND created_at::date >= %s", (week_start,))
+        week_trades = [r[0] for r in cur.fetchall()]
+
+        cur.execute("SELECT MAX(pnl), MIN(pnl) FROM trades WHERE close_price IS NOT NULL AND pnl IS NOT NULL")
+        best_worst = cur.fetchone()
+        cur.close(); conn.close()
+
+        return jsonify({
+            "today_pnl":   round(sum(today_trades), 2),
+            "today_trades":len(today_trades),
+            "week_pnl":    round(sum(week_trades), 2),
+            "week_trades": len(week_trades),
+            "best_trade":  round(best_worst[0] or 0, 2),
+            "worst_trade": round(best_worst[1] or 0, 2),
+        })
+    except Exception as e:
+        return jsonify({"today_pnl":0,"week_pnl":0,"best_trade":0,"worst_trade":0,"today_trades":0,"week_trades":0})
 
 @app.route("/chart-data")
 def chart_data():
