@@ -129,6 +129,9 @@ def run_poc(regime):
     if db_has_pos():
         print("  [POC] DB has open position — skipping")
         return
+    if db_has_pos():
+        print("  [POC] DB has open position — skipping")
+        return
     """Run POC mean reversion check."""
     print(f"\n[POC] {datetime.now().strftime('%H:%M')} — {regime} market")
     try:
