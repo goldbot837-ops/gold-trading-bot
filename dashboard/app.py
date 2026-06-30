@@ -519,6 +519,45 @@ td{padding:9px 8px;border-bottom:1px solid #0f0f0f;color:#bbb}
 <div class="strat"><div><div class="sn">POC 5min Candle Crossover</div><div class="sd">Close above/below POC · 5min scan · ALL markets · LONG + SHORT</div></div><span class="badge pass">✅ ACTIVE</span></div> levels · 30min scan · RANGING/CHOPPY markets · LONG + SHORT</div></div><span class="badge pass">✅ ACTIVE</span></div>
     <p style="font-size:10px;color:#444;margin-top:10px">D1 strategies need both to agree for LONG. HTF trades independently. POC checks every 30 minutes.</p>
   </div>
+
+  <!-- STRATEGY PERFORMANCE -->
+  <div class="sec" id="strategy-perf" style="border:1px solid #1a1a1a;border-radius:12px;padding:20px;margin-bottom:16px;background:#0a0a0a">
+    <h3 style="margin-bottom:16px">📊 Strategy Performance</h3>
+    <div id="strategy-perf-table"><div style="color:#333;font-size:12px">Loading...</div></div>
+  </div>
+
+  <script>
+  function loadStrategyPerf() {
+    fetch('/strategy-performance')
+    .then(r => r.json())
+    .then(data => {
+      var el = document.getElementById('strategy-perf-table');
+      if (!data.strategies || data.strategies.length === 0) {
+        el.innerHTML = '<div style="color:#333;font-size:12px">No closed trades yet — strategy stats appear after trades close</div>';
+        return;
+      }
+      var html = '<table style="width:100%;border-collapse:collapse"><tr style="color:#555;font-size:11px;text-align:left">' +
+        '<th style="padding:8px 0">STRATEGY</th><th>TRADES</th><th>WIN RATE</th><th>WINS</th><th>LOSSES</th><th style="text-align:right">TOTAL P&L</th></tr>';
+      data.strategies.forEach(function(s) {
+        var color = s.total_pnl >= 0 ? '#00e676' : '#ff1744';
+        var sign  = s.total_pnl >= 0 ? '+' : '';
+        html += '<tr style="border-top:1px solid #1a1a1a">' +
+          '<td style="padding:10px 0;color:#f5c518;font-weight:600">' + s.strategy + '</td>' +
+          '<td>' + s.trades + '</td>' +
+          '<td style="color:' + (s.win_rate >= 50 ? '#00e676' : '#ff9800') + '">' + s.win_rate + '%</td>' +
+          '<td style="color:#00e676">' + s.wins + '</td>' +
+          '<td style="color:#ff1744">' + s.losses + '</td>' +
+          '<td style="text-align:right;color:' + color + ';font-weight:700">' + sign + '$' + Math.abs(s.total_pnl).toFixed(2) + '</td>' +
+          '</tr>';
+      });
+      html += '</table>';
+      el.innerHTML = html;
+    }).catch(function(){});
+  }
+  loadStrategyPerf();
+  setInterval(loadStrategyPerf, 30000);
+  </script>
+  </div>
   <div class="sec" id="lessons">
     <h3>Lessons — What the bot learned</h3>
     {% if lessons %}
@@ -823,6 +862,48 @@ def close(pos_id):
     except Exception as e:
         print(f"[Manual Close] DB error: {e}")
     return redirect("/")
+
+@app.route("/strategy-performance")
+def strategy_performance():
+    try:
+        import psycopg2
+        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        cur = conn.cursor()
+        cur.execute("""
+            SELECT market_conditions, pnl
+            FROM trades
+            WHERE close_price IS NOT NULL AND pnl IS NOT NULL
+        """)
+        rows = cur.fetchall()
+        cur.close(); conn.close()
+
+        stats = {}
+        for mc, pnl in rows:
+            strat = (mc or {}).get("strategy", "unknown")
+            if strat not in stats:
+                stats[strat] = {"trades": 0, "wins": 0, "losses": 0, "total_pnl": 0.0}
+            stats[strat]["trades"] += 1
+            stats[strat]["total_pnl"] += pnl
+            if pnl >= 0:
+                stats[strat]["wins"] += 1
+            else:
+                stats[strat]["losses"] += 1
+
+        result = []
+        for strat, s in stats.items():
+            win_rate = round(s["wins"] / s["trades"] * 100, 1) if s["trades"] > 0 else 0
+            result.append({
+                "strategy": strat,
+                "trades": s["trades"],
+                "wins": s["wins"],
+                "losses": s["losses"],
+                "win_rate": win_rate,
+                "total_pnl": round(s["total_pnl"], 2),
+            })
+        result.sort(key=lambda x: x["total_pnl"], reverse=True)
+        return jsonify({"strategies": result})
+    except Exception as e:
+        return jsonify({"strategies": [], "error": str(e)})
 
 @app.route("/daily-summary")
 def daily_summary():
