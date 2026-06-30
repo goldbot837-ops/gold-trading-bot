@@ -641,6 +641,38 @@ td{padding:9px 8px;border-bottom:1px solid #0f0f0f;color:#bbb}
   setInterval(loadDiagnosticLessons, 30000);
   </script>
 
+  <!-- PHASE 1 SELF-TUNING RECOMMENDATIONS (DRY-RUN, NOT YET APPLIED) -->
+  <div class="sec" id="tuning-recs-section" style="border:1px solid #1a1a1a;border-radius:12px;padding:20px;margin-bottom:16px;background:#0a0a0a">
+    <h3 style="margin-bottom:16px">🧪 Continuous Self-Tuning — Dry Run (Phase 1, not yet live)</h3>
+    <div style="color:#888;font-size:11px;margin-bottom:12px">The bot is testing alternate SL/TP multipliers and logging what it would change. Nothing here affects live trades yet.</div>
+    <div id="tuning-recs-list"><div style="color:#333;font-size:12px">Loading...</div></div>
+  </div>
+
+  <script>
+  function loadTuningRecs() {
+    fetch('/tuning-recommendations')
+    .then(r => r.json())
+    .then(data => {
+      var el = document.getElementById('tuning-recs-list');
+      var recs = data.recommendations || [];
+      if (recs.length === 0) {
+        el.innerHTML = '<div style="color:#333;font-size:12px">No recommendations yet — needs 10+ trades per variant to draw conclusions</div>';
+        return;
+      }
+      var html = '';
+      recs.forEach(function(r) {
+        html += '<div style="background:#0d1a14;border-left:3px solid #00e676;border-radius:6px;padding:10px 14px;margin-bottom:8px">';
+        html += '<div style="color:#555;font-size:10px;margin-bottom:4px">' + new Date(r.time).toLocaleString() + ' · ' + r.strategy + '.' + r.param + '</div>';
+        html += '<div style="color:#ccc;font-size:12px;line-height:1.5">' + r.recommendation + '</div>';
+        html += '</div>';
+      });
+      el.innerHTML = html;
+    }).catch(function(){});
+  }
+  loadTuningRecs();
+  setInterval(loadTuningRecs, 30000);
+  </script>
+
   <!-- SELF-IMPOSED RULES -->
   <div class="sec" id="self-rules-section" style="border:1px solid #1a1a1a;border-radius:12px;padding:20px;margin-bottom:16px;background:#0a0a0a">
     <h3 style="margin-bottom:16px">⚖️ Bot's Own Rules — Self-Adjusted, Not Hardcoded</h3>
@@ -1163,6 +1195,21 @@ def adjust_sl_tp():
         return jsonify({"error": "position not found"}), 404
     except Exception as e:
         return jsonify({"error": str(e)}), 500
+
+@app.route("/tuning-recommendations")
+def tuning_recommendations():
+    try:
+        import psycopg2
+        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        cur = conn.cursor()
+        cur.execute("SELECT value FROM bot_memory WHERE key='tuning_recommendations'")
+        row = cur.fetchone()
+        cur.close(); conn.close()
+        recs = row[0] if row and row[0] else []
+        recs = list(reversed(recs))[:15]
+        return jsonify({"recommendations": recs})
+    except Exception as e:
+        return jsonify({"recommendations": [], "error": str(e)})
 
 @app.route("/self-imposed-rules")
 def self_imposed_rules():

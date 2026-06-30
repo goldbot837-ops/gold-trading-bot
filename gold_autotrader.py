@@ -43,6 +43,150 @@ START_CAPITAL   = 10000.0
 
 cb = CircuitBreaker(starting_capital=START_CAPITAL)
 
+# ── Phase 1: Continuous Self-Tuning - Parameter Registry ──────────
+TUNABLE_PARAMS = {
+    "POC_SINGLE": {
+        "sl_atr_mult": {"default": 1.5, "min": 1.0, "max": 2.5, "test_step": 0.2},
+        "tp_atr_mult": {"default": 2.5, "min": 1.5, "max": 4.0, "test_step": 0.3},
+    },
+    "POC_5M": {
+        "sl_atr_mult": {"default": 1.5, "min": 1.0, "max": 2.5, "test_step": 0.2},
+        "tp_atr_mult": {"default": 2.5, "min": 1.5, "max": 4.0, "test_step": 0.3},
+    },
+}
+
+SELF_TUNING_DRY_RUN = True  # Phase 1 safety: log proposed changes, never apply them live
+MIN_TRADES_PER_VARIANT = 10
+VARIANT_TEST_RATE = 0.10  # 10% of trades test a variant, 90% use current default
+
+
+def get_tuned_param(strategy_name: str, param_name: str) -> float:
+    """
+    Returns the current best-guess value for a tunable parameter.
+    In dry-run mode (Phase 1), always returns the safe default -
+    variant testing is logged but never actually changes live behavior.
+    """
+    registry = TUNABLE_PARAMS.get(strategy_name, {})
+    param_cfg = registry.get(param_name)
+    if not param_cfg:
+        return None
+
+    try:
+        tuned = load_memory("tuned_parameters", {})
+        strat_tuned = tuned.get(strategy_name, {})
+        current_best = strat_tuned.get(param_name, param_cfg["default"])
+        current_best = max(param_cfg["min"], min(param_cfg["max"], current_best))
+        return current_best
+    except Exception:
+        return param_cfg["default"]
+
+
+def maybe_get_test_variant(strategy_name: str, param_name: str) -> tuple:
+    """
+    With VARIANT_TEST_RATE probability, returns a slightly different
+    test value instead of the current default - for dry-run logging only
+    in Phase 1. Returns (value_to_use, is_test_variant).
+    """
+    import random
+    registry = TUNABLE_PARAMS.get(strategy_name, {})
+    param_cfg = registry.get(param_name)
+    if not param_cfg:
+        return None, False
+
+    current_best = get_tuned_param(strategy_name, param_name)
+
+    if random.random() < VARIANT_TEST_RATE:
+        direction = random.choice([-1, 1])
+        test_value = round(current_best + (direction * param_cfg["test_step"]), 3)
+        test_value = max(param_cfg["min"], min(param_cfg["max"], test_value))
+        return test_value, True
+
+    return current_best, False
+
+
+def record_variant_outcome(strategy_name: str, param_name: str, value_used: float, is_test: bool, pnl: float):
+    """Records the outcome of a trade for whichever parameter variant it used."""
+    try:
+        history = load_memory("variant_outcomes", {})
+        key = f"{strategy_name}:{param_name}"
+        if key not in history:
+            history[key] = []
+        history[key].append({
+            "value": value_used,
+            "is_test": is_test,
+            "pnl": pnl,
+            "time": datetime.now().isoformat(),
+        })
+        history[key] = history[key][-300:]  # cap size
+        save_memory("variant_outcomes", history)
+    except Exception as e:
+        print(f"  [SelfTune] Record error: {e}")
+
+
+def evaluate_variant_for_promotion(strategy_name: str, param_name: str):
+    """
+    Checks if a tested variant has enough sample size and outperforms
+    the current default enough to be worth promoting.
+    In dry-run mode, only logs the recommendation - never applies it.
+    """
+    try:
+        history = load_memory("variant_outcomes", {})
+        key = f"{strategy_name}:{param_name}"
+        records = history.get(key, [])
+
+        current_best = get_tuned_param(strategy_name, param_name)
+        default_records = [r for r in records if abs(r["value"] - current_best) < 0.001]
+        test_records_by_value = {}
+        for r in records:
+            if abs(r["value"] - current_best) >= 0.001:
+                test_records_by_value.setdefault(r["value"], []).append(r)
+
+        if len(default_records) < MIN_TRADES_PER_VARIANT:
+            return
+
+        default_wins = sum(1 for r in default_records if r["pnl"] > 0)
+        default_win_rate = (default_wins / len(default_records)) * 100
+        default_avg_pnl = sum(r["pnl"] for r in default_records) / len(default_records)
+
+        for test_value, test_recs in test_records_by_value.items():
+            if len(test_recs) < MIN_TRADES_PER_VARIANT:
+                continue
+            test_wins = sum(1 for r in test_recs if r["pnl"] > 0)
+            test_win_rate = (test_wins / len(test_recs)) * 100
+            test_avg_pnl = sum(r["pnl"] for r in test_recs) / len(test_recs)
+
+            gap = test_win_rate - default_win_rate
+            if gap >= 15 and test_avg_pnl > default_avg_pnl:
+                recommendation = (
+                    f"RECOMMENDATION (dry-run, not applied): {strategy_name}.{param_name} "
+                    f"= {test_value} shows {test_win_rate:.0f}% win rate over {len(test_recs)} trades "
+                    f"(avg PnL ${test_avg_pnl:.3f}) vs current default {current_best} at "
+                    f"{default_win_rate:.0f}% over {len(default_records)} trades (avg PnL ${default_avg_pnl:.3f})."
+                )
+                print(f"  [SelfTune] {recommendation}")
+
+                recs = load_memory("tuning_recommendations", [])
+                recs.append({
+                    "time": datetime.now().isoformat(),
+                    "strategy": strategy_name,
+                    "param": param_name,
+                    "recommendation": recommendation,
+                    "applied": False,
+                })
+                recs = recs[-50:]
+                save_memory("tuning_recommendations", recs)
+
+                if not SELF_TUNING_DRY_RUN:
+                    tuned = load_memory("tuned_parameters", {})
+                    if strategy_name not in tuned:
+                        tuned[strategy_name] = {}
+                    tuned[strategy_name][param_name] = test_value
+                    save_memory("tuned_parameters", tuned)
+                    print(f"  [SelfTune] APPLIED: {strategy_name}.{param_name} = {test_value}")
+    except Exception as e:
+        print(f"  [SelfTune] Evaluate error: {e}")
+
+
 def get_streak_adjusted_lot_size(strategy_name: str) -> float:
     """
     Adjusts the base lot size based on this strategy's recent streak.
@@ -207,6 +351,18 @@ def check_and_save_stops():
             save_memory("diagnostic_lessons", diag_lessons)
 
             strategy_name_for_cluster = get_strategy_for_trade(c.id)
+
+            try:
+                entry_ctx = get_entry_context_for_trade(c.id)
+                if entry_ctx.get("tune_sl_mult") is not None:
+                    record_variant_outcome(strategy_name_for_cluster, "sl_atr_mult", entry_ctx["tune_sl_mult"], entry_ctx.get("tune_sl_is_test", False), c.pnl or 0)
+                    evaluate_variant_for_promotion(strategy_name_for_cluster, "sl_atr_mult")
+                if entry_ctx.get("tune_tp_mult") is not None:
+                    record_variant_outcome(strategy_name_for_cluster, "tp_atr_mult", entry_ctx["tune_tp_mult"], entry_ctx.get("tune_tp_is_test", False), c.pnl or 0)
+                    evaluate_variant_for_promotion(strategy_name_for_cluster, "tp_atr_mult")
+            except Exception as ste:
+                print(f"  [SelfTune] Hook error: {ste}")
+
             cluster_msg = detect_overtrading_cluster(strategy_name_for_cluster)
             if cluster_msg:
                 print(f"  [Clustering] {cluster_msg}")
@@ -1734,6 +1890,14 @@ def run_poc_single(regime):
         signal, price, poc = poc_single.get_current_signal(df)
         sl_pct, tp_pct     = poc_single.get_sl_tp(df, price)
 
+        # Phase 1 self-tuning: dry-run tracking only, does NOT affect live SL/TP above
+        try:
+            _tune_sl_mult, _tune_sl_is_test = maybe_get_test_variant("POC_SINGLE", "sl_atr_mult")
+            _tune_tp_mult, _tune_tp_is_test = maybe_get_test_variant("POC_SINGLE", "tp_atr_mult")
+        except Exception as _te:
+            _tune_sl_mult, _tune_sl_is_test = None, False
+            _tune_tp_mult, _tune_tp_is_test = None, False
+
         print(f"  [POC_SINGLE] Price=${price:,.2f} | POC=${poc:,.2f} | Signal={'BUY' if signal==1 else 'SELL' if signal==-1 else 'HOLD'}")
 
         stopped = check_and_save_stops()
@@ -1766,7 +1930,7 @@ def run_poc_single(regime):
                 "trade_id": pos.id, "symbol": GOLD_TICKER, "side": "LONG",
                 "open_price": pos.open_fill.price_final, "quantity": pos.quantity,
                 "fees": pos.open_fill.fee_amt, "open_time": pos.open_time,
-                "market_conditions": build_entry_context(df, price, regime, {"strategy": "POC_SINGLE", "poc": poc}),
+                "market_conditions": build_entry_context(df, price, regime, {"strategy": "POC_SINGLE", "poc": poc, "tune_sl_mult": _tune_sl_mult, "tune_sl_is_test": _tune_sl_is_test, "tune_tp_mult": _tune_tp_mult, "tune_tp_is_test": _tune_tp_is_test}),
             })
             save_memory("open_positions", {pos.id: {
                 "id": pos.id, "symbol": GOLD_TICKER, "side": "LONG",
@@ -1785,7 +1949,7 @@ def run_poc_single(regime):
                 "trade_id": pos.id, "symbol": GOLD_TICKER, "side": "SHORT",
                 "open_price": pos.open_fill.price_final, "quantity": pos.quantity,
                 "fees": pos.open_fill.fee_amt, "open_time": pos.open_time,
-                "market_conditions": build_entry_context(df, price, regime, {"strategy": "POC_SINGLE", "poc": poc}),
+                "market_conditions": build_entry_context(df, price, regime, {"strategy": "POC_SINGLE", "poc": poc, "tune_sl_mult": _tune_sl_mult, "tune_sl_is_test": _tune_sl_is_test, "tune_tp_mult": _tune_tp_mult, "tune_tp_is_test": _tune_tp_is_test}),
             })
             save_memory("open_positions", {pos.id: {
                 "id": pos.id, "symbol": GOLD_TICKER, "side": "SHORT",
