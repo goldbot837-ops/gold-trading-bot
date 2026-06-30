@@ -244,6 +244,8 @@ td{padding:9px 8px;border-bottom:1px solid #0f0f0f;color:#bbb}
       var priceEl = document.getElementById('live-price');
       priceEl.textContent = data.gold_price ? 'XAU/USD $' + data.gold_price.toFixed(2) : '';
 
+      checkPositionChangeFromData(data);
+
       var container = document.getElementById('live-pnl-container');
       if (!data.positions || data.positions.length === 0) {
         container.innerHTML = '<div style="color:#333;font-size:12px">No open position — bot is scanning for signals</div>';
@@ -392,118 +394,15 @@ td{padding:9px 8px;border-bottom:1px solid #0f0f0f;color:#bbb}
     } catch(e) {}
   }
 
-  function checkPositionChange(count) {
-    if (lastPositionCount !== null) {
-      if (count > lastPositionCount) {
-        playSound('open');
-      } else if (count < lastPositionCount) {
-        playSound('close_profit');
-      }
+  var lastKnownPositionCount = null;
+  function checkPositionChangeFromData(data) {
+    var count = data.positions ? data.positions.length : 0;
+    if (lastKnownPositionCount !== null) {
+      if (count > lastKnownPositionCount) playSound('open');
+      else if (count < lastKnownPositionCount) playSound('close_profit');
     }
-    lastPositionCount = count;
+    lastKnownPositionCount = count;
   }
-
-  var origUpdateLivePnl = updateLivePnl;
-  updateLivePnl = function() {
-    fetch('/live-pnl')
-    .then(r => r.json())
-    .then(data => {
-      checkPositionChange(data.positions ? data.positions.length : 0);
-    }).catch(function(){});
-    origUpdateLivePnl();
-  };
-
-  var lastPositionCount = null;
-  var soundEnabled = true;
-
-  function playSound(type) {
-    if (!soundEnabled) return;
-    try {
-      var ctx = new (window.AudioContext || window.webkitAudioContext)();
-      var osc = ctx.createOscillator();
-      var gain = ctx.createGain();
-      osc.connect(gain); gain.connect(ctx.destination);
-      if (type === 'open') {
-        osc.frequency.value = 700; gain.gain.value = 0.15;
-        osc.start(); osc.stop(ctx.currentTime + 0.15);
-      } else if (type === 'close_profit') {
-        osc.frequency.value = 900; gain.gain.value = 0.15;
-        osc.start();
-        setTimeout(function(){ osc.frequency.value = 1200; }, 100);
-        osc.stop(ctx.currentTime + 0.3);
-      } else if (type === 'close_loss') {
-        osc.frequency.value = 300; gain.gain.value = 0.15;
-        osc.start(); osc.stop(ctx.currentTime + 0.4);
-      }
-    } catch(e) {}
-  }
-
-  function checkPositionChange(count) {
-    if (lastPositionCount !== null) {
-      if (count > lastPositionCount) {
-        playSound('open');
-      } else if (count < lastPositionCount) {
-        playSound('close_profit');
-      }
-    }
-    lastPositionCount = count;
-  }
-
-  var origUpdateLivePnl = updateLivePnl;
-  updateLivePnl = function() {
-    fetch('/live-pnl')
-    .then(r => r.json())
-    .then(data => {
-      checkPositionChange(data.positions ? data.positions.length : 0);
-    }).catch(function(){});
-    origUpdateLivePnl();
-  };
-
-  var lastPositionCount = null;
-  var soundEnabled = true;
-
-  function playSound(type) {
-    if (!soundEnabled) return;
-    try {
-      var ctx = new (window.AudioContext || window.webkitAudioContext)();
-      var osc = ctx.createOscillator();
-      var gain = ctx.createGain();
-      osc.connect(gain); gain.connect(ctx.destination);
-      if (type === 'open') {
-        osc.frequency.value = 700; gain.gain.value = 0.15;
-        osc.start(); osc.stop(ctx.currentTime + 0.15);
-      } else if (type === 'close_profit') {
-        osc.frequency.value = 900; gain.gain.value = 0.15;
-        osc.start();
-        setTimeout(function(){ osc.frequency.value = 1200; }, 100);
-        osc.stop(ctx.currentTime + 0.3);
-      } else if (type === 'close_loss') {
-        osc.frequency.value = 300; gain.gain.value = 0.15;
-        osc.start(); osc.stop(ctx.currentTime + 0.4);
-      }
-    } catch(e) {}
-  }
-
-  function checkPositionChange(count) {
-    if (lastPositionCount !== null) {
-      if (count > lastPositionCount) {
-        playSound('open');
-      } else if (count < lastPositionCount) {
-        playSound('close_profit');
-      }
-    }
-    lastPositionCount = count;
-  }
-
-  var origUpdateLivePnl = updateLivePnl;
-  updateLivePnl = function() {
-    fetch('/live-pnl')
-    .then(r => r.json())
-    .then(data => {
-      checkPositionChange(data.positions ? data.positions.length : 0);
-    }).catch(function(){});
-    origUpdateLivePnl();
-  };
 
   function adjustSLTP(posId) {
     var newSL = parseFloat(document.getElementById('new-sl-' + posId).value);
