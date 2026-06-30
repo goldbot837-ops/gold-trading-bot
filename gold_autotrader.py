@@ -43,6 +43,51 @@ START_CAPITAL   = 10000.0
 
 cb = CircuitBreaker(starting_capital=START_CAPITAL)
 
+def get_streak_adjusted_lot_size(strategy_name: str) -> float:
+    """
+    Adjusts the base lot size based on this strategy's recent streak.
+    4+ losses in last 5 trades -> 50% size (cautious)
+    4+ wins in last 5 trades -> 125% size (capped, confident)
+    Otherwise -> normal size.
+    Never exceeds the dashboard-configured max bounds.
+    """
+    base_lot = get_lot_size()
+    try:
+        import psycopg2
+        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        cur = conn.cursor()
+        cur.execute("""
+            SELECT pnl FROM trades
+            WHERE close_price IS NOT NULL AND pnl IS NOT NULL
+            AND market_conditions->>'strategy' = %s
+            ORDER BY id DESC LIMIT 5
+        """, (strategy_name,))
+        rows = cur.fetchall()
+        cur.close(); conn.close()
+
+        if len(rows) < 5:
+            return base_lot
+
+        losses = sum(1 for r in rows if r[0] <= 0)
+        wins   = sum(1 for r in rows if r[0] > 0)
+
+        if losses >= 4:
+            adjusted = round(base_lot * 0.5, 4)
+            adjusted = max(0.01, adjusted)
+            print(f"  [GraduatedSize] {strategy_name}: {losses}/5 recent losses — reducing lot size {base_lot} -> {adjusted}")
+            return adjusted
+        elif wins >= 4:
+            adjusted = round(base_lot * 1.25, 4)
+            adjusted = min(1.0, adjusted)
+            print(f"  [GraduatedSize] {strategy_name}: {wins}/5 recent wins — increasing lot size {base_lot} -> {adjusted}")
+            return adjusted
+        else:
+            return base_lot
+    except Exception as e:
+        print(f"  [GraduatedSize] Error: {e}")
+        return base_lot
+
+
 def get_lot_size():
     """Read lot size from database — set by user in dashboard."""
     try:
@@ -1524,7 +1569,7 @@ def run_poc(regime):
         if latest == 1 and not long_open:
             sl_pct = POC_BUFFER / price
             tp_pct = abs(levels["vah"] - price) / price if levels else 0.004
-            pos = broker.open_position(GOLD_TICKER, "LONG", get_lot_size(), sl_pct, tp_pct)
+            pos = broker.open_position(GOLD_TICKER, "LONG", get_streak_adjusted_lot_size("POC"), sl_pct, tp_pct)
             brain.record_trade({
                 "trade_id": pos.id, "symbol": GOLD_TICKER, "side": "LONG",
                 "open_price": pos.open_fill.price_final, "quantity": pos.quantity,
@@ -1546,7 +1591,7 @@ def run_poc(regime):
         elif latest == -1 and not short_open:
             sl_pct = POC_BUFFER / price
             tp_pct = abs(price - levels["val"]) / price if levels else 0.004
-            pos = broker.open_position(GOLD_TICKER, "SHORT", get_lot_size(), sl_pct, tp_pct)
+            pos = broker.open_position(GOLD_TICKER, "SHORT", get_streak_adjusted_lot_size("POC"), sl_pct, tp_pct)
             brain.record_trade({
                 "trade_id": pos.id, "symbol": GOLD_TICKER, "side": "SHORT",
                 "open_price": pos.open_fill.price_final, "quantity": pos.quantity,
@@ -1622,7 +1667,7 @@ def run_london(regime):
         tp_pct = (atr * 2.5) / price
 
         if latest == 1:
-            pos = broker.open_position(GOLD_TICKER, "LONG", get_lot_size(), sl_pct, tp_pct)
+            pos = broker.open_position(GOLD_TICKER, "LONG", get_streak_adjusted_lot_size("LONDON_KILLZONE"), sl_pct, tp_pct)
             brain.record_trade({
                 "trade_id": pos.id, "symbol": GOLD_TICKER, "side": "LONG",
                 "open_price": pos.open_fill.price_final, "quantity": pos.quantity,
@@ -1642,7 +1687,7 @@ def run_london(regime):
             except Exception as _ne: print(f"  [Notifier] {_ne}")
 
         elif latest == -1:
-            pos = broker.open_position(GOLD_TICKER, "SHORT", get_lot_size(), sl_pct, tp_pct)
+            pos = broker.open_position(GOLD_TICKER, "SHORT", get_streak_adjusted_lot_size("LONDON_KILLZONE"), sl_pct, tp_pct)
             brain.record_trade({
                 "trade_id": pos.id, "symbol": GOLD_TICKER, "side": "SHORT",
                 "open_price": pos.open_fill.price_final, "quantity": pos.quantity,
@@ -1716,7 +1761,7 @@ def run_poc_single(regime):
             return
 
         if signal == 1:
-            pos = broker.open_position(GOLD_TICKER, "LONG", get_lot_size(), sl_pct, tp_pct)
+            pos = broker.open_position(GOLD_TICKER, "LONG", get_streak_adjusted_lot_size("POC_SINGLE"), sl_pct, tp_pct)
             brain.record_trade({
                 "trade_id": pos.id, "symbol": GOLD_TICKER, "side": "LONG",
                 "open_price": pos.open_fill.price_final, "quantity": pos.quantity,
@@ -1735,7 +1780,7 @@ def run_poc_single(regime):
             except Exception as _ne: print(f"  [Notifier] {_ne}")
 
         elif signal == -1:
-            pos = broker.open_position(GOLD_TICKER, "SHORT", get_lot_size(), sl_pct, tp_pct)
+            pos = broker.open_position(GOLD_TICKER, "SHORT", get_streak_adjusted_lot_size("POC_SINGLE"), sl_pct, tp_pct)
             brain.record_trade({
                 "trade_id": pos.id, "symbol": GOLD_TICKER, "side": "SHORT",
                 "open_price": pos.open_fill.price_final, "quantity": pos.quantity,
@@ -1802,7 +1847,7 @@ def run_poc_5m(regime):
             return
 
         if signal == 1:
-            pos = broker.open_position(GOLD_TICKER, "LONG", get_lot_size(), sl_pct, tp_pct)
+            pos = broker.open_position(GOLD_TICKER, "LONG", get_streak_adjusted_lot_size("POC_5M"), sl_pct, tp_pct)
             brain.record_trade({
                 "trade_id": pos.id, "symbol": GOLD_TICKER, "side": "LONG",
                 "open_price": pos.open_fill.price_final, "quantity": pos.quantity,
@@ -1821,7 +1866,7 @@ def run_poc_5m(regime):
             except Exception as _ne: print(f"  [Notifier] {_ne}")
 
         elif signal == -1:
-            pos = broker.open_position(GOLD_TICKER, "SHORT", get_lot_size(), sl_pct, tp_pct)
+            pos = broker.open_position(GOLD_TICKER, "SHORT", get_streak_adjusted_lot_size("POC_5M"), sl_pct, tp_pct)
             brain.record_trade({
                 "trade_id": pos.id, "symbol": GOLD_TICKER, "side": "SHORT",
                 "open_price": pos.open_fill.price_final, "quantity": pos.quantity,
