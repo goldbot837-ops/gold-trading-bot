@@ -789,75 +789,6 @@ def analyze_cross_strategy_correlation(strategy_name: str) -> list:
     return findings
 
 
-def analyze_strategy_patterns(strategy_name: str) -> list:
-    """
-    Looks for real, sample-size-confident patterns in a strategy's trade history.
-    Only reports findings with at least MIN_BUCKET_SIZE trades per bucket,
-    to avoid overreacting to small unlucky/lucky streaks.
-    """
-    MIN_BUCKET_SIZE = 5
-    MIN_WIN_RATE_GAP = 15  # percentage points difference to be worth reporting
-
-    findings = []
-    try:
-        import psycopg2
-        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
-        cur = conn.cursor()
-        cur.execute("""
-            SELECT pnl, market_conditions FROM trades
-            WHERE close_price IS NOT NULL AND pnl IS NOT NULL
-            AND market_conditions->>'strategy' = %s
-            ORDER BY id DESC LIMIT 100
-        """, (strategy_name,))
-        rows = cur.fetchall()
-        cur.close(); conn.close()
-
-        if len(rows) < MIN_BUCKET_SIZE * 2:
-            return findings  # not enough data overall yet
-
-        overall_wins = sum(1 for r in rows if r[0] > 0)
-        overall_win_rate = (overall_wins / len(rows)) * 100
-
-        def bucket_by(key_fn, label_name):
-            buckets = {}
-            for pnl, mc in rows:
-                mc = mc or {}
-                key = key_fn(mc)
-                if key is None:
-                    continue
-                buckets.setdefault(key, []).append(pnl)
-            for key, pnls in buckets.items():
-                if len(pnls) < MIN_BUCKET_SIZE:
-                    continue
-                wins = sum(1 for p in pnls if p > 0)
-                win_rate = (wins / len(pnls)) * 100
-                gap = win_rate - overall_win_rate
-                if abs(gap) >= MIN_WIN_RATE_GAP:
-                    direction = "much better" if gap > 0 else "much worse"
-                    findings.append(
-                        f"{label_name}='{key}': {win_rate:.0f}% win rate over {len(pnls)} trades "
-                        f"({direction} than overall {overall_win_rate:.0f}%)"
-                    )
-
-        bucket_by(lambda mc: mc.get("regime"), "Regime")
-        bucket_by(lambda mc: mc.get("session"), "Session")
-
-        def poc_distance_bucket(mc):
-            poc = mc.get("poc")
-            entry = mc.get("entry_price")
-            if poc is None or entry is None or entry == 0:
-                return None
-            dist_pct = abs(entry - poc) / entry * 100
-            return "THIN(<0.3%)" if dist_pct < 0.3 else "WIDE(>=0.3%)"
-
-        bucket_by(poc_distance_bucket, "POC distance")
-
-    except Exception as e:
-        print(f"  [PatternAnalysis] Error: {e}")
-
-    return findings
-
-
 def analyze_cross_strategy_correlation(strategy_name: str) -> list:
     """
     Checks if this strategy performs differently depending on whether
@@ -932,75 +863,6 @@ def analyze_cross_strategy_correlation(strategy_name: str) -> list:
 
     except Exception as e:
         print(f"  [CrossStrategy] Error: {e}")
-
-    return findings
-
-
-def analyze_strategy_patterns(strategy_name: str) -> list:
-    """
-    Looks for real, sample-size-confident patterns in a strategy's trade history.
-    Only reports findings with at least MIN_BUCKET_SIZE trades per bucket,
-    to avoid overreacting to small unlucky/lucky streaks.
-    """
-    MIN_BUCKET_SIZE = 5
-    MIN_WIN_RATE_GAP = 15  # percentage points difference to be worth reporting
-
-    findings = []
-    try:
-        import psycopg2
-        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
-        cur = conn.cursor()
-        cur.execute("""
-            SELECT pnl, market_conditions FROM trades
-            WHERE close_price IS NOT NULL AND pnl IS NOT NULL
-            AND market_conditions->>'strategy' = %s
-            ORDER BY id DESC LIMIT 100
-        """, (strategy_name,))
-        rows = cur.fetchall()
-        cur.close(); conn.close()
-
-        if len(rows) < MIN_BUCKET_SIZE * 2:
-            return findings  # not enough data overall yet
-
-        overall_wins = sum(1 for r in rows if r[0] > 0)
-        overall_win_rate = (overall_wins / len(rows)) * 100
-
-        def bucket_by(key_fn, label_name):
-            buckets = {}
-            for pnl, mc in rows:
-                mc = mc or {}
-                key = key_fn(mc)
-                if key is None:
-                    continue
-                buckets.setdefault(key, []).append(pnl)
-            for key, pnls in buckets.items():
-                if len(pnls) < MIN_BUCKET_SIZE:
-                    continue
-                wins = sum(1 for p in pnls if p > 0)
-                win_rate = (wins / len(pnls)) * 100
-                gap = win_rate - overall_win_rate
-                if abs(gap) >= MIN_WIN_RATE_GAP:
-                    direction = "much better" if gap > 0 else "much worse"
-                    findings.append(
-                        f"{label_name}='{key}': {win_rate:.0f}% win rate over {len(pnls)} trades "
-                        f"({direction} than overall {overall_win_rate:.0f}%)"
-                    )
-
-        bucket_by(lambda mc: mc.get("regime"), "Regime")
-        bucket_by(lambda mc: mc.get("session"), "Session")
-
-        def poc_distance_bucket(mc):
-            poc = mc.get("poc")
-            entry = mc.get("entry_price")
-            if poc is None or entry is None or entry == 0:
-                return None
-            dist_pct = abs(entry - poc) / entry * 100
-            return "THIN(<0.3%)" if dist_pct < 0.3 else "WIDE(>=0.3%)"
-
-        bucket_by(poc_distance_bucket, "POC distance")
-
-    except Exception as e:
-        print(f"  [PatternAnalysis] Error: {e}")
 
     return findings
 
@@ -1200,20 +1062,50 @@ def detect_overtrading_cluster(strategy_name: str) -> str:
     return ""
 
 
-def get_strategy_for_trade(trade_id: str) -> str:
-    """Look up which strategy opened a given trade."""
+def compute_decay_weight(trade_time_str: str, half_life_days: float = 21.0) -> float:
+    """
+    Returns a weight between 0 and 1 for a trade based on how old it is.
+    Uses exponential decay with a configurable half-life - a trade from
+    'half_life_days' ago counts for half as much as a trade from today.
+    Default half-life of 21 days means roughly 3 weeks of market memory.
+    """
     try:
-        import psycopg2
-        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
-        cur = conn.cursor()
-        cur.execute("SELECT market_conditions FROM trades WHERE trade_id = %s", (trade_id,))
-        row = cur.fetchone()
-        cur.close(); conn.close()
-        if row and row[0]:
-            return row[0].get("strategy", "unknown")
-        return "unknown"
+        trade_time = datetime.fromisoformat(trade_time_str.replace("Z", "+00:00"))
+        if trade_time.tzinfo is None:
+            trade_time = trade_time.replace(tzinfo=timezone.utc)
+        now = datetime.now(timezone.utc)
+        age_days = (now - trade_time).total_seconds() / 86400
+        weight = 0.5 ** (age_days / half_life_days)
+        return max(0.05, min(1.0, weight))  # never fully zero, never above 1
     except Exception:
-        return "unknown"
+        return 1.0  # if we can't parse the time, don't penalize - treat as fully relevant
+
+
+def weighted_win_rate(records_with_time: list) -> dict:
+    """
+    Computes a decay-weighted win rate instead of a flat average.
+    records_with_time: list of dicts each with 'pnl' and 'time' keys.
+    Returns {"weighted_win_rate": float, "effective_sample_size": float, "raw_count": int}
+    """
+    if not records_with_time:
+        return {"weighted_win_rate": 0, "effective_sample_size": 0, "raw_count": 0}
+
+    total_weight = 0.0
+    win_weight = 0.0
+    for r in records_with_time:
+        w = compute_decay_weight(r["time"])
+        total_weight += w
+        if r["pnl"] > 0:
+            win_weight += w
+
+    if total_weight == 0:
+        return {"weighted_win_rate": 0, "effective_sample_size": 0, "raw_count": len(records_with_time)}
+
+    return {
+        "weighted_win_rate": round((win_weight / total_weight) * 100, 1),
+        "effective_sample_size": round(total_weight, 1),
+        "raw_count": len(records_with_time),
+    }
 
 
 def check_and_auto_pause_strategy(strategy_name: str):
@@ -1405,75 +1297,6 @@ def analyze_cross_strategy_correlation(strategy_name: str) -> list:
 
     except Exception as e:
         print(f"  [CrossStrategy] Error: {e}")
-
-    return findings
-
-
-def analyze_strategy_patterns(strategy_name: str) -> list:
-    """
-    Looks for real, sample-size-confident patterns in a strategy's trade history.
-    Only reports findings with at least MIN_BUCKET_SIZE trades per bucket,
-    to avoid overreacting to small unlucky/lucky streaks.
-    """
-    MIN_BUCKET_SIZE = 5
-    MIN_WIN_RATE_GAP = 15  # percentage points difference to be worth reporting
-
-    findings = []
-    try:
-        import psycopg2
-        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
-        cur = conn.cursor()
-        cur.execute("""
-            SELECT pnl, market_conditions FROM trades
-            WHERE close_price IS NOT NULL AND pnl IS NOT NULL
-            AND market_conditions->>'strategy' = %s
-            ORDER BY id DESC LIMIT 100
-        """, (strategy_name,))
-        rows = cur.fetchall()
-        cur.close(); conn.close()
-
-        if len(rows) < MIN_BUCKET_SIZE * 2:
-            return findings  # not enough data overall yet
-
-        overall_wins = sum(1 for r in rows if r[0] > 0)
-        overall_win_rate = (overall_wins / len(rows)) * 100
-
-        def bucket_by(key_fn, label_name):
-            buckets = {}
-            for pnl, mc in rows:
-                mc = mc or {}
-                key = key_fn(mc)
-                if key is None:
-                    continue
-                buckets.setdefault(key, []).append(pnl)
-            for key, pnls in buckets.items():
-                if len(pnls) < MIN_BUCKET_SIZE:
-                    continue
-                wins = sum(1 for p in pnls if p > 0)
-                win_rate = (wins / len(pnls)) * 100
-                gap = win_rate - overall_win_rate
-                if abs(gap) >= MIN_WIN_RATE_GAP:
-                    direction = "much better" if gap > 0 else "much worse"
-                    findings.append(
-                        f"{label_name}='{key}': {win_rate:.0f}% win rate over {len(pnls)} trades "
-                        f"({direction} than overall {overall_win_rate:.0f}%)"
-                    )
-
-        bucket_by(lambda mc: mc.get("regime"), "Regime")
-        bucket_by(lambda mc: mc.get("session"), "Session")
-
-        def poc_distance_bucket(mc):
-            poc = mc.get("poc")
-            entry = mc.get("entry_price")
-            if poc is None or entry is None or entry == 0:
-                return None
-            dist_pct = abs(entry - poc) / entry * 100
-            return "THIN(<0.3%)" if dist_pct < 0.3 else "WIDE(>=0.3%)"
-
-        bucket_by(poc_distance_bucket, "POC distance")
-
-    except Exception as e:
-        print(f"  [PatternAnalysis] Error: {e}")
 
     return findings
 
