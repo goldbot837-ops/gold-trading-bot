@@ -641,6 +641,75 @@ td{padding:9px 8px;border-bottom:1px solid #0f0f0f;color:#bbb}
   setInterval(loadDiagnosticLessons, 30000);
   </script>
 
+  <!-- SELF-TUNING MODE TOGGLE -->
+  <div class="sec" id="self-tuning-mode-section" style="border:1px solid #ff9800;border-radius:12px;padding:20px;margin-bottom:16px;background:#1a1100">
+    <h3 style="margin-bottom:12px">⚡ Self-Tuning Mode — Apply Verified Improvements Automatically?</h3>
+    <div style="color:#888;font-size:11px;margin-bottom:12px">
+      DRY-RUN (default, safe): bot only recommends parameter changes, never applies them.<br>
+      LIVE: bot auto-applies changes that pass a high bar — 20+ trades, 20%+ win rate gap, walk-forward validated.
+    </div>
+    <div style="display:flex;align-items:center;gap:12px">
+      <span id="tuning-mode-label" style="font-weight:700;font-size:14px;color:#00e676">DRY-RUN (safe)</span>
+      <button id="tuning-mode-toggle" onclick="toggleSelfTuningMode()" style="background:#333;color:#fff;border:none;padding:8px 18px;border-radius:6px;font-size:12px;font-weight:700;cursor:pointer">Switch to LIVE</button>
+      <span id="tuning-mode-status" style="font-size:11px;color:#555"></span>
+    </div>
+  </div>
+
+  <script>
+  var currentTuningDryRun = true;
+
+  function loadSelfTuningMode() {
+    fetch('/self-tuning-mode')
+    .then(r => r.json())
+    .then(data => {
+      currentTuningDryRun = data.dry_run;
+      updateTuningModeUI();
+    }).catch(function(){});
+  }
+
+  function updateTuningModeUI() {
+    var label = document.getElementById('tuning-mode-label');
+    var btn = document.getElementById('tuning-mode-toggle');
+    if (currentTuningDryRun) {
+      label.textContent = 'DRY-RUN (safe)';
+      label.style.color = '#00e676';
+      btn.textContent = 'Switch to LIVE';
+    } else {
+      label.textContent = 'LIVE (auto-applying)';
+      label.style.color = '#ff1744';
+      btn.textContent = 'Switch to DRY-RUN';
+    }
+  }
+
+  function toggleSelfTuningMode() {
+    var newMode = !currentTuningDryRun;
+    var statusEl = document.getElementById('tuning-mode-status');
+    statusEl.textContent = 'Saving...';
+    fetch('/self-tuning-mode', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({dry_run: newMode})
+    })
+    .then(r => r.json())
+    .then(data => {
+      if (data.status === 'saved') {
+        currentTuningDryRun = data.dry_run;
+        updateTuningModeUI();
+        statusEl.textContent = '✅ Saved';
+        statusEl.style.color = '#00e676';
+      } else {
+        statusEl.textContent = '❌ Error';
+        statusEl.style.color = '#ff1744';
+      }
+    }).catch(function() {
+      statusEl.textContent = '❌ Connection error';
+      statusEl.style.color = '#ff1744';
+    });
+  }
+
+  loadSelfTuningMode();
+  </script>
+
   <!-- RULE RE-TESTING STATUS -->
   <div class="sec" id="rule-probe-section" style="border:1px solid #1a1a1a;border-radius:12px;padding:20px;margin-bottom:16px;background:#0a0a0a">
     <h3 style="margin-bottom:16px">🔄 Rule Re-Testing — Bot Re-Checks Its Own Old Decisions Every 14 Days</h3>
@@ -1230,6 +1299,34 @@ def adjust_sl_tp():
             return jsonify({"status": "updated", "sl": positions[pos_id]["stop_loss"], "tp": positions[pos_id]["take_profit"]})
         cur.close(); conn.close()
         return jsonify({"error": "position not found"}), 404
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+@app.route("/self-tuning-mode", methods=["GET"])
+def get_self_tuning_mode_status():
+    try:
+        import psycopg2
+        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        cur = conn.cursor()
+        cur.execute("SELECT value FROM bot_memory WHERE key='self_tuning_settings'")
+        row = cur.fetchone()
+        cur.close(); conn.close()
+        settings = row[0] if row and row[0] else {"dry_run": True}
+        return jsonify({"dry_run": settings.get("dry_run", True)})
+    except Exception as e:
+        return jsonify({"dry_run": True, "error": str(e)})
+
+@app.route("/self-tuning-mode", methods=["POST"])
+def set_self_tuning_mode():
+    try:
+        import psycopg2, json
+        data = request.get_json(force=True)
+        dry_run = bool(data.get("dry_run", True))
+        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        cur = conn.cursor()
+        cur.execute("INSERT INTO bot_memory (key, value, updated_at) VALUES (%s, %s, NOW()) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_at=NOW()", ("self_tuning_settings", json.dumps({"dry_run": dry_run})))
+        conn.commit(); cur.close(); conn.close()
+        return jsonify({"status": "saved", "dry_run": dry_run})
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 

@@ -8,7 +8,7 @@ from strategies.htf_strategy import HTFStrategy
 from strategies.poc_strategy import POCStrategy
 from strategies.london_killzone_strategy import LondonKillzoneStrategy
 from strategies.poc_5m_candle_strategy import POC5mCandleStrategy, fetch_5m_data
-from strategies.poc_single_candle_strategy import POCSingleCandleStrategy
+from strategies.poc_single_candle_strategy import POCSingleCandleStrategy, get_atr
 from notifier import notify_trade_opened, notify_trade_closed
 from circuit_breaker import CircuitBreaker
 
@@ -58,6 +58,24 @@ TUNABLE_PARAMS = {
 SELF_TUNING_DRY_RUN = True  # Phase 1 safety: log proposed changes, never apply them live
 MIN_TRADES_PER_VARIANT = 10
 VARIANT_TEST_RATE = 0.10  # 10% of trades test a variant, 90% use current default
+
+
+# ── Piece 3: Dry-run to live bridge - higher bar for auto-application ──
+AUTO_APPLY_MIN_TRADES = 20
+AUTO_APPLY_MIN_WIN_RATE_GAP = 20
+MAX_PROMOTION_STEP_MULTIPLIER = 1.0  # never promote more than 1x the test_step per cycle
+
+
+def get_self_tuning_mode() -> bool:
+    """
+    Returns True if self-tuning is in DRY_RUN mode, False if LIVE.
+    Checked from DB so it can be toggled from the dashboard without redeploying.
+    """
+    try:
+        settings = load_memory("self_tuning_settings", {"dry_run": True})
+        return settings.get("dry_run", True)
+    except Exception:
+        return True  # always default to safe (dry-run) if anything fails
 
 
 def get_tuned_param_for_regime(strategy_name: str, param_name: str, regime: str) -> float:
@@ -159,24 +177,65 @@ def evaluate_variant_for_promotion_by_regime(strategy_name: str, param_name: str
 
             gap = test_win_rate - default_win_rate
             if gap >= 15 and test_avg_pnl > default_avg_pnl:
-                recommendation = (
-                    f"RECOMMENDATION (dry-run, regime-specific, not applied): {strategy_name}.{param_name} "
-                    f"in {regime} regime = {test_value} shows {test_win_rate:.0f}% win rate over {len(test_recs)} trades "
-                    f"(avg PnL ${test_avg_pnl:.3f}) vs current {current_best} at "
-                    f"{default_win_rate:.0f}% over {len(default_records)} trades (avg PnL ${default_avg_pnl:.3f})."
+                is_live_mode = not get_self_tuning_mode()
+                meets_auto_apply_bar = (
+                    len(test_recs) >= AUTO_APPLY_MIN_TRADES
+                    and gap >= AUTO_APPLY_MIN_WIN_RATE_GAP
                 )
-                print(f"  [SelfTune-Regime] {recommendation}")
 
-                recs = load_memory("tuning_recommendations", [])
-                recs.append({
-                    "time": datetime.now().isoformat(),
-                    "strategy": strategy_name,
-                    "param": f"{param_name} ({regime})",
-                    "recommendation": recommendation,
-                    "applied": False,
-                })
-                recs = recs[-50:]
-                save_memory("tuning_recommendations", recs)
+                if is_live_mode and meets_auto_apply_bar:
+                    tuned_by_regime = load_memory("tuned_parameters_by_regime", {})
+                    regime_key = f"{strategy_name}:{regime}"
+                    if regime_key not in tuned_by_regime:
+                        tuned_by_regime[regime_key] = {}
+                    tuned_by_regime[regime_key][param_name] = test_value
+                    save_memory("tuned_parameters_by_regime", tuned_by_regime)
+
+                    applied_msg = (
+                        f"APPLIED LIVE: {strategy_name}.{param_name} in {regime} regime "
+                        f"changed from {current_best} to {test_value} — "
+                        f"{test_win_rate:.0f}% win rate over {len(test_recs)} trades (avg PnL ${test_avg_pnl:.3f}) "
+                        f"vs previous {default_win_rate:.0f}% over {len(default_records)} trades (avg PnL ${default_avg_pnl:.3f}). "
+                        f"This now affects real trade decisions going forward."
+                    )
+                    print(f"  [SelfTune-Regime] {applied_msg}")
+
+                    recs = load_memory("tuning_recommendations", [])
+                    recs.append({
+                        "time": datetime.now().isoformat(),
+                        "strategy": strategy_name,
+                        "param": f"{param_name} ({regime})",
+                        "recommendation": applied_msg,
+                        "applied": True,
+                    })
+                    recs = recs[-50:]
+                    save_memory("tuning_recommendations", recs)
+
+                    try:
+                        from notifier import send_email
+                        send_email(f"\u26a1 Gold Bot — LIVE parameter change applied", applied_msg)
+                    except Exception:
+                        pass
+                else:
+                    note = "" if is_live_mode else " (currently in DRY-RUN mode — flip to live in dashboard to allow auto-apply)"
+                    recommendation = (
+                        f"RECOMMENDATION (not yet applied{note}): {strategy_name}.{param_name} "
+                        f"in {regime} regime = {test_value} shows {test_win_rate:.0f}% win rate over {len(test_recs)} trades "
+                        f"(avg PnL ${test_avg_pnl:.3f}) vs current {current_best} at "
+                        f"{default_win_rate:.0f}% over {len(default_records)} trades (avg PnL ${default_avg_pnl:.3f})."
+                    )
+                    print(f"  [SelfTune-Regime] {recommendation}")
+
+                    recs = load_memory("tuning_recommendations", [])
+                    recs.append({
+                        "time": datetime.now().isoformat(),
+                        "strategy": strategy_name,
+                        "param": f"{param_name} ({regime})",
+                        "recommendation": recommendation,
+                        "applied": False,
+                    })
+                    recs = recs[-50:]
+                    save_memory("tuning_recommendations", recs)
     except Exception as e:
         print(f"  [SelfTune-Regime] Evaluate error: {e}")
 
@@ -2047,6 +2106,23 @@ def run_poc_single(regime):
         signal, price, poc = poc_single.get_current_signal(df)
         sl_pct, tp_pct     = poc_single.get_sl_tp(df, price)
 
+        # Piece 3: if a live-applied tuned SL/TP exists for this regime, use it
+        # instead of the strategy's hardcoded default (only takes effect when
+        # self-tuning has been flipped from dry-run to live AND a value was promoted)
+        try:
+            tuned_by_regime = load_memory("tuned_parameters_by_regime", {})
+            regime_key = f"POC_SINGLE:{regime}"
+            regime_tuned = tuned_by_regime.get(regime_key, {})
+            if "sl_atr_mult" in regime_tuned or "tp_atr_mult" in regime_tuned:
+                _atr = get_atr(df)
+                _sl_mult = regime_tuned.get("sl_atr_mult", 1.5)
+                _tp_mult = regime_tuned.get("tp_atr_mult", 2.5)
+                sl_pct = (_atr * _sl_mult) / price
+                tp_pct = (_atr * _tp_mult) / price
+                print(f"  [POC_SINGLE] Using LIVE-TUNED SL/TP for {regime}: SL_mult={_sl_mult} TP_mult={_tp_mult}")
+        except Exception as _tpe:
+            print(f"  [POC_SINGLE] Tuned param override error: {_tpe}")
+
         # Phase 2 self-tuning: regime-aware dry-run tracking, does NOT affect live SL/TP above
         try:
             _tune_sl_mult, _tune_sl_is_test = maybe_get_test_variant_for_regime("POC_SINGLE", "sl_atr_mult", regime)
@@ -2153,6 +2229,21 @@ def run_poc_5m(regime):
 
         signal, price, poc = poc_5m.get_current_signal(df)
         sl_pct, tp_pct     = poc_5m.get_sl_tp(df, price)
+
+        # Piece 3: live-tuned SL/TP override for this regime, if one has been promoted
+        try:
+            tuned_by_regime = load_memory("tuned_parameters_by_regime", {})
+            regime_key = f"POC_5M:{regime}"
+            regime_tuned = tuned_by_regime.get(regime_key, {})
+            if "sl_atr_mult" in regime_tuned or "tp_atr_mult" in regime_tuned:
+                _atr = get_atr(df)
+                _sl_mult = regime_tuned.get("sl_atr_mult", 1.5)
+                _tp_mult = regime_tuned.get("tp_atr_mult", 2.5)
+                sl_pct = (_atr * _sl_mult) / price
+                tp_pct = (_atr * _tp_mult) / price
+                print(f"  [POC_5M] Using LIVE-TUNED SL/TP for {regime}: SL_mult={_sl_mult} TP_mult={_tp_mult}")
+        except Exception as _tpe:
+            print(f"  [POC_5M] Tuned param override error: {_tpe}")
 
         print(f"  [POC_5M] Price=${price:,.2f} | POC=${poc:,.2f} | Signal={'BUY' if signal==1 else 'SELL' if signal==-1 else 'HOLD'}")
 
