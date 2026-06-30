@@ -347,6 +347,14 @@ td{padding:9px 8px;border-bottom:1px solid #0f0f0f;color:#bbb}
         html += '</div>';
         html += '</div>';
 
+        html += '<div style="margin-top:12px;display:flex;gap:8px;align-items:center;background:#0d0d0d;border-radius:6px;padding:10px">';
+        html += '<span style="color:#555;font-size:11px">Adjust:</span>';
+        html += '<input id="new-sl-' + p.id + '" type="number" step="0.01" placeholder="New SL" value="' + p.sl.toFixed(2) + '" style="background:#1a1a1a;border:1px solid #333;color:#ff1744;padding:5px 8px;border-radius:4px;font-size:11px;width:90px">';
+        html += '<input id="new-tp-' + p.id + '" type="number" step="0.01" placeholder="New TP" value="' + p.tp.toFixed(2) + '" style="background:#1a1a1a;border:1px solid #333;color:#00e676;padding:5px 8px;border-radius:4px;font-size:11px;width:90px">';
+        html += '<button onclick="adjustSLTP(\'' + p.id + '\')" style="background:#f5c518;color:#000;border:none;padding:6px 14px;border-radius:4px;font-size:11px;font-weight:700;cursor:pointer">UPDATE</button>';
+        html += '<span id="adjust-status-' + p.id + '" style="font-size:11px;color:#555"></span>';
+        html += '</div>';
+
         html += '</div>';
       });
 
@@ -491,6 +499,32 @@ td{padding:9px 8px;border-bottom:1px solid #0f0f0f;color:#bbb}
     }).catch(function(){});
     origUpdateLivePnl();
   };
+
+  function adjustSLTP(posId) {
+    var newSL = parseFloat(document.getElementById('new-sl-' + posId).value);
+    var newTP = parseFloat(document.getElementById('new-tp-' + posId).value);
+    var statusEl = document.getElementById('adjust-status-' + posId);
+    statusEl.textContent = 'Saving...';
+    statusEl.style.color = '#888';
+    fetch('/adjust-sl-tp', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({pos_id: posId, sl: newSL, tp: newTP})
+    })
+    .then(r => r.json())
+    .then(data => {
+      if (data.status === 'updated') {
+        statusEl.textContent = '✅ Updated!';
+        statusEl.style.color = '#00e676';
+      } else {
+        statusEl.textContent = '❌ ' + (data.error || 'Error');
+        statusEl.style.color = '#ff1744';
+      }
+    }).catch(function() {
+      statusEl.textContent = '❌ Connection error';
+      statusEl.style.color = '#ff1744';
+    });
+  }
 
   updateLivePnl();
   setInterval(updateLivePnl, 3000);
@@ -1000,34 +1034,6 @@ def close(pos_id):
     except Exception as e:
         print(f"[Manual Close] DB error: {e}")
     return redirect("/")
-
-@app.route("/adjust-sl-tp", methods=["POST"])
-def adjust_sl_tp():
-    try:
-        import psycopg2, json
-        data = request.get_json(force=True)
-        pos_id = data.get("pos_id")
-        new_sl = data.get("sl")
-        new_tp = data.get("tp")
-
-        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
-        cur = conn.cursor()
-        cur.execute("SELECT value FROM bot_memory WHERE key='open_positions'")
-        row = cur.fetchone()
-        if row and row[0] and pos_id in row[0]:
-            positions = row[0]
-            if new_sl is not None:
-                positions[pos_id]["stop_loss"] = float(new_sl)
-            if new_tp is not None:
-                positions[pos_id]["take_profit"] = float(new_tp)
-            cur.execute("UPDATE bot_memory SET value=%s, updated_at=NOW() WHERE key='open_positions'", (json.dumps(positions),))
-            conn.commit()
-            cur.close(); conn.close()
-            return jsonify({"status": "updated", "sl": positions[pos_id]["stop_loss"], "tp": positions[pos_id]["take_profit"]})
-        cur.close(); conn.close()
-        return jsonify({"error": "position not found"}), 404
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
 
 @app.route("/adjust-sl-tp", methods=["POST"])
 def adjust_sl_tp():
