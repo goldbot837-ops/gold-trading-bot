@@ -60,6 +60,127 @@ MIN_TRADES_PER_VARIANT = 10
 VARIANT_TEST_RATE = 0.10  # 10% of trades test a variant, 90% use current default
 
 
+def get_tuned_param_for_regime(strategy_name: str, param_name: str, regime: str) -> float:
+    """
+    Phase 2: Returns the current best-guess value for a tunable parameter,
+    specific to the current market regime. Falls back to the global
+    tuned value if no regime-specific value has been learned yet.
+    """
+    registry = TUNABLE_PARAMS.get(strategy_name, {})
+    param_cfg = registry.get(param_name)
+    if not param_cfg:
+        return None
+
+    try:
+        tuned_by_regime = load_memory("tuned_parameters_by_regime", {})
+        regime_key = f"{strategy_name}:{regime}"
+        regime_tuned = tuned_by_regime.get(regime_key, {})
+        if param_name in regime_tuned:
+            value = regime_tuned[param_name]
+            return max(param_cfg["min"], min(param_cfg["max"], value))
+    except Exception:
+        pass
+
+    # Fallback to global (non-regime-specific) tuned value
+    return get_tuned_param(strategy_name, param_name)
+
+
+def maybe_get_test_variant_for_regime(strategy_name: str, param_name: str, regime: str) -> tuple:
+    """
+    Phase 2: Same as maybe_get_test_variant, but uses the regime-specific
+    current best value as the baseline, and tags the outcome with regime.
+    """
+    import random
+    registry = TUNABLE_PARAMS.get(strategy_name, {})
+    param_cfg = registry.get(param_name)
+    if not param_cfg:
+        return None, False
+
+    current_best = get_tuned_param_for_regime(strategy_name, param_name, regime)
+
+    if random.random() < VARIANT_TEST_RATE:
+        direction = random.choice([-1, 1])
+        test_value = round(current_best + (direction * param_cfg["test_step"]), 3)
+        test_value = max(param_cfg["min"], min(param_cfg["max"], test_value))
+        return test_value, True
+
+    return current_best, False
+
+
+def record_variant_outcome_by_regime(strategy_name: str, param_name: str, value_used: float, is_test: bool, pnl: float, regime: str):
+    """Phase 2: Records outcome bucketed by regime, not just globally."""
+    try:
+        history = load_memory("variant_outcomes_by_regime", {})
+        key = f"{strategy_name}:{param_name}:{regime}"
+        if key not in history:
+            history[key] = []
+        history[key].append({
+            "value": value_used,
+            "is_test": is_test,
+            "pnl": pnl,
+            "time": datetime.now().isoformat(),
+        })
+        history[key] = history[key][-300:]
+        save_memory("variant_outcomes_by_regime", history)
+    except Exception as e:
+        print(f"  [SelfTune-Regime] Record error: {e}")
+
+
+def evaluate_variant_for_promotion_by_regime(strategy_name: str, param_name: str, regime: str):
+    """
+    Phase 2: Same evaluation logic as Phase 1, but per-regime.
+    Still dry-run only - logs recommendations, never applies live.
+    """
+    try:
+        history = load_memory("variant_outcomes_by_regime", {})
+        key = f"{strategy_name}:{param_name}:{regime}"
+        records = history.get(key, [])
+
+        current_best = get_tuned_param_for_regime(strategy_name, param_name, regime)
+        default_records = [r for r in records if abs(r["value"] - current_best) < 0.001]
+        test_records_by_value = {}
+        for r in records:
+            if abs(r["value"] - current_best) >= 0.001:
+                test_records_by_value.setdefault(r["value"], []).append(r)
+
+        if len(default_records) < MIN_TRADES_PER_VARIANT:
+            return
+
+        default_wins = sum(1 for r in default_records if r["pnl"] > 0)
+        default_win_rate = (default_wins / len(default_records)) * 100
+        default_avg_pnl = sum(r["pnl"] for r in default_records) / len(default_records)
+
+        for test_value, test_recs in test_records_by_value.items():
+            if len(test_recs) < MIN_TRADES_PER_VARIANT:
+                continue
+            test_wins = sum(1 for r in test_recs if r["pnl"] > 0)
+            test_win_rate = (test_wins / len(test_recs)) * 100
+            test_avg_pnl = sum(r["pnl"] for r in test_recs) / len(test_recs)
+
+            gap = test_win_rate - default_win_rate
+            if gap >= 15 and test_avg_pnl > default_avg_pnl:
+                recommendation = (
+                    f"RECOMMENDATION (dry-run, regime-specific, not applied): {strategy_name}.{param_name} "
+                    f"in {regime} regime = {test_value} shows {test_win_rate:.0f}% win rate over {len(test_recs)} trades "
+                    f"(avg PnL ${test_avg_pnl:.3f}) vs current {current_best} at "
+                    f"{default_win_rate:.0f}% over {len(default_records)} trades (avg PnL ${default_avg_pnl:.3f})."
+                )
+                print(f"  [SelfTune-Regime] {recommendation}")
+
+                recs = load_memory("tuning_recommendations", [])
+                recs.append({
+                    "time": datetime.now().isoformat(),
+                    "strategy": strategy_name,
+                    "param": f"{param_name} ({regime})",
+                    "recommendation": recommendation,
+                    "applied": False,
+                })
+                recs = recs[-50:]
+                save_memory("tuning_recommendations", recs)
+    except Exception as e:
+        print(f"  [SelfTune-Regime] Evaluate error: {e}")
+
+
 def get_tuned_param(strategy_name: str, param_name: str) -> float:
     """
     Returns the current best-guess value for a tunable parameter.
@@ -185,6 +306,75 @@ def evaluate_variant_for_promotion(strategy_name: str, param_name: str):
                     print(f"  [SelfTune] APPLIED: {strategy_name}.{param_name} = {test_value}")
     except Exception as e:
         print(f"  [SelfTune] Evaluate error: {e}")
+
+
+def walk_forward_validate_variant(strategy_obj, df, sl_mult: float, tp_mult: float) -> dict:
+    """
+    Phase 2 Component B: Quickly backtests a candidate SL/TP multiplier
+    pair against the strategy's own recent historical signals (using the
+    same entry logic already in the strategy object), before ever risking
+    a live paper trade on it.
+
+    Returns {"viable": bool, "historical_win_rate": float, "trades_checked": int}
+    """
+    try:
+        if df is None or len(df) < strategy_obj.min_periods + 20:
+            return {"viable": True, "historical_win_rate": None, "trades_checked": 0, "note": "not enough history to validate"}
+
+        signals = strategy_obj.generate_signals(df)
+        wins = 0
+        total = 0
+
+        for i in range(strategy_obj.min_periods, len(df) - 1):
+            sig = signals.iloc[i]
+            if sig == 0:
+                continue
+
+            entry_price = float(df["Close"].iloc[i])
+            atr = float((df["High"] - df["Low"]).rolling(14).mean().iloc[i]) if i >= 14 else None
+            if atr is None or atr <= 0:
+                continue
+
+            sl_dist = atr * sl_mult
+            tp_dist = atr * tp_mult
+
+            if sig == 1:
+                sl_price = entry_price - sl_dist
+                tp_price = entry_price + tp_dist
+            else:
+                sl_price = entry_price + sl_dist
+                tp_price = entry_price - tp_dist
+
+            outcome = None
+            for j in range(i + 1, min(i + 50, len(df))):
+                future_high = float(df["High"].iloc[j])
+                future_low = float(df["Low"].iloc[j])
+                if sig == 1:
+                    if future_low <= sl_price:
+                        outcome = "loss"; break
+                    if future_high >= tp_price:
+                        outcome = "win"; break
+                else:
+                    if future_high >= sl_price:
+                        outcome = "loss"; break
+                    if future_low <= tp_price:
+                        outcome = "win"; break
+
+            if outcome:
+                total += 1
+                if outcome == "win":
+                    wins += 1
+
+        if total < 10:
+            return {"viable": True, "historical_win_rate": None, "trades_checked": total, "note": "insufficient historical signals to validate confidently"}
+
+        win_rate = (wins / total) * 100
+        viable = win_rate >= 25  # very low bar - just filters out obviously terrible combos, doesn't pre-judge good ones
+        return {"viable": viable, "historical_win_rate": round(win_rate, 1), "trades_checked": total}
+
+    except Exception as e:
+        print(f"  [WalkForward] Error: {e}")
+        return {"viable": True, "historical_win_rate": None, "trades_checked": 0, "note": f"validation error: {e}"}
 
 
 def get_streak_adjusted_lot_size(strategy_name: str) -> float:
@@ -354,12 +544,13 @@ def check_and_save_stops():
 
             try:
                 entry_ctx = get_entry_context_for_trade(c.id)
+                entry_regime = entry_ctx.get("regime", "UNKNOWN")
                 if entry_ctx.get("tune_sl_mult") is not None:
-                    record_variant_outcome(strategy_name_for_cluster, "sl_atr_mult", entry_ctx["tune_sl_mult"], entry_ctx.get("tune_sl_is_test", False), c.pnl or 0)
-                    evaluate_variant_for_promotion(strategy_name_for_cluster, "sl_atr_mult")
+                    record_variant_outcome_by_regime(strategy_name_for_cluster, "sl_atr_mult", entry_ctx["tune_sl_mult"], entry_ctx.get("tune_sl_is_test", False), c.pnl or 0, entry_regime)
+                    evaluate_variant_for_promotion_by_regime(strategy_name_for_cluster, "sl_atr_mult", entry_regime)
                 if entry_ctx.get("tune_tp_mult") is not None:
-                    record_variant_outcome(strategy_name_for_cluster, "tp_atr_mult", entry_ctx["tune_tp_mult"], entry_ctx.get("tune_tp_is_test", False), c.pnl or 0)
-                    evaluate_variant_for_promotion(strategy_name_for_cluster, "tp_atr_mult")
+                    record_variant_outcome_by_regime(strategy_name_for_cluster, "tp_atr_mult", entry_ctx["tune_tp_mult"], entry_ctx.get("tune_tp_is_test", False), c.pnl or 0, entry_regime)
+                    evaluate_variant_for_promotion_by_regime(strategy_name_for_cluster, "tp_atr_mult", entry_regime)
             except Exception as ste:
                 print(f"  [SelfTune] Hook error: {ste}")
 
@@ -1890,10 +2081,21 @@ def run_poc_single(regime):
         signal, price, poc = poc_single.get_current_signal(df)
         sl_pct, tp_pct     = poc_single.get_sl_tp(df, price)
 
-        # Phase 1 self-tuning: dry-run tracking only, does NOT affect live SL/TP above
+        # Phase 2 self-tuning: regime-aware dry-run tracking, does NOT affect live SL/TP above
         try:
-            _tune_sl_mult, _tune_sl_is_test = maybe_get_test_variant("POC_SINGLE", "sl_atr_mult")
-            _tune_tp_mult, _tune_tp_is_test = maybe_get_test_variant("POC_SINGLE", "tp_atr_mult")
+            _tune_sl_mult, _tune_sl_is_test = maybe_get_test_variant_for_regime("POC_SINGLE", "sl_atr_mult", regime)
+            _tune_tp_mult, _tune_tp_is_test = maybe_get_test_variant_for_regime("POC_SINGLE", "tp_atr_mult", regime)
+
+            if _tune_sl_is_test or _tune_tp_is_test:
+                wf_result = walk_forward_validate_variant(poc_single, df, _tune_sl_mult, _tune_tp_mult)
+                if not wf_result.get("viable", True):
+                    print(f"  [WalkForward] Candidate SL={_tune_sl_mult} TP={_tune_tp_mult} failed pre-validation "
+                          f"({wf_result.get('historical_win_rate')}% over {wf_result.get('trades_checked')} historical signals) — skipping live test, using default instead")
+                    _tune_sl_mult, _tune_sl_is_test = get_tuned_param_for_regime("POC_SINGLE", "sl_atr_mult", regime), False
+                    _tune_tp_mult, _tune_tp_is_test = get_tuned_param_for_regime("POC_SINGLE", "tp_atr_mult", regime), False
+                else:
+                    print(f"  [WalkForward] Candidate SL={_tune_sl_mult} TP={_tune_tp_mult} passed pre-validation "
+                          f"({wf_result.get('historical_win_rate')}% over {wf_result.get('trades_checked')} historical signals) — proceeding with live test")
         except Exception as _te:
             _tune_sl_mult, _tune_sl_is_test = None, False
             _tune_tp_mult, _tune_tp_is_test = None, False
