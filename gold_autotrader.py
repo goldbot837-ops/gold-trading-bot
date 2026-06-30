@@ -12,17 +12,13 @@ from strategies.poc_single_candle_strategy import POCSingleCandleStrategy
 from notifier import notify_trade_opened, notify_trade_closed
 from circuit_breaker import CircuitBreaker
 
-cb = CircuitBreaker(starting_capital=START_CAPITAL)
 from circuit_breaker import CircuitBreaker
 
-cb = CircuitBreaker(starting_capital=START_CAPITAL)
 from notifier import notify_trade_opened, notify_trade_closed
 from circuit_breaker import CircuitBreaker
 
-cb = CircuitBreaker(starting_capital=START_CAPITAL)
 from circuit_breaker import CircuitBreaker
 
-cb = CircuitBreaker(starting_capital=START_CAPITAL)
 from news_guard import safe_to_trade, get_upcoming_high_impact
 from brain import BotBrain
 from database import init_db, get_all_trades, save_memory, load_memory
@@ -44,6 +40,8 @@ POC_INTERVAL    = 60 * 5       # 5 minutes for POC
 POC_BUFFER      = 15.0         # $15 stop buffer
 GOLD_TICKER     = "GOLD"
 START_CAPITAL   = 10000.0
+
+cb = CircuitBreaker(starting_capital=START_CAPITAL)
 
 def get_lot_size():
     """Read lot size from database — set by user in dashboard."""
