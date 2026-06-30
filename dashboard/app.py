@@ -641,6 +641,50 @@ td{padding:9px 8px;border-bottom:1px solid #0f0f0f;color:#bbb}
   setInterval(loadDiagnosticLessons, 30000);
   </script>
 
+  <!-- SELF-IMPOSED RULES -->
+  <div class="sec" id="self-rules-section" style="border:1px solid #1a1a1a;border-radius:12px;padding:20px;margin-bottom:16px;background:#0a0a0a">
+    <h3 style="margin-bottom:16px">⚖️ Bot's Own Rules — Self-Adjusted, Not Hardcoded</h3>
+    <div id="self-rules-list"><div style="color:#333;font-size:12px">Loading...</div></div>
+  </div>
+
+  <script>
+  function loadSelfRules() {
+    fetch('/self-imposed-rules')
+    .then(r => r.json())
+    .then(data => {
+      var el = document.getElementById('self-rules-list');
+      var rules = data.rules || {};
+      var strats = Object.keys(rules);
+      if (strats.length === 0) {
+        el.innerHTML = '<div style="color:#333;font-size:12px">No self-imposed rules yet — created automatically when strong patterns emerge</div>';
+        return;
+      }
+      var html = '';
+      strats.forEach(function(strat) {
+        var r = rules[strat];
+        var hasRules = (r.avoid_regimes && r.avoid_regimes.length) || (r.avoid_sessions && r.avoid_sessions.length) || r.min_poc_distance_pct > 0;
+        if (!hasRules) return;
+        html += '<div style="background:#111;border-radius:8px;padding:12px;margin-bottom:10px">';
+        html += '<div style="color:#f5c518;font-weight:700;font-size:13px;margin-bottom:6px">' + strat + '</div>';
+        if (r.avoid_regimes && r.avoid_regimes.length) {
+          html += '<div style="color:#ff9800;font-size:12px;padding:3px 0">⛔ Avoids regimes: ' + r.avoid_regimes.join(', ') + '</div>';
+        }
+        if (r.avoid_sessions && r.avoid_sessions.length) {
+          html += '<div style="color:#ff9800;font-size:12px;padding:3px 0">⛔ Avoids sessions: ' + r.avoid_sessions.join(', ') + '</div>';
+        }
+        if (r.min_poc_distance_pct > 0) {
+          html += '<div style="color:#ff9800;font-size:12px;padding:3px 0">⛔ Requires POC distance >= ' + r.min_poc_distance_pct + '%</div>';
+        }
+        html += '</div>';
+      });
+      if (html === '') html = '<div style="color:#333;font-size:12px">No active restrictions yet</div>';
+      el.innerHTML = html;
+    }).catch(function(){});
+  }
+  loadSelfRules();
+  setInterval(loadSelfRules, 30000);
+  </script>
+
   <!-- SL REVIEW RESULTS -->
   <div class="sec" id="sl-review-section" style="border:1px solid #1a1a1a;border-radius:12px;padding:20px;margin-bottom:16px;background:#0a0a0a">
     <h3 style="margin-bottom:16px">⏱️ Stop Loss Review — Was It Too Tight or Was the Signal Wrong?</h3>
@@ -1119,6 +1163,20 @@ def adjust_sl_tp():
         return jsonify({"error": "position not found"}), 404
     except Exception as e:
         return jsonify({"error": str(e)}), 500
+
+@app.route("/self-imposed-rules")
+def self_imposed_rules():
+    try:
+        import psycopg2
+        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        cur = conn.cursor()
+        cur.execute("SELECT value FROM bot_memory WHERE key='self_imposed_rules'")
+        row = cur.fetchone()
+        cur.close(); conn.close()
+        rules = row[0] if row and row[0] else {}
+        return jsonify({"rules": rules})
+    except Exception as e:
+        return jsonify({"rules": {}, "error": str(e)})
 
 @app.route("/sl-review-results")
 def sl_review_results():

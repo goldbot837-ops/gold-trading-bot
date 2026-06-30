@@ -209,6 +209,102 @@ def build_entry_context(df, price: float, regime: str, extra: dict = None) -> di
     return context
 
 
+def apply_self_imposed_rules(strategy_name: str, regime: str, df=None, price=None, poc=None) -> tuple:
+    """
+    Checks the bot's own self-imposed rules before allowing a trade.
+    Returns (allowed, reason_if_blocked).
+    """
+    rules = get_self_imposed_rules(strategy_name)
+
+    if regime in rules.get("avoid_regimes", []):
+        return False, f"Self-imposed rule: avoiding {regime} regime (learned from past poor performance)"
+
+    hour_utc = datetime.now(timezone.utc).hour
+    if 0 <= hour_utc < 7:
+        session = "ASIAN"
+    elif 7 <= hour_utc < 12:
+        session = "LONDON"
+    elif 12 <= hour_utc < 17:
+        session = "LONDON_NY_OVERLAP"
+    elif 17 <= hour_utc < 21:
+        session = "NY"
+    else:
+        session = "LATE_NY_ASIAN_PRE"
+
+    if session in rules.get("avoid_sessions", []):
+        return False, f"Self-imposed rule: avoiding {session} session (learned from past poor performance)"
+
+    min_dist = rules.get("min_poc_distance_pct", 0.0)
+    if min_dist > 0 and poc is not None and price is not None and price != 0:
+        dist_pct = abs(price - poc) / price * 100
+        if dist_pct < min_dist:
+            return False, f"Self-imposed rule: signal too thin ({dist_pct:.2f}% from POC, requires {min_dist:.2f}%+, learned from past weak signals)"
+
+    return True, ""
+
+
+def get_self_imposed_rules(strategy_name: str) -> dict:
+    """Returns any rules the bot has imposed on itself for this strategy."""
+    try:
+        all_rules = load_memory("self_imposed_rules", {})
+        return all_rules.get(strategy_name, {"avoid_regimes": [], "avoid_sessions": [], "min_poc_distance_pct": 0.0})
+    except Exception:
+        return {"avoid_regimes": [], "avoid_sessions": [], "min_poc_distance_pct": 0.0}
+
+
+def update_self_imposed_rules_from_findings(strategy_name: str, findings: list):
+    """
+    Reads pattern findings and converts strong negative ones into
+    actual self-imposed rules that block future trades.
+    """
+    try:
+        all_rules = load_memory("self_imposed_rules", {})
+        rules = all_rules.get(strategy_name, {"avoid_regimes": [], "avoid_sessions": [], "min_poc_distance_pct": 0.0})
+        changed = False
+
+        for f in findings:
+            if "much worse" not in f:
+                continue
+
+            if f.startswith("Regime="):
+                regime_name = f.split("'")[1]
+                if regime_name not in rules["avoid_regimes"]:
+                    rules["avoid_regimes"].append(regime_name)
+                    changed = True
+                    print(f"  [SelfRule] {strategy_name} will now avoid regime: {regime_name}")
+
+            elif f.startswith("Session="):
+                session_name = f.split("'")[1]
+                if session_name not in rules["avoid_sessions"]:
+                    rules["avoid_sessions"].append(session_name)
+                    changed = True
+                    print(f"  [SelfRule] {strategy_name} will now avoid session: {session_name}")
+
+            elif f.startswith("POC distance=") and "THIN" in f:
+                if rules["min_poc_distance_pct"] < 0.3:
+                    rules["min_poc_distance_pct"] = 0.3
+                    changed = True
+                    print(f"  [SelfRule] {strategy_name} now requires POC distance >= 0.3%")
+
+        if changed:
+            all_rules[strategy_name] = rules
+            save_memory("self_imposed_rules", all_rules)
+            try:
+                from notifier import send_email
+                send_email(
+                    f"\U0001f9e0 Gold Bot — {strategy_name} adjusted its own rules",
+                    f"Based on pattern analysis, {strategy_name} has self-imposed new restrictions:\n\n"
+                    f"Avoid regimes: {rules['avoid_regimes']}\n"
+                    f"Avoid sessions: {rules['avoid_sessions']}\n"
+                    f"Min POC distance: {rules['min_poc_distance_pct']}%\n\n"
+                    "These rules were derived from its own trade history, not hardcoded."
+                )
+            except Exception:
+                pass
+    except Exception as e:
+        print(f"  [SelfRule] Update error: {e}")
+
+
 def analyze_strategy_patterns(strategy_name: str) -> list:
     """
     Looks for real, sample-size-confident patterns in a strategy's trade history.
@@ -553,6 +649,7 @@ def check_and_auto_pause_strategy(strategy_name: str):
                 print(f"  [PatternAnalysis] {strategy_name}:")
                 for f in findings:
                     print(f"    - {f}")
+                update_self_imposed_rules_from_findings(strategy_name, findings)
         except Exception as fe:
             print(f"  [PatternAnalysis] Hook error: {fe}")
 
@@ -967,6 +1064,7 @@ def check_and_auto_pause_strategy(strategy_name: str):
                 print(f"  [PatternAnalysis] {strategy_name}:")
                 for f in findings:
                     print(f"    - {f}")
+                update_self_imposed_rules_from_findings(strategy_name, findings)
         except Exception as fe:
             print(f"  [PatternAnalysis] Hook error: {fe}")
 
@@ -1222,6 +1320,11 @@ def run_poc_single(regime):
             print(f"  [POC_SINGLE] ⛔ {cb_reason}")
             return
 
+        self_ok, self_reason = apply_self_imposed_rules("POC_SINGLE", regime, df, price, poc)
+        if not self_ok:
+            print(f"  [POC_SINGLE] \U0001f9e0 {self_reason}")
+            return
+
         any_open = has_pos() or db_has_pos()
         if any_open:
             print(f"  [POC_SINGLE] → SKIP. Position already open.")
@@ -1301,6 +1404,11 @@ def run_poc_5m(regime):
         cb_safe, cb_reason = circuit_breaker_safe(price)
         if not cb_safe:
             print(f"  [POC_5M] ⛔ {cb_reason}")
+            return
+
+        self_ok, self_reason = apply_self_imposed_rules("POC_5M", regime, df, price, poc)
+        if not self_ok:
+            print(f"  [POC_5M] \U0001f9e0 {self_reason}")
             return
 
         any_open = has_pos() or db_has_pos()
