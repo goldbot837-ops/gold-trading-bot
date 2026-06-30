@@ -1001,6 +1001,62 @@ def close(pos_id):
         print(f"[Manual Close] DB error: {e}")
     return redirect("/")
 
+@app.route("/adjust-sl-tp", methods=["POST"])
+def adjust_sl_tp():
+    try:
+        import psycopg2, json
+        data = request.get_json(force=True)
+        pos_id = data.get("pos_id")
+        new_sl = data.get("sl")
+        new_tp = data.get("tp")
+
+        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        cur = conn.cursor()
+        cur.execute("SELECT value FROM bot_memory WHERE key='open_positions'")
+        row = cur.fetchone()
+        if row and row[0] and pos_id in row[0]:
+            positions = row[0]
+            if new_sl is not None:
+                positions[pos_id]["stop_loss"] = float(new_sl)
+            if new_tp is not None:
+                positions[pos_id]["take_profit"] = float(new_tp)
+            cur.execute("UPDATE bot_memory SET value=%s, updated_at=NOW() WHERE key='open_positions'", (json.dumps(positions),))
+            conn.commit()
+            cur.close(); conn.close()
+            return jsonify({"status": "updated", "sl": positions[pos_id]["stop_loss"], "tp": positions[pos_id]["take_profit"]})
+        cur.close(); conn.close()
+        return jsonify({"error": "position not found"}), 404
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+@app.route("/adjust-sl-tp", methods=["POST"])
+def adjust_sl_tp():
+    try:
+        import psycopg2, json
+        data = request.get_json(force=True)
+        pos_id = data.get("pos_id")
+        new_sl = data.get("sl")
+        new_tp = data.get("tp")
+
+        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        cur = conn.cursor()
+        cur.execute("SELECT value FROM bot_memory WHERE key='open_positions'")
+        row = cur.fetchone()
+        if row and row[0] and pos_id in row[0]:
+            positions = row[0]
+            if new_sl is not None:
+                positions[pos_id]["stop_loss"] = float(new_sl)
+            if new_tp is not None:
+                positions[pos_id]["take_profit"] = float(new_tp)
+            cur.execute("UPDATE bot_memory SET value=%s, updated_at=NOW() WHERE key='open_positions'", (json.dumps(positions),))
+            conn.commit()
+            cur.close(); conn.close()
+            return jsonify({"status": "updated", "sl": positions[pos_id]["stop_loss"], "tp": positions[pos_id]["take_profit"]})
+        cur.close(); conn.close()
+        return jsonify({"error": "position not found"}), 404
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
 @app.route("/strategy-performance")
 def strategy_performance():
     try:
