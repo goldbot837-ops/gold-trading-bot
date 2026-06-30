@@ -358,7 +358,7 @@ td{padding:9px 8px;border-bottom:1px solid #0f0f0f;color:#bbb}
         html += '<span style="color:#555;font-size:11px">Adjust:</span>';
         html += '<input id="new-sl-' + p.id + '" type="number" step="0.01" placeholder="New SL" value="' + p.sl.toFixed(2) + '" style="background:#1a1a1a;border:1px solid #333;color:#ff1744;padding:5px 8px;border-radius:4px;font-size:11px;width:90px">';
         html += '<input id="new-tp-' + p.id + '" type="number" step="0.01" placeholder="New TP" value="' + p.tp.toFixed(2) + '" style="background:#1a1a1a;border:1px solid #333;color:#00e676;padding:5px 8px;border-radius:4px;font-size:11px;width:90px">';
-        html += "<button onclick=\"adjustSLTP('" + p.id + "')\" style='background:#f5c518;color:#000;border:none;padding:6px 14px;border-radius:4px;font-size:11px;font-weight:700;cursor:pointer'>UPDATE</button>";
+        html += '<button class="adjust-btn" data-posid="' + p.id + '" style="background:#f5c518;color:#000;border:none;padding:6px 14px;border-radius:4px;font-size:11px;font-weight:700;cursor:pointer">UPDATE</button>';
         html += '<span id="adjust-status-' + p.id + '" style="font-size:11px;color:#555"></span>';
         html += '</div>';
 
@@ -366,6 +366,12 @@ td{padding:9px 8px;border-bottom:1px solid #0f0f0f;color:#bbb}
       });
 
       container.innerHTML = html;
+
+      document.querySelectorAll('.adjust-btn').forEach(function(btn) {
+        btn.addEventListener('click', function() {
+          adjustSLTP(btn.getAttribute('data-posid'));
+        });
+      });
     })
     .catch(function() {});
   }
