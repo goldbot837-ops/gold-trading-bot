@@ -608,7 +608,51 @@ td{padding:9px 8px;border-bottom:1px solid #0f0f0f;color:#bbb}
     <div id="strategy-perf-table"><div style="color:#333;font-size:12px">Loading...</div></div>
   </div>
 
+  <!-- PAUSED STRATEGIES -->
+  <div class="sec" id="paused-strategies-section" style="border:1px solid #1a1a1a;border-radius:12px;padding:20px;margin-bottom:16px;background:#0a0a0a">
+    <h3 style="margin-bottom:16px">🤖 Auto-Pause — Bot's Own Decisions</h3>
+    <div id="paused-strategies-list"><div style="color:#333;font-size:12px">Loading...</div></div>
+  </div>
+
   <script>
+  function loadPausedStrategies() {
+    fetch('/paused-strategies')
+    .then(r => r.json())
+    .then(data => {
+      var el = document.getElementById('paused-strategies-list');
+      var keys = Object.keys(data.paused || {});
+      if (keys.length === 0) {
+        el.innerHTML = '<div style="color:#333;font-size:12px">No strategies auto-paused — all running normally</div>';
+        return;
+      }
+      var html = '';
+      keys.forEach(function(strat) {
+        var info = data.paused[strat];
+        html += '<div style="background:#1a0d0d;border:1px solid #441111;border-radius:8px;padding:12px;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center">';
+        html += '<div>';
+        html += '<div style="color:#ff1744;font-weight:700;font-size:13px">⛔ ' + strat + ' — AUTO-PAUSED</div>';
+        html += '<div style="color:#888;font-size:11px;margin-top:4px">' + info.reason + '</div>';
+        html += '<div style="color:#555;font-size:10px;margin-top:2px">Paused at: ' + new Date(info.paused_at).toLocaleString() + '</div>';
+        html += '</div>';
+        html += '<button class="resume-btn" data-strat="' + strat + '" style="background:#00e676;color:#000;border:none;padding:8px 16px;border-radius:6px;font-size:11px;font-weight:700;cursor:pointer">RESUME</button>';
+        html += '</div>';
+      });
+      el.innerHTML = html;
+      document.querySelectorAll('.resume-btn').forEach(function(btn) {
+        btn.addEventListener('click', function() {
+          var strat = btn.getAttribute('data-strat');
+          fetch('/resume-strategy', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({strategy: strat})
+          }).then(function() { loadPausedStrategies(); });
+        });
+      });
+    }).catch(function(){});
+  }
+  loadPausedStrategies();
+  setInterval(loadPausedStrategies, 30000);
+
   function loadStrategyPerf() {
     fetch('/strategy-performance')
     .then(r => r.json())
@@ -970,6 +1014,40 @@ def adjust_sl_tp():
             return jsonify({"status": "updated", "sl": positions[pos_id]["stop_loss"], "tp": positions[pos_id]["take_profit"]})
         cur.close(); conn.close()
         return jsonify({"error": "position not found"}), 404
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+@app.route("/paused-strategies")
+def paused_strategies():
+    try:
+        import psycopg2
+        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        cur = conn.cursor()
+        cur.execute("SELECT value FROM bot_memory WHERE key='paused_strategies'")
+        row = cur.fetchone()
+        cur.close(); conn.close()
+        paused = row[0] if row and row[0] else {}
+        return jsonify({"paused": paused})
+    except Exception as e:
+        return jsonify({"paused": {}, "error": str(e)})
+
+@app.route("/resume-strategy", methods=["POST"])
+def resume_strategy():
+    try:
+        import psycopg2, json
+        data = request.get_json(force=True)
+        strat = data.get("strategy")
+        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        cur = conn.cursor()
+        cur.execute("SELECT value FROM bot_memory WHERE key='paused_strategies'")
+        row = cur.fetchone()
+        paused = row[0] if row and row[0] else {}
+        if strat in paused:
+            del paused[strat]
+            cur.execute("UPDATE bot_memory SET value=%s, updated_at=NOW() WHERE key='paused_strategies'", (json.dumps(paused),))
+            conn.commit()
+        cur.close(); conn.close()
+        return jsonify({"status": "resumed", "strategy": strat})
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 

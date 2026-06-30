@@ -147,6 +147,11 @@ def check_and_save_stops():
         print(f"  → Stop/Target hit | {c.side} | PnL: ${c.pnl:+.2f} ({tag})")
         save_record(c)
         try:
+            strategy_name = get_strategy_for_trade(c.id)
+            check_and_auto_pause_strategy(strategy_name)
+        except Exception as pe:
+            print(f"  [AutoPause] Hook error: {pe}")
+        try:
             portfolio_val = broker.status_report()["portfolio_value"]
             safe, reason = cb.record_loss(c.pnl, portfolio_val)
             if not safe:
@@ -154,6 +159,79 @@ def check_and_save_stops():
         except Exception as ce:
             print(f"  [CircuitBreaker] Error: {ce}")
     return stopped
+
+
+def is_strategy_paused(strategy_name: str) -> bool:
+    """Check if a strategy has been auto-paused due to poor performance."""
+    try:
+        paused = load_memory("paused_strategies", {})
+        return strategy_name in paused
+    except Exception:
+        return False
+
+
+def get_strategy_for_trade(trade_id: str) -> str:
+    """Look up which strategy opened a given trade."""
+    try:
+        import psycopg2
+        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        cur = conn.cursor()
+        cur.execute("SELECT market_conditions FROM trades WHERE trade_id = %s", (trade_id,))
+        row = cur.fetchone()
+        cur.close(); conn.close()
+        if row and row[0]:
+            return row[0].get("strategy", "unknown")
+        return "unknown"
+    except Exception:
+        return "unknown"
+
+
+def check_and_auto_pause_strategy(strategy_name: str):
+    """
+    After a trade closes, check this strategy's recent performance.
+    Auto-pause if win rate < 30% over last 10+ trades.
+    """
+    if strategy_name == "unknown":
+        return
+    try:
+        import psycopg2
+        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        cur = conn.cursor()
+        cur.execute("""
+            SELECT pnl FROM trades
+            WHERE close_price IS NOT NULL AND pnl IS NOT NULL
+            AND market_conditions->>'strategy' = %s
+            ORDER BY id DESC LIMIT 10
+        """, (strategy_name,))
+        rows = cur.fetchall()
+        cur.close(); conn.close()
+
+        if len(rows) < 10:
+            return  # not enough data yet
+
+        wins = sum(1 for r in rows if r[0] > 0)
+        win_rate = wins / len(rows)
+
+        if win_rate < 0.30:
+            paused = load_memory("paused_strategies", {})
+            if strategy_name not in paused:
+                paused[strategy_name] = {
+                    "paused_at": datetime.now().isoformat(),
+                    "win_rate": round(win_rate * 100, 1),
+                    "reason": f"Win rate {win_rate*100:.1f}% over last 10 trades — below 30% threshold"
+                }
+                save_memory("paused_strategies", paused)
+                print(f"  [AutoPause] ⛔ {strategy_name} auto-paused — win rate {win_rate*100:.1f}%")
+                try:
+                    from notifier import send_email
+                    send_email(
+                        f"⛔ Gold Bot — {strategy_name} auto-paused",
+                        f"Strategy {strategy_name} has been automatically paused.\n\nWin rate over last 10 trades: {win_rate*100:.1f}%\nThreshold: 30%\n\nThe bot will no longer open new trades with this strategy until manually re-enabled."
+                    )
+                except Exception:
+                    pass
+    except Exception as e:
+        print(f"  [AutoPause] Check error: {e}")
 
 
 def circuit_breaker_safe(price: float) -> tuple:
@@ -164,6 +242,79 @@ def circuit_breaker_safe(price: float) -> tuple:
     except Exception as e:
         print(f"  [CircuitBreaker] Check error: {e}")
         return True, ""
+
+
+def is_strategy_paused(strategy_name: str) -> bool:
+    """Check if a strategy has been auto-paused due to poor performance."""
+    try:
+        paused = load_memory("paused_strategies", {})
+        return strategy_name in paused
+    except Exception:
+        return False
+
+
+def get_strategy_for_trade(trade_id: str) -> str:
+    """Look up which strategy opened a given trade."""
+    try:
+        import psycopg2
+        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        cur = conn.cursor()
+        cur.execute("SELECT market_conditions FROM trades WHERE trade_id = %s", (trade_id,))
+        row = cur.fetchone()
+        cur.close(); conn.close()
+        if row and row[0]:
+            return row[0].get("strategy", "unknown")
+        return "unknown"
+    except Exception:
+        return "unknown"
+
+
+def check_and_auto_pause_strategy(strategy_name: str):
+    """
+    After a trade closes, check this strategy's recent performance.
+    Auto-pause if win rate < 30% over last 10+ trades.
+    """
+    if strategy_name == "unknown":
+        return
+    try:
+        import psycopg2
+        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        cur = conn.cursor()
+        cur.execute("""
+            SELECT pnl FROM trades
+            WHERE close_price IS NOT NULL AND pnl IS NOT NULL
+            AND market_conditions->>'strategy' = %s
+            ORDER BY id DESC LIMIT 10
+        """, (strategy_name,))
+        rows = cur.fetchall()
+        cur.close(); conn.close()
+
+        if len(rows) < 10:
+            return  # not enough data yet
+
+        wins = sum(1 for r in rows if r[0] > 0)
+        win_rate = wins / len(rows)
+
+        if win_rate < 0.30:
+            paused = load_memory("paused_strategies", {})
+            if strategy_name not in paused:
+                paused[strategy_name] = {
+                    "paused_at": datetime.now().isoformat(),
+                    "win_rate": round(win_rate * 100, 1),
+                    "reason": f"Win rate {win_rate*100:.1f}% over last 10 trades — below 30% threshold"
+                }
+                save_memory("paused_strategies", paused)
+                print(f"  [AutoPause] ⛔ {strategy_name} auto-paused — win rate {win_rate*100:.1f}%")
+                try:
+                    from notifier import send_email
+                    send_email(
+                        f"⛔ Gold Bot — {strategy_name} auto-paused",
+                        f"Strategy {strategy_name} has been automatically paused.\n\nWin rate over last 10 trades: {win_rate*100:.1f}%\nThreshold: 30%\n\nThe bot will no longer open new trades with this strategy until manually re-enabled."
+                    )
+                except Exception:
+                    pass
+    except Exception as e:
+        print(f"  [AutoPause] Check error: {e}")
 
 
 def circuit_breaker_safe(price: float) -> tuple:
@@ -177,6 +328,9 @@ def circuit_breaker_safe(price: float) -> tuple:
 
 
 def run_poc(regime):
+    if is_strategy_paused("POC"):
+        print(f"  [POC] \u23f8\ufe0f PAUSED - skipping (auto-paused for low win rate)")
+        return
     if db_has_pos():
         print("  [POC] DB has open position — skipping")
         return
@@ -264,6 +418,9 @@ def run_poc(regime):
 
 
 def run_london(regime):
+    if is_strategy_paused("LONDON_KILLZONE"):
+        print(f"  [LONDON_KILLZONE] \u23f8\ufe0f PAUSED - skipping (auto-paused for low win rate)")
+        return
     """London Killzone: one high-quality trade per day."""
     print(f"\n[LONDON] {datetime.now().strftime('%H:%M')} — Killzone check")
     try:
@@ -357,6 +514,9 @@ def run_london(regime):
 
 
 def run_poc_single(regime):
+    if is_strategy_paused("POC_SINGLE"):
+        print(f"  [POC_SINGLE] \u23f8\ufe0f PAUSED - skipping (auto-paused for low win rate)")
+        return
     """Run POC Single Candle strategy — fires on every closed 5min candle."""
     print(f"\n[POC_SINGLE] {datetime.now().strftime('%H:%M')} — {regime} market")
     try:
@@ -440,6 +600,9 @@ def run_poc_single(regime):
         traceback.print_exc()
 
 def run_poc_5m(regime):
+    if is_strategy_paused("POC_5M"):
+        print(f"  [POC_5M] \u23f8\ufe0f PAUSED - skipping (auto-paused for low win rate)")
+        return
     """Run POC 5min candle crossover check."""
     print(f"\n[POC_5M] {datetime.now().strftime('%H:%M')} — {regime} market")
     try:
