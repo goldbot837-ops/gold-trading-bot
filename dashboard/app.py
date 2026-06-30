@@ -641,6 +641,43 @@ td{padding:9px 8px;border-bottom:1px solid #0f0f0f;color:#bbb}
   setInterval(loadDiagnosticLessons, 30000);
   </script>
 
+  <!-- PATTERN FINDINGS -->
+  <div class="sec" id="pattern-findings-section" style="border:1px solid #1a1a1a;border-radius:12px;padding:20px;margin-bottom:16px;background:#0a0a0a">
+    <h3 style="margin-bottom:16px">🔍 Pattern Detection — Self-Reflection (5+ trades per pattern, 15%+ gap)</h3>
+    <div id="pattern-findings-list"><div style="color:#333;font-size:12px">Loading...</div></div>
+  </div>
+
+  <script>
+  function loadStrategyFindings() {
+    fetch('/strategy-findings')
+    .then(r => r.json())
+    .then(data => {
+      var el = document.getElementById('pattern-findings-list');
+      var findings = data.findings || {};
+      var strats = Object.keys(findings);
+      if (strats.length === 0) {
+        el.innerHTML = '<div style="color:#333;font-size:12px">No statistically meaningful patterns found yet — needs more trades per strategy</div>';
+        return;
+      }
+      var html = '';
+      strats.forEach(function(strat) {
+        var info = findings[strat];
+        html += '<div style="background:#111;border-radius:8px;padding:12px;margin-bottom:10px">';
+        html += '<div style="color:#f5c518;font-weight:700;font-size:13px;margin-bottom:6px">' + strat + '</div>';
+        info.findings.forEach(function(f) {
+          var bad = f.indexOf('worse') !== -1;
+          html += '<div style="color:' + (bad ? '#ff9800' : '#00e676') + ';font-size:12px;padding:4px 0">• ' + f + '</div>';
+        });
+        html += '<div style="color:#444;font-size:10px;margin-top:6px">Updated: ' + new Date(info.updated_at).toLocaleString() + '</div>';
+        html += '</div>';
+      });
+      el.innerHTML = html;
+    }).catch(function(){});
+  }
+  loadStrategyFindings();
+  setInterval(loadStrategyFindings, 30000);
+  </script>
+
   <!-- PAUSED STRATEGIES -->
   <div class="sec" id="paused-strategies-section" style="border:1px solid #1a1a1a;border-radius:12px;padding:20px;margin-bottom:16px;background:#0a0a0a">
     <h3 style="margin-bottom:16px">🤖 Auto-Pause — Bot's Own Decisions</h3>
@@ -1049,6 +1086,20 @@ def adjust_sl_tp():
         return jsonify({"error": "position not found"}), 404
     except Exception as e:
         return jsonify({"error": str(e)}), 500
+
+@app.route("/strategy-findings")
+def strategy_findings():
+    try:
+        import psycopg2
+        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        cur = conn.cursor()
+        cur.execute("SELECT value FROM bot_memory WHERE key='strategy_findings'")
+        row = cur.fetchone()
+        cur.close(); conn.close()
+        findings = row[0] if row and row[0] else {}
+        return jsonify({"findings": findings})
+    except Exception as e:
+        return jsonify({"findings": {}, "error": str(e)})
 
 @app.route("/diagnostic-lessons")
 def diagnostic_lessons():

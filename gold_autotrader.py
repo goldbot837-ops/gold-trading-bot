@@ -207,6 +207,144 @@ def build_entry_context(df, price: float, regime: str, extra: dict = None) -> di
     return context
 
 
+def analyze_strategy_patterns(strategy_name: str) -> list:
+    """
+    Looks for real, sample-size-confident patterns in a strategy's trade history.
+    Only reports findings with at least MIN_BUCKET_SIZE trades per bucket,
+    to avoid overreacting to small unlucky/lucky streaks.
+    """
+    MIN_BUCKET_SIZE = 5
+    MIN_WIN_RATE_GAP = 15  # percentage points difference to be worth reporting
+
+    findings = []
+    try:
+        import psycopg2
+        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        cur = conn.cursor()
+        cur.execute("""
+            SELECT pnl, market_conditions FROM trades
+            WHERE close_price IS NOT NULL AND pnl IS NOT NULL
+            AND market_conditions->>'strategy' = %s
+            ORDER BY id DESC LIMIT 100
+        """, (strategy_name,))
+        rows = cur.fetchall()
+        cur.close(); conn.close()
+
+        if len(rows) < MIN_BUCKET_SIZE * 2:
+            return findings  # not enough data overall yet
+
+        overall_wins = sum(1 for r in rows if r[0] > 0)
+        overall_win_rate = (overall_wins / len(rows)) * 100
+
+        def bucket_by(key_fn, label_name):
+            buckets = {}
+            for pnl, mc in rows:
+                mc = mc or {}
+                key = key_fn(mc)
+                if key is None:
+                    continue
+                buckets.setdefault(key, []).append(pnl)
+            for key, pnls in buckets.items():
+                if len(pnls) < MIN_BUCKET_SIZE:
+                    continue
+                wins = sum(1 for p in pnls if p > 0)
+                win_rate = (wins / len(pnls)) * 100
+                gap = win_rate - overall_win_rate
+                if abs(gap) >= MIN_WIN_RATE_GAP:
+                    direction = "much better" if gap > 0 else "much worse"
+                    findings.append(
+                        f"{label_name}='{key}': {win_rate:.0f}% win rate over {len(pnls)} trades "
+                        f"({direction} than overall {overall_win_rate:.0f}%)"
+                    )
+
+        bucket_by(lambda mc: mc.get("regime"), "Regime")
+        bucket_by(lambda mc: mc.get("session"), "Session")
+
+        def poc_distance_bucket(mc):
+            poc = mc.get("poc")
+            entry = mc.get("entry_price")
+            if poc is None or entry is None or entry == 0:
+                return None
+            dist_pct = abs(entry - poc) / entry * 100
+            return "THIN(<0.3%)" if dist_pct < 0.3 else "WIDE(>=0.3%)"
+
+        bucket_by(poc_distance_bucket, "POC distance")
+
+    except Exception as e:
+        print(f"  [PatternAnalysis] Error: {e}")
+
+    return findings
+
+
+def analyze_strategy_patterns(strategy_name: str) -> list:
+    """
+    Looks for real, sample-size-confident patterns in a strategy's trade history.
+    Only reports findings with at least MIN_BUCKET_SIZE trades per bucket,
+    to avoid overreacting to small unlucky/lucky streaks.
+    """
+    MIN_BUCKET_SIZE = 5
+    MIN_WIN_RATE_GAP = 15  # percentage points difference to be worth reporting
+
+    findings = []
+    try:
+        import psycopg2
+        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        cur = conn.cursor()
+        cur.execute("""
+            SELECT pnl, market_conditions FROM trades
+            WHERE close_price IS NOT NULL AND pnl IS NOT NULL
+            AND market_conditions->>'strategy' = %s
+            ORDER BY id DESC LIMIT 100
+        """, (strategy_name,))
+        rows = cur.fetchall()
+        cur.close(); conn.close()
+
+        if len(rows) < MIN_BUCKET_SIZE * 2:
+            return findings  # not enough data overall yet
+
+        overall_wins = sum(1 for r in rows if r[0] > 0)
+        overall_win_rate = (overall_wins / len(rows)) * 100
+
+        def bucket_by(key_fn, label_name):
+            buckets = {}
+            for pnl, mc in rows:
+                mc = mc or {}
+                key = key_fn(mc)
+                if key is None:
+                    continue
+                buckets.setdefault(key, []).append(pnl)
+            for key, pnls in buckets.items():
+                if len(pnls) < MIN_BUCKET_SIZE:
+                    continue
+                wins = sum(1 for p in pnls if p > 0)
+                win_rate = (wins / len(pnls)) * 100
+                gap = win_rate - overall_win_rate
+                if abs(gap) >= MIN_WIN_RATE_GAP:
+                    direction = "much better" if gap > 0 else "much worse"
+                    findings.append(
+                        f"{label_name}='{key}': {win_rate:.0f}% win rate over {len(pnls)} trades "
+                        f"({direction} than overall {overall_win_rate:.0f}%)"
+                    )
+
+        bucket_by(lambda mc: mc.get("regime"), "Regime")
+        bucket_by(lambda mc: mc.get("session"), "Session")
+
+        def poc_distance_bucket(mc):
+            poc = mc.get("poc")
+            entry = mc.get("entry_price")
+            if poc is None or entry is None or entry == 0:
+                return None
+            dist_pct = abs(entry - poc) / entry * 100
+            return "THIN(<0.3%)" if dist_pct < 0.3 else "WIDE(>=0.3%)"
+
+        bucket_by(poc_distance_bucket, "POC distance")
+
+    except Exception as e:
+        print(f"  [PatternAnalysis] Error: {e}")
+
+    return findings
+
+
 def is_strategy_paused(strategy_name: str) -> bool:
     """Check if a strategy has been auto-paused due to poor performance."""
     try:
@@ -325,13 +463,32 @@ def check_and_auto_pause_strategy(strategy_name: str):
         wins = sum(1 for r in rows if r[0] > 0)
         win_rate = wins / len(rows)
 
+        # Run pattern analysis regardless of pause decision - genuine self-reflection
+        try:
+            findings = analyze_strategy_patterns(strategy_name)
+            if findings:
+                all_findings = load_memory("strategy_findings", {})
+                all_findings[strategy_name] = {
+                    "updated_at": datetime.now().isoformat(),
+                    "findings": findings,
+                }
+                save_memory("strategy_findings", all_findings)
+                print(f"  [PatternAnalysis] {strategy_name}:")
+                for f in findings:
+                    print(f"    - {f}")
+        except Exception as fe:
+            print(f"  [PatternAnalysis] Hook error: {fe}")
+
         if win_rate < 0.30:
             paused = load_memory("paused_strategies", {})
             if strategy_name not in paused:
+                findings = analyze_strategy_patterns(strategy_name)
+                findings_text = "\n".join(f"- {f}" for f in findings) if findings else "No clear pattern found yet — may just be a generally weak strategy."
                 paused[strategy_name] = {
                     "paused_at": datetime.now().isoformat(),
                     "win_rate": round(win_rate * 100, 1),
-                    "reason": f"Win rate {win_rate*100:.1f}% over last 10 trades — below 30% threshold"
+                    "reason": f"Win rate {win_rate*100:.1f}% over last 10 trades — below 30% threshold",
+                    "findings": findings,
                 }
                 save_memory("paused_strategies", paused)
                 print(f"  [AutoPause] ⛔ {strategy_name} auto-paused — win rate {win_rate*100:.1f}%")
@@ -339,7 +496,7 @@ def check_and_auto_pause_strategy(strategy_name: str):
                     from notifier import send_email
                     send_email(
                         f"⛔ Gold Bot — {strategy_name} auto-paused",
-                        f"Strategy {strategy_name} has been automatically paused.\n\nWin rate over last 10 trades: {win_rate*100:.1f}%\nThreshold: 30%\n\nThe bot will no longer open new trades with this strategy until manually re-enabled."
+                        f"Strategy {strategy_name} has been automatically paused.\n\nWin rate over last 10 trades: {win_rate*100:.1f}%\nThreshold: 30%\n\nPattern findings:\n{findings_text}\n\nThe bot will no longer open new trades with this strategy until manually re-enabled."
                     )
                 except Exception:
                     pass
@@ -389,6 +546,144 @@ def build_entry_context(df, price: float, regime: str, extra: dict = None) -> di
     return context
 
 
+def analyze_strategy_patterns(strategy_name: str) -> list:
+    """
+    Looks for real, sample-size-confident patterns in a strategy's trade history.
+    Only reports findings with at least MIN_BUCKET_SIZE trades per bucket,
+    to avoid overreacting to small unlucky/lucky streaks.
+    """
+    MIN_BUCKET_SIZE = 5
+    MIN_WIN_RATE_GAP = 15  # percentage points difference to be worth reporting
+
+    findings = []
+    try:
+        import psycopg2
+        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        cur = conn.cursor()
+        cur.execute("""
+            SELECT pnl, market_conditions FROM trades
+            WHERE close_price IS NOT NULL AND pnl IS NOT NULL
+            AND market_conditions->>'strategy' = %s
+            ORDER BY id DESC LIMIT 100
+        """, (strategy_name,))
+        rows = cur.fetchall()
+        cur.close(); conn.close()
+
+        if len(rows) < MIN_BUCKET_SIZE * 2:
+            return findings  # not enough data overall yet
+
+        overall_wins = sum(1 for r in rows if r[0] > 0)
+        overall_win_rate = (overall_wins / len(rows)) * 100
+
+        def bucket_by(key_fn, label_name):
+            buckets = {}
+            for pnl, mc in rows:
+                mc = mc or {}
+                key = key_fn(mc)
+                if key is None:
+                    continue
+                buckets.setdefault(key, []).append(pnl)
+            for key, pnls in buckets.items():
+                if len(pnls) < MIN_BUCKET_SIZE:
+                    continue
+                wins = sum(1 for p in pnls if p > 0)
+                win_rate = (wins / len(pnls)) * 100
+                gap = win_rate - overall_win_rate
+                if abs(gap) >= MIN_WIN_RATE_GAP:
+                    direction = "much better" if gap > 0 else "much worse"
+                    findings.append(
+                        f"{label_name}='{key}': {win_rate:.0f}% win rate over {len(pnls)} trades "
+                        f"({direction} than overall {overall_win_rate:.0f}%)"
+                    )
+
+        bucket_by(lambda mc: mc.get("regime"), "Regime")
+        bucket_by(lambda mc: mc.get("session"), "Session")
+
+        def poc_distance_bucket(mc):
+            poc = mc.get("poc")
+            entry = mc.get("entry_price")
+            if poc is None or entry is None or entry == 0:
+                return None
+            dist_pct = abs(entry - poc) / entry * 100
+            return "THIN(<0.3%)" if dist_pct < 0.3 else "WIDE(>=0.3%)"
+
+        bucket_by(poc_distance_bucket, "POC distance")
+
+    except Exception as e:
+        print(f"  [PatternAnalysis] Error: {e}")
+
+    return findings
+
+
+def analyze_strategy_patterns(strategy_name: str) -> list:
+    """
+    Looks for real, sample-size-confident patterns in a strategy's trade history.
+    Only reports findings with at least MIN_BUCKET_SIZE trades per bucket,
+    to avoid overreacting to small unlucky/lucky streaks.
+    """
+    MIN_BUCKET_SIZE = 5
+    MIN_WIN_RATE_GAP = 15  # percentage points difference to be worth reporting
+
+    findings = []
+    try:
+        import psycopg2
+        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        cur = conn.cursor()
+        cur.execute("""
+            SELECT pnl, market_conditions FROM trades
+            WHERE close_price IS NOT NULL AND pnl IS NOT NULL
+            AND market_conditions->>'strategy' = %s
+            ORDER BY id DESC LIMIT 100
+        """, (strategy_name,))
+        rows = cur.fetchall()
+        cur.close(); conn.close()
+
+        if len(rows) < MIN_BUCKET_SIZE * 2:
+            return findings  # not enough data overall yet
+
+        overall_wins = sum(1 for r in rows if r[0] > 0)
+        overall_win_rate = (overall_wins / len(rows)) * 100
+
+        def bucket_by(key_fn, label_name):
+            buckets = {}
+            for pnl, mc in rows:
+                mc = mc or {}
+                key = key_fn(mc)
+                if key is None:
+                    continue
+                buckets.setdefault(key, []).append(pnl)
+            for key, pnls in buckets.items():
+                if len(pnls) < MIN_BUCKET_SIZE:
+                    continue
+                wins = sum(1 for p in pnls if p > 0)
+                win_rate = (wins / len(pnls)) * 100
+                gap = win_rate - overall_win_rate
+                if abs(gap) >= MIN_WIN_RATE_GAP:
+                    direction = "much better" if gap > 0 else "much worse"
+                    findings.append(
+                        f"{label_name}='{key}': {win_rate:.0f}% win rate over {len(pnls)} trades "
+                        f"({direction} than overall {overall_win_rate:.0f}%)"
+                    )
+
+        bucket_by(lambda mc: mc.get("regime"), "Regime")
+        bucket_by(lambda mc: mc.get("session"), "Session")
+
+        def poc_distance_bucket(mc):
+            poc = mc.get("poc")
+            entry = mc.get("entry_price")
+            if poc is None or entry is None or entry == 0:
+                return None
+            dist_pct = abs(entry - poc) / entry * 100
+            return "THIN(<0.3%)" if dist_pct < 0.3 else "WIDE(>=0.3%)"
+
+        bucket_by(poc_distance_bucket, "POC distance")
+
+    except Exception as e:
+        print(f"  [PatternAnalysis] Error: {e}")
+
+    return findings
+
+
 def is_strategy_paused(strategy_name: str) -> bool:
     """Check if a strategy has been auto-paused due to poor performance."""
     try:
@@ -507,13 +802,32 @@ def check_and_auto_pause_strategy(strategy_name: str):
         wins = sum(1 for r in rows if r[0] > 0)
         win_rate = wins / len(rows)
 
+        # Run pattern analysis regardless of pause decision - genuine self-reflection
+        try:
+            findings = analyze_strategy_patterns(strategy_name)
+            if findings:
+                all_findings = load_memory("strategy_findings", {})
+                all_findings[strategy_name] = {
+                    "updated_at": datetime.now().isoformat(),
+                    "findings": findings,
+                }
+                save_memory("strategy_findings", all_findings)
+                print(f"  [PatternAnalysis] {strategy_name}:")
+                for f in findings:
+                    print(f"    - {f}")
+        except Exception as fe:
+            print(f"  [PatternAnalysis] Hook error: {fe}")
+
         if win_rate < 0.30:
             paused = load_memory("paused_strategies", {})
             if strategy_name not in paused:
+                findings = analyze_strategy_patterns(strategy_name)
+                findings_text = "\n".join(f"- {f}" for f in findings) if findings else "No clear pattern found yet — may just be a generally weak strategy."
                 paused[strategy_name] = {
                     "paused_at": datetime.now().isoformat(),
                     "win_rate": round(win_rate * 100, 1),
-                    "reason": f"Win rate {win_rate*100:.1f}% over last 10 trades — below 30% threshold"
+                    "reason": f"Win rate {win_rate*100:.1f}% over last 10 trades — below 30% threshold",
+                    "findings": findings,
                 }
                 save_memory("paused_strategies", paused)
                 print(f"  [AutoPause] ⛔ {strategy_name} auto-paused — win rate {win_rate*100:.1f}%")
@@ -521,7 +835,7 @@ def check_and_auto_pause_strategy(strategy_name: str):
                     from notifier import send_email
                     send_email(
                         f"⛔ Gold Bot — {strategy_name} auto-paused",
-                        f"Strategy {strategy_name} has been automatically paused.\n\nWin rate over last 10 trades: {win_rate*100:.1f}%\nThreshold: 30%\n\nThe bot will no longer open new trades with this strategy until manually re-enabled."
+                        f"Strategy {strategy_name} has been automatically paused.\n\nWin rate over last 10 trades: {win_rate*100:.1f}%\nThreshold: 30%\n\nPattern findings:\n{findings_text}\n\nThe bot will no longer open new trades with this strategy until manually re-enabled."
                     )
                 except Exception:
                     pass
