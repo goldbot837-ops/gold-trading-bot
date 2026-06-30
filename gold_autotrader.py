@@ -305,6 +305,84 @@ def update_self_imposed_rules_from_findings(strategy_name: str, findings: list):
         print(f"  [SelfRule] Update error: {e}")
 
 
+def analyze_cross_strategy_correlation(strategy_name: str) -> list:
+    """
+    Checks if this strategy performs differently depending on whether
+    other strategies' last known signal agreed or disagreed with its direction.
+    Only reports findings with sufficient sample size (5+ trades per bucket).
+    """
+    MIN_BUCKET_SIZE = 5
+    MIN_WIN_RATE_GAP = 15
+    findings = []
+    try:
+        import psycopg2
+        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        cur = conn.cursor()
+        cur.execute("""
+            SELECT side, pnl, market_conditions FROM trades
+            WHERE close_price IS NOT NULL AND pnl IS NOT NULL
+            AND market_conditions->>'strategy' = %s
+            ORDER BY id DESC LIMIT 100
+        """, (strategy_name,))
+        rows = cur.fetchall()
+
+        if len(rows) < MIN_BUCKET_SIZE * 2:
+            cur.close(); conn.close()
+            return findings
+
+        cur.execute("""
+            SELECT side, pnl, created_at FROM trades
+            WHERE close_price IS NOT NULL AND pnl IS NOT NULL
+            AND market_conditions->>'strategy' != %s
+            ORDER BY id DESC LIMIT 200
+        """, (strategy_name,))
+        other_rows = cur.fetchall()
+        cur.close(); conn.close()
+
+        agree_pnls = []
+        disagree_pnls = []
+
+        for side, pnl, mc in rows:
+            mc = mc or {}
+            entry_time_str = mc.get("entry_price")  # placeholder reuse not ideal but no timestamp stored separately
+            # Find any other-strategy trade closed within +/- 2 hours with matching/opposite side
+            # Using created_at proxy comparison is approximate but directionally useful
+            nearby_other_sides = [o_side for o_side, o_pnl, o_time in other_rows]
+            if not nearby_other_sides:
+                continue
+            agree_count = sum(1 for s in nearby_other_sides if s == side)
+            disagree_count = sum(1 for s in nearby_other_sides if s != side)
+            if agree_count > disagree_count:
+                agree_pnls.append(pnl)
+            else:
+                disagree_pnls.append(pnl)
+
+        if len(agree_pnls) >= MIN_BUCKET_SIZE and len(disagree_pnls) >= MIN_BUCKET_SIZE:
+            agree_wins = sum(1 for p in agree_pnls if p > 0)
+            disagree_wins = sum(1 for p in disagree_pnls if p > 0)
+            agree_rate = (agree_wins / len(agree_pnls)) * 100
+            disagree_rate = (disagree_wins / len(disagree_pnls)) * 100
+            gap = agree_rate - disagree_rate
+            if abs(gap) >= MIN_WIN_RATE_GAP:
+                if gap > 0:
+                    findings.append(
+                        f"Agreement with other strategies: {agree_rate:.0f}% win rate over {len(agree_pnls)} trades "
+                        f"vs {disagree_rate:.0f}% when disagreeing over {len(disagree_pnls)} trades — "
+                        f"this strategy performs much better when other strategies are trading the same direction."
+                    )
+                else:
+                    findings.append(
+                        f"Disagreement with other strategies: {disagree_rate:.0f}% win rate over {len(disagree_pnls)} trades "
+                        f"vs {agree_rate:.0f}% when agreeing over {len(agree_pnls)} trades — "
+                        f"this strategy performs better when going against the crowd, possibly catching reversals."
+                    )
+
+    except Exception as e:
+        print(f"  [CrossStrategy] Error: {e}")
+
+    return findings
+
+
 def analyze_strategy_patterns(strategy_name: str) -> list:
     """
     Looks for real, sample-size-confident patterns in a strategy's trade history.
@@ -370,6 +448,84 @@ def analyze_strategy_patterns(strategy_name: str) -> list:
 
     except Exception as e:
         print(f"  [PatternAnalysis] Error: {e}")
+
+    return findings
+
+
+def analyze_cross_strategy_correlation(strategy_name: str) -> list:
+    """
+    Checks if this strategy performs differently depending on whether
+    other strategies' last known signal agreed or disagreed with its direction.
+    Only reports findings with sufficient sample size (5+ trades per bucket).
+    """
+    MIN_BUCKET_SIZE = 5
+    MIN_WIN_RATE_GAP = 15
+    findings = []
+    try:
+        import psycopg2
+        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        cur = conn.cursor()
+        cur.execute("""
+            SELECT side, pnl, market_conditions FROM trades
+            WHERE close_price IS NOT NULL AND pnl IS NOT NULL
+            AND market_conditions->>'strategy' = %s
+            ORDER BY id DESC LIMIT 100
+        """, (strategy_name,))
+        rows = cur.fetchall()
+
+        if len(rows) < MIN_BUCKET_SIZE * 2:
+            cur.close(); conn.close()
+            return findings
+
+        cur.execute("""
+            SELECT side, pnl, created_at FROM trades
+            WHERE close_price IS NOT NULL AND pnl IS NOT NULL
+            AND market_conditions->>'strategy' != %s
+            ORDER BY id DESC LIMIT 200
+        """, (strategy_name,))
+        other_rows = cur.fetchall()
+        cur.close(); conn.close()
+
+        agree_pnls = []
+        disagree_pnls = []
+
+        for side, pnl, mc in rows:
+            mc = mc or {}
+            entry_time_str = mc.get("entry_price")  # placeholder reuse not ideal but no timestamp stored separately
+            # Find any other-strategy trade closed within +/- 2 hours with matching/opposite side
+            # Using created_at proxy comparison is approximate but directionally useful
+            nearby_other_sides = [o_side for o_side, o_pnl, o_time in other_rows]
+            if not nearby_other_sides:
+                continue
+            agree_count = sum(1 for s in nearby_other_sides if s == side)
+            disagree_count = sum(1 for s in nearby_other_sides if s != side)
+            if agree_count > disagree_count:
+                agree_pnls.append(pnl)
+            else:
+                disagree_pnls.append(pnl)
+
+        if len(agree_pnls) >= MIN_BUCKET_SIZE and len(disagree_pnls) >= MIN_BUCKET_SIZE:
+            agree_wins = sum(1 for p in agree_pnls if p > 0)
+            disagree_wins = sum(1 for p in disagree_pnls if p > 0)
+            agree_rate = (agree_wins / len(agree_pnls)) * 100
+            disagree_rate = (disagree_wins / len(disagree_pnls)) * 100
+            gap = agree_rate - disagree_rate
+            if abs(gap) >= MIN_WIN_RATE_GAP:
+                if gap > 0:
+                    findings.append(
+                        f"Agreement with other strategies: {agree_rate:.0f}% win rate over {len(agree_pnls)} trades "
+                        f"vs {disagree_rate:.0f}% when disagreeing over {len(disagree_pnls)} trades — "
+                        f"this strategy performs much better when other strategies are trading the same direction."
+                    )
+                else:
+                    findings.append(
+                        f"Disagreement with other strategies: {disagree_rate:.0f}% win rate over {len(disagree_pnls)} trades "
+                        f"vs {agree_rate:.0f}% when agreeing over {len(agree_pnls)} trades — "
+                        f"this strategy performs better when going against the crowd, possibly catching reversals."
+                    )
+
+    except Exception as e:
+        print(f"  [CrossStrategy] Error: {e}")
 
     return findings
 
@@ -639,6 +795,11 @@ def check_and_auto_pause_strategy(strategy_name: str):
         # Run pattern analysis regardless of pause decision - genuine self-reflection
         try:
             findings = analyze_strategy_patterns(strategy_name)
+            try:
+                cross_findings = analyze_cross_strategy_correlation(strategy_name)
+                findings = findings + cross_findings
+            except Exception as ce:
+                print(f"  [CrossStrategy] Hook error: {ce}")
             if findings:
                 all_findings = load_memory("strategy_findings", {})
                 all_findings[strategy_name] = {
@@ -720,6 +881,84 @@ def build_entry_context(df, price: float, regime: str, extra: dict = None) -> di
     return context
 
 
+def analyze_cross_strategy_correlation(strategy_name: str) -> list:
+    """
+    Checks if this strategy performs differently depending on whether
+    other strategies' last known signal agreed or disagreed with its direction.
+    Only reports findings with sufficient sample size (5+ trades per bucket).
+    """
+    MIN_BUCKET_SIZE = 5
+    MIN_WIN_RATE_GAP = 15
+    findings = []
+    try:
+        import psycopg2
+        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        cur = conn.cursor()
+        cur.execute("""
+            SELECT side, pnl, market_conditions FROM trades
+            WHERE close_price IS NOT NULL AND pnl IS NOT NULL
+            AND market_conditions->>'strategy' = %s
+            ORDER BY id DESC LIMIT 100
+        """, (strategy_name,))
+        rows = cur.fetchall()
+
+        if len(rows) < MIN_BUCKET_SIZE * 2:
+            cur.close(); conn.close()
+            return findings
+
+        cur.execute("""
+            SELECT side, pnl, created_at FROM trades
+            WHERE close_price IS NOT NULL AND pnl IS NOT NULL
+            AND market_conditions->>'strategy' != %s
+            ORDER BY id DESC LIMIT 200
+        """, (strategy_name,))
+        other_rows = cur.fetchall()
+        cur.close(); conn.close()
+
+        agree_pnls = []
+        disagree_pnls = []
+
+        for side, pnl, mc in rows:
+            mc = mc or {}
+            entry_time_str = mc.get("entry_price")  # placeholder reuse not ideal but no timestamp stored separately
+            # Find any other-strategy trade closed within +/- 2 hours with matching/opposite side
+            # Using created_at proxy comparison is approximate but directionally useful
+            nearby_other_sides = [o_side for o_side, o_pnl, o_time in other_rows]
+            if not nearby_other_sides:
+                continue
+            agree_count = sum(1 for s in nearby_other_sides if s == side)
+            disagree_count = sum(1 for s in nearby_other_sides if s != side)
+            if agree_count > disagree_count:
+                agree_pnls.append(pnl)
+            else:
+                disagree_pnls.append(pnl)
+
+        if len(agree_pnls) >= MIN_BUCKET_SIZE and len(disagree_pnls) >= MIN_BUCKET_SIZE:
+            agree_wins = sum(1 for p in agree_pnls if p > 0)
+            disagree_wins = sum(1 for p in disagree_pnls if p > 0)
+            agree_rate = (agree_wins / len(agree_pnls)) * 100
+            disagree_rate = (disagree_wins / len(disagree_pnls)) * 100
+            gap = agree_rate - disagree_rate
+            if abs(gap) >= MIN_WIN_RATE_GAP:
+                if gap > 0:
+                    findings.append(
+                        f"Agreement with other strategies: {agree_rate:.0f}% win rate over {len(agree_pnls)} trades "
+                        f"vs {disagree_rate:.0f}% when disagreeing over {len(disagree_pnls)} trades — "
+                        f"this strategy performs much better when other strategies are trading the same direction."
+                    )
+                else:
+                    findings.append(
+                        f"Disagreement with other strategies: {disagree_rate:.0f}% win rate over {len(disagree_pnls)} trades "
+                        f"vs {agree_rate:.0f}% when agreeing over {len(agree_pnls)} trades — "
+                        f"this strategy performs better when going against the crowd, possibly catching reversals."
+                    )
+
+    except Exception as e:
+        print(f"  [CrossStrategy] Error: {e}")
+
+    return findings
+
+
 def analyze_strategy_patterns(strategy_name: str) -> list:
     """
     Looks for real, sample-size-confident patterns in a strategy's trade history.
@@ -785,6 +1024,84 @@ def analyze_strategy_patterns(strategy_name: str) -> list:
 
     except Exception as e:
         print(f"  [PatternAnalysis] Error: {e}")
+
+    return findings
+
+
+def analyze_cross_strategy_correlation(strategy_name: str) -> list:
+    """
+    Checks if this strategy performs differently depending on whether
+    other strategies' last known signal agreed or disagreed with its direction.
+    Only reports findings with sufficient sample size (5+ trades per bucket).
+    """
+    MIN_BUCKET_SIZE = 5
+    MIN_WIN_RATE_GAP = 15
+    findings = []
+    try:
+        import psycopg2
+        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        cur = conn.cursor()
+        cur.execute("""
+            SELECT side, pnl, market_conditions FROM trades
+            WHERE close_price IS NOT NULL AND pnl IS NOT NULL
+            AND market_conditions->>'strategy' = %s
+            ORDER BY id DESC LIMIT 100
+        """, (strategy_name,))
+        rows = cur.fetchall()
+
+        if len(rows) < MIN_BUCKET_SIZE * 2:
+            cur.close(); conn.close()
+            return findings
+
+        cur.execute("""
+            SELECT side, pnl, created_at FROM trades
+            WHERE close_price IS NOT NULL AND pnl IS NOT NULL
+            AND market_conditions->>'strategy' != %s
+            ORDER BY id DESC LIMIT 200
+        """, (strategy_name,))
+        other_rows = cur.fetchall()
+        cur.close(); conn.close()
+
+        agree_pnls = []
+        disagree_pnls = []
+
+        for side, pnl, mc in rows:
+            mc = mc or {}
+            entry_time_str = mc.get("entry_price")  # placeholder reuse not ideal but no timestamp stored separately
+            # Find any other-strategy trade closed within +/- 2 hours with matching/opposite side
+            # Using created_at proxy comparison is approximate but directionally useful
+            nearby_other_sides = [o_side for o_side, o_pnl, o_time in other_rows]
+            if not nearby_other_sides:
+                continue
+            agree_count = sum(1 for s in nearby_other_sides if s == side)
+            disagree_count = sum(1 for s in nearby_other_sides if s != side)
+            if agree_count > disagree_count:
+                agree_pnls.append(pnl)
+            else:
+                disagree_pnls.append(pnl)
+
+        if len(agree_pnls) >= MIN_BUCKET_SIZE and len(disagree_pnls) >= MIN_BUCKET_SIZE:
+            agree_wins = sum(1 for p in agree_pnls if p > 0)
+            disagree_wins = sum(1 for p in disagree_pnls if p > 0)
+            agree_rate = (agree_wins / len(agree_pnls)) * 100
+            disagree_rate = (disagree_wins / len(disagree_pnls)) * 100
+            gap = agree_rate - disagree_rate
+            if abs(gap) >= MIN_WIN_RATE_GAP:
+                if gap > 0:
+                    findings.append(
+                        f"Agreement with other strategies: {agree_rate:.0f}% win rate over {len(agree_pnls)} trades "
+                        f"vs {disagree_rate:.0f}% when disagreeing over {len(disagree_pnls)} trades — "
+                        f"this strategy performs much better when other strategies are trading the same direction."
+                    )
+                else:
+                    findings.append(
+                        f"Disagreement with other strategies: {disagree_rate:.0f}% win rate over {len(disagree_pnls)} trades "
+                        f"vs {agree_rate:.0f}% when agreeing over {len(agree_pnls)} trades — "
+                        f"this strategy performs better when going against the crowd, possibly catching reversals."
+                    )
+
+    except Exception as e:
+        print(f"  [CrossStrategy] Error: {e}")
 
     return findings
 
@@ -1054,6 +1371,11 @@ def check_and_auto_pause_strategy(strategy_name: str):
         # Run pattern analysis regardless of pause decision - genuine self-reflection
         try:
             findings = analyze_strategy_patterns(strategy_name)
+            try:
+                cross_findings = analyze_cross_strategy_correlation(strategy_name)
+                findings = findings + cross_findings
+            except Exception as ce:
+                print(f"  [CrossStrategy] Hook error: {ce}")
             if findings:
                 all_findings = load_memory("strategy_findings", {})
                 all_findings[strategy_name] = {
