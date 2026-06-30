@@ -1382,11 +1382,14 @@ def analyze_cross_strategy_correlation(strategy_name: str) -> list:
 def analyze_strategy_patterns(strategy_name: str) -> list:
     """
     Looks for real, sample-size-confident patterns in a strategy's trade history.
-    Only reports findings with at least MIN_BUCKET_SIZE trades per bucket,
+    Now uses time-decay weighting (Piece 1) - recent trades count more than
+    old ones, so the bot's understanding stays current as market conditions change.
+    Only reports findings with sufficient EFFECTIVE (weighted) sample size,
     to avoid overreacting to small unlucky/lucky streaks.
     """
-    MIN_BUCKET_SIZE = 5
-    MIN_WIN_RATE_GAP = 15  # percentage points difference to be worth reporting
+    MIN_BUCKET_SIZE = 5  # minimum raw trade count, still required as a floor
+    MIN_EFFECTIVE_SIZE = 3.0  # minimum weighted/effective sample size after decay
+    MIN_WIN_RATE_GAP = 15
 
     findings = []
     try:
@@ -1394,7 +1397,7 @@ def analyze_strategy_patterns(strategy_name: str) -> list:
         conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
         cur = conn.cursor()
         cur.execute("""
-            SELECT pnl, market_conditions FROM trades
+            SELECT pnl, market_conditions, created_at FROM trades
             WHERE close_price IS NOT NULL AND pnl IS NOT NULL
             AND market_conditions->>'strategy' = %s
             ORDER BY id DESC LIMIT 100
@@ -1405,27 +1408,32 @@ def analyze_strategy_patterns(strategy_name: str) -> list:
         if len(rows) < MIN_BUCKET_SIZE * 2:
             return findings  # not enough data overall yet
 
-        overall_wins = sum(1 for r in rows if r[0] > 0)
-        overall_win_rate = (overall_wins / len(rows)) * 100
+        all_records = [{"pnl": r[0], "time": str(r[2])} for r in rows]
+        overall = weighted_win_rate(all_records)
+        overall_win_rate = overall["weighted_win_rate"]
 
         def bucket_by(key_fn, label_name):
             buckets = {}
-            for pnl, mc in rows:
+            for pnl, mc, created_at in rows:
                 mc = mc or {}
                 key = key_fn(mc)
                 if key is None:
                     continue
-                buckets.setdefault(key, []).append(pnl)
-            for key, pnls in buckets.items():
-                if len(pnls) < MIN_BUCKET_SIZE:
+                buckets.setdefault(key, []).append({"pnl": pnl, "time": str(created_at)})
+
+            for key, records in buckets.items():
+                if len(records) < MIN_BUCKET_SIZE:
                     continue
-                wins = sum(1 for p in pnls if p > 0)
-                win_rate = (wins / len(pnls)) * 100
+                bucket_stats = weighted_win_rate(records)
+                if bucket_stats["effective_sample_size"] < MIN_EFFECTIVE_SIZE:
+                    continue
+                win_rate = bucket_stats["weighted_win_rate"]
                 gap = win_rate - overall_win_rate
                 if abs(gap) >= MIN_WIN_RATE_GAP:
                     direction = "much better" if gap > 0 else "much worse"
                     findings.append(
-                        f"{label_name}='{key}': {win_rate:.0f}% win rate over {len(pnls)} trades "
+                        f"{label_name}='{key}': {win_rate:.0f}% recency-weighted win rate over {len(records)} trades "
+                        f"(effective sample {bucket_stats['effective_sample_size']:.1f}) "
                         f"({direction} than overall {overall_win_rate:.0f}%)"
                     )
 
