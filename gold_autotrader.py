@@ -160,6 +160,20 @@ def check_and_save_stops():
             })
             diag_lessons = diag_lessons[-200:]
             save_memory("diagnostic_lessons", diag_lessons)
+
+            strategy_name_for_cluster = get_strategy_for_trade(c.id)
+            cluster_msg = detect_overtrading_cluster(strategy_name_for_cluster)
+            if cluster_msg:
+                print(f"  [Clustering] {cluster_msg}")
+                diag_lessons2 = load_memory("diagnostic_lessons", [])
+                diag_lessons2.append({
+                    "time": datetime.now().isoformat(),
+                    "trade_id": c.id,
+                    "pnl": c.pnl,
+                    "diagnosis": cluster_msg,
+                })
+                diag_lessons2 = diag_lessons2[-200:]
+                save_memory("diagnostic_lessons", diag_lessons2)
         except Exception as de:
             print(f"  [Diagnosis] Error: {de}")
         try:
@@ -748,6 +762,50 @@ def write_diagnostic_lesson(c) -> str:
         parts.append("LESSON: This strategy fires on every candle crossover with no regime filter — CHOPPY markets produce frequent weak crossovers that don't follow through.")
 
     return " ".join(parts)
+
+
+def detect_overtrading_cluster(strategy_name: str) -> str:
+    """
+    Checks if this strategy has fired an unusually high number of trades
+    in a short recent window - a sign of chasing noise rather than
+    a structurally broken strategy.
+    Returns a diagnostic string if clustering detected, else empty string.
+    """
+    CLUSTER_WINDOW_HOURS = 2
+    CLUSTER_THRESHOLD = 4
+
+    try:
+        import psycopg2
+        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        cur = conn.cursor()
+        cur.execute("""
+            SELECT pnl, created_at FROM trades
+            WHERE close_price IS NOT NULL AND pnl IS NOT NULL
+            AND market_conditions->>'strategy' = %s
+            AND created_at >= NOW() - (%s || ' hours')::interval
+            ORDER BY id DESC
+        """, (strategy_name, CLUSTER_WINDOW_HOURS))
+        rows = cur.fetchall()
+        cur.close(); conn.close()
+
+        if len(rows) >= CLUSTER_THRESHOLD:
+            losses = sum(1 for r in rows if r[0] <= 0)
+            total_pnl = sum(r[0] for r in rows)
+            if losses == len(rows):
+                return (
+                    f"OVERTRADING CLUSTER DETECTED: {len(rows)} trades fired in the last {CLUSTER_WINDOW_HOURS} hours, "
+                    f"ALL losses (total ${total_pnl:.2f}). This looks like the strategy chasing noise in a specific "
+                    f"bad period, not necessarily a permanently broken strategy. Consider a short cooldown rather than full pause."
+                )
+            elif losses >= len(rows) * 0.7:
+                return (
+                    f"High-frequency cluster: {len(rows)} trades in last {CLUSTER_WINDOW_HOURS} hours, "
+                    f"{losses} losses (total ${total_pnl:.2f}). Possible overtrading in choppy conditions."
+                )
+    except Exception as e:
+        print(f"  [Clustering] Error: {e}")
+
+    return ""
 
 
 def get_strategy_for_trade(trade_id: str) -> str:
