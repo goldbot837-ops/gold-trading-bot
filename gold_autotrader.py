@@ -24,7 +24,7 @@ from brain import BotBrain
 from database import init_db, get_all_trades, save_memory, load_memory
 import yfinance as yf
 import pandas as pd
-from datetime import datetime
+from datetime import datetime, timezone
 
 init_db()
 brain  = BotBrain()
@@ -147,6 +147,20 @@ def check_and_save_stops():
         print(f"  → Stop/Target hit | {c.side} | PnL: ${c.pnl:+.2f} ({tag})")
         save_record(c)
         try:
+            diagnosis = write_diagnostic_lesson(c)
+            print(f"  [Diagnosis] {diagnosis}")
+            diag_lessons = load_memory("diagnostic_lessons", [])
+            diag_lessons.append({
+                "time": datetime.now().isoformat(),
+                "trade_id": c.id,
+                "pnl": c.pnl,
+                "diagnosis": diagnosis,
+            })
+            diag_lessons = diag_lessons[-200:]
+            save_memory("diagnostic_lessons", diag_lessons)
+        except Exception as de:
+            print(f"  [Diagnosis] Error: {de}")
+        try:
             strategy_name = get_strategy_for_trade(c.id)
             check_and_auto_pause_strategy(strategy_name)
         except Exception as pe:
@@ -161,6 +175,38 @@ def check_and_save_stops():
     return stopped
 
 
+def build_entry_context(df, price: float, regime: str, extra: dict = None) -> dict:
+    """
+    Captures rich market context at the moment of trade entry.
+    Used later to write a real diagnosis instead of a generic lesson.
+    """
+    context = {"regime": regime}
+    try:
+        if df is not None and len(df) >= 14:
+            atr = float((df["High"] - df["Low"]).rolling(14).mean().iloc[-1])
+            context["atr_at_entry"] = round(atr, 2)
+            recent_range = float(df["High"].iloc[-5:].max() - df["Low"].iloc[-5:].min())
+            context["volatility_ratio"] = round(recent_range / atr, 2) if atr > 0 else 0
+        hour_utc = datetime.now(timezone.utc).hour
+        if 0 <= hour_utc < 7:
+            session = "ASIAN"
+        elif 7 <= hour_utc < 12:
+            session = "LONDON"
+        elif 12 <= hour_utc < 17:
+            session = "LONDON_NY_OVERLAP"
+        elif 17 <= hour_utc < 21:
+            session = "NY"
+        else:
+            session = "LATE_NY_ASIAN_PRE"
+        context["session"] = session
+        context["entry_price"] = round(price, 2)
+    except Exception as e:
+        context["context_error"] = str(e)
+    if extra:
+        context.update(extra)
+    return context
+
+
 def is_strategy_paused(strategy_name: str) -> bool:
     """Check if a strategy has been auto-paused due to poor performance."""
     try:
@@ -168,6 +214,73 @@ def is_strategy_paused(strategy_name: str) -> bool:
         return strategy_name in paused
     except Exception:
         return False
+
+
+def get_entry_context_for_trade(trade_id: str) -> dict:
+    """Look up the rich entry context saved when this trade opened."""
+    try:
+        import psycopg2
+        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        cur = conn.cursor()
+        cur.execute("SELECT market_conditions FROM trades WHERE trade_id = %s", (trade_id,))
+        row = cur.fetchone()
+        cur.close(); conn.close()
+        return row[0] if row and row[0] else {}
+    except Exception:
+        return {}
+
+
+def write_diagnostic_lesson(c) -> str:
+    """
+    Writes a real, human-readable diagnosis of why a trade won or lost,
+    using the actual entry context captured when the trade opened.
+    """
+    context = get_entry_context_for_trade(c.id)
+    pnl = c.pnl or 0
+    won = pnl > 0
+    parts = []
+
+    strategy = context.get("strategy", "unknown")
+    regime   = context.get("regime", "UNKNOWN")
+    session  = context.get("session", "UNKNOWN")
+    atr      = context.get("atr_at_entry")
+    vol_ratio= context.get("volatility_ratio")
+    poc      = context.get("poc")
+    entry    = context.get("entry_price", c.open_fill.price_final)
+
+    if won:
+        parts.append(f"WIN (+${pnl:.2f}) via {strategy}.")
+    else:
+        parts.append(f"LOSS (${pnl:.2f}) via {strategy}.")
+
+    parts.append(f"Entered during {session} session in {regime} regime.")
+
+    if poc is not None:
+        try:
+            poc_distance_pct = abs(entry - poc) / entry * 100
+            if poc_distance_pct < 0.3:
+                parts.append(f"Entry was only {poc_distance_pct:.2f}% from POC (${poc:.2f}) — a thin, weak signal margin.")
+            else:
+                parts.append(f"Entry was {poc_distance_pct:.2f}% from POC (${poc:.2f}) — a clearer signal margin.")
+        except Exception:
+            pass
+
+    if atr is not None:
+        if won:
+            parts.append(f"ATR at entry was ${atr:.2f}.")
+        else:
+            if regime == "CHOPPY":
+                parts.append(f"ATR at entry was ${atr:.2f} in a CHOPPY market — choppy conditions with this strategy historically produce weaker signals.")
+            else:
+                parts.append(f"ATR at entry was ${atr:.2f}.")
+
+    if vol_ratio is not None and vol_ratio > 3:
+        parts.append(f"Recent 5-candle range was {vol_ratio:.1f}x the ATR — unusually volatile right before entry, which can produce false breakouts.")
+
+    if not won and regime == "CHOPPY" and strategy in ("POC_SINGLE", "POC_5M"):
+        parts.append("LESSON: This strategy fires on every candle crossover with no regime filter — CHOPPY markets produce frequent weak crossovers that don't follow through.")
+
+    return " ".join(parts)
 
 
 def get_strategy_for_trade(trade_id: str) -> str:
@@ -244,6 +357,38 @@ def circuit_breaker_safe(price: float) -> tuple:
         return True, ""
 
 
+def build_entry_context(df, price: float, regime: str, extra: dict = None) -> dict:
+    """
+    Captures rich market context at the moment of trade entry.
+    Used later to write a real diagnosis instead of a generic lesson.
+    """
+    context = {"regime": regime}
+    try:
+        if df is not None and len(df) >= 14:
+            atr = float((df["High"] - df["Low"]).rolling(14).mean().iloc[-1])
+            context["atr_at_entry"] = round(atr, 2)
+            recent_range = float(df["High"].iloc[-5:].max() - df["Low"].iloc[-5:].min())
+            context["volatility_ratio"] = round(recent_range / atr, 2) if atr > 0 else 0
+        hour_utc = datetime.now(timezone.utc).hour
+        if 0 <= hour_utc < 7:
+            session = "ASIAN"
+        elif 7 <= hour_utc < 12:
+            session = "LONDON"
+        elif 12 <= hour_utc < 17:
+            session = "LONDON_NY_OVERLAP"
+        elif 17 <= hour_utc < 21:
+            session = "NY"
+        else:
+            session = "LATE_NY_ASIAN_PRE"
+        context["session"] = session
+        context["entry_price"] = round(price, 2)
+    except Exception as e:
+        context["context_error"] = str(e)
+    if extra:
+        context.update(extra)
+    return context
+
+
 def is_strategy_paused(strategy_name: str) -> bool:
     """Check if a strategy has been auto-paused due to poor performance."""
     try:
@@ -251,6 +396,73 @@ def is_strategy_paused(strategy_name: str) -> bool:
         return strategy_name in paused
     except Exception:
         return False
+
+
+def get_entry_context_for_trade(trade_id: str) -> dict:
+    """Look up the rich entry context saved when this trade opened."""
+    try:
+        import psycopg2
+        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        cur = conn.cursor()
+        cur.execute("SELECT market_conditions FROM trades WHERE trade_id = %s", (trade_id,))
+        row = cur.fetchone()
+        cur.close(); conn.close()
+        return row[0] if row and row[0] else {}
+    except Exception:
+        return {}
+
+
+def write_diagnostic_lesson(c) -> str:
+    """
+    Writes a real, human-readable diagnosis of why a trade won or lost,
+    using the actual entry context captured when the trade opened.
+    """
+    context = get_entry_context_for_trade(c.id)
+    pnl = c.pnl or 0
+    won = pnl > 0
+    parts = []
+
+    strategy = context.get("strategy", "unknown")
+    regime   = context.get("regime", "UNKNOWN")
+    session  = context.get("session", "UNKNOWN")
+    atr      = context.get("atr_at_entry")
+    vol_ratio= context.get("volatility_ratio")
+    poc      = context.get("poc")
+    entry    = context.get("entry_price", c.open_fill.price_final)
+
+    if won:
+        parts.append(f"WIN (+${pnl:.2f}) via {strategy}.")
+    else:
+        parts.append(f"LOSS (${pnl:.2f}) via {strategy}.")
+
+    parts.append(f"Entered during {session} session in {regime} regime.")
+
+    if poc is not None:
+        try:
+            poc_distance_pct = abs(entry - poc) / entry * 100
+            if poc_distance_pct < 0.3:
+                parts.append(f"Entry was only {poc_distance_pct:.2f}% from POC (${poc:.2f}) — a thin, weak signal margin.")
+            else:
+                parts.append(f"Entry was {poc_distance_pct:.2f}% from POC (${poc:.2f}) — a clearer signal margin.")
+        except Exception:
+            pass
+
+    if atr is not None:
+        if won:
+            parts.append(f"ATR at entry was ${atr:.2f}.")
+        else:
+            if regime == "CHOPPY":
+                parts.append(f"ATR at entry was ${atr:.2f} in a CHOPPY market — choppy conditions with this strategy historically produce weaker signals.")
+            else:
+                parts.append(f"ATR at entry was ${atr:.2f}.")
+
+    if vol_ratio is not None and vol_ratio > 3:
+        parts.append(f"Recent 5-candle range was {vol_ratio:.1f}x the ATR — unusually volatile right before entry, which can produce false breakouts.")
+
+    if not won and regime == "CHOPPY" and strategy in ("POC_SINGLE", "POC_5M"):
+        parts.append("LESSON: This strategy fires on every candle crossover with no regime filter — CHOPPY markets produce frequent weak crossovers that don't follow through.")
+
+    return " ".join(parts)
 
 
 def get_strategy_for_trade(trade_id: str) -> str:
@@ -373,7 +585,7 @@ def run_poc(regime):
                 "trade_id": pos.id, "symbol": GOLD_TICKER, "side": "LONG",
                 "open_price": pos.open_fill.price_final, "quantity": pos.quantity,
                 "fees": pos.open_fill.fee_amt, "open_time": pos.open_time,
-                "market_conditions": {"regime": regime, "strategy": "POC"},
+                "market_conditions": build_entry_context(df, price, regime, {"strategy": "POC", "poc": levels.get("poc") if levels else None, "vah": levels.get("vah") if levels else None, "val": levels.get("val") if levels else None}),
             })
             save_memory("open_positions", {pos.id: {
                 "id": pos.id, "symbol": GOLD_TICKER, "side": "LONG",
@@ -395,7 +607,7 @@ def run_poc(regime):
                 "trade_id": pos.id, "symbol": GOLD_TICKER, "side": "SHORT",
                 "open_price": pos.open_fill.price_final, "quantity": pos.quantity,
                 "fees": pos.open_fill.fee_amt, "open_time": pos.open_time,
-                "market_conditions": {"regime": regime, "strategy": "POC"},
+                "market_conditions": build_entry_context(df, price, regime, {"strategy": "POC", "poc": levels.get("poc") if levels else None, "vah": levels.get("vah") if levels else None, "val": levels.get("val") if levels else None}),
             })
             save_memory("open_positions", {pos.id: {
                 "id": pos.id, "symbol": GOLD_TICKER, "side": "SHORT",
@@ -560,7 +772,7 @@ def run_poc_single(regime):
                 "trade_id": pos.id, "symbol": GOLD_TICKER, "side": "LONG",
                 "open_price": pos.open_fill.price_final, "quantity": pos.quantity,
                 "fees": pos.open_fill.fee_amt, "open_time": pos.open_time,
-                "market_conditions": {"regime": regime, "strategy": "POC_SINGLE", "poc": poc},
+                "market_conditions": build_entry_context(df, price, regime, {"strategy": "POC_SINGLE", "poc": poc}),
             })
             save_memory("open_positions", {pos.id: {
                 "id": pos.id, "symbol": GOLD_TICKER, "side": "LONG",
@@ -579,7 +791,7 @@ def run_poc_single(regime):
                 "trade_id": pos.id, "symbol": GOLD_TICKER, "side": "SHORT",
                 "open_price": pos.open_fill.price_final, "quantity": pos.quantity,
                 "fees": pos.open_fill.fee_amt, "open_time": pos.open_time,
-                "market_conditions": {"regime": regime, "strategy": "POC_SINGLE", "poc": poc},
+                "market_conditions": build_entry_context(df, price, regime, {"strategy": "POC_SINGLE", "poc": poc}),
             })
             save_memory("open_positions", {pos.id: {
                 "id": pos.id, "symbol": GOLD_TICKER, "side": "SHORT",
@@ -641,7 +853,7 @@ def run_poc_5m(regime):
                 "trade_id": pos.id, "symbol": GOLD_TICKER, "side": "LONG",
                 "open_price": pos.open_fill.price_final, "quantity": pos.quantity,
                 "fees": pos.open_fill.fee_amt, "open_time": pos.open_time,
-                "market_conditions": {"regime": regime, "strategy": "POC_5M", "poc": poc},
+                "market_conditions": build_entry_context(df, price, regime, {"strategy": "POC_5M", "poc": poc}),
             })
             save_memory("open_positions", {pos.id: {
                 "id": pos.id, "symbol": GOLD_TICKER, "side": "LONG",
@@ -660,7 +872,7 @@ def run_poc_5m(regime):
                 "trade_id": pos.id, "symbol": GOLD_TICKER, "side": "SHORT",
                 "open_price": pos.open_fill.price_final, "quantity": pos.quantity,
                 "fees": pos.open_fill.fee_amt, "open_time": pos.open_time,
-                "market_conditions": {"regime": regime, "strategy": "POC_5M", "poc": poc},
+                "market_conditions": build_entry_context(df, price, regime, {"strategy": "POC_5M", "poc": poc}),
             })
             save_memory("open_positions", {pos.id: {
                 "id": pos.id, "symbol": GOLD_TICKER, "side": "SHORT",

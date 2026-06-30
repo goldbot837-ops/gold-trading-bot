@@ -608,6 +608,39 @@ td{padding:9px 8px;border-bottom:1px solid #0f0f0f;color:#bbb}
     <div id="strategy-perf-table"><div style="color:#333;font-size:12px">Loading...</div></div>
   </div>
 
+  <!-- DIAGNOSTIC LESSONS -->
+  <div class="sec" id="diagnostic-lessons-section" style="border:1px solid #1a1a1a;border-radius:12px;padding:20px;margin-bottom:16px;background:#0a0a0a">
+    <h3 style="margin-bottom:16px">🧠 What The Bot Actually Learned</h3>
+    <div id="diagnostic-lessons-list"><div style="color:#333;font-size:12px">Loading...</div></div>
+  </div>
+
+  <script>
+  function loadDiagnosticLessons() {
+    fetch('/diagnostic-lessons')
+    .then(r => r.json())
+    .then(data => {
+      var el = document.getElementById('diagnostic-lessons-list');
+      var lessons = data.lessons || [];
+      if (lessons.length === 0) {
+        el.innerHTML = '<div style="color:#333;font-size:12px">No diagnostic lessons yet — appears after the next trade closes</div>';
+        return;
+      }
+      var html = '';
+      lessons.forEach(function(l) {
+        var profit = l.pnl >= 0;
+        var color = profit ? '#00e676' : '#ff1744';
+        html += '<div style="background:#111;border-left:3px solid ' + color + ';border-radius:6px;padding:10px 14px;margin-bottom:8px">';
+        html += '<div style="color:#555;font-size:10px;margin-bottom:4px">' + new Date(l.time).toLocaleString() + '</div>';
+        html += '<div style="color:#ccc;font-size:12px;line-height:1.5">' + l.diagnosis + '</div>';
+        html += '</div>';
+      });
+      el.innerHTML = html;
+    }).catch(function(){});
+  }
+  loadDiagnosticLessons();
+  setInterval(loadDiagnosticLessons, 30000);
+  </script>
+
   <!-- PAUSED STRATEGIES -->
   <div class="sec" id="paused-strategies-section" style="border:1px solid #1a1a1a;border-radius:12px;padding:20px;margin-bottom:16px;background:#0a0a0a">
     <h3 style="margin-bottom:16px">🤖 Auto-Pause — Bot's Own Decisions</h3>
@@ -1016,6 +1049,21 @@ def adjust_sl_tp():
         return jsonify({"error": "position not found"}), 404
     except Exception as e:
         return jsonify({"error": str(e)}), 500
+
+@app.route("/diagnostic-lessons")
+def diagnostic_lessons():
+    try:
+        import psycopg2
+        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        cur = conn.cursor()
+        cur.execute("SELECT value FROM bot_memory WHERE key='diagnostic_lessons'")
+        row = cur.fetchone()
+        cur.close(); conn.close()
+        lessons = row[0] if row and row[0] else []
+        lessons = list(reversed(lessons))[:20]
+        return jsonify({"lessons": lessons})
+    except Exception as e:
+        return jsonify({"lessons": [], "error": str(e)})
 
 @app.route("/paused-strategies")
 def paused_strategies():
