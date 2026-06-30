@@ -377,6 +377,126 @@ def walk_forward_validate_variant(strategy_obj, df, sl_mult: float, tp_mult: flo
         return {"viable": True, "historical_win_rate": None, "trades_checked": 0, "note": f"validation error: {e}"}
 
 
+# ── Piece 2: Periodic re-testing of self-imposed rules ──────────────
+RULE_RETEST_INTERVAL_DAYS = 14
+RULE_PROBE_TRADE_COUNT = 3
+RULE_PROBE_SIZE_FRACTION = 0.5  # probes trade at half normal size for safety
+
+
+def should_probe_rule(strategy_name: str, rule_type: str, rule_value: str) -> bool:
+    """
+    Checks if it's time to re-test a specific self-imposed rule
+    (e.g. avoid_regimes='CHOPPY' for POC_SINGLE).
+    Returns True if a probe trade should be allowed through despite the rule.
+    """
+    try:
+        probe_state = load_memory("rule_probe_state", {})
+        key = f"{strategy_name}:{rule_type}:{rule_value}"
+        state = probe_state.get(key)
+
+        if state is None:
+            # First time seeing this rule - start the clock now, don't probe yet
+            probe_state[key] = {
+                "last_probe_cycle_start": datetime.now(timezone.utc).isoformat(),
+                "probes_done_this_cycle": 0,
+            }
+            save_memory("rule_probe_state", probe_state)
+            return False
+
+        cycle_start = datetime.fromisoformat(state["last_probe_cycle_start"])
+        days_since = (datetime.now(timezone.utc) - cycle_start).total_seconds() / 86400
+
+        if days_since < RULE_RETEST_INTERVAL_DAYS:
+            return False  # not time yet
+
+        if state["probes_done_this_cycle"] >= RULE_PROBE_TRADE_COUNT:
+            return False  # already used up this cycle's probes, waiting for evaluation
+
+        return True
+    except Exception as e:
+        print(f"  [RuleRetest] should_probe error: {e}")
+        return False
+
+
+def record_probe_trade(strategy_name: str, rule_type: str, rule_value: str, pnl: float):
+    """Records the outcome of a probe trade that bypassed a self-imposed rule."""
+    try:
+        probe_state = load_memory("rule_probe_state", {})
+        key = f"{strategy_name}:{rule_type}:{rule_value}"
+        state = probe_state.get(key, {
+            "last_probe_cycle_start": datetime.now(timezone.utc).isoformat(),
+            "probes_done_this_cycle": 0,
+        })
+
+        state["probes_done_this_cycle"] = state.get("probes_done_this_cycle", 0) + 1
+
+        probe_results = load_memory("rule_probe_results", {})
+        if key not in probe_results:
+            probe_results[key] = []
+        probe_results[key].append({"pnl": pnl, "time": datetime.now(timezone.utc).isoformat()})
+        save_memory("rule_probe_results", probe_results)
+
+        if state["probes_done_this_cycle"] >= RULE_PROBE_TRADE_COUNT:
+            evaluate_rule_probe(strategy_name, rule_type, rule_value)
+            state["last_probe_cycle_start"] = datetime.now(timezone.utc).isoformat()
+            state["probes_done_this_cycle"] = 0
+
+        probe_state[key] = state
+        save_memory("rule_probe_state", probe_state)
+    except Exception as e:
+        print(f"  [RuleRetest] record_probe error: {e}")
+
+
+def evaluate_rule_probe(strategy_name: str, rule_type: str, rule_value: str):
+    """
+    After a probe cycle completes, decides whether to lift the rule
+    or keep it active for another 14-day cycle.
+    """
+    try:
+        key = f"{strategy_name}:{rule_type}:{rule_value}"
+        probe_results = load_memory("rule_probe_results", {})
+        recent_probes = probe_results.get(key, [])[-RULE_PROBE_TRADE_COUNT:]
+
+        if len(recent_probes) < RULE_PROBE_TRADE_COUNT:
+            return
+
+        probe_wins = sum(1 for p in recent_probes if p["pnl"] > 0)
+        probe_win_rate = (probe_wins / len(recent_probes)) * 100
+        probe_avg_pnl = sum(p["pnl"] for p in recent_probes) / len(recent_probes)
+
+        LIFT_THRESHOLD_WIN_RATE = 50.0
+
+        if probe_win_rate >= LIFT_THRESHOLD_WIN_RATE and probe_avg_pnl > 0:
+            all_rules = load_memory("self_imposed_rules", {})
+            rules = all_rules.get(strategy_name, {"avoid_regimes": [], "avoid_sessions": [], "min_poc_distance_pct": 0.0})
+
+            if rule_type == "avoid_regimes" and rule_value in rules.get("avoid_regimes", []):
+                rules["avoid_regimes"].remove(rule_value)
+            elif rule_type == "avoid_sessions" and rule_value in rules.get("avoid_sessions", []):
+                rules["avoid_sessions"].remove(rule_value)
+
+            all_rules[strategy_name] = rules
+            save_memory("self_imposed_rules", all_rules)
+
+            msg = (f"RULE LIFTED: {strategy_name} {rule_type}='{rule_value}' - "
+                   f"probe trades showed {probe_win_rate:.0f}% win rate (avg ${probe_avg_pnl:.3f}), "
+                   f"market conditions appear to have changed. Rule removed after {RULE_RETEST_INTERVAL_DAYS}-day retest.")
+            print(f"  [RuleRetest] {msg}")
+
+            try:
+                from notifier import send_email
+                send_email(f"\u2705 Gold Bot — Self-imposed rule lifted", msg)
+            except Exception:
+                pass
+        else:
+            msg = (f"RULE RECONFIRMED: {strategy_name} {rule_type}='{rule_value}' - "
+                   f"probe trades showed only {probe_win_rate:.0f}% win rate (avg ${probe_avg_pnl:.3f}), "
+                   f"keeping rule active for another {RULE_RETEST_INTERVAL_DAYS} days.")
+            print(f"  [RuleRetest] {msg}")
+    except Exception as e:
+        print(f"  [RuleRetest] Evaluate error: {e}")
+
+
 def get_streak_adjusted_lot_size(strategy_name: str) -> float:
     """
     Adjusts the base lot size based on this strategy's recent streak.
@@ -551,6 +671,13 @@ def check_and_save_stops():
                 if entry_ctx.get("tune_tp_mult") is not None:
                     record_variant_outcome_by_regime(strategy_name_for_cluster, "tp_atr_mult", entry_ctx["tune_tp_mult"], entry_ctx.get("tune_tp_is_test", False), c.pnl or 0, entry_regime)
                     evaluate_variant_for_promotion_by_regime(strategy_name_for_cluster, "tp_atr_mult", entry_regime)
+
+                if entry_ctx.get("is_rule_probe"):
+                    probe_rule_type = entry_ctx.get("probe_rule_type")
+                    probe_rule_value = entry_ctx.get("probe_rule_value")
+                    if probe_rule_type and probe_rule_value:
+                        record_probe_trade(strategy_name_for_cluster, probe_rule_type, probe_rule_value, c.pnl or 0)
+                        print(f"  [RuleRetest] Recorded probe outcome for {strategy_name_for_cluster} {probe_rule_type}='{probe_rule_value}': PnL ${c.pnl:.2f}")
             except Exception as ste:
                 print(f"  [SelfTune] Hook error: {ste}")
 
@@ -618,12 +745,17 @@ def build_entry_context(df, price: float, regime: str, extra: dict = None) -> di
 def apply_self_imposed_rules(strategy_name: str, regime: str, df=None, price=None, poc=None) -> tuple:
     """
     Checks the bot's own self-imposed rules before allowing a trade.
-    Returns (allowed, reason_if_blocked).
+    Piece 2: periodically allows a small number of probe trades through
+    even when a rule would normally block, to re-test if it's still valid.
+    Returns (allowed, reason_if_blocked, is_probe).
     """
     rules = get_self_imposed_rules(strategy_name)
 
     if regime in rules.get("avoid_regimes", []):
-        return False, f"Self-imposed rule: avoiding {regime} regime (learned from past poor performance)"
+        if should_probe_rule(strategy_name, "avoid_regimes", regime):
+            print(f"  [RuleRetest] Allowing PROBE trade through avoid_regimes='{regime}' rule for {strategy_name}")
+            return True, "", True
+        return False, f"Self-imposed rule: avoiding {regime} regime (learned from past poor performance)", False
 
     hour_utc = datetime.now(timezone.utc).hour
     if 0 <= hour_utc < 7:
@@ -638,15 +770,18 @@ def apply_self_imposed_rules(strategy_name: str, regime: str, df=None, price=Non
         session = "LATE_NY_ASIAN_PRE"
 
     if session in rules.get("avoid_sessions", []):
-        return False, f"Self-imposed rule: avoiding {session} session (learned from past poor performance)"
+        if should_probe_rule(strategy_name, "avoid_sessions", session):
+            print(f"  [RuleRetest] Allowing PROBE trade through avoid_sessions='{session}' rule for {strategy_name}")
+            return True, "", True
+        return False, f"Self-imposed rule: avoiding {session} session (learned from past poor performance)", False
 
     min_dist = rules.get("min_poc_distance_pct", 0.0)
     if min_dist > 0 and poc is not None and price is not None and price != 0:
         dist_pct = abs(price - poc) / price * 100
         if dist_pct < min_dist:
-            return False, f"Self-imposed rule: signal too thin ({dist_pct:.2f}% from POC, requires {min_dist:.2f}%+, learned from past weak signals)"
+            return False, f"Self-imposed rule: signal too thin ({dist_pct:.2f}% from POC, requires {min_dist:.2f}%+, learned from past weak signals)", False
 
-    return True, ""
+    return True, "", False
 
 
 def get_self_imposed_rules(strategy_name: str) -> dict:
@@ -1942,7 +2077,7 @@ def run_poc_single(regime):
             print(f"  [POC_SINGLE] ⛔ {cb_reason}")
             return
 
-        self_ok, self_reason = apply_self_imposed_rules("POC_SINGLE", regime, df, price, poc)
+        self_ok, self_reason, self_is_probe = apply_self_imposed_rules("POC_SINGLE", regime, df, price, poc)
         if not self_ok:
             print(f"  [POC_SINGLE] \U0001f9e0 {self_reason}")
             return
@@ -1957,13 +2092,15 @@ def run_poc_single(regime):
             print(f"  [POC_SINGLE] ⛔ {reason}")
             return
 
+        _probe_lot_mult = RULE_PROBE_SIZE_FRACTION if self_is_probe else 1.0
+
         if signal == 1:
-            pos = broker.open_position(GOLD_TICKER, "LONG", get_streak_adjusted_lot_size("POC_SINGLE"), sl_pct, tp_pct)
+            pos = broker.open_position(GOLD_TICKER, "LONG", round(get_streak_adjusted_lot_size("POC_SINGLE") * _probe_lot_mult, 4), sl_pct, tp_pct)
             brain.record_trade({
                 "trade_id": pos.id, "symbol": GOLD_TICKER, "side": "LONG",
                 "open_price": pos.open_fill.price_final, "quantity": pos.quantity,
                 "fees": pos.open_fill.fee_amt, "open_time": pos.open_time,
-                "market_conditions": build_entry_context(df, price, regime, {"strategy": "POC_SINGLE", "poc": poc, "tune_sl_mult": _tune_sl_mult, "tune_sl_is_test": _tune_sl_is_test, "tune_tp_mult": _tune_tp_mult, "tune_tp_is_test": _tune_tp_is_test}),
+                "market_conditions": build_entry_context(df, price, regime, {"strategy": "POC_SINGLE", "poc": poc, "tune_sl_mult": _tune_sl_mult, "tune_sl_is_test": _tune_sl_is_test, "tune_tp_mult": _tune_tp_mult, "tune_tp_is_test": _tune_tp_is_test, "is_rule_probe": self_is_probe, "probe_rule_type": "avoid_regimes" if self_is_probe else None, "probe_rule_value": regime if self_is_probe else None}),
             })
             save_memory("open_positions", {pos.id: {
                 "id": pos.id, "symbol": GOLD_TICKER, "side": "LONG",
@@ -1977,12 +2114,12 @@ def run_poc_single(regime):
             except Exception as _ne: print(f"  [Notifier] {_ne}")
 
         elif signal == -1:
-            pos = broker.open_position(GOLD_TICKER, "SHORT", get_streak_adjusted_lot_size("POC_SINGLE"), sl_pct, tp_pct)
+            pos = broker.open_position(GOLD_TICKER, "SHORT", round(get_streak_adjusted_lot_size("POC_SINGLE") * _probe_lot_mult, 4), sl_pct, tp_pct)
             brain.record_trade({
                 "trade_id": pos.id, "symbol": GOLD_TICKER, "side": "SHORT",
                 "open_price": pos.open_fill.price_final, "quantity": pos.quantity,
                 "fees": pos.open_fill.fee_amt, "open_time": pos.open_time,
-                "market_conditions": build_entry_context(df, price, regime, {"strategy": "POC_SINGLE", "poc": poc, "tune_sl_mult": _tune_sl_mult, "tune_sl_is_test": _tune_sl_is_test, "tune_tp_mult": _tune_tp_mult, "tune_tp_is_test": _tune_tp_is_test}),
+                "market_conditions": build_entry_context(df, price, regime, {"strategy": "POC_SINGLE", "poc": poc, "tune_sl_mult": _tune_sl_mult, "tune_sl_is_test": _tune_sl_is_test, "tune_tp_mult": _tune_tp_mult, "tune_tp_is_test": _tune_tp_is_test, "is_rule_probe": self_is_probe, "probe_rule_type": "avoid_regimes" if self_is_probe else None, "probe_rule_value": regime if self_is_probe else None}),
             })
             save_memory("open_positions", {pos.id: {
                 "id": pos.id, "symbol": GOLD_TICKER, "side": "SHORT",
@@ -2028,7 +2165,7 @@ def run_poc_5m(regime):
             print(f"  [POC_5M] ⛔ {cb_reason}")
             return
 
-        self_ok, self_reason = apply_self_imposed_rules("POC_5M", regime, df, price, poc)
+        self_ok, self_reason, self_is_probe = apply_self_imposed_rules("POC_5M", regime, df, price, poc)
         if not self_ok:
             print(f"  [POC_5M] \U0001f9e0 {self_reason}")
             return
@@ -2043,13 +2180,15 @@ def run_poc_5m(regime):
             print(f"  [POC_5M] ⛔ {reason}")
             return
 
+        _probe_lot_mult = RULE_PROBE_SIZE_FRACTION if self_is_probe else 1.0
+
         if signal == 1:
-            pos = broker.open_position(GOLD_TICKER, "LONG", get_streak_adjusted_lot_size("POC_5M"), sl_pct, tp_pct)
+            pos = broker.open_position(GOLD_TICKER, "LONG", round(get_streak_adjusted_lot_size("POC_5M") * _probe_lot_mult, 4), sl_pct, tp_pct)
             brain.record_trade({
                 "trade_id": pos.id, "symbol": GOLD_TICKER, "side": "LONG",
                 "open_price": pos.open_fill.price_final, "quantity": pos.quantity,
                 "fees": pos.open_fill.fee_amt, "open_time": pos.open_time,
-                "market_conditions": build_entry_context(df, price, regime, {"strategy": "POC_5M", "poc": poc}),
+                "market_conditions": build_entry_context(df, price, regime, {"strategy": "POC_5M", "poc": poc, "is_rule_probe": self_is_probe, "probe_rule_type": "avoid_regimes" if self_is_probe else None, "probe_rule_value": regime if self_is_probe else None}),
             })
             save_memory("open_positions", {pos.id: {
                 "id": pos.id, "symbol": GOLD_TICKER, "side": "LONG",
@@ -2063,12 +2202,12 @@ def run_poc_5m(regime):
             except Exception as _ne: print(f"  [Notifier] {_ne}")
 
         elif signal == -1:
-            pos = broker.open_position(GOLD_TICKER, "SHORT", get_streak_adjusted_lot_size("POC_5M"), sl_pct, tp_pct)
+            pos = broker.open_position(GOLD_TICKER, "SHORT", round(get_streak_adjusted_lot_size("POC_5M") * _probe_lot_mult, 4), sl_pct, tp_pct)
             brain.record_trade({
                 "trade_id": pos.id, "symbol": GOLD_TICKER, "side": "SHORT",
                 "open_price": pos.open_fill.price_final, "quantity": pos.quantity,
                 "fees": pos.open_fill.fee_amt, "open_time": pos.open_time,
-                "market_conditions": build_entry_context(df, price, regime, {"strategy": "POC_5M", "poc": poc}),
+                "market_conditions": build_entry_context(df, price, regime, {"strategy": "POC_5M", "poc": poc, "is_rule_probe": self_is_probe, "probe_rule_type": "avoid_regimes" if self_is_probe else None, "probe_rule_value": regime if self_is_probe else None}),
             })
             save_memory("open_positions", {pos.id: {
                 "id": pos.id, "symbol": GOLD_TICKER, "side": "SHORT",

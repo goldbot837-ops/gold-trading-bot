@@ -641,6 +641,43 @@ td{padding:9px 8px;border-bottom:1px solid #0f0f0f;color:#bbb}
   setInterval(loadDiagnosticLessons, 30000);
   </script>
 
+  <!-- RULE RE-TESTING STATUS -->
+  <div class="sec" id="rule-probe-section" style="border:1px solid #1a1a1a;border-radius:12px;padding:20px;margin-bottom:16px;background:#0a0a0a">
+    <h3 style="margin-bottom:16px">🔄 Rule Re-Testing — Bot Re-Checks Its Own Old Decisions Every 14 Days</h3>
+    <div id="rule-probe-list"><div style="color:#333;font-size:12px">Loading...</div></div>
+  </div>
+
+  <script>
+  function loadRuleProbeStatus() {
+    fetch('/rule-probe-status')
+    .then(r => r.json())
+    .then(data => {
+      var el = document.getElementById('rule-probe-list');
+      var state = data.probe_state || {};
+      var results = data.probe_results || {};
+      var keys = Object.keys(state);
+      if (keys.length === 0) {
+        el.innerHTML = '<div style="color:#333;font-size:12px">No rules being tracked for re-testing yet</div>';
+        return;
+      }
+      var html = '';
+      keys.forEach(function(key) {
+        var s = state[key];
+        var probesCompleted = results[key] ? results[key].length : 0;
+        html += '<div style="background:#111;border-radius:8px;padding:12px;margin-bottom:10px">';
+        html += '<div style="color:#f5c518;font-weight:700;font-size:13px;margin-bottom:4px">' + key + '</div>';
+        html += '<div style="color:#888;font-size:11px">Cycle started: ' + new Date(s.last_probe_cycle_start).toLocaleDateString() + '</div>';
+        html += '<div style="color:#888;font-size:11px">Probes this cycle: ' + s.probes_done_this_cycle + ' / 3</div>';
+        html += '<div style="color:#555;font-size:10px">Total probe trades recorded: ' + probesCompleted + '</div>';
+        html += '</div>';
+      });
+      el.innerHTML = html;
+    }).catch(function(){});
+  }
+  loadRuleProbeStatus();
+  setInterval(loadRuleProbeStatus, 30000);
+  </script>
+
   <!-- PHASE 1 SELF-TUNING RECOMMENDATIONS (DRY-RUN, NOT YET APPLIED) -->
   <div class="sec" id="tuning-recs-section" style="border:1px solid #1a1a1a;border-radius:12px;padding:20px;margin-bottom:16px;background:#0a0a0a">
     <h3 style="margin-bottom:16px">🧪 Continuous Self-Tuning — Dry Run (Phase 1, not yet live)</h3>
@@ -1195,6 +1232,24 @@ def adjust_sl_tp():
         return jsonify({"error": "position not found"}), 404
     except Exception as e:
         return jsonify({"error": str(e)}), 500
+
+@app.route("/rule-probe-status")
+def rule_probe_status():
+    try:
+        import psycopg2
+        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        cur = conn.cursor()
+        cur.execute("SELECT value FROM bot_memory WHERE key='rule_probe_state'")
+        row1 = cur.fetchone()
+        cur.execute("SELECT value FROM bot_memory WHERE key='rule_probe_results'")
+        row2 = cur.fetchone()
+        cur.close(); conn.close()
+        return jsonify({
+            "probe_state": row1[0] if row1 and row1[0] else {},
+            "probe_results": row2[0] if row2 and row2[0] else {},
+        })
+    except Exception as e:
+        return jsonify({"probe_state": {}, "probe_results": {}, "error": str(e)})
 
 @app.route("/tuning-recommendations")
 def tuning_recommendations():
