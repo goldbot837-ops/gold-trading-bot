@@ -59,13 +59,6 @@ POSITION_SIZE = get_lot_size()
 
 
 def save_record(c):
-        try:
-            portfolio_val = broker.status_report()["portfolio_value"]
-            safe, reason = cb.record_loss(c.pnl, portfolio_val)
-            if not safe:
-                print(f"  [CircuitBreaker] ⛔ {reason}")
-        except Exception as ce:
-            print(f"  [CircuitBreaker] Error: {ce}")
     """Save any closed trade to database."""
     try:
         brain.record_trade({
