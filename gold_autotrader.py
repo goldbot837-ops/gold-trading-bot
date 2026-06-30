@@ -10,7 +10,19 @@ from strategies.london_killzone_strategy import LondonKillzoneStrategy
 from strategies.poc_5m_candle_strategy import POC5mCandleStrategy, fetch_5m_data
 from strategies.poc_single_candle_strategy import POCSingleCandleStrategy
 from notifier import notify_trade_opened, notify_trade_closed
+from circuit_breaker import CircuitBreaker
+
+cb = CircuitBreaker(starting_capital=START_CAPITAL)
+from circuit_breaker import CircuitBreaker
+
+cb = CircuitBreaker(starting_capital=START_CAPITAL)
 from notifier import notify_trade_opened, notify_trade_closed
+from circuit_breaker import CircuitBreaker
+
+cb = CircuitBreaker(starting_capital=START_CAPITAL)
+from circuit_breaker import CircuitBreaker
+
+cb = CircuitBreaker(starting_capital=START_CAPITAL)
 from news_guard import safe_to_trade, get_upcoming_high_impact
 from brain import BotBrain
 from database import init_db, get_all_trades, save_memory, load_memory
@@ -47,6 +59,13 @@ POSITION_SIZE = get_lot_size()
 
 
 def save_record(c):
+        try:
+            portfolio_val = broker.status_report()["portfolio_value"]
+            safe, reason = cb.record_loss(c.pnl, portfolio_val)
+            if not safe:
+                print(f"  [CircuitBreaker] ⛔ {reason}")
+        except Exception as ce:
+            print(f"  [CircuitBreaker] Error: {ce}")
     """Save any closed trade to database."""
     try:
         brain.record_trade({
@@ -136,7 +155,34 @@ def check_and_save_stops():
         tag = "PROFIT" if c.pnl > 0 else "LOSS"
         print(f"  → Stop/Target hit | {c.side} | PnL: ${c.pnl:+.2f} ({tag})")
         save_record(c)
+        try:
+            portfolio_val = broker.status_report()["portfolio_value"]
+            safe, reason = cb.record_loss(c.pnl, portfolio_val)
+            if not safe:
+                print(f"  [CircuitBreaker] ⛔ {reason}")
+        except Exception as ce:
+            print(f"  [CircuitBreaker] Error: {ce}")
     return stopped
+
+
+def circuit_breaker_safe(price: float) -> tuple:
+    """Wrapper to check circuit breaker before any trade entry."""
+    try:
+        portfolio_val = broker.status_report()["portfolio_value"]
+        return cb.is_safe(price, portfolio_val)
+    except Exception as e:
+        print(f"  [CircuitBreaker] Check error: {e}")
+        return True, ""
+
+
+def circuit_breaker_safe(price: float) -> tuple:
+    """Check circuit breaker before any trade entry. Returns (safe, reason)."""
+    try:
+        portfolio_val = broker.status_report()["portfolio_value"]
+        return cb.is_safe(price, portfolio_val)
+    except Exception as e:
+        print(f"  [CircuitBreaker] Check error: {e}")
+        return True, ""
 
 
 def run_poc(regime):
@@ -164,6 +210,11 @@ def run_poc(regime):
 
         stopped = check_and_save_stops()
         if stopped:
+            return
+
+        cb_safe, cb_reason = circuit_breaker_safe(price)
+        if not cb_safe:
+            print(f"  [POC] ⛔ {cb_reason}")
             return
 
         long_open  = has_pos("LONG")  or db_has_pos("LONG")
@@ -252,6 +303,11 @@ def run_london(regime):
         if stopped:
             return
 
+        cb_safe, cb_reason = circuit_breaker_safe(price)
+        if not cb_safe:
+            print(f"  [LONDON] ⛔ {cb_reason}")
+            return
+
         any_open = has_pos() or db_has_pos()
         if any_open:
             print(f"  [LONDON] → SKIP. Position already open — no conflicting trade.")
@@ -332,6 +388,11 @@ def run_poc_single(regime):
         if stopped:
             return
 
+        cb_safe, cb_reason = circuit_breaker_safe(price)
+        if not cb_safe:
+            print(f"  [POC_SINGLE] ⛔ {cb_reason}")
+            return
+
         any_open = has_pos() or db_has_pos()
         if any_open:
             print(f"  [POC_SINGLE] → SKIP. Position already open.")
@@ -403,6 +464,11 @@ def run_poc_5m(regime):
 
         stopped = check_and_save_stops()
         if stopped:
+            return
+
+        cb_safe, cb_reason = circuit_breaker_safe(price)
+        if not cb_safe:
+            print(f"  [POC_5M] ⛔ {cb_reason}")
             return
 
         any_open = has_pos() or db_has_pos()
