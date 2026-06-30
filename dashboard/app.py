@@ -1191,10 +1191,6 @@ def api():
         print(f"[API] open_positions error: {e}")
     return jsonify(report)
 
-if __name__=="__main__":
-    port = int(os.environ.get("PORT", 5000))
-    print(f"\n  Gold Trading Dashboard → http://0.0.0.0:{port}\n")
-    app.run(host="0.0.0.0", port=port, debug=False)
 
 
 # ─────────────────────────────────────────────
@@ -1315,3 +1311,8 @@ def clear_positions():
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 # force redeploy Mon Jun 29 17:23:26 IST 2026
+
+if __name__=="__main__":
+    port = int(os.environ.get("PORT", 5000))
+    print(f"\n  Gold Trading Dashboard → http://0.0.0.0:{port}\n")
+    app.run(host="0.0.0.0", port=port, debug=False)
