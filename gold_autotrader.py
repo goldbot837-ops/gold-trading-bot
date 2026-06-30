@@ -146,6 +146,8 @@ def check_and_save_stops():
         tag = "PROFIT" if c.pnl > 0 else "LOSS"
         print(f"  → Stop/Target hit | {c.side} | PnL: ${c.pnl:+.2f} ({tag})")
         save_record(c)
+        if c.close_reason == "stop_loss":
+            queue_stop_loss_for_review(c)
         try:
             diagnosis = write_diagnostic_lesson(c)
             print(f"  [Diagnosis] {diagnosis}")
@@ -366,6 +368,81 @@ def get_entry_context_for_trade(trade_id: str) -> dict:
         return row[0] if row and row[0] else {}
     except Exception:
         return {}
+
+
+def queue_stop_loss_for_review(c):
+    """
+    Queues a stopped-out trade for delayed review (30+ min later)
+    to check whether price reversed (SL too tight) or kept going (signal wrong).
+    """
+    try:
+        pending = load_memory("pending_sl_review", [])
+        pending.append({
+            "trade_id": c.id,
+            "side": c.side,
+            "stop_price": c.close_fill.price_final,
+            "strategy": (c.close_reason or "unknown"),
+            "queued_at": datetime.now(timezone.utc).isoformat(),
+        })
+        pending = pending[-50:]  # cap size
+        save_memory("pending_sl_review", pending)
+    except Exception as e:
+        print(f"  [SLReview] Queue error: {e}")
+
+
+def process_pending_sl_reviews():
+    """
+    Runs every loop. Checks any stop-loss trades queued 30+ minutes ago
+    and writes a real SL-too-tight vs signal-wrong diagnosis.
+    """
+    try:
+        pending = load_memory("pending_sl_review", [])
+        if not pending:
+            return
+        still_pending = []
+        now = datetime.now(timezone.utc)
+        tick = feed.get_price(GOLD_TICKER)
+        current_price = tick["price"]
+
+        for item in pending:
+            queued_at = datetime.fromisoformat(item["queued_at"])
+            elapsed_min = (now - queued_at).total_seconds() / 60
+
+            if elapsed_min < 30:
+                still_pending.append(item)
+                continue
+
+            side = item["side"]
+            stop_price = item["stop_price"]
+
+            if side == "LONG":
+                reversed_back = current_price > stop_price
+                diag = (
+                    f"SL-TOO-TIGHT: stopped LONG at ${stop_price:.2f}, 30min later price is ${current_price:.2f} — price recovered above stop, the signal may have been right, just needed more room."
+                    if reversed_back else
+                    f"SIGNAL-WRONG: stopped LONG at ${stop_price:.2f}, 30min later price is ${current_price:.2f} — price kept falling, the original signal looks incorrect."
+                )
+            else:
+                reversed_back = current_price < stop_price
+                diag = (
+                    f"SL-TOO-TIGHT: stopped SHORT at ${stop_price:.2f}, 30min later price is ${current_price:.2f} — price recovered below stop, the signal may have been right, just needed more room."
+                    if reversed_back else
+                    f"SIGNAL-WRONG: stopped SHORT at ${stop_price:.2f}, 30min later price is ${current_price:.2f} — price kept rising, the original signal looks incorrect."
+                )
+
+            print(f"  [SLReview] {diag}")
+            sl_reviews = load_memory("sl_review_results", [])
+            sl_reviews.append({
+                "time": now.isoformat(),
+                "trade_id": item["trade_id"],
+                "diagnosis": diag,
+            })
+            sl_reviews = sl_reviews[-100:]
+            save_memory("sl_review_results", sl_reviews)
+
+        save_memory("pending_sl_review", still_pending)
+    except Exception as e:
+        print(f"  [SLReview] Process error: {e}")
 
 
 def write_diagnostic_lesson(c) -> str:
@@ -705,6 +782,81 @@ def get_entry_context_for_trade(trade_id: str) -> dict:
         return row[0] if row and row[0] else {}
     except Exception:
         return {}
+
+
+def queue_stop_loss_for_review(c):
+    """
+    Queues a stopped-out trade for delayed review (30+ min later)
+    to check whether price reversed (SL too tight) or kept going (signal wrong).
+    """
+    try:
+        pending = load_memory("pending_sl_review", [])
+        pending.append({
+            "trade_id": c.id,
+            "side": c.side,
+            "stop_price": c.close_fill.price_final,
+            "strategy": (c.close_reason or "unknown"),
+            "queued_at": datetime.now(timezone.utc).isoformat(),
+        })
+        pending = pending[-50:]  # cap size
+        save_memory("pending_sl_review", pending)
+    except Exception as e:
+        print(f"  [SLReview] Queue error: {e}")
+
+
+def process_pending_sl_reviews():
+    """
+    Runs every loop. Checks any stop-loss trades queued 30+ minutes ago
+    and writes a real SL-too-tight vs signal-wrong diagnosis.
+    """
+    try:
+        pending = load_memory("pending_sl_review", [])
+        if not pending:
+            return
+        still_pending = []
+        now = datetime.now(timezone.utc)
+        tick = feed.get_price(GOLD_TICKER)
+        current_price = tick["price"]
+
+        for item in pending:
+            queued_at = datetime.fromisoformat(item["queued_at"])
+            elapsed_min = (now - queued_at).total_seconds() / 60
+
+            if elapsed_min < 30:
+                still_pending.append(item)
+                continue
+
+            side = item["side"]
+            stop_price = item["stop_price"]
+
+            if side == "LONG":
+                reversed_back = current_price > stop_price
+                diag = (
+                    f"SL-TOO-TIGHT: stopped LONG at ${stop_price:.2f}, 30min later price is ${current_price:.2f} — price recovered above stop, the signal may have been right, just needed more room."
+                    if reversed_back else
+                    f"SIGNAL-WRONG: stopped LONG at ${stop_price:.2f}, 30min later price is ${current_price:.2f} — price kept falling, the original signal looks incorrect."
+                )
+            else:
+                reversed_back = current_price < stop_price
+                diag = (
+                    f"SL-TOO-TIGHT: stopped SHORT at ${stop_price:.2f}, 30min later price is ${current_price:.2f} — price recovered below stop, the signal may have been right, just needed more room."
+                    if reversed_back else
+                    f"SIGNAL-WRONG: stopped SHORT at ${stop_price:.2f}, 30min later price is ${current_price:.2f} — price kept rising, the original signal looks incorrect."
+                )
+
+            print(f"  [SLReview] {diag}")
+            sl_reviews = load_memory("sl_review_results", [])
+            sl_reviews.append({
+                "time": now.isoformat(),
+                "trade_id": item["trade_id"],
+                "diagnosis": diag,
+            })
+            sl_reviews = sl_reviews[-100:]
+            save_memory("sl_review_results", sl_reviews)
+
+        save_memory("pending_sl_review", still_pending)
+    except Exception as e:
+        print(f"  [SLReview] Process error: {e}")
 
 
 def write_diagnostic_lesson(c) -> str:
@@ -1370,6 +1522,11 @@ def loop():
         run_london(regime)
         run_poc_5m(regime)
         run_poc_single(regime)
+
+        try:
+            process_pending_sl_reviews()
+        except Exception as sle:
+            print(f"  [SLReview] Loop error: {sle}")
 
         if poc_counter >= 48:
             poc_counter = 0

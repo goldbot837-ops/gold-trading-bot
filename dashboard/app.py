@@ -641,6 +641,39 @@ td{padding:9px 8px;border-bottom:1px solid #0f0f0f;color:#bbb}
   setInterval(loadDiagnosticLessons, 30000);
   </script>
 
+  <!-- SL REVIEW RESULTS -->
+  <div class="sec" id="sl-review-section" style="border:1px solid #1a1a1a;border-radius:12px;padding:20px;margin-bottom:16px;background:#0a0a0a">
+    <h3 style="margin-bottom:16px">⏱️ Stop Loss Review — Was It Too Tight or Was the Signal Wrong?</h3>
+    <div id="sl-review-list"><div style="color:#333;font-size:12px">Loading...</div></div>
+  </div>
+
+  <script>
+  function loadSlReviews() {
+    fetch('/sl-review-results')
+    .then(r => r.json())
+    .then(data => {
+      var el = document.getElementById('sl-review-list');
+      var results = data.results || [];
+      if (results.length === 0) {
+        el.innerHTML = '<div style="color:#333;font-size:12px">No SL reviews yet — checked 30 minutes after each stop-loss</div>';
+        return;
+      }
+      var html = '';
+      results.forEach(function(r) {
+        var tooTight = r.diagnosis.indexOf('SL-TOO-TIGHT') === 0;
+        var color = tooTight ? '#ff9800' : '#888';
+        html += '<div style="background:#111;border-left:3px solid ' + color + ';border-radius:6px;padding:10px 14px;margin-bottom:8px">';
+        html += '<div style="color:#555;font-size:10px;margin-bottom:4px">' + new Date(r.time).toLocaleString() + '</div>';
+        html += '<div style="color:#ccc;font-size:12px;line-height:1.5">' + r.diagnosis + '</div>';
+        html += '</div>';
+      });
+      el.innerHTML = html;
+    }).catch(function(){});
+  }
+  loadSlReviews();
+  setInterval(loadSlReviews, 30000);
+  </script>
+
   <!-- PATTERN FINDINGS -->
   <div class="sec" id="pattern-findings-section" style="border:1px solid #1a1a1a;border-radius:12px;padding:20px;margin-bottom:16px;background:#0a0a0a">
     <h3 style="margin-bottom:16px">🔍 Pattern Detection — Self-Reflection (5+ trades per pattern, 15%+ gap)</h3>
@@ -1086,6 +1119,21 @@ def adjust_sl_tp():
         return jsonify({"error": "position not found"}), 404
     except Exception as e:
         return jsonify({"error": str(e)}), 500
+
+@app.route("/sl-review-results")
+def sl_review_results():
+    try:
+        import psycopg2
+        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        cur = conn.cursor()
+        cur.execute("SELECT value FROM bot_memory WHERE key='sl_review_results'")
+        row = cur.fetchone()
+        cur.close(); conn.close()
+        results = row[0] if row and row[0] else []
+        results = list(reversed(results))[:15]
+        return jsonify({"results": results})
+    except Exception as e:
+        return jsonify({"results": [], "error": str(e)})
 
 @app.route("/strategy-findings")
 def strategy_findings():
