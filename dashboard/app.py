@@ -18,10 +18,15 @@ equity_history = [10000.0]
 
 def safe_load_memory(key, default):
     try:
-        from database import load_memory
-        result = load_memory(key, default)
-        return result if result else default
-    except Exception:
+        import psycopg2
+        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        cur = conn.cursor()
+        cur.execute("SELECT value FROM bot_memory WHERE key=%s", (key,))
+        row = cur.fetchone()
+        cur.close(); conn.close()
+        return row[0] if row and row[0] else default
+    except Exception as e:
+        print(f"[Dashboard] safe_load_memory error: {e}")
         return default
 
 def safe_get_episodes():
