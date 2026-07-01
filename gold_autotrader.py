@@ -1317,12 +1317,12 @@ def check_and_auto_pause_strategy(strategy_name: str):
             SELECT pnl FROM trades
             WHERE close_price IS NOT NULL AND pnl IS NOT NULL
             AND market_conditions->>'strategy' = %s
-            ORDER BY id DESC LIMIT 10
+            ORDER BY id DESC LIMIT 20
         """, (strategy_name,))
         rows = cur.fetchall()
         cur.close(); conn.close()
 
-        if len(rows) < 10:
+        if len(rows) < 20:
             return  # not enough data yet
 
         wins = sum(1 for r in rows if r[0] > 0)
@@ -1373,16 +1373,6 @@ def check_and_auto_pause_strategy(strategy_name: str):
                     pass
     except Exception as e:
         print(f"  [AutoPause] Check error: {e}")
-
-
-def circuit_breaker_safe(price: float) -> tuple:
-    """Wrapper to check circuit breaker before any trade entry."""
-    try:
-        portfolio_val = broker.status_report()["portfolio_value"]
-        return cb.is_safe(price, portfolio_val)
-    except Exception as e:
-        print(f"  [CircuitBreaker] Check error: {e}")
-        return True, ""
 
 
 def build_entry_context(df, price: float, regime: str, extra: dict = None) -> dict:
@@ -1832,12 +1822,12 @@ def check_and_auto_pause_strategy(strategy_name: str):
             SELECT pnl FROM trades
             WHERE close_price IS NOT NULL AND pnl IS NOT NULL
             AND market_conditions->>'strategy' = %s
-            ORDER BY id DESC LIMIT 10
+            ORDER BY id DESC LIMIT 20
         """, (strategy_name,))
         rows = cur.fetchall()
         cur.close(); conn.close()
 
-        if len(rows) < 10:
+        if len(rows) < 20:
             return  # not enough data yet
 
         wins = sum(1 for r in rows if r[0] > 0)
@@ -1890,14 +1880,27 @@ def check_and_auto_pause_strategy(strategy_name: str):
         print(f"  [AutoPause] Check error: {e}")
 
 
+def is_kill_switch_active() -> bool:
+    """Check if the manual kill switch has been activated from the dashboard."""
+    try:
+        state = load_memory("kill_switch", {"active": False})
+        return state.get("active", False)
+    except Exception:
+        return False  # if we can't read it, don't block — it's a manual override tool
+
+
 def circuit_breaker_safe(price: float) -> tuple:
-    """Check circuit breaker before any trade entry. Returns (safe, reason)."""
+    """Check circuit breaker before any trade entry. Returns (safe, reason).
+    Fails CLOSED on error — if we can't check the circuit breaker, we don't trade."""
     try:
         portfolio_val = broker.status_report()["portfolio_value"]
+        # Also reload fresh state from DB to catch any loss recorded since last tick
+        cb._reset_daily_if_needed()
+        cb._reset_weekly_if_needed()
         return cb.is_safe(price, portfolio_val)
     except Exception as e:
-        print(f"  [CircuitBreaker] Check error: {e}")
-        return True, ""
+        print(f"  [CircuitBreaker] Check error: {e} — blocking trade as safety precaution")
+        return False, f"Circuit breaker check failed ({e}) — blocking trade as safety precaution"
 
 
 def run_poc(regime):
@@ -2471,6 +2474,11 @@ def loop():
         poc_counter += 1
 
         regime = get_regime()
+
+        # Manual kill switch — instant pause of all trading
+        if is_kill_switch_active():
+            print(f"  [KillSwitch] 🛑 KILL SWITCH ACTIVE — all trading halted by manual override")
+            continue
 
         if regime in ["RANGING", "CHOPPY"]:
             run_poc(regime)

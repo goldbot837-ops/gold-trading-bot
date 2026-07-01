@@ -231,6 +231,34 @@ td{padding:9px 8px;border-bottom:1px solid #0f0f0f;color:#bbb}
   </div>
 
     <!-- LIVE TRADE TERMINAL -->
+    <!-- KILL SWITCH -->
+  <div id="kill-switch-banner" style="border-radius:12px;padding:16px 20px;margin-bottom:16px;display:flex;justify-content:space-between;align-items:center;background:#0a0a0a;border:1px solid #1a1a1a"></div>
+  <script>
+  var killSwitchActive = false;
+  function loadKillSwitch() {
+    fetch('/kill-switch').then(r=>r.json()).then(data=>{
+      killSwitchActive=data.kill_switch_active;
+      updateKillSwitchUI();
+    }).catch(function(){});
+  }
+  function updateKillSwitchUI() {
+    var b=document.getElementById('kill-switch-banner');
+    if(killSwitchActive){
+      b.style.background='#1a0000';b.style.border='2px solid #ff1744';
+      b.innerHTML='<div><div style="color:#ff1744;font-weight:700;font-size:16px">KILL SWITCH ACTIVE - All trading halted</div><div style="color:#888;font-size:11px;margin-top:4px">Bot will not open any new trades until you resume</div></div><button onclick="toggleKillSwitch()" style="background:#00e676;color:#000;border:none;padding:10px 24px;border-radius:6px;font-size:13px;font-weight:700;cursor:pointer">RESUME TRADING</button>';
+    }else{
+      b.style.background='#0a0a0a';b.style.border='1px solid #1a1a1a';
+      b.innerHTML='<div><div style="color:#888;font-weight:600;font-size:13px">Bot is trading normally</div><div style="color:#555;font-size:11px;margin-top:2px">Press the kill switch to instantly halt all trading</div></div><button onclick="toggleKillSwitch()" style="background:#ff1744;color:#fff;border:none;padding:10px 24px;border-radius:6px;font-size:13px;font-weight:700;cursor:pointer">KILL SWITCH - HALT ALL TRADING</button>';
+    }
+  }
+  function toggleKillSwitch(){
+    fetch('/kill-switch',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({activate:!killSwitchActive})})
+    .then(r=>r.json()).then(data=>{killSwitchActive=data.kill_switch_active;updateKillSwitchUI();}).catch(function(){});
+  }
+  loadKillSwitch();
+  setInterval(loadKillSwitch,10000);
+  </script>
+
   <div class="sec" id="live-pnl-section" style="border:1px solid #1a1a1a;border-radius:12px;padding:20px;margin-bottom:16px;background:#0a0a0a">
     <h3 style="margin-bottom:16px">⚡ Open Trade <span id="live-price" style="font-size:12px;color:#555;font-weight:normal;margin-left:8px"></span></h3>
     <div id="live-pnl-container"><div style="color:#333;font-size:12px">No open position</div></div>

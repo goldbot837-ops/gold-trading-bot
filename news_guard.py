@@ -60,6 +60,13 @@ def get_upcoming_high_impact():
 def is_news_blackout():
     events = _fetch_ff_calendar()
     now    = datetime.now(timezone.utc)
+
+    # Fail-closed: if calendar is empty AND we have no cached data AND
+    # fetch has never succeeded, block trading rather than assume no news
+    global _calendar_fetched_at
+    if not events and _calendar_fetched_at is None:
+        return True, "News guard: calendar feed unavailable — blocking as safety precaution"
+
     for e in events:
         if e.get("country","").upper() != "USD":
             continue
