@@ -641,6 +641,47 @@ td{padding:9px 8px;border-bottom:1px solid #0f0f0f;color:#bbb}
   setInterval(loadDiagnosticLessons, 30000);
   </script>
 
+  <!-- STRATEGY STATUS OVERVIEW -->
+  <div class="sec" id="strategy-status-section" style="border:1px solid #1a1a1a;border-radius:12px;padding:20px;margin-bottom:16px;background:#0a0a0a">
+    <h3 style="margin-bottom:16px">🎯 Why Are Strategies Trading (or Not)? — Live Status</h3>
+    <div id="strategy-status-list"><div style="color:#333;font-size:12px">Loading...</div></div>
+  </div>
+
+  <script>
+  function loadStrategyStatus() {
+    fetch('/strategy-status')
+    .then(r => r.json())
+    .then(data => {
+      var el = document.getElementById('strategy-status-list');
+      var statuses = data.statuses || [];
+      if (statuses.length === 0) {
+        el.innerHTML = '<div style="color:#333;font-size:12px">Loading strategy status...</div>';
+        return;
+      }
+      var colorMap = {
+        "green": "#00e676",
+        "orange": "#ff9800",
+        "red": "#ff1744",
+        "yellow": "#f5c518",
+      };
+      var html = '<table style="width:100%;border-collapse:collapse">';
+      html += '<tr style="color:#555;font-size:11px;text-align:left"><th style="padding:6px 0">STRATEGY</th><th>STATUS</th><th>REASON</th></tr>';
+      statuses.forEach(function(s) {
+        var c = colorMap[s.color] || '#888';
+        html += '<tr style="border-top:1px solid #1a1a1a">';
+        html += '<td style="padding:8px 0;color:#f5c518;font-weight:600">' + s.strategy + '</td>';
+        html += '<td style="color:' + c + ';font-weight:700">' + s.status + '</td>';
+        html += '<td style="color:#888;font-size:11px">' + s.reason + '</td>';
+        html += '</tr>';
+      });
+      html += '</table>';
+      el.innerHTML = html;
+    }).catch(function(){});
+  }
+  loadStrategyStatus();
+  setInterval(loadStrategyStatus, 15000);
+  </script>
+
   <!-- SELF-TUNING MODE TOGGLE -->
   <div class="sec" id="self-tuning-mode-section" style="border:1px solid #ff9800;border-radius:12px;padding:20px;margin-bottom:16px;background:#1a1100">
     <h3 style="margin-bottom:12px">⚡ Self-Tuning Mode — Apply Verified Improvements Automatically?</h3>
@@ -1301,6 +1342,83 @@ def adjust_sl_tp():
         return jsonify({"error": "position not found"}), 404
     except Exception as e:
         return jsonify({"error": str(e)}), 500
+
+@app.route("/strategy-status")
+def strategy_status():
+    """
+    Returns the current real-time status of every strategy -
+    why each one is or isn't trading right now.
+    """
+    try:
+        import psycopg2
+        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        cur = conn.cursor()
+
+        cur.execute("SELECT value FROM bot_memory WHERE key='paused_strategies'")
+        row1 = cur.fetchone()
+        paused = row1[0] if row1 and row1[0] else {}
+
+        cur.execute("SELECT value FROM bot_memory WHERE key='self_imposed_rules'")
+        row2 = cur.fetchone()
+        self_rules = row2[0] if row2 and row2[0] else {}
+
+        cur.execute("SELECT value FROM bot_memory WHERE key='open_positions'")
+        row3 = cur.fetchone()
+        open_positions = row3[0] if row3 and row3[0] else {}
+
+        cur.execute("SELECT value FROM bot_memory WHERE key='circuit_breaker'")
+        row4 = cur.fetchone()
+        cb_state = row4[0] if row4 and row4[0] else {}
+
+        cur.close(); conn.close()
+
+        has_open_position = len(open_positions) > 0
+        cb_triggered_today = cb_state.get("triggered_today", False)
+        cb_triggered_week = cb_state.get("triggered_week", False)
+        cb_paused_until = cb_state.get("paused_until")
+
+        strategies = ["SMA9_EMA30", "TREND_FILTER", "HTF", "LONDON_KILLZONE", "POC", "POC_5M", "POC_SINGLE"]
+        statuses = []
+
+        for strat in strategies:
+            if strat in paused:
+                statuses.append({
+                    "strategy": strat,
+                    "status": "PAUSED",
+                    "reason": paused[strat].get("reason", "Auto-paused for low win rate"),
+                    "color": "red",
+                })
+                continue
+
+            if cb_triggered_today:
+                statuses.append({"strategy": strat, "status": "BLOCKED", "reason": "Circuit breaker: daily loss limit hit", "color": "red"})
+                continue
+            if cb_triggered_week:
+                statuses.append({"strategy": strat, "status": "BLOCKED", "reason": "Circuit breaker: weekly loss limit hit", "color": "red"})
+                continue
+            if cb_paused_until:
+                statuses.append({"strategy": strat, "status": "BLOCKED", "reason": "Circuit breaker: price spike pause active", "color": "red"})
+                continue
+
+            if has_open_position:
+                statuses.append({"strategy": strat, "status": "WAITING", "reason": "A position is already open (only 1 trade at a time across all strategies)", "color": "orange"})
+                continue
+
+            rules = self_rules.get(strat, {})
+            if rules.get("avoid_regimes") or rules.get("avoid_sessions"):
+                restrictions = []
+                if rules.get("avoid_regimes"):
+                    restrictions.append(f"avoids {', '.join(rules['avoid_regimes'])} regime")
+                if rules.get("avoid_sessions"):
+                    restrictions.append(f"avoids {', '.join(rules['avoid_sessions'])} session")
+                statuses.append({"strategy": strat, "status": "ACTIVE (restricted)", "reason": "Self-imposed rule: " + "; ".join(restrictions), "color": "yellow"})
+                continue
+
+            statuses.append({"strategy": strat, "status": "ACTIVE", "reason": "Scanning for signals normally", "color": "green"})
+
+        return jsonify({"statuses": statuses})
+    except Exception as e:
+        return jsonify({"statuses": [], "error": str(e)})
 
 @app.route("/self-tuning-mode", methods=["GET"])
 def get_self_tuning_mode_status():
