@@ -1448,6 +1448,34 @@ def strategy_status():
     except Exception as e:
         return jsonify({"statuses": [], "error": str(e)})
 
+@app.route("/kill-switch", methods=["GET"])
+def kill_switch_get():
+    try:
+        import psycopg2
+        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        cur = conn.cursor()
+        cur.execute("SELECT value FROM bot_memory WHERE key='kill_switch'")
+        row = cur.fetchone()
+        cur.close(); conn.close()
+        state = row[0] if row and row[0] else {"active": False}
+        return jsonify({"kill_switch_active": state.get("active", False)})
+    except Exception as e:
+        return jsonify({"kill_switch_active": False, "error": str(e)})
+
+@app.route("/kill-switch", methods=["POST"])
+def kill_switch_post():
+    try:
+        import psycopg2, json
+        data = request.get_json(force=True)
+        activate = bool(data.get("activate", True))
+        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        cur = conn.cursor()
+        cur.execute("INSERT INTO bot_memory (key, value, updated_at) VALUES (%s, %s, NOW()) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_at=NOW()", ("kill_switch", json.dumps({"active": activate})))
+        conn.commit(); cur.close(); conn.close()
+        return jsonify({"status": "ok", "kill_switch_active": activate})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
 @app.route("/self-tuning-mode", methods=["GET"])
 def get_self_tuning_mode_status():
     try:
