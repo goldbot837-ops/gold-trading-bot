@@ -143,6 +143,16 @@ def detect_regime() -> dict:
         elif not above_ema50 and not ema50_above_200:
             regime = "TRENDING_DOWN"
             reason = f"ADX={current_adx:.1f} > 25, price below EMA50 and EMA200"
+        elif not above_ema50 and ema50_above_200:
+            # Price dropped below EMA50 but EMA50 hasn't crossed EMA200 yet
+            # Check how far price is below EMA50 — if more than 1%, it's trending down
+            pct_below_ema50 = (current_ema50 - current_close) / current_ema50 * 100
+            if pct_below_ema50 > 1.0:
+                regime = "TRENDING_DOWN"
+                reason = f"ADX={current_adx:.1f} > 25, price {pct_below_ema50:.1f}% below EMA50 — early TRENDING_DOWN"
+            else:
+                regime = "CHOPPY"
+                reason = f"ADX={current_adx:.1f} > 25 but EMAs conflicting, price only {pct_below_ema50:.1f}% below EMA50"
         else:
             regime = "CHOPPY"
             reason = f"ADX={current_adx:.1f} > 25 but EMAs conflicting"
