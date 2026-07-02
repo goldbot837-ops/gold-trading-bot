@@ -756,6 +756,7 @@ def check_and_save_stops():
             print(f"  [Diagnosis] Error: {de}")
         try:
             strategy_name = get_strategy_for_trade(c.id)
+            check_rapid_loss_streak(strategy_name)
             check_and_auto_pause_strategy(strategy_name)
         except Exception as pe:
             print(f"  [AutoPause] Hook error: {pe}")
@@ -1300,6 +1301,130 @@ def weighted_win_rate(records_with_time: list) -> dict:
         "effective_sample_size": round(total_weight, 1),
         "raw_count": len(records_with_time),
     }
+
+
+def check_rapid_loss_streak(strategy_name: str):
+    """
+    Faster safety check — runs every loop, pauses a strategy immediately
+    if it shows 5 consecutive losses OR 4+ losses in last 5 trades.
+    This is separate from the 20-trade statistical auto-pause.
+    """
+    try:
+        import psycopg2
+        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        cur = conn.cursor()
+        cur.execute("""
+            SELECT pnl FROM trades
+            WHERE close_price IS NOT NULL AND pnl IS NOT NULL
+            AND market_conditions->>'strategy' = %s
+            ORDER BY id DESC LIMIT 5
+        """, (strategy_name,))
+        rows = cur.fetchall()
+        cur.close(); conn.close()
+
+        if len(rows) < 3:
+            return  # not enough trades to assess yet
+
+        losses = [r[0] <= 0 for r in rows]
+        consecutive_losses = 0
+        for l in losses:
+            if l:
+                consecutive_losses += 1
+            else:
+                break
+
+        recent_loss_count = sum(1 for l in losses if l)
+
+        should_pause = consecutive_losses >= 5 or (len(rows) >= 5 and recent_loss_count >= 4)
+
+        if should_pause:
+            paused = load_memory("paused_strategies", {})
+            if strategy_name not in paused:
+                reason = (
+                    f"Rapid loss streak: {consecutive_losses} consecutive losses" 
+                    if consecutive_losses >= 5 
+                    else f"Rapid loss streak: {recent_loss_count}/5 recent trades lost"
+                )
+                paused[strategy_name] = {
+                    "paused_at": datetime.now(timezone.utc).isoformat(),
+                    "win_rate": round((len(rows) - recent_loss_count) / len(rows) * 100, 1),
+                    "reason": reason,
+                    "findings": [],
+                }
+                save_memory("paused_strategies", paused)
+                print(f"  [RapidPause] ⛔ {strategy_name} auto-paused — {reason}")
+                try:
+                    from notifier import send_email
+                    send_email(
+                        f"⛔ Gold Bot — {strategy_name} rapid-paused",
+                        f"{strategy_name} has been automatically paused due to rapid losses.\n\n{reason}\n\nThe bot paused this strategy to protect the portfolio."
+                    )
+                except Exception:
+                    pass
+    except Exception as e:
+        print(f"  [RapidPause] Error: {e}")
+
+
+def check_rapid_loss_streak(strategy_name: str):
+    """
+    Faster safety check — runs every loop, pauses a strategy immediately
+    if it shows 5 consecutive losses OR 4+ losses in last 5 trades.
+    This is separate from the 20-trade statistical auto-pause.
+    """
+    try:
+        import psycopg2
+        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        cur = conn.cursor()
+        cur.execute("""
+            SELECT pnl FROM trades
+            WHERE close_price IS NOT NULL AND pnl IS NOT NULL
+            AND market_conditions->>'strategy' = %s
+            ORDER BY id DESC LIMIT 5
+        """, (strategy_name,))
+        rows = cur.fetchall()
+        cur.close(); conn.close()
+
+        if len(rows) < 3:
+            return  # not enough trades to assess yet
+
+        losses = [r[0] <= 0 for r in rows]
+        consecutive_losses = 0
+        for l in losses:
+            if l:
+                consecutive_losses += 1
+            else:
+                break
+
+        recent_loss_count = sum(1 for l in losses if l)
+
+        should_pause = consecutive_losses >= 5 or (len(rows) >= 5 and recent_loss_count >= 4)
+
+        if should_pause:
+            paused = load_memory("paused_strategies", {})
+            if strategy_name not in paused:
+                reason = (
+                    f"Rapid loss streak: {consecutive_losses} consecutive losses" 
+                    if consecutive_losses >= 5 
+                    else f"Rapid loss streak: {recent_loss_count}/5 recent trades lost"
+                )
+                paused[strategy_name] = {
+                    "paused_at": datetime.now(timezone.utc).isoformat(),
+                    "win_rate": round((len(rows) - recent_loss_count) / len(rows) * 100, 1),
+                    "reason": reason,
+                    "findings": [],
+                }
+                save_memory("paused_strategies", paused)
+                print(f"  [RapidPause] ⛔ {strategy_name} auto-paused — {reason}")
+                try:
+                    from notifier import send_email
+                    send_email(
+                        f"⛔ Gold Bot — {strategy_name} rapid-paused",
+                        f"{strategy_name} has been automatically paused due to rapid losses.\n\n{reason}\n\nThe bot paused this strategy to protect the portfolio."
+                    )
+                except Exception:
+                    pass
+    except Exception as e:
+        print(f"  [RapidPause] Error: {e}")
 
 
 def check_and_auto_pause_strategy(strategy_name: str):
