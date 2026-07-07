@@ -707,6 +707,12 @@ def check_and_save_stops():
         if c.close_reason == "stop_loss":
             queue_stop_loss_for_review(c)
         try:
+            from agents.agent_memory import record_agent_outcome
+            record_agent_outcome(c.id, c.pnl or 0)
+        except Exception as ae:
+            print(f"  [AgentMemory] Outcome hook error: {ae}")
+
+        try:
             diagnosis = write_diagnostic_lesson(c)
             print(f"  [Diagnosis] {diagnosis}")
             diag_lessons = load_memory("diagnostic_lessons", [])
@@ -2214,6 +2220,155 @@ def run_london(regime):
         traceback.print_exc()
 
 
+def run_smc_agent(regime):
+    """Run the 5-agent SMC/ICT trading system."""
+    if is_strategy_paused("SMC_AGENT"):
+        print(f"  [SMC_AGENT] ⏸️ PAUSED")
+        return
+    if db_has_pos():
+        print(f"  [SMC_AGENT] DB has open position — skipping")
+        return
+
+    print(f"\n[SMC_AGENT] {datetime.now().strftime('%H:%M')} — {regime} market")
+    try:
+        from agents.orchestrator import Orchestrator
+        import yfinance as yf
+
+        df_1h = yf.download("GC=F", period="30d", interval="1h", auto_adjust=True, progress=False)
+        if isinstance(df_1h.columns, pd.MultiIndex):
+            df_1h.columns = df_1h.columns.get_level_values(0)
+        df_1h = df_1h.dropna()
+
+        df_5m = yf.download("GC=F", period="2d", interval="5m", auto_adjust=True, progress=False)
+        if isinstance(df_5m.columns, pd.MultiIndex):
+            df_5m.columns = df_5m.columns.get_level_values(0)
+        df_5m = df_5m.dropna()
+
+        if len(df_1h) < 50 or len(df_5m) < 20:
+            print(f"  [SMC_AGENT] Not enough data")
+            return
+
+        portfolio_val = broker.status_report()["portfolio_value"]
+        orch = Orchestrator()
+        decision = orch.run(df_1h, df_5m, portfolio_val)
+
+        print(f"  [SMC_AGENT] Decision: {decision['action']} — {decision['reason']}")
+
+        if decision["action"] in ("LONG", "SHORT"):
+            entry = decision["entry"]
+            sl    = decision["sl"]
+            tp    = decision["tp"]
+
+            sl_pct = abs(entry - sl) / entry
+            tp_pct = abs(entry - tp) / entry
+
+            pos = broker.open_position(GOLD_TICKER, decision["action"], decision["lot_size"], sl_pct, tp_pct)
+            brain.record_trade({
+                "trade_id": pos.id, "symbol": GOLD_TICKER, "side": decision["action"],
+                "open_price": pos.open_fill.price_final, "quantity": pos.quantity,
+                "fees": pos.open_fill.fee_amt, "open_time": pos.open_time,
+                "market_conditions": build_entry_context(df_5m, entry, regime, {
+                    "strategy": "SMC_AGENT",
+                    "confluence": decision.get("confluence", []),
+                    "rr": decision.get("rr"),
+                }),
+            })
+            save_memory("open_positions", {pos.id: {
+                "id": pos.id, "symbol": GOLD_TICKER, "side": decision["action"],
+                "qty": pos.quantity, "open_price": pos.open_fill.price_final,
+                "stop_loss": pos.stop_loss, "take_profit": pos.take_profit,
+                "open_time": pos.open_time, "strategy": "SMC_AGENT",
+            }})
+            print(f"  [SMC_AGENT] → {decision['action']} at ${pos.open_fill.price_final:,.2f} | SL=${pos.stop_loss:,.2f} | TP=${pos.take_profit:,.2f} | R:R={decision['rr']}")
+            try:
+            try:
+                from agents.agent_memory import record_agent_signal
+                _cond = {"regime": regime, "session": decision.get("agents", {}).get("news", {}).get("bias", "UNKNOWN"), "rr": decision.get("rr", 0)}
+                record_agent_signal(pos.id, "SMC_AGENT", decision["action"], _cond, float(decision.get("rr", 0)))
+                record_agent_signal(pos.id, "NEWS_AGENT", decision["action"], _cond, float(decision.get("agents", {}).get("news", {}).get("confidence", 0)))
+            except Exception as _ae:
+                print(f"  [AgentMemory] Signal record error: {_ae}")
+                notify_trade_opened(side=decision["action"], price=pos.open_fill.price_final, sl=pos.stop_loss, tp=pos.take_profit, qty=pos.quantity, strategy="SMC_AGENT")
+            except Exception as _ne:
+                print(f"  [Notifier] {_ne}")
+
+    except Exception as e:
+        import traceback
+        print(f"  [SMC_AGENT] Error: {e}")
+        traceback.print_exc()
+
+
+def run_smc_agent(regime):
+    """Run the 5-agent SMC/ICT trading system."""
+    if is_strategy_paused("SMC_AGENT"):
+        print(f"  [SMC_AGENT] ⏸️ PAUSED")
+        return
+    if db_has_pos():
+        print(f"  [SMC_AGENT] DB has open position — skipping")
+        return
+
+    print(f"\n[SMC_AGENT] {datetime.now().strftime('%H:%M')} — {regime} market")
+    try:
+        from agents.orchestrator import Orchestrator
+        import yfinance as yf
+
+        df_1h = yf.download("GC=F", period="30d", interval="1h", auto_adjust=True, progress=False)
+        if isinstance(df_1h.columns, pd.MultiIndex):
+            df_1h.columns = df_1h.columns.get_level_values(0)
+        df_1h = df_1h.dropna()
+
+        df_5m = yf.download("GC=F", period="2d", interval="5m", auto_adjust=True, progress=False)
+        if isinstance(df_5m.columns, pd.MultiIndex):
+            df_5m.columns = df_5m.columns.get_level_values(0)
+        df_5m = df_5m.dropna()
+
+        if len(df_1h) < 50 or len(df_5m) < 20:
+            print(f"  [SMC_AGENT] Not enough data")
+            return
+
+        portfolio_val = broker.status_report()["portfolio_value"]
+        orch = Orchestrator()
+        decision = orch.run(df_1h, df_5m, portfolio_val)
+
+        print(f"  [SMC_AGENT] Decision: {decision['action']} — {decision['reason']}")
+
+        if decision["action"] in ("LONG", "SHORT"):
+            entry = decision["entry"]
+            sl    = decision["sl"]
+            tp    = decision["tp"]
+
+            sl_pct = abs(entry - sl) / entry
+            tp_pct = abs(entry - tp) / entry
+
+            pos = broker.open_position(GOLD_TICKER, decision["action"], decision["lot_size"], sl_pct, tp_pct)
+            brain.record_trade({
+                "trade_id": pos.id, "symbol": GOLD_TICKER, "side": decision["action"],
+                "open_price": pos.open_fill.price_final, "quantity": pos.quantity,
+                "fees": pos.open_fill.fee_amt, "open_time": pos.open_time,
+                "market_conditions": build_entry_context(df_5m, entry, regime, {
+                    "strategy": "SMC_AGENT",
+                    "confluence": decision.get("confluence", []),
+                    "rr": decision.get("rr"),
+                }),
+            })
+            save_memory("open_positions", {pos.id: {
+                "id": pos.id, "symbol": GOLD_TICKER, "side": decision["action"],
+                "qty": pos.quantity, "open_price": pos.open_fill.price_final,
+                "stop_loss": pos.stop_loss, "take_profit": pos.take_profit,
+                "open_time": pos.open_time, "strategy": "SMC_AGENT",
+            }})
+            print(f"  [SMC_AGENT] → {decision['action']} at ${pos.open_fill.price_final:,.2f} | SL=${pos.stop_loss:,.2f} | TP=${pos.take_profit:,.2f} | R:R={decision['rr']}")
+            try:
+                notify_trade_opened(side=decision["action"], price=pos.open_fill.price_final, sl=pos.stop_loss, tp=pos.take_profit, qty=pos.quantity, strategy="SMC_AGENT")
+            except Exception as _ne:
+                print(f"  [Notifier] {_ne}")
+
+    except Exception as e:
+        import traceback
+        print(f"  [SMC_AGENT] Error: {e}")
+        traceback.print_exc()
+
+
 def run_poc_single(regime):
     if is_strategy_paused("POC_SINGLE"):
         print(f"  [POC_SINGLE] \u23f8\ufe0f PAUSED - skipping (auto-paused for low win rate)")
@@ -2470,6 +2625,7 @@ def run_once():
         run_london(regime)
         run_poc_5m(regime)
         run_poc_single(regime)
+        run_smc_agent(regime)
         report = broker.status_report()
         print(f"\n  Portfolio: ${report['portfolio_value']:,.2f} | PnL: ${report['total_pnl']:+.2f} | Trades: {report['total_trades']}")
         return

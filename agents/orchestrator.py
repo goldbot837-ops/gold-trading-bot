@@ -1,0 +1,90 @@
+"""
+Agent 5 — Orchestrator Agent
+Coordinates all agents and makes the final trading decision.
+Combines: News bias + Market structure + SMC signal + Risk validation
+"""
+
+import sys
+import os
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from agents.news_agent import NewsAgent
+from agents.market_agent import MarketAgent
+from agents.risk_agent import RiskAgent
+from strategies.smc_agent import SMCAgent
+from agents.agent_memory import (
+    record_agent_signal, get_agent_confidence_multiplier
+)
+
+
+class Orchestrator:
+    name = "ORCHESTRATOR"
+
+    def __init__(self):
+        self.news_agent   = NewsAgent()
+        self.market_agent = MarketAgent()
+        self.smc_agent    = SMCAgent()
+        self.risk_agent   = RiskAgent()
+
+    def run(self, df_1h, df_5m, portfolio_value: float = 10000.0) -> dict:
+        """
+        Runs all agents in sequence and returns final decision.
+        """
+        print(f"\n[Orchestrator] Running all agents...")
+
+        # Agent 1: News
+        news = self.news_agent.analyze()
+        print(f"  [NewsAgent]   Bias={news['bias']} | Safe={news['safe_to_trade']} | {news['reason']}")
+        news_conditions = {"session": news.get("bias", "NEUTRAL"), "regime": "N/A"}
+        news_multiplier = get_agent_confidence_multiplier("NEWS_AGENT", news_conditions)
+        print(f"  [NewsAgent]   Confidence multiplier: {news_multiplier:.2f}x (from learned patterns)")
+
+        if not news["safe_to_trade"]:
+            return {"action": "SKIP", "reason": f"NewsAgent blocked: {news['reason']}", "agents": {"news": news}}
+
+        # Agent 2: Market structure
+        market = self.market_agent.analyze(df_1h, df_5m)
+        print(f"  [MarketAgent] Bias={market['bias']} | Trend={market['trend']} | {len(market['fvgs'])} FVGs")
+
+        # Agent 3: SMC signal
+        signal = self.smc_agent.get_signal(df_1h, df_5m)
+        print(f"  [SMCAgent]    Signal={signal['signal']} | R:R={signal['rr']} | {signal['reason']}")
+        smc_conditions = {"session": signal.get("confluence", [""])[0] if signal.get("confluence") else "UNKNOWN", "regime": market.get("trend", "UNKNOWN")}
+        smc_multiplier = get_agent_confidence_multiplier("SMC_AGENT", smc_conditions)
+        print(f"  [SMCAgent]    Confidence multiplier: {smc_multiplier:.2f}x (from learned patterns)")
+
+        if signal["signal"] == "NONE":
+            return {"action": "SKIP", "reason": f"SMCAgent: {signal['reason']}", "agents": {"news": news, "market": market, "signal": signal}}
+
+        # Confluence check: News bias must align with SMC signal
+        if news["bias"] != "NEUTRAL":
+            if signal["signal"] == "LONG" and news["bias"] == "BEARISH":
+                return {"action": "SKIP", "reason": f"SMC says LONG but news is BEARISH — no confluence", "agents": {"news": news, "market": market, "signal": signal}}
+            if signal["signal"] == "SHORT" and news["bias"] == "BULLISH":
+                return {"action": "SKIP", "reason": f"SMC says SHORT but news is BULLISH — no confluence", "agents": {"news": news, "market": market, "signal": signal}}
+
+        # Market structure alignment
+        if signal["signal"] == "LONG" and market["bias"] == "BEARISH":
+            print(f"  [Orchestrator] Warning: LONG signal against BEARISH market structure — proceeding with caution")
+        if signal["signal"] == "SHORT" and market["bias"] == "BULLISH":
+            print(f"  [Orchestrator] Warning: SHORT signal against BULLISH market structure — proceeding with caution")
+
+        # Agent 4: Risk validation
+        risk = self.risk_agent.validate(signal, portfolio_value)
+        print(f"  [RiskAgent]   Approved={risk['approved']} | {risk['reason']}")
+
+        if not risk["approved"]:
+            return {"action": "SKIP", "reason": f"RiskAgent blocked: {risk['reason']}", "agents": {"news": news, "market": market, "signal": signal, "risk": risk}}
+
+        # All agents agree — execute trade
+        return {
+            "action": signal["signal"],
+            "entry":  signal["entry"],
+            "sl":     signal["sl"],
+            "tp":     signal["tp"],
+            "rr":     signal["rr"],
+            "lot_size": risk["lot_size"],
+            "confluence": signal["confluence"],
+            "reason": signal["reason"],
+            "agents": {"news": news, "market": market, "signal": signal, "risk": risk}
+        }
