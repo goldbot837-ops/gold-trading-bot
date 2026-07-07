@@ -702,7 +702,7 @@ td{padding:9px 8px;border-bottom:1px solid #0f0f0f;color:#bbb}
         return;
       }
       var html = '<table style="width:100%;border-collapse:collapse">';
-      html += '<tr style="color:#555;font-size:11px;text-align:left"><th style="padding:6px 0">AGENT</th><th>TRADES</th><th>WIN RATE</th><th>AVG PNL</th><th>STATUS</th></tr>';
+      html += '<tr style="color:#555;font-size:11px;text-align:left"><th style="padding:6px 0">AGENT</th><th>ROLE</th><th>TRADES</th><th>WIN RATE</th><th>AVG PNL</th><th>STATUS</th></tr>';
       agents.forEach(function(a) {
         var wr_color = a.win_rate >= 50 ? '#00e676' : a.win_rate >= 30 ? '#ff9800' : '#ff1744';
         var status = a.trades < 10 ? 'Learning...' : a.win_rate >= 50 ? 'Performing' : 'Needs data';
@@ -1746,23 +1746,49 @@ def agent_performance():
         row = cur.fetchone()
         cur.close(); conn.close()
         memory = row[0] if row and row[0] else {}
+
+        all_agents = [
+            {"name": "NEWS_AGENT", "role": "Gold sentiment analysis"},
+            {"name": "MARKET_AGENT", "role": "SMC market structure"},
+            {"name": "SMC_AGENT", "role": "ICT entry strategy"},
+            {"name": "RISK_AGENT", "role": "Trade validation"},
+            {"name": "ORCHESTRATOR", "role": "Coordinates all agents"},
+            {"name": "MONITOR_AGENT", "role": "System health & auto-repair"},
+            {"name": "VOLUME_AGENT", "role": "Volume confirmation"},
+            {"name": "MTF_AGENT", "role": "Multi-timeframe confluence"},
+            {"name": "TRADE_MANAGER_AGENT", "role": "Breakeven & trailing SL"},
+            {"name": "CORRELATION_AGENT", "role": "DXY dollar correlation"},
+            {"name": "WEEKLY_BIAS_AGENT", "role": "Weekly smart money bias"},
+            {"name": "VOLATILITY_FILTER_AGENT", "role": "Open trap zone filter"},
+            {"name": "PSYCHOLOGY_AGENT", "role": "Drawdown & mental state"},
+            {"name": "MARKET_CONDITIONS_AGENT", "role": "Spread, void & session bias"},
+            {"name": "POSITION_SCALING_AGENT", "role": "Partial position scaling"},
+        ]
+
         agents = []
-        for agent_name, records in memory.items():
+        for agent_info in all_agents:
+            name = agent_info["name"]
+            records = memory.get(name, [])
             completed = [r for r in records if r.get("outcome")]
             if not completed:
-                agents.append({"name": agent_name, "trades": 0, "win_rate": 0, "avg_pnl": 0, "patterns": []})
-                continue
-            wins = sum(1 for r in completed if r["outcome"] == "WIN")
-            avg_pnl = sum(r["pnl"] for r in completed) / len(completed)
-            agents.append({
-                "name": agent_name,
-                "trades": len(completed),
-                "wins": wins,
-                "losses": len(completed) - wins,
-                "win_rate": round(wins / len(completed) * 100, 1),
-                "avg_pnl": round(avg_pnl, 4),
-                "patterns": [],
-            })
+                agents.append({
+                    "name": name, "role": agent_info["role"],
+                    "trades": 0, "win_rate": 0, "avg_pnl": 0,
+                    "status": "Learning — no trades yet"
+                })
+            else:
+                wins = sum(1 for r in completed if r["outcome"] == "WIN")
+                avg_pnl = sum(r["pnl"] for r in completed) / len(completed)
+                wr = round(wins / len(completed) * 100, 1)
+                agents.append({
+                    "name": name, "role": agent_info["role"],
+                    "trades": len(completed),
+                    "wins": wins,
+                    "losses": len(completed) - wins,
+                    "win_rate": wr,
+                    "avg_pnl": round(avg_pnl, 4),
+                    "status": "Performing" if wr >= 50 else "Learning" if len(completed) < 10 else "Needs improvement"
+                })
         return jsonify({"agents": agents})
     except Exception as e:
         return jsonify({"agents": [], "error": str(e)})
