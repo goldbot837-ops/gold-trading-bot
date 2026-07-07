@@ -718,6 +718,58 @@ def strategy_performance():
     except Exception as e:
         return jsonify({"strategies": [], "error": str(e)})
 
+@app.route("/strategy-library-status")
+def strategy_library_status():
+    """
+    Returns all 20 strategies in the library with a win rate and a
+    confidence-adjusted score, derived entirely from the self-evolved
+    strategy_selector_evolution memory key (wins/trades per
+    strategy:regime:session).
+    """
+    try:
+        import math
+        from strategies.strategy_library import ALL_STRATEGIES
+
+        evolution = safe_load_memory("strategy_selector_evolution", {})
+
+        agg = {}
+        for key, data in evolution.items():
+            strat = key.split(":")[0]
+            if strat not in agg:
+                agg[strat] = {"wins": 0, "trades": 0}
+            agg[strat]["wins"]   += data.get("wins", 0)
+            agg[strat]["trades"] += data.get("trades", 0)
+
+        z = 1.959963985  # 95% confidence
+        strategies = []
+        for s in ALL_STRATEGIES:
+            stats = agg.get(s.name, {"wins": 0, "trades": 0})
+            wins, trades = stats["wins"], stats["trades"]
+            win_rate = round(wins / trades * 100, 1) if trades > 0 else 0.0
+            if trades > 0:
+                # Wilson score lower bound — penalizes small sample sizes
+                # so a strategy with 1 win / 1 trade doesn't outrank one
+                # with 35 wins / 50 trades.
+                phat   = wins / trades
+                denom  = 1 + z * z / trades
+                centre = phat + z * z / (2 * trades)
+                margin = z * math.sqrt((phat * (1 - phat) + z * z / (4 * trades)) / trades)
+                score  = round(max(0.0, (centre - margin) / denom) * 100)
+            else:
+                score = 0
+            strategies.append({
+                "name":     s.name,
+                "trades":   trades,
+                "wins":     wins,
+                "win_rate": win_rate,
+                "score":    score,
+            })
+
+        strategies.sort(key=lambda x: x["score"], reverse=True)
+        return jsonify({"strategies": strategies, "total": len(strategies)})
+    except Exception as e:
+        return jsonify({"strategies": [], "error": str(e)})
+
 @app.route("/daily-summary")
 def daily_summary():
     try:

@@ -403,6 +403,12 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
           </div>
         </div>
       </div>
+      <div class="card" style="margin-top:10px">
+        <div class="ct">Strategy Library · All 20 Strategies</div>
+        <table class="tbl" id="strat-lib-tbl">
+          <tr><th>#</th><th>Strategy</th><th>Trades</th><th>Win%</th><th>Score</th></tr>
+        </table>
+      </div>
     </div>
 
     <!-- MARKET PANEL -->
@@ -703,7 +709,7 @@ function sp(name, el) {
   if(target){ target.style.display="block"; target.classList.add("on"); }
   el.classList.add("on");
   if (name==="agents") { buildAgents(); loadAgents(); loadMonitor(); loadSharedKnowledge(); }
-  if (name==="strat") { loadStratStatus(); loadTuneRecs(); loadProbeStatus(); loadSelfRules(); }
+  if (name==="strat") { loadStratStatus(); loadTuneRecs(); loadProbeStatus(); loadSelfRules(); loadStrategyLibrary(); }
   if (name==="brain") { loadLessons(); }
   if (name==="log") { loadTrades(); loadMonitorLog(); }
   if (name==="ctrl") { loadPaused(); loadKSStatus(); }
@@ -912,6 +918,23 @@ function loadStratStatus() {
       html+="<div style='font-size:8px;color:var(--text3)'>"+s.reason+"</div></div></div>";
     });
     el.innerHTML=html;
+  }).catch(function(){});
+}
+
+function loadStrategyLibrary() {
+  fetch("/strategy-library-status").then(function(r){return r.json()}).then(function(d){
+    var t=document.getElementById("strat-lib-tbl"); if(!t) return;
+    var strategies=d.strategies||[];
+    var html="<tr><th>#</th><th>Strategy</th><th>Trades</th><th>Win%</th><th>Score</th></tr>";
+    strategies.forEach(function(s,i){
+      var cls=s.score>=60?"pos":(s.score>=30?"gld":"neg");
+      html+="<tr><td style='color:var(--text3)'>"+(i+1)+"</td>";
+      html+="<td class='neu'>"+s.name+"</td>";
+      html+="<td>"+s.trades+"</td>";
+      html+="<td>"+s.win_rate+"%</td>";
+      html+="<td class='"+cls+"'>"+s.score+"</td></tr>";
+    });
+    t.innerHTML=html;
   }).catch(function(){});
 }
 
