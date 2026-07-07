@@ -1296,15 +1296,156 @@ drawEquity([10000,9998,9996,9997,9995,9993,9991,9990,9991,9990,9988,9987,9986,99
 </body>
 </html>"""
 
+class TV:
+    def __init__(self,d):
+        self.__dict__.update(d)
+        self.open_fill=type("F",(),d["open_fill"])()
+        self.close_fill=type("F",(),d["close_fill"])() if d.get("close_fill") else None
+
+class LV:
+    def __init__(self,d):
+        self.time=d.get("time","")
+        self.pnl=d.get("pnl",0)
+        self.learned=d.get("learned","")
+
+def auth():
+    return session.get("ok") == True
+
+@app.route("/login", methods=["GET","POST"])
+def login():
+    if request.method == "POST":
+        if request.form.get("password","") == PASSWORD:
+            session["ok"] = True
+            return redirect("/")
+        return render_template_string(LOGIN, error="Wrong password.")
+    return render_template_string(LOGIN, error=None)
+
+@app.route("/logout")
+def logout():
+    session.clear()
+    return redirect("/login")
 
 @app.route("/")
 def index():
     if not auth(): return redirect("/login")
     try:
-        import psycopg2
-        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
-        cur = conn.cursor()
-        cur.execute("SELECT pnl, side, open_price, close_price, close_reason, market_conditions->'strategy', market_conditions, open_time FROM trades WHERE close_price IS NOT NULL ORDER BY id DESC LIMIT 50")
+        # Read all stats from database — single source of truth
+        try:
+            import psycopg2
+            conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+            cur = conn.cursor()
+
+            # Open positions
+            cur.execute("SELECT value FROM bot_memory WHERE key='open_positions'")
+            row = cur.fetchone()
+            db_positions = row[0] if row and row[0] else {}
+
+            # Closed trades
+            cur.execute("SELECT pnl, close_reason FROM trades WHERE close_price IS NOT NULL AND pnl IS NOT NULL")
+            closed = cur.fetchall()
+
+            # Broker state (cash)
+            cur.execute("SELECT value FROM bot_memory WHERE key='broker_state'")
+            bs = cur.fetchone()
+            cash = float(bs[0].get("cash", 10000)) if bs and bs[0] else 10000.0
+
+            cur.close(); conn.close()
+
+            total_pnl = sum(r[0] for r in closed)
+            wins = [r for r in closed if r[0] > 0]
+            losses = [r for r in closed if r[0] <= 0]
+            portfolio = cash + sum((gold_price - p["open_price"]) * p["qty"] if p["side"] == "LONG" else (p["open_price"] - gold_price) * p["qty"] for p in db_positions.values()) if db_positions else cash
+            starting = 10000.0
+            peak = max(portfolio, cash)
+
+            px = gold_price or 0
+            open_pos_list = [
+                {"id": p["id"], "symbol": p.get("symbol","GOLD"),
+                 "side": p["side"], "qty": round(p["qty"],8),
+                 "open_price": p["open_price"], "current_px": round(px,2),
+                 "stop_loss": round(p["stop_loss"],2),
+                 "take_profit": round(p["take_profit"],2),
+                 "unrealized": round((px-p["open_price"])*p["qty"] if p["side"]=="LONG" else (p["open_price"]-px)*p["qty"],2)}
+                for p in db_positions.values()]
+
+            report = {
+                "cash": round(cash, 2),
+                "portfolio_value": round(portfolio, 2),
+                "starting_capital": starting,
+                "total_pnl": round(total_pnl, 2),
+                "return_pct": round((portfolio - starting) / starting * 100, 3),
+                "peak_capital": round(peak, 2),
+                "drawdown_pct": round((peak - portfolio) / peak * 100, 3) if peak > 0 else 0,
+                "open_positions": open_pos_list,
+                "total_trades": len(closed),
+                "wins": len(wins),
+                "losses": len(losses),
+                "win_rate_pct": round(len(wins)/len(closed)*100,1) if closed else 0,
+                "avg_win": round(sum(r[0] for r in wins)/len(wins),2) if wins else 0,
+                "avg_loss": round(sum(r[0] for r in losses)/len(losses),2) if losses else 0,
+            }
+        except Exception as e:
+            print(f"[Dashboard] Stats DB error: {e}")
+            report = broker.status_report()
+            # Update equity history from DB
+            try:
+                import psycopg2
+                conn_eq = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+                cur_eq = conn_eq.cursor()
+                cur_eq.execute("SELECT pnl FROM trades WHERE close_price IS NOT NULL AND pnl IS NOT NULL ORDER BY id ASC")
+                rows_eq = cur_eq.fetchall()
+                cur_eq.close(); conn_eq.close()
+                if rows_eq:
+                    bal = 10000.0
+                    equity_history.clear()
+                    equity_history.append(bal)
+                    for r in rows_eq:
+                        bal += r[0]
+                        equity_history.append(round(bal, 2))
+            except Exception:
+                pass
+        # Force read open positions directly from DB
+        try:
+            import psycopg2
+            db_url = "postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway"
+            conn = psycopg2.connect(db_url)
+            cur = conn.cursor()
+            cur.execute("SELECT value FROM bot_memory WHERE key='open_positions'")
+            row = cur.fetchone()
+            cur.close()
+            conn.close()
+            if row and row[0]:
+                db_pos = row[0]
+                px = gold_price or 0
+                report["open_positions"] = [
+                    {"id": p["id"], "symbol": p.get("symbol","GOLD"),
+                     "side": p["side"], "qty": round(p["qty"],8),
+                     "open_price": p["open_price"], "current_px": round(px,2),
+                     "stop_loss": round(p["stop_loss"],2),
+                     "take_profit": round(p["take_profit"],2),
+                     "unrealized": round((px-p["open_price"])*p["qty"] if p["side"]=="LONG" else (p["open_price"]-px)*p["qty"],2)}
+                    for p in db_pos.values()]
+        except Exception as e:
+            print(f"[Dashboard] Direct DB read error: {e}")
+
+        # Also sync closed trades from database
+        try:
+            from database import get_all_trades
+            db_trades = get_all_trades()
+        except Exception:
+            db_trades = []
+        # Read trade history from database
+        try:
+            import psycopg2
+            conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+            cur = conn.cursor()
+            cur.execute("""
+                SELECT trade_id, side, open_price, close_price, pnl,
+                       close_reason, market_conditions, created_at
+                FROM trades
+                WHERE close_price IS NOT NULL AND pnl IS NOT NULL
+                ORDER BY id DESC LIMIT 50
+            """)
             rows = cur.fetchall()
             cur.close(); conn.close()
             hist = []
