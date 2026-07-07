@@ -781,9 +781,13 @@ function fa(type, btn) {{
 }}
 
 function sp(name, el) {{
-  document.querySelectorAll(".pnl").forEach(function(p){{p.classList.remove("on")}});
+  document.querySelectorAll(".pnl").forEach(function(p){{
+    p.style.display="none";
+    p.classList.remove("on");
+  }});
   document.querySelectorAll(".ni").forEach(function(n){{n.classList.remove("on")}});
-  document.getElementById("pnl-"+name).classList.add("on");
+  var target=document.getElementById("pnl-"+name);
+  if(target){{ target.style.display="block"; target.classList.add("on"); }}
   el.classList.add("on");
   if (name==="agents") {{ buildAgents(); loadAgents(); loadMonitor(); loadSharedKnowledge(); }}
   if (name==="strat") {{ loadStratStatus(); loadTuneRecs(); loadProbeStatus(); loadSelfRules(); }}
