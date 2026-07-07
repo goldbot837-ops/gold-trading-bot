@@ -1475,18 +1475,7 @@ def index():
         lessons_raw = params.get("total_lessons", [])
         lessons  = [LV(l) for l in reversed(lessons_raw[-10:])]
         tdkey = os.environ.get('TWELVE_DATA_API_KEY', '')
-        return render_template_string(MAIN,
-            tdkey=tdkey, gprice=gold_price, glive=gold_live,
-            r=type("R",(),report)(),
-            history=hist, upd=last_updated,
-            progress=progress, equity=equity_history,
-            gen=params.get("generation",1),
-            episode=params.get("episode",1),
-            sl_pct=params.get("stop_loss_pct",0.02),
-            tp_pct=params.get("take_profit_pct",0.04),
-            pos_size=params.get("position_size",0.05),
-            n_lessons=len(lessons_raw),
-            episodes=episodes, lessons=lessons, cb=cb)
+        return MAIN
     except Exception as e:
         import traceback
         return f"<pre style='color:white;background:#111;padding:20px'>{traceback.format_exc()}</pre>", 500
