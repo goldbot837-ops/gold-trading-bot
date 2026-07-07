@@ -24,6 +24,7 @@ from agents.psychology_agent import PsychologyAgent
 from agents.market_conditions_agent import MarketConditionsAgent
 from agents.position_scaling_agent import PositionScalingAgent
 from agents.quality_scorer import TradeQualityScorer
+from agents.strategy_selector_agent import StrategySelectorAgent
 
 
 class Orchestrator:
@@ -43,6 +44,7 @@ class Orchestrator:
         self.market_conditions    = MarketConditionsAgent()
         self.position_scaling     = PositionScalingAgent()
         self.quality_scorer       = TradeQualityScorer()
+        self.strategy_selector    = StrategySelectorAgent()
 
     def run(self, df_1h, df_5m, portfolio_value: float = 10000.0) -> dict:
         """
@@ -134,12 +136,38 @@ class Orchestrator:
         if not mtf["allow"]:
             return {"action": "SKIP", "reason": f"MTFAgent rejected: {mtf['reason']}", "agents": {"news": news, "volume": volume, "mtf": mtf}}
 
-        # Agent 3: SMC signal
-        signal = self.smc_agent.get_signal(df_1h, df_5m)
-        print(f"  [SMCAgent]    Signal={signal['signal']} | R:R={signal['rr']} | {signal['reason']}")
-        smc_conditions = {"session": signal.get("confluence", [""])[0] if signal.get("confluence") else "UNKNOWN", "regime": market.get("trend", "UNKNOWN")}
+        # Strategy Selector: pick best strategy for current conditions
+        try:
+            adx_val = 20.0
+            reason_txt = market.get("reason", "")
+            if "ADX=" in reason_txt:
+                adx_part = reason_txt.split("ADX=")[1].split()[0].rstrip(",)")
+                adx_val = float(adx_part)
+        except Exception:
+            adx_val = 20.0
+
+        selection = self.strategy_selector.select(
+            regime=market.get("trend", "UNKNOWN"),
+            session=news.get("bias", "NEUTRAL"),
+            adx=adx_val,
+            mtf_bias=mtf.get("bias", "NEUTRAL"),
+            dxy_bias=correlation.get("dxy_bias", "NEUTRAL"),
+            weekly_bias=weekly.get("bias", "NEUTRAL"),
+            volume_ratio=volume.get("volume_ratio", 1.0),
+        )
+        print(f"  [StrategySelector] Best strategy: {selection['strategy_name']} (score {selection['score']}/100)")
+
+        # Run selected strategy
+        selected_strategy = selection["strategy_obj"]
+        signal = selected_strategy.get_signal(df_1h, df_5m, df_4h, df_daily)
+        print(f"  [SelectedStrategy] {selection['strategy_name']}: Signal={signal.get('signal','NONE')} | {signal.get('reason','')[:60]}")
+
+        if signal.get("signal") == "NONE":
+            return {"action": "SKIP", "reason": f"{selection['strategy_name']}: {signal.get('reason','No signal')}", "agents": {}}
+
+        from strategies.strategy_library import get_session as _get_session
+        smc_conditions = {"session": _get_session(), "regime": market.get("trend", "UNKNOWN")}
         smc_multiplier = get_agent_confidence_multiplier("SMC_AGENT", smc_conditions)
-        print(f"  [SMCAgent]    Confidence multiplier: {smc_multiplier:.2f}x (from learned patterns)")
 
         if signal["signal"] == "NONE":
             return {"action": "SKIP", "reason": f"SMCAgent: {signal['reason']}", "agents": {"news": news, "market": market, "signal": signal}}
