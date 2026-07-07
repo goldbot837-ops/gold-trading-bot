@@ -711,6 +711,25 @@ def check_and_save_stops():
             record_agent_outcome(c.id, c.pnl or 0)
         except Exception as ae:
             print(f"  [AgentMemory] Outcome hook error: {ae}")
+
+        try:
+            from agents.quality_scorer import TradeQualityScorer
+            history = load_memory("trade_quality_history", [])
+            for h in reversed(history):
+                if h.get("outcome") is None:
+                    scorer = TradeQualityScorer()
+                    scorer.record_outcome(h["score"], "WIN" if (c.pnl or 0) > 0 else "LOSS")
+                    break
+        except Exception as qe:
+            print(f"  [QualityScorer] Outcome hook error: {qe}")
+
+        try:
+            strategy_name = get_strategy_for_trade(c.id)
+            if strategy_name == "SMC_AGENT":
+                check_rapid_loss_streak("SMC_AGENT")
+                check_and_auto_pause_strategy("SMC_AGENT")
+        except Exception as spe:
+            print(f"  [SMCAgent] Self-pause hook error: {spe}")
         try:
             from agents.trade_manager_agent import TradeManagerAgent
             tm = TradeManagerAgent()

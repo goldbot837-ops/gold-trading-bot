@@ -23,6 +23,7 @@ from agents.volatility_filter_agent import VolatilityFilterAgent
 from agents.psychology_agent import PsychologyAgent
 from agents.market_conditions_agent import MarketConditionsAgent
 from agents.position_scaling_agent import PositionScalingAgent
+from agents.quality_scorer import TradeQualityScorer
 
 
 class Orchestrator:
@@ -41,6 +42,7 @@ class Orchestrator:
         self.psychology_agent     = PsychologyAgent()
         self.market_conditions    = MarketConditionsAgent()
         self.position_scaling     = PositionScalingAgent()
+        self.quality_scorer       = TradeQualityScorer()
 
     def run(self, df_1h, df_5m, portfolio_value: float = 10000.0) -> dict:
         """
@@ -80,29 +82,45 @@ class Orchestrator:
         print(f"  [MarketAgent] Bias={market['bias']} | Trend={market['trend']} | {len(market['fvgs'])} FVGs")
 
         # Agent 13: Psychology & Drawdown state
-        psychology = self.psychology_agent.analyze(portfolio_value)
-        print(f"  [PsychologyAgent] State={psychology['state']} | Size={psychology['size_multiplier']}x | {psychology['reason'][:80]}")
+        try:
+            psychology = self.psychology_agent.analyze(portfolio_value)
+            print(f"  [PsychologyAgent] State={psychology['state']} | Size={psychology['size_multiplier']}x | {psychology['reason'][:80]}")
+        except Exception as _e:
+            print(f"  [PsychologyAgent] Error: {_e} — using defaults")
+            psychology = {"state": "CONFIDENT", "size_multiplier": 1.0, "min_rr": 1.5, "min_confluence": 4}
 
         # Agent 14: Market conditions (spread, liquidity void, session bias)
-        current_px = float(df_5m["Close"].iloc[-1]) if df_5m is not None and len(df_5m) > 0 else 0
-        mkt_cond = self.market_conditions.analyze(df_5m, current_px)
-        print(f"  [MarketConditions] Allow={mkt_cond['allow']} | {mkt_cond['reason'][:80]}")
-        if not mkt_cond["allow"]:
-            return {"action": "SKIP", "reason": f"MarketConditions: {mkt_cond['reason']}", "agents": {}}
+        try:
+            current_px = float(df_5m["Close"].iloc[-1]) if df_5m is not None and len(df_5m) > 0 else 0
+            mkt_cond = self.market_conditions.analyze(df_5m, current_px)
+            print(f"  [MarketConditions] Allow={mkt_cond['allow']} | {mkt_cond['reason'][:80]}")
+            if not mkt_cond["allow"]:
+                return {"action": "SKIP", "reason": f"MarketConditions: {mkt_cond['reason']}", "agents": {}}
+        except Exception as _e:
+            print(f"  [MarketConditions] Error: {_e} — continuing")
+            mkt_cond = {"allow": True, "reason": "Error — defaulting to allow"}
 
         # Agent 10: Correlation check (DXY)
-        correlation = self.correlation_agent.analyze(signal.get("signal", "NONE") if "signal" in dir() else "NONE")
-        print(f"  [CorrelationAgent] DXY={correlation['dxy_change']}% | Confirmed={correlation['confirmed']} | {correlation['reason']}")
+        try:
+            correlation = self.correlation_agent.analyze(signal.get("signal", "NONE") if "signal" in dir() else "NONE")
+            print(f"  [CorrelationAgent] DXY={correlation['dxy_change']}% | Confirmed={correlation['confirmed']} | {correlation['reason']}")
+        except Exception as _e:
+            print(f"  [CorrelationAgent] Error: {_e} — skipping")
+            correlation = {"confirmed": True, "dxy_change": 0, "reason": "Error — defaulting to allow"}
 
         # Agent 11: Weekly bias (uses pre-downloaded daily data)
         weekly = self.weekly_bias_agent.analyze(df_daily)
         print(f"  [WeeklyBias]       Bias={weekly['bias']} | Confidence={weekly['confidence']} | {weekly['reason']}")
 
         # Agent 12: Market open volatility filter
-        vol_filter = self.volatility_filter.analyze()
-        print(f"  [VolFilter]        Allow={vol_filter['allow']} | {vol_filter['reason']}")
-        if not vol_filter["allow"]:
-            return {"action": "SKIP", "reason": f"VolFilter: {vol_filter['reason']}", "agents": {}}
+        try:
+            vol_filter = self.volatility_filter.analyze()
+            print(f"  [VolFilter]        Allow={vol_filter['allow']} | {vol_filter['reason']}")
+            if not vol_filter["allow"]:
+                return {"action": "SKIP", "reason": f"VolFilter: {vol_filter['reason']}", "agents": {}}
+        except Exception as _e:
+            print(f"  [VolFilter] Error: {_e} — continuing")
+            vol_filter = {"allow": True, "reason": "Error — defaulting to allow"}
 
         # Agent 7: Volume confirmation
         volume = self.volume_agent.analyze(df_5m)
@@ -146,15 +164,36 @@ class Orchestrator:
         if not risk["approved"]:
             return {"action": "SKIP", "reason": f"RiskAgent blocked: {risk['reason']}", "agents": {"news": news, "market": market, "signal": signal, "risk": risk}}
 
+        # Score trade quality using all agent results
+        try:
+            agent_results = {
+                "news": news, "market": market, "volume": volume,
+                "mtf": mtf, "weekly": weekly, "correlation": correlation,
+            }
+            quality = self.quality_scorer.score(signal, agent_results)
+            print(f"  [QualityScorer]   Score={quality['score']}/100 | Grade={quality['grade']} | Size={quality['size_mult']}x")
+
+            if quality["size_mult"] == 0:
+                return {"action": "SKIP", "reason": f"Quality score too low ({quality['score']}/100) — trade not worth taking", "agents": agent_results}
+
+            # Adjust lot size by quality score
+            final_lot = round(risk["lot_size"] * quality["size_mult"], 4)
+            final_lot = max(0.01, final_lot)
+        except Exception as _qe:
+            print(f"  [QualityScorer] Error: {_qe} — using default size")
+            quality = {"score": 50, "grade": "B DECENT", "size_mult": 1.0}
+            final_lot = risk["lot_size"]
+
         # All agents agree — execute trade
         return {
-            "action": signal["signal"],
-            "entry":  signal["entry"],
-            "sl":     signal["sl"],
-            "tp":     signal["tp"],
-            "rr":     signal["rr"],
-            "lot_size": risk["lot_size"],
+            "action":     signal["signal"],
+            "entry":      signal["entry"],
+            "sl":         signal["sl"],
+            "tp":         signal["tp"],
+            "rr":         signal["rr"],
+            "lot_size":   final_lot,
+            "quality":    quality,
             "confluence": signal["confluence"],
-            "reason": signal["reason"],
-            "agents": {"news": news, "market": market, "signal": signal, "risk": risk}
+            "reason":     signal["reason"],
+            "agents":     {"news": news, "market": market, "signal": signal, "risk": risk}
         }
