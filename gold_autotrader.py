@@ -1408,68 +1408,6 @@ def check_rapid_loss_streak(strategy_name: str):
     except Exception as e:
         print(f"  [RapidPause] Error: {e}")
 
-def check_rapid_loss_streak(strategy_name: str):
-    """
-    Faster safety check — runs every loop, pauses a strategy immediately
-    if it shows 5 consecutive losses OR 4+ losses in last 5 trades.
-    This is separate from the 20-trade statistical auto-pause.
-    """
-    try:
-        import psycopg2
-        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
-        cur = conn.cursor()
-        cur.execute("""
-            SELECT pnl FROM trades
-            WHERE close_price IS NOT NULL AND pnl IS NOT NULL
-            AND market_conditions->>'strategy' = %s
-            ORDER BY id DESC LIMIT 5
-        """, (strategy_name,))
-        rows = cur.fetchall()
-        cur.close(); conn.close()
-
-        if len(rows) < 3:
-            return  # not enough trades to assess yet
-
-        losses = [r[0] <= 0 for r in rows]
-        consecutive_losses = 0
-        for l in losses:
-            if l:
-                consecutive_losses += 1
-            else:
-                break
-
-        recent_loss_count = sum(1 for l in losses if l)
-
-        should_pause = consecutive_losses >= 5 or (len(rows) >= 5 and recent_loss_count >= 4)
-
-        if should_pause:
-            paused = load_memory("paused_strategies", {})
-            if strategy_name not in paused:
-                reason = (
-                    f"Rapid loss streak: {consecutive_losses} consecutive losses" 
-                    if consecutive_losses >= 5 
-                    else f"Rapid loss streak: {recent_loss_count}/5 recent trades lost"
-                )
-                paused[strategy_name] = {
-                    "paused_at": datetime.now(timezone.utc).isoformat(),
-                    "win_rate": round((len(rows) - recent_loss_count) / len(rows) * 100, 1),
-                    "reason": reason,
-                    "findings": [],
-                }
-                save_memory("paused_strategies", paused)
-                print(f"  [RapidPause] ⛔ {strategy_name} auto-paused — {reason}")
-                try:
-                    from notifier import send_email
-                    send_email(
-                        f"⛔ Gold Bot — {strategy_name} rapid-paused",
-                        f"{strategy_name} has been automatically paused due to rapid losses.\n\n{reason}\n\nThe bot paused this strategy to protect the portfolio."
-                    )
-                except Exception:
-                    pass
-    except Exception as e:
-        print(f"  [RapidPause] Error: {e}")
-
-
 def check_and_auto_pause_strategy(strategy_name: str):
     """
     After a trade closes, check this strategy's recent performance.
@@ -1830,26 +1768,6 @@ def get_entry_context_for_trade(trade_id: str) -> dict:
     except Exception:
         return {}
 
-def queue_stop_loss_for_review(c):
-    """
-    Queues a stopped-out trade for delayed review (30+ min later)
-    to check whether price reversed (SL too tight) or kept going (signal wrong).
-    """
-    try:
-        pending = load_memory("pending_sl_review", [])
-        pending.append({
-            "trade_id": c.id,
-            "side": c.side,
-            "stop_price": c.close_fill.price_final,
-            "strategy": (c.close_reason or "unknown"),
-            "queued_at": datetime.now(timezone.utc).isoformat(),
-        })
-        pending = pending[-50:]  # cap size
-        save_memory("pending_sl_review", pending)
-    except Exception as e:
-        print(f"  [SLReview] Queue error: {e}")
-
-
 def process_pending_sl_reviews():
     """
     Runs every loop. Checks any stop-loss trades queued 30+ minutes ago
@@ -1903,59 +1821,6 @@ def process_pending_sl_reviews():
         save_memory("pending_sl_review", still_pending)
     except Exception as e:
         print(f"  [SLReview] Process error: {e}")
-
-def write_diagnostic_lesson(c) -> str:
-    """
-    Writes a real, human-readable diagnosis of why a trade won or lost,
-    using the actual entry context captured when the trade opened.
-    """
-    context = get_entry_context_for_trade(c.id)
-    pnl = c.pnl or 0
-    won = pnl > 0
-    parts = []
-
-    strategy = context.get("strategy", "unknown")
-    regime   = context.get("regime", "UNKNOWN")
-    session  = context.get("session", "UNKNOWN")
-    atr      = context.get("atr_at_entry")
-    vol_ratio= context.get("volatility_ratio")
-    poc      = context.get("poc")
-    entry    = context.get("entry_price", c.open_fill.price_final)
-
-    if won:
-        parts.append(f"WIN (+${pnl:.2f}) via {strategy}.")
-    else:
-        parts.append(f"LOSS (${pnl:.2f}) via {strategy}.")
-
-    parts.append(f"Entered during {session} session in {regime} regime.")
-
-    if poc is not None:
-        try:
-            poc_distance_pct = abs(entry - poc) / entry * 100
-            if poc_distance_pct < 0.3:
-                parts.append(f"Entry was only {poc_distance_pct:.2f}% from POC (${poc:.2f}) — a thin, weak signal margin.")
-            else:
-                parts.append(f"Entry was {poc_distance_pct:.2f}% from POC (${poc:.2f}) — a clearer signal margin.")
-        except Exception:
-            pass
-
-    if atr is not None:
-        if won:
-            parts.append(f"ATR at entry was ${atr:.2f}.")
-        else:
-            if regime == "CHOPPY":
-                parts.append(f"ATR at entry was ${atr:.2f} in a CHOPPY market — choppy conditions with this strategy historically produce weaker signals.")
-            else:
-                parts.append(f"ATR at entry was ${atr:.2f}.")
-
-    if vol_ratio is not None and vol_ratio > 3:
-        parts.append(f"Recent 5-candle range was {vol_ratio:.1f}x the ATR — unusually volatile right before entry, which can produce false breakouts.")
-
-    if not won and regime == "CHOPPY" and strategy in ("POC_SINGLE", "POC_5M"):
-        parts.append("LESSON: This strategy fires on every candle crossover with no regime filter — CHOPPY markets produce frequent weak crossovers that don't follow through.")
-
-    return " ".join(parts)
-
 
 def get_strategy_for_trade(trade_id: str) -> str:
     """Look up which strategy opened a given trade."""
@@ -2357,77 +2222,6 @@ def run_smc_agent(regime):
         import traceback
         print(f"  [SMC_AGENT] Error: {e}")
         traceback.print_exc()
-
-def run_smc_agent(regime):
-    """Run the 5-agent SMC/ICT trading system."""
-    if is_strategy_paused("SMC_AGENT"):
-        print(f"  [SMC_AGENT] ⏸️ PAUSED")
-        return
-    if db_has_pos():
-        print(f"  [SMC_AGENT] DB has open position — skipping")
-        return
-
-    print(f"\n[SMC_AGENT] {datetime.now().strftime('%H:%M')} — {regime} market")
-    try:
-        from agents.orchestrator import Orchestrator
-        import yfinance as yf
-
-        df_1h = yf.download("GC=F", period="30d", interval="1h", auto_adjust=True, progress=False)
-        if isinstance(df_1h.columns, pd.MultiIndex):
-            df_1h.columns = df_1h.columns.get_level_values(0)
-        df_1h = df_1h.dropna()
-
-        df_5m = yf.download("GC=F", period="2d", interval="5m", auto_adjust=True, progress=False)
-        if isinstance(df_5m.columns, pd.MultiIndex):
-            df_5m.columns = df_5m.columns.get_level_values(0)
-        df_5m = df_5m.dropna()
-
-        if len(df_1h) < 50 or len(df_5m) < 20:
-            print(f"  [SMC_AGENT] Not enough data")
-            return
-
-        portfolio_val = broker.status_report()["portfolio_value"]
-        orch = Orchestrator()
-        decision = orch.run(df_1h, df_5m, portfolio_val)
-
-        print(f"  [SMC_AGENT] Decision: {decision['action']} — {decision['reason']}")
-
-        if decision["action"] in ("LONG", "SHORT"):
-            entry = decision["entry"]
-            sl    = decision["sl"]
-            tp    = decision["tp"]
-
-            sl_pct = abs(entry - sl) / entry
-            tp_pct = abs(entry - tp) / entry
-
-            pos = broker.open_position(GOLD_TICKER, decision["action"], decision["lot_size"], sl_pct, tp_pct)
-            brain.record_trade({
-                "trade_id": pos.id, "symbol": GOLD_TICKER, "side": decision["action"],
-                "open_price": pos.open_fill.price_final, "quantity": pos.quantity,
-                "fees": pos.open_fill.fee_amt, "open_time": pos.open_time,
-                "market_conditions": build_entry_context(df_5m, entry, regime, {
-                    "strategy": "SMC_AGENT",
-                    "confluence": decision.get("confluence", []),
-                    "rr": decision.get("rr"),
-                }),
-            })
-            save_memory("open_positions", {pos.id: {
-                "id": pos.id, "symbol": GOLD_TICKER, "side": decision["action"],
-                "qty": pos.quantity, "open_price": pos.open_fill.price_final,
-                "stop_loss": pos.stop_loss, "take_profit": pos.take_profit,
-                "open_time": pos.open_time, "strategy": "SMC_AGENT",
-            }})
-            print(f"  [SMC_AGENT] → {decision['action']} at ${pos.open_fill.price_final:,.2f} | SL=${pos.stop_loss:,.2f} | TP=${pos.take_profit:,.2f} | R:R={decision['rr']}")
-            try:
-                notify_trade_opened(side=decision["action"], price=pos.open_fill.price_final, sl=pos.stop_loss, tp=pos.take_profit, qty=pos.quantity, strategy="SMC_AGENT")
-            except Exception as _ne:
-                print(f"  [Notifier] {_ne}")
-
-    except Exception as e:
-        import traceback
-        print(f"  [SMC_AGENT] Error: {e}")
-        traceback.print_exc()
-
 
 def run_poc_single(regime):
     if is_strategy_paused("POC_SINGLE"):
