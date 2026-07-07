@@ -5,7 +5,7 @@ Real traders reduce size and get more selective after losses.
 Self-evolving: learns optimal recovery thresholds.
 """
 from datetime import datetime, timezone
-from database import load_memory, save_memory
+from database import load_memory, save_memory, get_conn
 
 
 class PsychologyAgent:
@@ -28,8 +28,7 @@ class PsychologyAgent:
             "drawdown_pct": 0,
         }
         try:
-            import psycopg2
-            conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+            conn = get_conn()
             cur = conn.cursor()
 
             # Get recent trade outcomes

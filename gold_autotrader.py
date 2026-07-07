@@ -12,13 +12,6 @@ from strategies.poc_single_candle_strategy import POCSingleCandleStrategy, get_a
 from notifier import notify_trade_opened, notify_trade_closed
 from circuit_breaker import CircuitBreaker
 
-from circuit_breaker import CircuitBreaker
-
-from notifier import notify_trade_opened, notify_trade_closed
-from circuit_breaker import CircuitBreaker
-
-from circuit_breaker import CircuitBreaker
-
 from news_guard import safe_to_trade, get_upcoming_high_impact
 from brain import BotBrain
 from database import init_db, get_all_trades, save_memory, load_memory
@@ -567,7 +560,8 @@ def get_streak_adjusted_lot_size(strategy_name: str) -> float:
     base_lot = get_lot_size()
     try:
         import psycopg2
-        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        from database import get_conn
+        conn = get_conn()
         cur = conn.cursor()
         cur.execute("""
             SELECT pnl FROM trades
@@ -725,9 +719,9 @@ def check_and_save_stops():
 
         try:
             strategy_name = get_strategy_for_trade(c.id)
-            if strategy_name == "SMC_AGENT":
-                check_rapid_loss_streak("SMC_AGENT")
-                check_and_auto_pause_strategy("SMC_AGENT")
+            if strategy_name and strategy_name != "unknown":
+                check_rapid_loss_streak(strategy_name)
+                check_and_auto_pause_strategy(strategy_name)
         except Exception as spe:
             print(f"  [SMCAgent] Self-pause hook error: {spe}")
 
@@ -961,85 +955,8 @@ def analyze_cross_strategy_correlation(strategy_name: str) -> list:
     findings = []
     try:
         import psycopg2
-        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
-        cur = conn.cursor()
-        cur.execute("""
-            SELECT side, pnl, market_conditions FROM trades
-            WHERE close_price IS NOT NULL AND pnl IS NOT NULL
-            AND market_conditions->>'strategy' = %s
-            ORDER BY id DESC LIMIT 100
-        """, (strategy_name,))
-        rows = cur.fetchall()
-
-        if len(rows) < MIN_BUCKET_SIZE * 2:
-            cur.close(); conn.close()
-            return findings
-
-        cur.execute("""
-            SELECT side, pnl, created_at FROM trades
-            WHERE close_price IS NOT NULL AND pnl IS NOT NULL
-            AND market_conditions->>'strategy' != %s
-            ORDER BY id DESC LIMIT 200
-        """, (strategy_name,))
-        other_rows = cur.fetchall()
-        cur.close(); conn.close()
-
-        agree_pnls = []
-        disagree_pnls = []
-
-        for side, pnl, mc in rows:
-            mc = mc or {}
-            entry_time_str = mc.get("entry_price")  # placeholder reuse not ideal but no timestamp stored separately
-            # Find any other-strategy trade closed within +/- 2 hours with matching/opposite side
-            # Using created_at proxy comparison is approximate but directionally useful
-            nearby_other_sides = [o_side for o_side, o_pnl, o_time in other_rows]
-            if not nearby_other_sides:
-                continue
-            agree_count = sum(1 for s in nearby_other_sides if s == side)
-            disagree_count = sum(1 for s in nearby_other_sides if s != side)
-            if agree_count > disagree_count:
-                agree_pnls.append(pnl)
-            else:
-                disagree_pnls.append(pnl)
-
-        if len(agree_pnls) >= MIN_BUCKET_SIZE and len(disagree_pnls) >= MIN_BUCKET_SIZE:
-            agree_wins = sum(1 for p in agree_pnls if p > 0)
-            disagree_wins = sum(1 for p in disagree_pnls if p > 0)
-            agree_rate = (agree_wins / len(agree_pnls)) * 100
-            disagree_rate = (disagree_wins / len(disagree_pnls)) * 100
-            gap = agree_rate - disagree_rate
-            if abs(gap) >= MIN_WIN_RATE_GAP:
-                if gap > 0:
-                    findings.append(
-                        f"Agreement with other strategies: {agree_rate:.0f}% win rate over {len(agree_pnls)} trades "
-                        f"vs {disagree_rate:.0f}% when disagreeing over {len(disagree_pnls)} trades — "
-                        f"this strategy performs much better when other strategies are trading the same direction."
-                    )
-                else:
-                    findings.append(
-                        f"Disagreement with other strategies: {disagree_rate:.0f}% win rate over {len(disagree_pnls)} trades "
-                        f"vs {agree_rate:.0f}% when agreeing over {len(agree_pnls)} trades — "
-                        f"this strategy performs better when going against the crowd, possibly catching reversals."
-                    )
-
-    except Exception as e:
-        print(f"  [CrossStrategy] Error: {e}")
-
-    return findings
-
-
-def analyze_cross_strategy_correlation(strategy_name: str) -> list:
-    """
-    Checks if this strategy performs differently depending on whether
-    other strategies' last known signal agreed or disagreed with its direction.
-    Only reports findings with sufficient sample size (5+ trades per bucket).
-    """
-    MIN_BUCKET_SIZE = 5
-    MIN_WIN_RATE_GAP = 15
-    findings = []
-    try:
-        import psycopg2
-        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        from database import get_conn
+        conn = get_conn()
         cur = conn.cursor()
         cur.execute("""
             SELECT side, pnl, market_conditions FROM trades
@@ -1119,7 +1036,8 @@ def get_entry_context_for_trade(trade_id: str) -> dict:
     """Look up the rich entry context saved when this trade opened."""
     try:
         import psycopg2
-        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        from database import get_conn
+        conn = get_conn()
         cur = conn.cursor()
         cur.execute("SELECT market_conditions FROM trades WHERE trade_id = %s", (trade_id,))
         row = cur.fetchone()
@@ -1269,7 +1187,8 @@ def detect_overtrading_cluster(strategy_name: str) -> str:
 
     try:
         import psycopg2
-        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        from database import get_conn
+        conn = get_conn()
         cur = conn.cursor()
         cur.execute("""
             SELECT pnl, created_at FROM trades
@@ -1355,7 +1274,8 @@ def check_rapid_loss_streak(strategy_name: str):
     """
     try:
         import psycopg2
-        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        from database import get_conn
+        conn = get_conn()
         cur = conn.cursor()
         cur.execute("""
             SELECT pnl FROM trades
@@ -1417,7 +1337,8 @@ def check_and_auto_pause_strategy(strategy_name: str):
         return
     try:
         import psycopg2
-        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        from database import get_conn
+        conn = get_conn()
         cur = conn.cursor()
         cur.execute("""
             SELECT pnl FROM trades
@@ -1481,194 +1402,6 @@ def check_and_auto_pause_strategy(strategy_name: str):
         print(f"  [AutoPause] Check error: {e}")
 
 
-def build_entry_context(df, price: float, regime: str, extra: dict = None) -> dict:
-    """
-    Captures rich market context at the moment of trade entry.
-    Used later to write a real diagnosis instead of a generic lesson.
-    """
-    context = {"regime": regime}
-    try:
-        if df is not None and len(df) >= 14:
-            atr = float((df["High"] - df["Low"]).rolling(14).mean().iloc[-1])
-            context["atr_at_entry"] = round(atr, 2)
-            recent_range = float(df["High"].iloc[-5:].max() - df["Low"].iloc[-5:].min())
-            context["volatility_ratio"] = round(recent_range / atr, 2) if atr > 0 else 0
-        hour_utc = datetime.now(timezone.utc).hour
-        if 0 <= hour_utc < 7:
-            session = "ASIAN"
-        elif 7 <= hour_utc < 12:
-            session = "LONDON"
-        elif 12 <= hour_utc < 17:
-            session = "LONDON_NY_OVERLAP"
-        elif 17 <= hour_utc < 21:
-            session = "NY"
-        else:
-            session = "LATE_NY_ASIAN_PRE"
-        context["session"] = session
-        context["entry_price"] = round(price, 2)
-    except Exception as e:
-        context["context_error"] = str(e)
-    if extra:
-        context.update(extra)
-    return context
-
-
-def analyze_cross_strategy_correlation(strategy_name: str) -> list:
-    """
-    Checks if this strategy performs differently depending on whether
-    other strategies' last known signal agreed or disagreed with its direction.
-    Only reports findings with sufficient sample size (5+ trades per bucket).
-    """
-    MIN_BUCKET_SIZE = 5
-    MIN_WIN_RATE_GAP = 15
-    findings = []
-    try:
-        import psycopg2
-        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
-        cur = conn.cursor()
-        cur.execute("""
-            SELECT side, pnl, market_conditions FROM trades
-            WHERE close_price IS NOT NULL AND pnl IS NOT NULL
-            AND market_conditions->>'strategy' = %s
-            ORDER BY id DESC LIMIT 100
-        """, (strategy_name,))
-        rows = cur.fetchall()
-
-        if len(rows) < MIN_BUCKET_SIZE * 2:
-            cur.close(); conn.close()
-            return findings
-
-        cur.execute("""
-            SELECT side, pnl, created_at FROM trades
-            WHERE close_price IS NOT NULL AND pnl IS NOT NULL
-            AND market_conditions->>'strategy' != %s
-            ORDER BY id DESC LIMIT 200
-        """, (strategy_name,))
-        other_rows = cur.fetchall()
-        cur.close(); conn.close()
-
-        agree_pnls = []
-        disagree_pnls = []
-
-        for side, pnl, mc in rows:
-            mc = mc or {}
-            entry_time_str = mc.get("entry_price")  # placeholder reuse not ideal but no timestamp stored separately
-            # Find any other-strategy trade closed within +/- 2 hours with matching/opposite side
-            # Using created_at proxy comparison is approximate but directionally useful
-            nearby_other_sides = [o_side for o_side, o_pnl, o_time in other_rows]
-            if not nearby_other_sides:
-                continue
-            agree_count = sum(1 for s in nearby_other_sides if s == side)
-            disagree_count = sum(1 for s in nearby_other_sides if s != side)
-            if agree_count > disagree_count:
-                agree_pnls.append(pnl)
-            else:
-                disagree_pnls.append(pnl)
-
-        if len(agree_pnls) >= MIN_BUCKET_SIZE and len(disagree_pnls) >= MIN_BUCKET_SIZE:
-            agree_wins = sum(1 for p in agree_pnls if p > 0)
-            disagree_wins = sum(1 for p in disagree_pnls if p > 0)
-            agree_rate = (agree_wins / len(agree_pnls)) * 100
-            disagree_rate = (disagree_wins / len(disagree_pnls)) * 100
-            gap = agree_rate - disagree_rate
-            if abs(gap) >= MIN_WIN_RATE_GAP:
-                if gap > 0:
-                    findings.append(
-                        f"Agreement with other strategies: {agree_rate:.0f}% win rate over {len(agree_pnls)} trades "
-                        f"vs {disagree_rate:.0f}% when disagreeing over {len(disagree_pnls)} trades — "
-                        f"this strategy performs much better when other strategies are trading the same direction."
-                    )
-                else:
-                    findings.append(
-                        f"Disagreement with other strategies: {disagree_rate:.0f}% win rate over {len(disagree_pnls)} trades "
-                        f"vs {agree_rate:.0f}% when agreeing over {len(agree_pnls)} trades — "
-                        f"this strategy performs better when going against the crowd, possibly catching reversals."
-                    )
-
-    except Exception as e:
-        print(f"  [CrossStrategy] Error: {e}")
-
-    return findings
-
-
-def analyze_cross_strategy_correlation(strategy_name: str) -> list:
-    """
-    Checks if this strategy performs differently depending on whether
-    other strategies' last known signal agreed or disagreed with its direction.
-    Only reports findings with sufficient sample size (5+ trades per bucket).
-    """
-    MIN_BUCKET_SIZE = 5
-    MIN_WIN_RATE_GAP = 15
-    findings = []
-    try:
-        import psycopg2
-        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
-        cur = conn.cursor()
-        cur.execute("""
-            SELECT side, pnl, market_conditions FROM trades
-            WHERE close_price IS NOT NULL AND pnl IS NOT NULL
-            AND market_conditions->>'strategy' = %s
-            ORDER BY id DESC LIMIT 100
-        """, (strategy_name,))
-        rows = cur.fetchall()
-
-        if len(rows) < MIN_BUCKET_SIZE * 2:
-            cur.close(); conn.close()
-            return findings
-
-        cur.execute("""
-            SELECT side, pnl, created_at FROM trades
-            WHERE close_price IS NOT NULL AND pnl IS NOT NULL
-            AND market_conditions->>'strategy' != %s
-            ORDER BY id DESC LIMIT 200
-        """, (strategy_name,))
-        other_rows = cur.fetchall()
-        cur.close(); conn.close()
-
-        agree_pnls = []
-        disagree_pnls = []
-
-        for side, pnl, mc in rows:
-            mc = mc or {}
-            entry_time_str = mc.get("entry_price")  # placeholder reuse not ideal but no timestamp stored separately
-            # Find any other-strategy trade closed within +/- 2 hours with matching/opposite side
-            # Using created_at proxy comparison is approximate but directionally useful
-            nearby_other_sides = [o_side for o_side, o_pnl, o_time in other_rows]
-            if not nearby_other_sides:
-                continue
-            agree_count = sum(1 for s in nearby_other_sides if s == side)
-            disagree_count = sum(1 for s in nearby_other_sides if s != side)
-            if agree_count > disagree_count:
-                agree_pnls.append(pnl)
-            else:
-                disagree_pnls.append(pnl)
-
-        if len(agree_pnls) >= MIN_BUCKET_SIZE and len(disagree_pnls) >= MIN_BUCKET_SIZE:
-            agree_wins = sum(1 for p in agree_pnls if p > 0)
-            disagree_wins = sum(1 for p in disagree_pnls if p > 0)
-            agree_rate = (agree_wins / len(agree_pnls)) * 100
-            disagree_rate = (disagree_wins / len(disagree_pnls)) * 100
-            gap = agree_rate - disagree_rate
-            if abs(gap) >= MIN_WIN_RATE_GAP:
-                if gap > 0:
-                    findings.append(
-                        f"Agreement with other strategies: {agree_rate:.0f}% win rate over {len(agree_pnls)} trades "
-                        f"vs {disagree_rate:.0f}% when disagreeing over {len(disagree_pnls)} trades — "
-                        f"this strategy performs much better when other strategies are trading the same direction."
-                    )
-                else:
-                    findings.append(
-                        f"Disagreement with other strategies: {disagree_rate:.0f}% win rate over {len(disagree_pnls)} trades "
-                        f"vs {agree_rate:.0f}% when agreeing over {len(agree_pnls)} trades — "
-                        f"this strategy performs better when going against the crowd, possibly catching reversals."
-                    )
-
-    except Exception as e:
-        print(f"  [CrossStrategy] Error: {e}")
-
-    return findings
-
-
 def analyze_strategy_patterns(strategy_name: str) -> list:
     """
     Looks for real, sample-size-confident patterns in a strategy's trade history.
@@ -1684,7 +1417,8 @@ def analyze_strategy_patterns(strategy_name: str) -> list:
     findings = []
     try:
         import psycopg2
-        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        from database import get_conn
+        conn = get_conn()
         cur = conn.cursor()
         cur.execute("""
             SELECT pnl, market_conditions, created_at FROM trades
@@ -1746,87 +1480,12 @@ def analyze_strategy_patterns(strategy_name: str) -> list:
     return findings
 
 
-def is_strategy_paused(strategy_name: str) -> bool:
-    """Check if a strategy has been auto-paused due to poor performance."""
-    try:
-        paused = load_memory("paused_strategies", {})
-        return strategy_name in paused
-    except Exception:
-        return False
-
-
-def get_entry_context_for_trade(trade_id: str) -> dict:
-    """Look up the rich entry context saved when this trade opened."""
-    try:
-        import psycopg2
-        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
-        cur = conn.cursor()
-        cur.execute("SELECT market_conditions FROM trades WHERE trade_id = %s", (trade_id,))
-        row = cur.fetchone()
-        cur.close(); conn.close()
-        return row[0] if row and row[0] else {}
-    except Exception:
-        return {}
-
-def process_pending_sl_reviews():
-    """
-    Runs every loop. Checks any stop-loss trades queued 30+ minutes ago
-    and writes a real SL-too-tight vs signal-wrong diagnosis.
-    """
-    try:
-        pending = load_memory("pending_sl_review", [])
-        if not pending:
-            return
-        still_pending = []
-        now = datetime.now(timezone.utc)
-        tick = feed.get_price(GOLD_TICKER)
-        current_price = tick["price"]
-
-        for item in pending:
-            queued_at = datetime.fromisoformat(item["queued_at"])
-            elapsed_min = (now - queued_at).total_seconds() / 60
-
-            if elapsed_min < 30:
-                still_pending.append(item)
-                continue
-
-            side = item["side"]
-            stop_price = item["stop_price"]
-
-            if side == "LONG":
-                reversed_back = current_price > stop_price
-                diag = (
-                    f"SL-TOO-TIGHT: stopped LONG at ${stop_price:.2f}, 30min later price is ${current_price:.2f} — price recovered above stop, the signal may have been right, just needed more room."
-                    if reversed_back else
-                    f"SIGNAL-WRONG: stopped LONG at ${stop_price:.2f}, 30min later price is ${current_price:.2f} — price kept falling, the original signal looks incorrect."
-                )
-            else:
-                reversed_back = current_price < stop_price
-                diag = (
-                    f"SL-TOO-TIGHT: stopped SHORT at ${stop_price:.2f}, 30min later price is ${current_price:.2f} — price recovered below stop, the signal may have been right, just needed more room."
-                    if reversed_back else
-                    f"SIGNAL-WRONG: stopped SHORT at ${stop_price:.2f}, 30min later price is ${current_price:.2f} — price kept rising, the original signal looks incorrect."
-                )
-
-            print(f"  [SLReview] {diag}")
-            sl_reviews = load_memory("sl_review_results", [])
-            sl_reviews.append({
-                "time": now.isoformat(),
-                "trade_id": item["trade_id"],
-                "diagnosis": diag,
-            })
-            sl_reviews = sl_reviews[-100:]
-            save_memory("sl_review_results", sl_reviews)
-
-        save_memory("pending_sl_review", still_pending)
-    except Exception as e:
-        print(f"  [SLReview] Process error: {e}")
-
 def get_strategy_for_trade(trade_id: str) -> str:
     """Look up which strategy opened a given trade."""
     try:
         import psycopg2
-        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        from database import get_conn
+        conn = get_conn()
         cur = conn.cursor()
         cur.execute("SELECT market_conditions FROM trades WHERE trade_id = %s", (trade_id,))
         row = cur.fetchone()
@@ -1836,79 +1495,6 @@ def get_strategy_for_trade(trade_id: str) -> str:
         return "unknown"
     except Exception:
         return "unknown"
-
-
-def check_and_auto_pause_strategy(strategy_name: str):
-    """
-    After a trade closes, check this strategy's recent performance.
-    Auto-pause if win rate < 30% over last 10+ trades.
-    """
-    if strategy_name == "unknown":
-        return
-    try:
-        import psycopg2
-        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
-        cur = conn.cursor()
-        cur.execute("""
-            SELECT pnl FROM trades
-            WHERE close_price IS NOT NULL AND pnl IS NOT NULL
-            AND market_conditions->>'strategy' = %s
-            ORDER BY id DESC LIMIT 20
-        """, (strategy_name,))
-        rows = cur.fetchall()
-        cur.close(); conn.close()
-
-        if len(rows) < 20:
-            return  # not enough data yet
-
-        wins = sum(1 for r in rows if r[0] > 0)
-        win_rate = wins / len(rows)
-
-        # Run pattern analysis regardless of pause decision - genuine self-reflection
-        try:
-            findings = analyze_strategy_patterns(strategy_name)
-            try:
-                cross_findings = analyze_cross_strategy_correlation(strategy_name)
-                findings = findings + cross_findings
-            except Exception as ce:
-                print(f"  [CrossStrategy] Hook error: {ce}")
-            if findings:
-                all_findings = load_memory("strategy_findings", {})
-                all_findings[strategy_name] = {
-                    "updated_at": datetime.now().isoformat(),
-                    "findings": findings,
-                }
-                save_memory("strategy_findings", all_findings)
-                print(f"  [PatternAnalysis] {strategy_name}:")
-                for f in findings:
-                    print(f"    - {f}")
-                update_self_imposed_rules_from_findings(strategy_name, findings)
-        except Exception as fe:
-            print(f"  [PatternAnalysis] Hook error: {fe}")
-
-        if win_rate < 0.30:
-            paused = load_memory("paused_strategies", {})
-            if strategy_name not in paused:
-                findings = analyze_strategy_patterns(strategy_name)
-                findings_text = "\n".join(f"- {f}" for f in findings) if findings else "No clear pattern found yet — may just be a generally weak strategy."
-                paused[strategy_name] = {
-                    "paused_at": datetime.now().isoformat(),
-                    "win_rate": round(win_rate * 100, 1),
-                    "reason": f"Win rate {win_rate*100:.1f}% over last 10 trades — below 30% threshold",
-                    "findings": findings,
-                }
-                save_memory("paused_strategies", paused)
-                print(f"  [AutoPause] ⛔ {strategy_name} auto-paused — win rate {win_rate*100:.1f}%")
-                try:
-                    from notifier import send_email
-                    send_email(
-                        f"⛔ Gold Bot — {strategy_name} auto-paused",
-                        f"Strategy {strategy_name} has been automatically paused.\n\nWin rate over last 10 trades: {win_rate*100:.1f}%\nThreshold: 30%\n\nPattern findings:\n{findings_text}\n\nThe bot will no longer open new trades with this strategy until manually re-enabled."
-                    )
-                except Exception:
-                    pass
-    except Exception as e:
-        print(f"  [AutoPause] Check error: {e}")
 
 
 def is_kill_switch_active() -> bool:
@@ -2121,10 +1707,7 @@ def run_london(regime):
 
 
 def run_smc_agent(regime):
-    """Run the 5-agent SMC/ICT trading system."""
-    if is_strategy_paused("SMC_AGENT"):
-        print(f"  [SMC_AGENT] ⏸️ PAUSED")
-        return
+    """Run the 15-agent orchestrator, which selects and executes the best of the 27 library strategies."""
     if db_has_pos():
         print(f"  [SMC_AGENT] DB has open position — skipping")
         return
@@ -2170,7 +1753,8 @@ def run_smc_agent(regime):
         except Exception as _pe:
             print(f"  [PsychologyAgent] Hook error: {_pe}")
 
-        print(f"  [SMC_AGENT] Decision: {decision['action']} — {decision['reason']}")
+        strategy_name = decision.get("strategy_name", "SMC_AGENT")
+        print(f"  [SMC_AGENT] Decision: {decision['action']} — {decision['reason']} (strategy={strategy_name})")
 
         if decision["action"] in ("LONG", "SHORT"):
             entry = decision["entry"]
@@ -2186,7 +1770,7 @@ def run_smc_agent(regime):
                 "open_price": pos.open_fill.price_final, "quantity": pos.quantity,
                 "fees": pos.open_fill.fee_amt, "open_time": pos.open_time,
                 "market_conditions": build_entry_context(df_5m, entry, regime, {
-                    "strategy": "SMC_AGENT",
+                    "strategy": strategy_name,
                     "confluence": decision.get("confluence", []),
                     "rr": decision.get("rr"),
                 }),
@@ -2203,7 +1787,7 @@ def run_smc_agent(regime):
                 "id": pos.id, "symbol": GOLD_TICKER, "side": decision["action"],
                 "qty": pos.quantity, "open_price": pos.open_fill.price_final,
                 "stop_loss": pos.stop_loss, "take_profit": pos.take_profit,
-                "open_time": pos.open_time, "strategy": "SMC_AGENT",
+                "open_time": pos.open_time, "strategy": strategy_name,
             }})
             print(f"  [SMC_AGENT] → {decision['action']} at ${pos.open_fill.price_final:,.2f} | SL=${pos.stop_loss:,.2f} | TP=${pos.take_profit:,.2f} | R:R={decision['rr']}")
             try:
@@ -2214,7 +1798,7 @@ def run_smc_agent(regime):
             except Exception as _ae:
                 print(f"  [AgentMemory] Signal record error: {_ae}")
             try:
-                notify_trade_opened(side=decision["action"], price=pos.open_fill.price_final, sl=pos.stop_loss, tp=pos.take_profit, qty=pos.quantity, strategy="SMC_AGENT")
+                notify_trade_opened(side=decision["action"], price=pos.open_fill.price_final, sl=pos.stop_loss, tp=pos.take_profit, qty=pos.quantity, strategy=strategy_name)
             except Exception as _ne:
                 print(f"  [Notifier] {_ne}")
 

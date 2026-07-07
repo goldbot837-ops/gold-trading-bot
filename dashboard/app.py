@@ -3,6 +3,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from flask import Flask, redirect, render_template_string, jsonify, request, session, Response
 from shared_state import feed, broker
+from database import get_conn
 
 DASHBOARD_HTML = open(os.path.join(os.path.dirname(__file__), "templates", "index.html")).read()
 
@@ -22,7 +23,8 @@ equity_history = [10000.0]
 def safe_load_memory(key, default):
     try:
         import psycopg2
-        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        from database import get_conn
+        conn = get_conn()
         cur = conn.cursor()
         cur.execute("SELECT value FROM bot_memory WHERE key=%s", (key,))
         row = cur.fetchone()
@@ -131,7 +133,8 @@ def index_old_disabled():
         # Read all stats from database — single source of truth
         try:
             import psycopg2
-            conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+            from database import get_conn
+            conn = get_conn()
             cur = conn.cursor()
 
             # Open positions
@@ -189,7 +192,7 @@ def index_old_disabled():
             # Update equity history from DB
             try:
                 import psycopg2
-                conn_eq = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+                conn_eq = get_conn()
                 cur_eq = conn_eq.cursor()
                 cur_eq.execute("SELECT pnl FROM trades WHERE close_price IS NOT NULL AND pnl IS NOT NULL ORDER BY id ASC")
                 rows_eq = cur_eq.fetchall()
@@ -206,8 +209,7 @@ def index_old_disabled():
         # Force read open positions directly from DB
         try:
             import psycopg2
-            db_url = "postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway"
-            conn = psycopg2.connect(db_url)
+            conn = get_conn()
             cur = conn.cursor()
             cur.execute("SELECT value FROM bot_memory WHERE key='open_positions'")
             row = cur.fetchone()
@@ -236,7 +238,8 @@ def index_old_disabled():
         # Read trade history from database
         try:
             import psycopg2
-            conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+            from database import get_conn
+            conn = get_conn()
             cur = conn.cursor()
             cur.execute("""
                 SELECT trade_id, side, open_price, close_price, pnl,
@@ -302,7 +305,7 @@ def close(pos_id):
     try:
         # Also clear from DB so worker stops tracking it
         import psycopg2, json
-        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        conn = get_conn()
         cur = conn.cursor()
         cur.execute("SELECT value FROM bot_memory WHERE key='open_positions'")
         row = cur.fetchone()
@@ -327,7 +330,7 @@ def adjust_sl_tp():
         new_sl = data.get("sl")
         new_tp = data.get("tp")
 
-        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        conn = get_conn()
         cur = conn.cursor()
         cur.execute("SELECT value FROM bot_memory WHERE key='open_positions'")
         row = cur.fetchone()
@@ -354,7 +357,8 @@ def strategy_status():
     """
     try:
         import psycopg2
-        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        from database import get_conn
+        conn = get_conn()
         cur = conn.cursor()
 
         cur.execute("SELECT value FROM bot_memory WHERE key='paused_strategies'")
@@ -427,7 +431,8 @@ def strategy_status():
 def kill_switch_get():
     try:
         import psycopg2
-        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        from database import get_conn
+        conn = get_conn()
         cur = conn.cursor()
         cur.execute("SELECT value FROM bot_memory WHERE key='kill_switch'")
         row = cur.fetchone()
@@ -443,7 +448,7 @@ def kill_switch_post():
         import psycopg2, json
         data = request.get_json(force=True)
         activate = bool(data.get("activate", True))
-        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        conn = get_conn()
         cur = conn.cursor()
         cur.execute("INSERT INTO bot_memory (key, value, updated_at) VALUES (%s, %s, NOW()) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_at=NOW()", ("kill_switch", json.dumps({"active": activate})))
         conn.commit(); cur.close(); conn.close()
@@ -455,7 +460,8 @@ def kill_switch_post():
 def get_self_tuning_mode_status():
     try:
         import psycopg2
-        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        from database import get_conn
+        conn = get_conn()
         cur = conn.cursor()
         cur.execute("SELECT value FROM bot_memory WHERE key='self_tuning_settings'")
         row = cur.fetchone()
@@ -471,7 +477,7 @@ def set_self_tuning_mode():
         import psycopg2, json
         data = request.get_json(force=True)
         dry_run = bool(data.get("dry_run", True))
-        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        conn = get_conn()
         cur = conn.cursor()
         cur.execute("INSERT INTO bot_memory (key, value, updated_at) VALUES (%s, %s, NOW()) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_at=NOW()", ("self_tuning_settings", json.dumps({"dry_run": dry_run})))
         conn.commit(); cur.close(); conn.close()
@@ -483,7 +489,8 @@ def set_self_tuning_mode():
 def rule_probe_status():
     try:
         import psycopg2
-        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        from database import get_conn
+        conn = get_conn()
         cur = conn.cursor()
         cur.execute("SELECT value FROM bot_memory WHERE key='rule_probe_state'")
         row1 = cur.fetchone()
@@ -501,7 +508,8 @@ def rule_probe_status():
 def tuning_recommendations():
     try:
         import psycopg2
-        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        from database import get_conn
+        conn = get_conn()
         cur = conn.cursor()
         cur.execute("SELECT value FROM bot_memory WHERE key='tuning_recommendations'")
         row = cur.fetchone()
@@ -516,7 +524,8 @@ def tuning_recommendations():
 def self_imposed_rules():
     try:
         import psycopg2
-        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        from database import get_conn
+        conn = get_conn()
         cur = conn.cursor()
         cur.execute("SELECT value FROM bot_memory WHERE key='self_imposed_rules'")
         row = cur.fetchone()
@@ -530,7 +539,8 @@ def self_imposed_rules():
 def sl_review_results():
     try:
         import psycopg2
-        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        from database import get_conn
+        conn = get_conn()
         cur = conn.cursor()
         cur.execute("SELECT value FROM bot_memory WHERE key='sl_review_results'")
         row = cur.fetchone()
@@ -545,7 +555,8 @@ def sl_review_results():
 def strategy_findings():
     try:
         import psycopg2
-        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        from database import get_conn
+        conn = get_conn()
         cur = conn.cursor()
         cur.execute("SELECT value FROM bot_memory WHERE key='strategy_findings'")
         row = cur.fetchone()
@@ -559,7 +570,8 @@ def strategy_findings():
 def diagnostic_lessons():
     try:
         import psycopg2
-        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        from database import get_conn
+        conn = get_conn()
         cur = conn.cursor()
         cur.execute("SELECT value FROM bot_memory WHERE key='diagnostic_lessons'")
         row = cur.fetchone()
@@ -574,7 +586,8 @@ def diagnostic_lessons():
 def paused_strategies():
     try:
         import psycopg2
-        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        from database import get_conn
+        conn = get_conn()
         cur = conn.cursor()
         cur.execute("SELECT value FROM bot_memory WHERE key='paused_strategies'")
         row = cur.fetchone()
@@ -590,7 +603,7 @@ def resume_strategy():
         import psycopg2, json
         data = request.get_json(force=True)
         strat = data.get("strategy")
-        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        conn = get_conn()
         cur = conn.cursor()
         cur.execute("SELECT value FROM bot_memory WHERE key='paused_strategies'")
         row = cur.fetchone()
@@ -608,7 +621,8 @@ def resume_strategy():
 def monitor_report():
     try:
         import psycopg2
-        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        from database import get_conn
+        conn = get_conn()
         cur = conn.cursor()
         cur.execute("SELECT value FROM bot_memory WHERE key='monitor_reports'")
         row = cur.fetchone()
@@ -623,7 +637,8 @@ def monitor_report():
 def agent_performance():
     try:
         import psycopg2
-        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        from database import get_conn
+        conn = get_conn()
         cur = conn.cursor()
         cur.execute("SELECT value FROM bot_memory WHERE key='agent_memory'")
         row = cur.fetchone()
@@ -680,7 +695,8 @@ def agent_performance():
 def strategy_performance():
     try:
         import psycopg2
-        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        from database import get_conn
+        conn = get_conn()
         cur = conn.cursor()
         cur.execute("""
             SELECT market_conditions, pnl
@@ -775,7 +791,7 @@ def daily_summary():
     try:
         import psycopg2
         from datetime import datetime, timedelta
-        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        conn = get_conn()
         cur = conn.cursor()
 
         today = datetime.utcnow().date()
@@ -821,7 +837,8 @@ def chart_data():
 def live_pnl():
     try:
         import psycopg2
-        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        from database import get_conn
+        conn = get_conn()
         cur = conn.cursor()
         cur.execute("SELECT value FROM bot_memory WHERE key='open_positions'")
         row = cur.fetchone()
@@ -896,7 +913,8 @@ def positions_data():
     """Direct DB read for open positions - no broker memory involved."""
     try:
         import psycopg2
-        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        from database import get_conn
+        conn = get_conn()
         cur = conn.cursor()
         cur.execute("SELECT value FROM bot_memory WHERE key='open_positions'")
         row = cur.fetchone()
@@ -1028,7 +1046,7 @@ def set_lot_size():
         lot = float(data.get("lot_size", 0.02))
         if lot < 0.01 or lot > 1.0:
             return jsonify({"error": "Lot size must be between 0.01 and 1.0"}), 400
-        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        conn = get_conn()
         cur = conn.cursor()
         cur.execute("INSERT INTO bot_memory (key, value, updated_at) VALUES (%s, %s, NOW()) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_at=NOW()", ("user_settings", json.dumps({"lot_size": lot})))
         conn.commit(); cur.close(); conn.close()
@@ -1041,7 +1059,8 @@ def set_lot_size():
 def get_lot_size():
     try:
         import psycopg2
-        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        from database import get_conn
+        conn = get_conn()
         cur = conn.cursor()
         cur.execute("SELECT value FROM bot_memory WHERE key='user_settings'")
         row = cur.fetchone()

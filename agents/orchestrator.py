@@ -11,7 +11,6 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from agents.news_agent import NewsAgent
 from agents.market_agent import MarketAgent
 from agents.risk_agent import RiskAgent
-from strategies.smc_agent import SMCAgent
 from agents.agent_memory import (
     record_agent_signal, get_agent_confidence_multiplier
 )
@@ -22,7 +21,6 @@ from agents.weekly_bias_agent import WeeklyBiasAgent
 from agents.volatility_filter_agent import VolatilityFilterAgent
 from agents.psychology_agent import PsychologyAgent
 from agents.market_conditions_agent import MarketConditionsAgent
-from agents.position_scaling_agent import PositionScalingAgent
 from agents.quality_scorer import TradeQualityScorer
 from agents.strategy_selector_agent import StrategySelectorAgent
 
@@ -33,7 +31,6 @@ class Orchestrator:
     def __init__(self):
         self.news_agent   = NewsAgent()
         self.market_agent = MarketAgent()
-        self.smc_agent    = SMCAgent()
         self.risk_agent   = RiskAgent()
         self.volume_agent     = VolumeAgent()
         self.mtf_agent        = MTFAgent()
@@ -42,7 +39,6 @@ class Orchestrator:
         self.volatility_filter    = VolatilityFilterAgent()
         self.psychology_agent     = PsychologyAgent()
         self.market_conditions    = MarketConditionsAgent()
-        self.position_scaling     = PositionScalingAgent()
         self.quality_scorer       = TradeQualityScorer()
         self.strategy_selector    = StrategySelectorAgent()
 
@@ -212,16 +208,23 @@ class Orchestrator:
             quality = {"score": 50, "grade": "B DECENT", "size_mult": 1.0}
             final_lot = risk["lot_size"]
 
+        # Apply learned agent confidence multipliers (self-evolving sizing)
+        learned_mult = max(0.5, min(1.3, news_multiplier)) * max(0.5, min(1.3, smc_multiplier))
+        final_lot = round(final_lot * learned_mult, 4)
+        final_lot = max(0.01, final_lot)
+        print(f"  [Orchestrator] Learned confidence multiplier applied: {learned_mult:.2f}x (news={news_multiplier:.2f}x, smc={smc_multiplier:.2f}x)")
+
         # All agents agree — execute trade
         return {
-            "action":     signal["signal"],
-            "entry":      signal["entry"],
-            "sl":         signal["sl"],
-            "tp":         signal["tp"],
-            "rr":         signal["rr"],
-            "lot_size":   final_lot,
-            "quality":    quality,
-            "confluence": signal["confluence"],
-            "reason":     signal["reason"],
-            "agents":     {"news": news, "market": market, "signal": signal, "risk": risk}
+            "action":        signal["signal"],
+            "entry":         signal["entry"],
+            "sl":            signal["sl"],
+            "tp":            signal["tp"],
+            "rr":            signal["rr"],
+            "lot_size":      final_lot,
+            "quality":       quality,
+            "confluence":    signal["confluence"],
+            "reason":        signal["reason"],
+            "strategy_name": selection["strategy_name"],
+            "agents":        {"news": news, "market": market, "signal": signal, "risk": risk}
         }

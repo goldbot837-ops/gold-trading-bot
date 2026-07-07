@@ -6,16 +6,18 @@ from datetime import datetime
 def get_conn():
     database_url = os.environ.get("DATABASE_URL") or os.environ.get("RAILWAY_DATABASE_URL")
     if database_url:
-        import urllib.parse
         return psycopg2.connect(database_url, sslmode="require")
-    database_url = "postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@postgres.railway.internal:5432/railway"
-    return psycopg2.connect(database_url)
-    return psycopg2.connect(
-        host     = os.environ.get("PGHOST", "localhost"),
-        port     = os.environ.get("PGPORT", "5432"),
-        user     = os.environ.get("PGUSER", "postgres"),
-        password = os.environ.get("PGPASSWORD", ""),
-        dbname   = os.environ.get("PGDATABASE", "railway"),
+    if os.environ.get("PGHOST"):
+        return psycopg2.connect(
+            host     = os.environ.get("PGHOST", "localhost"),
+            port     = os.environ.get("PGPORT", "5432"),
+            user     = os.environ.get("PGUSER", "postgres"),
+            password = os.environ.get("PGPASSWORD", ""),
+            dbname   = os.environ.get("PGDATABASE", "railway"),
+        )
+    raise RuntimeError(
+        "No database configuration found — set DATABASE_URL (or RAILWAY_DATABASE_URL) "
+        "in the environment."
     )
 
 def init_db():
