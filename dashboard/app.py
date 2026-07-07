@@ -1295,6 +1295,16 @@ drawEquity([10000,9998,9996,9997,9995,9993,9991,9990,9991,9990,9988,9987,9986,99
 </script>
 </body>
 </html>"""
+
+
+@app.route("/")
+def index():
+    if not auth(): return redirect("/login")
+    try:
+        import psycopg2
+        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        cur = conn.cursor()
+        cur.execute("SELECT pnl, side, open_price, close_price, close_reason, market_conditions->'strategy', market_conditions, open_time FROM trades WHERE close_price IS NOT NULL ORDER BY id DESC LIMIT 50")
             rows = cur.fetchall()
             cur.close(); conn.close()
             hist = []
