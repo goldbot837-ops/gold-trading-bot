@@ -45,8 +45,25 @@ class Orchestrator:
     def run(self, df_1h, df_5m, portfolio_value: float = 10000.0) -> dict:
         """
         Runs all agents in sequence and returns final decision.
+        Downloads ALL timeframe data ONCE at the start and reuses across agents.
         """
         print(f"\n[Orchestrator] Running all agents...")
+
+        # Download all extra timeframes ONCE here — never again inside individual agents
+        import yfinance as yf
+        import pandas as pd
+        try:
+            df_daily = yf.download("GC=F", period="1y", interval="1d", auto_adjust=True, progress=False)
+            df_4h    = yf.download("GC=F", period="60d", interval="4h", auto_adjust=True, progress=False)
+            for df in [df_daily, df_4h]:
+                if isinstance(df.columns, pd.MultiIndex):
+                    df.columns = df.columns.get_level_values(0)
+            df_daily = df_daily.dropna()
+            df_4h    = df_4h.dropna()
+            print(f"  [Orchestrator] Data loaded: Daily={len(df_daily)}bars 4H={len(df_4h)}bars 1H={len(df_1h)}bars 5M={len(df_5m)}bars")
+        except Exception as _de:
+            print(f"  [Orchestrator] Data download error: {_de}")
+            df_daily = df_4h = None
 
         # Agent 1: News
         news = self.news_agent.analyze()
@@ -77,12 +94,8 @@ class Orchestrator:
         correlation = self.correlation_agent.analyze(signal.get("signal", "NONE") if "signal" in dir() else "NONE")
         print(f"  [CorrelationAgent] DXY={correlation['dxy_change']}% | Confirmed={correlation['confirmed']} | {correlation['reason']}")
 
-        # Agent 11: Weekly bias
-        import yfinance as yf
-        df_daily_wb = yf.download("GC=F", period="30d", interval="1d", auto_adjust=True, progress=False)
-        if hasattr(df_daily_wb.columns, 'get_level_values'):
-            df_daily_wb.columns = df_daily_wb.columns.get_level_values(0)
-        weekly = self.weekly_bias_agent.analyze(df_daily_wb)
+        # Agent 11: Weekly bias (uses pre-downloaded daily data)
+        weekly = self.weekly_bias_agent.analyze(df_daily)
         print(f"  [WeeklyBias]       Bias={weekly['bias']} | Confidence={weekly['confidence']} | {weekly['reason']}")
 
         # Agent 12: Market open volatility filter
@@ -97,13 +110,7 @@ class Orchestrator:
         if not volume["confirmed"]:
             return {"action": "SKIP", "reason": f"VolumeAgent rejected: {volume['reason']}", "agents": {"news": news, "volume": volume}}
 
-        # Agent 8: MTF confluence
-        import yfinance as yf
-        df_daily = yf.download("GC=F", period="1y", interval="1d", auto_adjust=True, progress=False)
-        df_4h    = yf.download("GC=F", period="60d", interval="4h", auto_adjust=True, progress=False)
-        for df in [df_daily, df_4h]:
-            if hasattr(df.columns, 'get_level_values'):
-                df.columns = df.columns.get_level_values(0)
+        # Agent 8: MTF confluence (uses pre-downloaded data)
         mtf = self.mtf_agent.analyze(df_daily, df_4h, df_1h, df_5m)
         print(f"  [MTFAgent]     Bias={mtf['bias']} | Score={mtf['score']} | Allow={mtf['allow']} | {mtf['reason']}")
         if not mtf["allow"]:
