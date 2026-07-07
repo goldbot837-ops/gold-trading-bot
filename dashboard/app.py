@@ -1,7 +1,7 @@
 import sys, os, threading, time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from flask import Flask, redirect, render_template_string, jsonify, request, session
+from flask import Flask, redirect, render_template_string, render_template, jsonify, request, session
 from shared_state import feed, broker
 from config import STOP_LOSS_PCT, TAKE_PROFIT_PCT
 from dataclasses import asdict
@@ -1479,7 +1479,7 @@ def index():
         lessons_raw = params.get("total_lessons", [])
         lessons  = [LV(l) for l in reversed(lessons_raw[-10:])]
         tdkey = os.environ.get('TWELVE_DATA_API_KEY', '')
-        return MAIN
+        return render_template("index.html")
     except Exception as e:
         import traceback
         return f"<pre style='color:white;background:#111;padding:20px'>{traceback.format_exc()}</pre>", 500

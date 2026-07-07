@@ -1,0 +1,1216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GoldBot v3.0 · Neural Trading Terminal</title>
+<link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Inter:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+:root{
+--bg:#020914;--bg2:#050d1a;--bg3:#071223;
+--cyan:#00d4ff;--cyan2:#00a8cc;--cdim:#00d4ff18;
+--gold:#ffd700;--gdim:#ffd70018;
+--red:#ff2d55;--rdim:#ff2d5518;
+--green:#00ff88;--grdim:#00ff8818;
+--purple:#b44dff;--pdim:#b44dff18;
+--text:#e8f4fd;--text2:#7a9bb5;--text3:#3d5a72;
+--border:#0d2a3e;--border2:#1a3f5c;
+}
+html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);font-family:"Inter",sans-serif}
+.scanline{position:fixed;top:0;left:0;right:0;height:1px;background:linear-gradient(90deg,transparent 0%,var(--cyan) 50%,transparent 100%);animation:scanmove 6s linear infinite;z-index:999;opacity:0.4;pointer-events:none}
+@keyframes scanmove{0%{top:0;opacity:0.4}100%{top:100vh;opacity:0}
+.hdr{display:flex;align-items:center;justify-content:space-between;padding:8px 16px;background:var(--bg2);border-bottom:1px solid var(--border2);height:48px;flex-shrink:0}
+.logo{font-family:"Orbitron",monospace;font-size:16px;font-weight:900;color:var(--cyan);letter-spacing:3px}
+.logo em{color:var(--gold);font-style:normal}
+.hdrstats{display:flex;gap:20px;align-items:center}
+.hs{text-align:right}
+.hs-l{font-size:8px;color:var(--text3);letter-spacing:2px;text-transform:uppercase}
+.hs-v{font-family:"Orbitron",monospace;font-size:12px;font-weight:700}
+.live{display:flex;align-items:center;gap:6px;font-size:9px;color:var(--green);letter-spacing:1px}
+.dot{width:6px;height:6px;background:var(--green);border-radius:50%;animation:blink 1.5s infinite}
+@keyframes blink{0%,100%{opacity:1}50%{opacity:0.3}
+.wrap{display:flex;height:calc(100vh - 48px)}
+.side{width:56px;background:var(--bg2);border-right:1px solid var(--border2);display:flex;flex-direction:column;align-items:center;padding:8px 0;gap:2px;flex-shrink:0;overflow-y:auto}
+.ni{width:40px;height:40px;border-radius:6px;display:flex;flex-direction:column;align-items:center;justify-content:center;cursor:pointer;border:1px solid transparent;transition:all 0.15s;gap:2px}
+.ni:hover{background:var(--cdim);border-color:var(--border2)}
+.ni.on{background:var(--cdim);border-color:var(--cyan)}
+.ni i{font-size:18px;color:var(--text2)}
+.ni.on i{color:var(--cyan)}
+.ni span{font-size:7px;color:var(--text2);letter-spacing:1px;text-transform:uppercase;font-weight:500}
+.ni.on span{color:var(--cyan)}
+.ndiv{width:28px;height:1px;background:var(--border);margin:4px 0}
+.main{flex:1;overflow:hidden;position:relative;display:flex;flex-direction:column}
+.pnl{display:none;flex:1;overflow-y:auto;padding:12px;scrollbar-width:thin;scrollbar-color:var(--border2) transparent}
+.pnl.on{display:flex;flex-direction:column}
+.pnl::-webkit-scrollbar{width:4px}
+.pnl::-webkit-scrollbar-track{background:transparent}
+.pnl::-webkit-scrollbar-thumb{background:var(--border2);border-radius:2px}
+.stitle{font-family:"Orbitron",monospace;font-size:10px;color:var(--cyan);letter-spacing:3px;margin-bottom:10px;display:flex;align-items:center;gap:8px}
+.stitle::after{content:"";flex:1;height:1px;background:linear-gradient(90deg,var(--border2),transparent)}
+.g2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.g3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px}
+.g4{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.g5{display:grid;grid-template-columns:repeat(5,1fr);gap:8px}
+.card{background:var(--bg2);border:1px solid var(--border2);border-radius:8px;padding:12px}
+.ct{font-size:9px;color:var(--text2);letter-spacing:2px;text-transform:uppercase;margin-bottom:6px;display:flex;align-items:center;gap:5px;font-weight:500}
+.ct::before{content:"";width:2px;height:8px;background:var(--cyan);border-radius:1px}
+.mv{font-family:"Orbitron",monospace;font-size:18px;font-weight:700;letter-spacing:1px}
+.ms{font-size:9px;color:var(--text2);margin-top:2px}
+.pos{color:#00ff88}.neg{color:#ff2d55}.neu{color:#00d4ff}.gld{color:#ffd700}.pur{color:#b44dff}
+.tbl{width:100%;border-collapse:collapse;font-size:10px}
+.tbl th{font-size:8px;color:var(--text3);letter-spacing:1px;text-transform:uppercase;padding:5px 6px;border-bottom:1px solid var(--border);text-align:left}
+.tbl td{padding:6px 6px;border-bottom:1px solid var(--border);color:var(--text2)}
+.tbl tr:hover td{background:var(--cdim)}
+.bdg{display:inline-block;padding:1px 6px;border-radius:3px;font-size:8px;font-weight:600;letter-spacing:1px}
+.bg{background:var(--grdim);color:var(--green);border:1px solid var(--green)}
+.br{background:var(--rdim);color:var(--red);border:1px solid var(--red)}
+.bc{background:var(--cdim);color:var(--cyan);border:1px solid var(--cyan)}
+.bo{background:var(--gdim);color:var(--gold);border:1px solid var(--gold)}
+.bp{background:var(--pdim);color:var(--purple);border:1px solid var(--purple)}
+.agrid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.acard{background:var(--bg3);border:1px solid var(--border);border-radius:6px;padding:8px;position:relative;overflow:hidden}
+.acard::before{content:"";position:absolute;top:0;left:0;right:0;height:1px;background:var(--cyan);opacity:0.3}
+.acard.lit::before{opacity:1}
+.an{font-size:9px;font-weight:600;color:var(--cyan);letter-spacing:1px;margin-bottom:2px}
+.ar{font-size:8px;color:var(--text3);margin-bottom:5px}
+.ast{display:flex;justify-content:space-between;font-size:8px;margin-bottom:1px}
+.ast span:first-child{color:var(--text3)}
+.ast span:last-child{font-family:"JetBrains Mono",monospace}
+.sitem{display:flex;align-items:center;justify-content:space-between;padding:5px 8px;border-radius:4px;border:1px solid var(--border);background:var(--bg3);margin-bottom:3px;font-size:9px}
+.ni2{padding:5px 6px;border-radius:4px;border-bottom:2px solid transparent;cursor:pointer;font-size:9px;color:var(--text3);transition:all 0.15s;background:transparent;font-family:"Inter",sans-serif;letter-spacing:1px}
+.ni2:hover{color:var(--text)}
+.ni2.on{color:var(--cyan);border-bottom-color:var(--cyan)}
+.tabs{display:flex;gap:2px;margin-bottom:10px;border-bottom:1px solid var(--border)}
+.pb{height:3px;background:var(--border);border-radius:2px;overflow:hidden;margin-top:4px}
+.pf{height:100%;border-radius:2px;background:var(--cyan)}
+.ring{width:56px;height:56px;position:relative;display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.ring svg{position:absolute;top:0;left:0;transform:rotate(-90deg)}
+.rv{font-family:"Orbitron",monospace;font-size:13px;font-weight:700;color:var(--gold)}
+.lesson{background:var(--bg3);border-left:2px solid var(--cyan);padding:8px 10px;border-radius:0 6px 6px 0;margin-bottom:6px}
+.lt{font-size:8px;color:var(--text3);letter-spacing:1px;margin-bottom:2px}
+.lx{font-size:9px;color:var(--text2);line-height:1.5}
+.cbtn{background:transparent;border:1px solid var(--border2);color:var(--text);padding:6px 14px;border-radius:5px;cursor:pointer;font-size:10px;font-family:"Inter",sans-serif;transition:all 0.15s;letter-spacing:1px}
+.cbtn:hover{background:var(--cdim);border-color:var(--cyan);color:var(--cyan)}
+.cbtn.rd{border-color:var(--red)}.cbtn.rd:hover{background:var(--rdim);color:var(--red)}
+.cbtn.gr{border-color:var(--green)}.cbtn.gr:hover{background:var(--grdim);color:var(--green)}
+.ifield{background:var(--bg3);border:1px solid var(--border2);color:var(--text);padding:6px 10px;border-radius:5px;font-size:10px;font-family:"Inter",sans-serif;width:100%;outline:none}
+.ifield:focus{border-color:var(--cyan)}
+.epcard{background:linear-gradient(135deg,var(--bg2),var(--bg3));border:1px solid var(--gold);border-radius:8px;padding:12px}
+.evocard{background:var(--bg3);border:1px solid var(--purple);border-radius:8px;padding:12px}
+.newsitem{padding:8px;border-left:2px solid var(--cyan);background:var(--bg3);border-radius:0 6px 6px 0;margin-bottom:6px}
+.chart-wrap{background:var(--bg2);border:1px solid var(--border2);border-radius:8px;height:calc(100vh - 140px);overflow:hidden}
+.chart-hdr{padding:10px 14px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center}
+.chart-title{font-family:"Orbitron",monospace;font-size:11px;color:var(--cyan);letter-spacing:2px}
+.mtf-row{display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--border)}
+.mtf-tf{font-size:9px;color:var(--text3);width:40px;letter-spacing:1px}
+.mtf-bar{flex:1;height:4px;background:var(--border);border-radius:2px;overflow:hidden}
+.mtf-fill{height:100%;border-radius:2px}
+.psych-state{display:flex;align-items:center;gap:10px;padding:10px;border-radius:6px;border:1px solid var(--border2);background:var(--bg3)}
+</style>
+</head>
+<body>
+<div class="scanline"></div>
+
+<div class="hdr">
+  <div style="display:flex;align-items:center;gap:14px">
+    <div class="logo">GOLD<em>BOT</em> <span style="font-size:9px;color:var(--text3);font-weight:400;font-family:Inter,sans-serif">v3.0 · NEURAL TRADING TERMINAL</span></div>
+    <div class="live"><span class="dot"></span>LIVE · PAPER TRADING</div>
+  </div>
+  <div class="hdrstats">
+    <div class="hs"><div class="hs-l">Portfolio</div><div class="hs-v neu" id="h-port">$---.--</div></div>
+    <div class="hs"><div class="hs-l">Today P&L</div><div class="hs-v" id="h-pnl">$---.--</div></div>
+    <div class="hs"><div class="hs-l">XAUUSD</div><div class="hs-v pos" id="h-price">$----.--</div></div>
+    <div class="hs"><div class="hs-l">Regime</div><div class="hs-v gld" id="h-regime">---</div></div>
+    <div class="hs"><div class="hs-l">Win Rate</div><div class="hs-v" id="h-wr">--.--%</div></div>
+    <div class="hs"><div class="hs-l">UTC</div><div class="hs-v neu" id="h-time">--:--:--</div></div>
+  </div>
+</div>
+
+<div class="wrap">
+  <div class="side">
+    <div class="ni on" onclick="sp('dash',this)" title="Overview">
+      <i class="ti ti-dashboard"></i><span>DASH</span>
+    </div>
+    <div class="ni" onclick="sp('chart',this)" title="Chart">
+      <i class="ti ti-chart-candlestick"></i><span>CHART</span>
+    </div>
+    <div class="ni" onclick="sp('agents',this)" title="Agents">
+      <i class="ti ti-robot"></i><span>AGNTS</span>
+    </div>
+    <div class="ni" onclick="sp('strat',this)" title="Strategies">
+      <i class="ti ti-chess-knight"></i><span>STRAT</span>
+    </div>
+    <div class="ni" onclick="sp('market',this)" title="Market">
+      <i class="ti ti-activity"></i><span>MKT</span>
+    </div>
+    <div class="ni" onclick="sp('news',this)" title="News">
+      <i class="ti ti-news"></i><span>NEWS</span>
+    </div>
+    <div class="ni" onclick="sp('brain',this)" title="Analysis">
+      <i class="ti ti-brain"></i><span>BRAIN</span>
+    </div>
+    <div class="ndiv"></div>
+    <div class="ni" onclick="sp('ctrl',this)" title="Control">
+      <i class="ti ti-settings"></i><span>CTRL</span>
+    </div>
+    <div class="ni" onclick="sp('log',this)" title="History">
+      <i class="ti ti-history"></i><span>LOG</span>
+    </div>
+  </div>
+
+  <div class="main">
+
+    <!-- DASH PANEL -->
+    <div class="pnl on" id="pnl-dash">
+      <div class="stitle">SYSTEM OVERVIEW</div>
+
+      <!-- Psychology State Banner -->
+      <div class="psych-state" id="psych-banner" style="margin-bottom:10px">
+        <div style="font-size:9px;color:var(--text3);letter-spacing:2px">PSYCHOLOGY STATE</div>
+        <div style="font-family:Orbitron,monospace;font-size:14px;font-weight:700;color:var(--gold)" id="psych-state-val">CONFIDENT</div>
+        <div style="font-size:9px;color:var(--text3)" id="psych-detail">Size: 1.0x · Min R:R: 1.5</div>
+        <div style="flex:1"></div>
+        <div id="ks-banner" style="font-size:9px"></div>
+      </div>
+
+      <div class="g4" style="margin-bottom:10px">
+        <div class="card">
+          <div class="ct">Portfolio</div>
+          <div class="mv neu" id="d-port">$---.--</div>
+          <div class="ms" id="d-port-start">Started $10,000.00</div>
+          <div class="pb" style="margin-top:6px"><div class="pf" id="d-port-bar" style="width:100%"></div></div>
+        </div>
+        <div class="card">
+          <div class="ct">Total P&L</div>
+          <div class="mv" id="d-pnl">$---.--</div>
+          <div class="ms" id="d-pnl-pct">--.--% all time</div>
+          <div style="margin-top:6px;font-size:8px;color:var(--text3)">Best: <span class="pos" id="d-best">--</span> · Worst: <span class="neg" id="d-worst">--</span></div>
+        </div>
+        <div class="card">
+          <div class="ct">Win Rate</div>
+          <div class="mv gld" id="d-wr">--.--%</div>
+          <div class="ms" id="d-wl">--W · --L · -- total</div>
+          <div class="pb" style="margin-top:6px"><div class="pf" id="d-wr-bar" style="width:0%;background:var(--gold)"></div></div>
+        </div>
+        <div class="card">
+          <div class="ct">Drawdown</div>
+          <div class="mv" id="d-dd" style="color:var(--red)">-.---%</div>
+          <div class="ms" id="d-peak">Peak: $---.--</div>
+          <div style="margin-top:6px;font-size:8px;color:var(--text3)">Daily: <span id="d-daily-loss" class="neg">--.--</span></div>
+        </div>
+      </div>
+
+      <!-- Episodes + Evolution -->
+      <div class="g2" style="margin-bottom:10px">
+        <div class="epcard">
+          <div class="ct" style="color:var(--gold)">Episode Progress</div>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+            <div>
+              <div style="font-family:Orbitron,monospace;font-size:16px;color:var(--gold)" id="ep-label">Gen 1 · Episode 1</div>
+              <div style="font-size:9px;color:var(--text3);margin-top:2px" id="ep-goal">Goal: $15,000.00</div>
+            </div>
+            <div style="text-align:right">
+              <div style="font-size:9px;color:var(--text3)">Progress</div>
+              <div style="font-family:Orbitron,monospace;font-size:14px;color:var(--gold)" id="ep-pct">0.0%</div>
+            </div>
+          </div>
+          <div class="pb" style="height:6px;border-radius:3px"><div class="pf" id="ep-bar" style="width:0%;background:linear-gradient(90deg,var(--gold),var(--cyan))"></div></div>
+          <div style="display:flex;justify-content:space-between;font-size:8px;color:var(--text3);margin-top:4px">
+            <span id="ep-curr">$---.--</span><span id="ep-target">$---.--</span>
+          </div>
+        </div>
+        <div class="evocard">
+          <div class="ct" style="color:var(--purple)">Bot Evolution</div>
+          <div class="g3" style="gap:6px">
+            <div style="text-align:center">
+              <div style="font-size:8px;color:var(--text3)">Generation</div>
+              <div style="font-family:Orbitron,monospace;font-size:16px;color:var(--purple)" id="evo-gen">1</div>
+            </div>
+            <div style="text-align:center">
+              <div style="font-size:8px;color:var(--text3)">Auto SL%</div>
+              <div style="font-family:Orbitron,monospace;font-size:14px;color:var(--text)" id="evo-sl">3.0%</div>
+            </div>
+            <div style="text-align:center">
+              <div style="font-size:8px;color:var(--text3)">Auto TP%</div>
+              <div style="font-family:Orbitron,monospace;font-size:14px;color:var(--text)" id="evo-tp">6.2%</div>
+            </div>
+          </div>
+          <div style="margin-top:8px">
+            <div style="font-size:8px;color:var(--text3);margin-bottom:4px">Auto-adjusted position size</div>
+            <div style="font-family:Orbitron,monospace;font-size:13px;color:var(--purple)" id="evo-size">0.01 lot</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Open Position + Equity -->
+      <div class="g2" style="margin-bottom:10px">
+        <div class="card" id="pos-card">
+          <div class="ct">Open Position</div>
+          <div id="pos-none" style="font-size:10px;color:var(--text3)">No open positions</div>
+          <div id="pos-data" style="display:none">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+              <div>
+                <div style="font-size:9px;color:var(--text3)" id="pos-meta">XAUUSD · -- lot</div>
+                <div style="font-family:Orbitron,monospace;font-size:14px;color:var(--gold)" id="pos-strat">---</div>
+              </div>
+              <div id="pos-side-badge"></div>
+            </div>
+            <div class="g2" style="gap:6px">
+              <div><div style="font-size:8px;color:var(--text3)">Entry</div><div style="font-family:JetBrains Mono,monospace;font-size:11px" id="pos-entry">---</div></div>
+              <div><div style="font-size:8px;color:var(--text3)">Current</div><div style="font-family:JetBrains Mono,monospace;font-size:11px" id="pos-cur">---</div></div>
+              <div><div style="font-size:8px;color:var(--text3)">Stop Loss</div><div style="font-family:JetBrains Mono,monospace;font-size:11px;color:var(--red)" id="pos-sl">---</div></div>
+              <div><div style="font-size:8px;color:var(--text3)">Take Profit</div><div style="font-family:JetBrains Mono,monospace;font-size:11px;color:var(--green)" id="pos-tp">---</div></div>
+            </div>
+            <div style="margin-top:6px">
+              <div style="display:flex;justify-content:space-between;font-size:8px;color:var(--text3);margin-bottom:2px">
+                <span>SL ↔ TP</span><span id="pos-pnl-live" class="pos">+$0.00</span>
+              </div>
+              <div class="pb"><div class="pf" id="pos-prog" style="width:0%;background:var(--gold)"></div></div>
+            </div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="ct">Equity Curve</div>
+          <canvas id="eq-canvas" style="width:100%;height:100px"></canvas>
+        </div>
+      </div>
+
+      <!-- Strategy Performance + Protection -->
+      <div class="g2">
+        <div class="card">
+          <div class="ct">Strategy Performance</div>
+          <table class="tbl" id="strat-perf-tbl">
+            <tr><th>Strategy</th><th>Trades</th><th>Win%</th><th>P&L</th></tr>
+          </table>
+        </div>
+        <div class="card">
+          <div class="ct">Protection Systems</div>
+          <div style="display:flex;flex-direction:column;gap:5px" id="protection-list">
+            <div style="display:flex;justify-content:space-between;font-size:9px"><span style="color:var(--text3)">Loading...</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- CHART PANEL -->
+    <div class="pnl" id="pnl-chart">
+      <div class="stitle">LIVE MARKET TERMINAL · XAUUSD</div>
+      <div class="chart-wrap">
+        <div class="chart-hdr">
+          <div class="chart-title">XAUUSD · GOLD SPOT</div>
+          <div style="display:flex;gap:6px">
+            <span class="bdg bc">REAL PRICES</span>
+            <span class="bdg bg">LIVE</span>
+          </div>
+        </div>
+        <iframe src="https://s.tradingview.com/widgetembed/?frameElementId=tv&symbol=OANDA%3AXAUUSD&interval=5&hidesidetoolbar=0&hidetoptoolbar=0&symboledit=1&saveimage=1&toolbarbg=050d1a&theme=dark&style=1&timezone=exchange&withdateranges=1&hideideas=1&locale=en" style="width:100%;height:calc(100% - 42px);border:none" allowtransparency allowfullscreen></iframe>
+      </div>
+    </div>
+
+    <!-- AGENTS PANEL -->
+    <div class="pnl" id="pnl-agents">
+      <div class="stitle">NEURAL AGENT NETWORK</div>
+      <div class="tabs">
+        <button class="ni2 on" onclick="fa('all',this)">ALL</button>
+        <button class="ni2" onclick="fa('core',this)">CORE</button>
+        <button class="ni2" onclick="fa('market',this)">MARKET</button>
+        <button class="ni2" onclick="fa('risk',this)">RISK</button>
+      </div>
+      <div class="agrid" id="agrid"></div>
+      <div style="margin-top:12px">
+        <div class="stitle">SHARED KNOWLEDGE LAYER</div>
+        <div class="g2">
+          <div class="card">
+            <div class="ct">Best Sessions</div>
+            <div id="sk-best-sess" style="font-size:10px;color:var(--text3)">Accumulating data...</div>
+          </div>
+          <div class="card">
+            <div class="ct">Best Regimes</div>
+            <div id="sk-best-reg" style="font-size:10px;color:var(--text3)">Accumulating data...</div>
+          </div>
+          <div class="card">
+            <div class="ct">Avoid Sessions</div>
+            <div id="sk-bad-sess" style="font-size:10px;color:var(--text3)">None yet</div>
+          </div>
+          <div class="card">
+            <div class="ct">Avoid Regimes</div>
+            <div id="sk-bad-reg" style="font-size:10px;color:var(--text3)">None yet</div>
+          </div>
+        </div>
+      </div>
+      <div style="margin-top:12px">
+        <div class="stitle">MONITOR AGENT · SYSTEM HEALTH</div>
+        <div class="card" id="monitor-card">
+          <div style="font-size:10px;color:var(--text3)">Loading monitor report...</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- STRAT PANEL -->
+    <div class="pnl" id="pnl-strat">
+      <div class="stitle">STRATEGY INTELLIGENCE</div>
+      <div class="g2">
+        <div>
+          <div class="card" style="margin-bottom:10px">
+            <div class="ct">Strategy Selector · Last Decision</div>
+            <div id="selector-last" style="font-size:10px;color:var(--text3)">Loading...</div>
+          </div>
+          <div class="card" style="margin-bottom:10px">
+            <div class="ct">Strategy Status · Why Each Is Active/Blocked</div>
+            <div id="strat-status-list"></div>
+          </div>
+          <div class="card">
+            <div class="ct">Self-Imposed Rules</div>
+            <div id="self-rules-list" style="font-size:10px;color:var(--text3)">Loading...</div>
+          </div>
+        </div>
+        <div>
+          <div class="card" style="margin-bottom:10px">
+            <div class="ct">Trade Quality Scorer</div>
+            <div style="display:flex;align-items:center;gap:14px">
+              <div class="ring">
+                <svg width="56" height="56" viewBox="0 0 56 56">
+                  <circle cx="28" cy="28" r="22" fill="none" stroke="#0d2a3e" stroke-width="4"/>
+                  <circle cx="28" cy="28" r="22" fill="none" stroke="#ffd700" stroke-width="4" stroke-dasharray="138.2" stroke-dashoffset="34.5" id="score-arc"/>
+                </svg>
+                <div class="rv" id="score-val">75</div>
+              </div>
+              <div>
+                <div style="font-size:13px;font-weight:600;color:var(--gold)" id="score-grade">A STRONG</div>
+                <div style="font-size:9px;color:var(--text3);margin-top:2px">Last trade quality</div>
+                <div style="font-size:9px;color:var(--text2);margin-top:3px">Size: <span class="neu" id="score-mult">1.0x</span></div>
+              </div>
+            </div>
+          </div>
+          <div class="card" style="margin-bottom:10px">
+            <div class="ct">Self-Tuning Mode</div>
+            <div style="display:flex;justify-content:space-between;align-items:center">
+              <div>
+                <div style="font-size:11px" id="tune-mode-label">DRY-RUN <span style="color:var(--gold)">(safe)</span></div>
+                <div style="font-size:8px;color:var(--text3);margin-top:2px">Only recommends changes</div>
+              </div>
+              <button class="cbtn" id="tune-mode-btn" onclick="toggleTuneMode()">SWITCH</button>
+            </div>
+          </div>
+          <div class="card" style="margin-bottom:10px">
+            <div class="ct">Tuning Recommendations</div>
+            <div id="tune-recs" style="font-size:9px;color:var(--text3)">Loading...</div>
+          </div>
+          <div class="card">
+            <div class="ct">Rule Re-Testing · 14-Day Probe Cycle</div>
+            <div id="probe-status" style="font-size:9px;color:var(--text3)">Loading...</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- MARKET PANEL -->
+    <div class="pnl" id="pnl-market">
+      <div class="stitle">MARKET INTELLIGENCE TERMINAL</div>
+      <div class="g3" style="margin-bottom:10px">
+        <div class="card">
+          <div class="ct">MTF Bias</div>
+          <div id="mtf-rows">
+            <div class="mtf-row"><span class="mtf-tf">DAILY</span><div class="mtf-bar"><div class="mtf-fill" id="mtf-d" style="width:70%;background:var(--red)"></div></div><span style="font-size:9px;color:var(--red);margin-left:6px">BEARISH</span></div>
+            <div class="mtf-row"><span class="mtf-tf">4H</span><div class="mtf-bar"><div class="mtf-fill" id="mtf-4h" style="width:70%;background:var(--red)"></div></div><span style="font-size:9px;color:var(--red);margin-left:6px">BEARISH</span></div>
+            <div class="mtf-row"><span class="mtf-tf">1H</span><div class="mtf-bar"><div class="mtf-fill" id="mtf-1h" style="width:70%;background:var(--red)"></div></div><span style="font-size:9px;color:var(--red);margin-left:6px">BEARISH</span></div>
+          </div>
+          <div style="margin-top:6px;font-size:9px;color:var(--text3)">Overall: <span class="neg">BEARISH alignment</span></div>
+        </div>
+        <div class="card">
+          <div class="ct">DXY Correlation</div>
+          <div id="dxy-val" style="font-family:Orbitron,monospace;font-size:18px;font-weight:700;color:var(--red)">+0.3%</div>
+          <div style="font-size:9px;color:var(--text3);margin-top:4px">Dollar strengthening</div>
+          <div style="margin-top:6px;font-size:9px">Gold impact: <span class="neg">BEARISH</span></div>
+          <div style="margin-top:4px;font-size:9px;color:var(--text3)">Threshold: ±0.3% · Auto-evolving</div>
+        </div>
+        <div class="card">
+          <div class="ct">Weekly Bias</div>
+          <div id="wb-bias" style="font-family:Orbitron,monospace;font-size:18px;font-weight:700;color:var(--red)">BEARISH</div>
+          <div style="font-size:9px;color:var(--text3);margin-top:4px">BSL taken this week</div>
+          <div style="margin-top:6px;font-size:9px">Target: <span class="neg" id="wb-target">SSL ~$3,960</span></div>
+          <div style="margin-top:4px;font-size:9px;color:var(--text3)">Confidence: <span id="wb-conf" class="gld">75%</span></div>
+        </div>
+      </div>
+      <div class="g3" style="margin-bottom:10px">
+        <div class="card">
+          <div class="ct">Volume Confirmation</div>
+          <div style="font-family:Orbitron,monospace;font-size:18px;font-weight:700" id="vol-ratio">1.2x</div>
+          <div style="font-size:9px;color:var(--text3);margin-top:4px">vs 20-bar average</div>
+          <div style="margin-top:6px;font-size:9px">Threshold: <span class="neu" id="vol-thresh">1.5x</span> (auto-evolved)</div>
+          <div style="margin-top:4px" id="vol-status"><span class="bdg br">BELOW THRESHOLD</span></div>
+        </div>
+        <div class="card">
+          <div class="ct">Volatility Filter</div>
+          <div style="font-family:Orbitron,monospace;font-size:18px;font-weight:700;color:var(--green)" id="vf-status">CLEAR</div>
+          <div style="font-size:9px;color:var(--text3);margin-top:4px">Wait time: 15min after open</div>
+          <div style="margin-top:6px;font-size:9px;color:var(--text3)">London: <span class="pos">Past trap zone</span></div>
+          <div style="margin-top:2px;font-size:9px;color:var(--text3)">NY: <span class="pos">Past trap zone</span></div>
+        </div>
+        <div class="card">
+          <div class="ct">Position Scaling</div>
+          <div id="scale-status" style="font-size:9px;color:var(--text3)">No pending scale-in</div>
+          <div style="margin-top:6px;font-size:9px;color:var(--text3)">Confirm R: <span class="neu">0.5R</span></div>
+          <div style="font-size:9px;color:var(--text3)">First lot: <span>50%</span> · Second: <span>50%</span></div>
+        </div>
+      </div>
+      <div class="g2">
+        <div class="card">
+          <div class="ct">Market Conditions</div>
+          <div style="display:flex;flex-direction:column;gap:5px" id="mkt-cond-list">
+            <div style="display:flex;justify-content:space-between;font-size:9px"><span style="color:var(--text3)">Session</span><span class="neu">LONDON</span></div>
+            <div style="display:flex;justify-content:space-between;font-size:9px"><span style="color:var(--text3)">Spread</span><span class="pos">NORMAL</span></div>
+            <div style="display:flex;justify-content:space-between;font-size:9px"><span style="color:var(--text3)">Liquidity</span><span class="pos">CLEAR</span></div>
+            <div style="display:flex;justify-content:space-between;font-size:9px"><span style="color:var(--text3)">ATR</span><span id="mkt-atr">$15.65</span></div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="ct">Psychology State Detail</div>
+          <div style="display:flex;flex-direction:column;gap:5px">
+            <div style="display:flex;justify-content:space-between;font-size:9px"><span style="color:var(--text3)">State</span><span class="gld" id="psych-st">CONFIDENT</span></div>
+            <div style="display:flex;justify-content:space-between;font-size:9px"><span style="color:var(--text3)">Size multiplier</span><span id="psych-sz">1.0x</span></div>
+            <div style="display:flex;justify-content:space-between;font-size:9px"><span style="color:var(--text3)">Min R:R required</span><span id="psych-rr">1.5</span></div>
+            <div style="display:flex;justify-content:space-between;font-size:9px"><span style="color:var(--text3)">Drawdown</span><span class="neg" id="psych-dd">0.14%</span></div>
+            <div style="display:flex;justify-content:space-between;font-size:9px"><span style="color:var(--text3)">Consecutive losses</span><span id="psych-cl">0</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- NEWS PANEL -->
+    <div class="pnl" id="pnl-news">
+      <div class="stitle">NEWS INTELLIGENCE TERMINAL</div>
+      <div class="g3" style="margin-bottom:10px">
+        <div class="card">
+          <div class="ct">Overall Sentiment</div>
+          <div class="mv neg" id="news-bias">BEARISH</div>
+          <div class="ms" id="news-conf">Gold down today</div>
+        </div>
+        <div class="card">
+          <div class="ct">DXY Impact</div>
+          <div class="mv neg" id="news-change">STRONG USD</div>
+          <div class="ms" id="news-price-ctx">Dollar strengthening</div>
+        </div>
+        <div class="card">
+          <div class="ct">News Guard</div>
+          <div class="mv pos" id="news-safe">ACTIVE</div>
+          <div class="ms" id="news-safe-reason">Fail-closed mode</div>
+        </div>
+      </div>
+      <div class="g2">
+        <div>
+          <div class="stitle" style="font-size:8px">UPCOMING HIGH-IMPACT USD EVENTS</div>
+          <div id="news-events">
+            <div class="newsitem" style="border-color:var(--red)">
+              <div class="lt">HIGH IMPACT · USD</div>
+              <div style="font-size:10px;color:var(--text);margin-top:2px">Loading upcoming events...</div>
+              <div style="font-size:9px;color:var(--text3);margin-top:2px">Fetching from ForexFactory...</div>
+            </div>
+          </div>
+        </div>
+        <div>
+          <div class="stitle" style="font-size:8px">MARKET CONTEXT</div>
+          <div class="card" style="margin-bottom:8px">
+            <div style="font-size:9px;color:var(--text3);margin-bottom:4px">Gold Price Action</div>
+            <div style="font-size:9px;color:var(--text2);line-height:1.6" id="news-context">Gold is 7.8% below EMA50 with ADX at 31.6 — strong TRENDING_DOWN confirmed. DXY strengthening adds bearish pressure on gold. Weekly BSL swept — targeting SSL around $3,960.</div>
+          </div>
+          <div class="card">
+            <div style="font-size:9px;color:var(--text3);margin-bottom:4px">News Guard Status</div>
+            <div style="font-size:9px;color:var(--text2)" id="news-guard-status">Active · Fail-closed mode · 110 events loaded</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- BRAIN PANEL -->
+    <div class="pnl" id="pnl-brain">
+      <div class="stitle">INTELLIGENCE ANALYSIS TERMINAL</div>
+      <div class="tabs">
+        <button class="ni2 on" onclick="sb('lessons',this)">LESSONS</button>
+        <button class="ni2" onclick="sb('patterns',this)">PATTERNS</button>
+        <button class="ni2" onclick="sb('sl',this)">SL REVIEW</button>
+        <button class="ni2" onclick="sb('rules',this)">SELF-RULES</button>
+        <button class="ni2" onclick="sb('cluster',this)">CLUSTERING</button>
+      </div>
+      <div id="brain-lessons">
+        <div id="lessons-list"><div style="font-size:9px;color:var(--text3)">Loading...</div></div>
+      </div>
+      <div id="brain-patterns" style="display:none">
+        <div id="patterns-list"><div style="font-size:9px;color:var(--text3)">Loading...</div></div>
+      </div>
+      <div id="brain-sl" style="display:none">
+        <div id="sl-list"><div style="font-size:9px;color:var(--text3)">Loading...</div></div>
+      </div>
+      <div id="brain-rules" style="display:none">
+        <div id="rules-list"><div style="font-size:9px;color:var(--text3)">Loading...</div></div>
+      </div>
+      <div id="brain-cluster" style="display:none">
+        <div class="card"><div style="font-size:9px;color:var(--text3)">Overtrading cluster detection active — fires when 4+ losses in 2 hours. No clusters detected recently.</div></div>
+      </div>
+    </div>
+
+    <!-- CTRL PANEL -->
+    <div class="pnl" id="pnl-ctrl">
+      <div class="stitle">MISSION CONTROL</div>
+      <div class="g2">
+        <div>
+          <div class="card" style="margin-bottom:10px;border-color:var(--red)">
+            <div class="ct" style="color:var(--red)">Emergency Controls</div>
+            <div id="ks-ctrl-status" style="font-size:10px;margin-bottom:8px;color:var(--green)">Bot is trading normally</div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button class="cbtn rd" id="ks-btn" onclick="toggleKS()">ACTIVATE KILL SWITCH</button>
+            </div>
+          </div>
+          <div class="card" style="margin-bottom:10px">
+            <div class="ct">Position Size Settings</div>
+            <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px">
+              <input type="number" class="ifield" id="lot-input" value="0.01" step="0.01" min="0.01" max="1.0" style="width:100px">
+              <button class="cbtn" onclick="saveLot()">SAVE</button>
+            </div>
+            <div style="display:flex;gap:4px;flex-wrap:wrap">
+              <button class="cbtn" style="padding:3px 8px;font-size:9px" onclick="document.getElementById('lot-input').value='0.01'">0.01</button>
+              <button class="cbtn" style="padding:3px 8px;font-size:9px" onclick="document.getElementById('lot-input').value='0.02'">0.02</button>
+              <button class="cbtn" style="padding:3px 8px;font-size:9px" onclick="document.getElementById('lot-input').value='0.05'">0.05</button>
+              <button class="cbtn" style="padding:3px 8px;font-size:9px" onclick="document.getElementById('lot-input').value='0.10'">0.10</button>
+              <button class="cbtn" style="padding:3px 8px;font-size:9px" onclick="document.getElementById('lot-input').value='0.20'">0.20</button>
+            </div>
+          </div>
+          <div class="card">
+            <div class="ct">Paused Strategies</div>
+            <div id="paused-list"><div style="font-size:9px;color:var(--text3)">Loading...</div></div>
+          </div>
+        </div>
+        <div>
+          <div class="card" style="margin-bottom:10px">
+            <div class="ct">Manual Trade</div>
+            <div style="display:flex;flex-direction:column;gap:8px">
+              <div style="display:flex;gap:8px">
+                <button class="cbtn gr" style="flex:1" onclick="openManualTrade('LONG')">LONG</button>
+                <button class="cbtn rd" style="flex:1" onclick="openManualTrade('SHORT')">SHORT</button>
+              </div>
+              <div style="display:flex;gap:8px;align-items:center">
+                <label style="font-size:9px;color:var(--text3);white-space:nowrap">SL pts</label>
+                <input type="number" class="ifield" id="manual-sl" value="150" style="flex:1">
+                <label style="font-size:9px;color:var(--text3);white-space:nowrap">TP pts</label>
+                <input type="number" class="ifield" id="manual-tp" value="300" style="flex:1">
+              </div>
+              <button class="cbtn rd" onclick="closeAllPositions()">CLOSE ALL POSITIONS</button>
+            </div>
+          </div>
+          <div class="card" style="margin-bottom:10px">
+            <div class="ct">Modify Open Position SL/TP</div>
+            <div style="display:flex;flex-direction:column;gap:8px">
+              <div style="display:flex;gap:8px;align-items:center">
+                <label style="font-size:9px;color:var(--text3);white-space:nowrap">New SL</label>
+                <input type="number" class="ifield" id="mod-sl" placeholder="price" style="flex:1">
+              </div>
+              <div style="display:flex;gap:8px;align-items:center">
+                <label style="font-size:9px;color:var(--text3);white-space:nowrap">New TP</label>
+                <input type="number" class="ifield" id="mod-tp" placeholder="price" style="flex:1">
+              </div>
+              <button class="cbtn" onclick="modifyPosition()">APPLY CHANGES</button>
+            </div>
+          </div>
+          <div class="card">
+            <div class="ct">Self-Tuning Mode</div>
+            <div style="display:flex;justify-content:space-between;align-items:center">
+              <div>
+                <div style="font-size:11px" id="ctrl-tune-label">DRY-RUN <span style="color:var(--gold)">(safe)</span></div>
+                <div style="font-size:8px;color:var(--text3);margin-top:2px">Recommends only, never applies</div>
+              </div>
+              <button class="cbtn" onclick="toggleTuneMode()">SWITCH</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- LOG PANEL -->
+    <div class="pnl" id="pnl-log">
+      <div class="stitle">TRADE HISTORY LOG</div>
+      <div class="tabs">
+        <button class="ni2 on" onclick="sl2('trades',this)">TRADES</button>
+        <button class="ni2" onclick="sl2('monitor',this)">MONITOR LOG</button>
+        <button class="ni2" onclick="sl2('probes',this)">PROBE CYCLES</button>
+      </div>
+      <div id="log-trades">
+        <div style="overflow-x:auto">
+          <table class="tbl" id="trade-hist-tbl" style="min-width:580px">
+            <tr><th>#</th><th>Side</th><th>Entry</th><th>Exit</th><th>P&L</th><th>Strategy</th><th>Date</th></tr>
+          </table>
+        </div>
+      </div>
+      <div id="log-monitor" style="display:none">
+        <div id="monitor-log-content"><div style="font-size:9px;color:var(--text3)">Loading...</div></div>
+      </div>
+      <div id="log-probes" style="display:none">
+        <div id="probe-log-content"><div style="font-size:9px;color:var(--text3)">Loading...</div></div>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<script>
+var AGENTS_DATA = [
+  {n:"NEWS_AGENT",r:"Gold sentiment",t:"core",stats:[["Bias","NEUTRAL"],["Safe","YES"],["Confidence","0%"]]},
+  {n:"MARKET_AGENT",r:"SMC structure",t:"market",stats:[["Trend","UNKNOWN"],["FVGs","0"],["OBs","0"]]},
+  {n:"SMC_AGENT",r:"ICT entry strategy",t:"core",stats:[["Signal","NONE"],["Waiting","SWEEP"],["R:R","--"]]},
+  {n:"RISK_AGENT",r:"Trade validation",t:"risk",stats:[["CB","SAFE"],["Lot","0.01"],["Open pos","0"]]},
+  {n:"ORCHESTRATOR",r:"Coordinates all agents",t:"core",stats:[["Cycles","--"],["Last","SKIP"],["Quality","--"]]},
+  {n:"MONITOR_AGENT",r:"System health",t:"core",stats:[["Issues","0"],["Fixes","0"],["Status","OK"]]},
+  {n:"VOLUME_AGENT",r:"Volume confirmation",t:"market",stats:[["Ratio","--x"],["Threshold","1.5x"],["Status","--"]]},
+  {n:"MTF_AGENT",r:"Multi-timeframe bias",t:"market",stats:[["Bias","--"],["Score","--"],["Allow","--"]]},
+  {n:"TRADE_MANAGER",r:"Breakeven + trailing",t:"risk",stats:[["BE level","1.0R"],["Trail","2.0R"],["Actions","0"]]},
+  {n:"CORRELATION",r:"DXY dollar check",t:"market",stats:[["DXY","--"],["Impact","--"],["Thresh","0.3%"]]},
+  {n:"WEEKLY_BIAS",r:"Smart money weekly",t:"market",stats:[["Bias","--"],["Confidence","--"],["Target","--"]]},
+  {n:"VOL_FILTER",r:"Open trap zone",t:"risk",stats:[["Status","CLEAR"],["Wait","15min"],["Evolved","YES"]]},
+  {n:"PSYCHOLOGY",r:"Drawdown + state",t:"risk",stats:[["State","CONFIDENT"],["Size","1.0x"],["Min RR","1.5"]]},
+  {n:"MKT_CONDITIONS",r:"Spread + void + session",t:"market",stats:[["Spread","NORMAL"],["Void","CLEAR"],["Session","--"]]},
+  {n:"POSITION_SCALE",r:"50%+50% scale-in",t:"risk",stats:[["Confirm R","0.5R"],["Pending","NONE"],["Evolved","YES"]]},
+];
+
+function buildAgents() {
+  var g = document.getElementById("agrid");
+  if (!g) return;
+  g.innerHTML = "";
+  AGENTS_DATA.forEach(function(a) {
+    var d = document.createElement("div");
+    d.className = "acard" + (["NEWS_AGENT","SMC_AGENT","ORCHESTRATOR","MONITOR_AGENT"].indexOf(a.n)>=0 ? " lit" : "");
+    d.dataset.type = a.t;
+    var stats = a.stats.map(function(s){return '<div class="ast"><span>'+s[0]+'</span><span>'+s[1]+'</span></div>';}).join("");
+    d.innerHTML = '<div class="an">'+a.n+'</div><div class="ar">'+a.r+'</div>'+stats;
+    g.appendChild(d);
+  });
+}
+
+function fa(type, btn) {
+  document.querySelectorAll(".tabs .ni2").forEach(function(b){b.classList.remove("on")});
+  btn.classList.add("on");
+  document.querySelectorAll(".acard").forEach(function(c){
+    c.style.display = (type==="all"||c.dataset.type===type) ? "block" : "none";
+  });
+}
+
+function sp(name, el) {
+  document.querySelectorAll(".pnl").forEach(function(p){
+    p.style.display="none";
+    p.classList.remove("on");
+  });
+  document.querySelectorAll(".ni").forEach(function(n){n.classList.remove("on")});
+  var target=document.getElementById("pnl-"+name);
+  if(target){ target.style.display="block"; target.classList.add("on"); }
+  el.classList.add("on");
+  if (name==="agents") { buildAgents(); loadAgents(); loadMonitor(); loadSharedKnowledge(); }
+  if (name==="strat") { loadStratStatus(); loadTuneRecs(); loadProbeStatus(); loadSelfRules(); }
+  if (name==="brain") { loadLessons(); }
+  if (name==="log") { loadTrades(); loadMonitorLog(); }
+  if (name==="ctrl") { loadPaused(); loadKSStatus(); }
+}
+
+function sb(s, btn) {
+  document.querySelectorAll("#pnl-brain .ni2").forEach(function(b){b.classList.remove("on")});
+  btn.classList.add("on");
+  ["lessons","patterns","sl","rules","cluster"].forEach(function(x){
+    var el=document.getElementById("brain-"+x);
+    if(el) el.style.display=(x===s?"block":"none");
+  });
+  if (s==="lessons") loadLessons();
+  if (s==="patterns") loadPatterns();
+  if (s==="sl") loadSLReviews();
+  if (s==="rules") loadSelfRulesBrain();
+}
+
+function sl2(s, btn) {
+  document.querySelectorAll("#pnl-log .ni2").forEach(function(b){b.classList.remove("on")});
+  btn.classList.add("on");
+  ["trades","monitor","probes"].forEach(function(x){
+    var el=document.getElementById("log-"+x);
+    if(el) el.style.display=(x===s?"block":"none");
+  });
+  if (s==="trades") loadTrades();
+  if (s==="monitor") loadMonitorLog();
+  if (s==="probes") loadProbeLog();
+}
+
+function updateClock() {
+  var n=new Date();
+  var t=String(n.getUTCHours()).padStart(2,"0")+":"+String(n.getUTCMinutes()).padStart(2,"0")+":"+String(n.getUTCSeconds()).padStart(2,"0");
+  var el=document.getElementById("h-time"); if(el) el.textContent=t;
+}
+setInterval(updateClock,1000); updateClock();
+
+function drawEquity(data) {
+  var c=document.getElementById("eq-canvas"); if(!c) return;
+  var ctx=c.getContext("2d");
+  c.width=c.offsetWidth||300; c.height=100;
+  var w=c.width,h=c.height;
+  ctx.clearRect(0,0,w,h);
+  if(!data||data.length<2) return;
+  var mn=Math.min.apply(null,data)-2,mx=Math.max.apply(null,data)+2,rng=mx-mn;
+  ctx.beginPath(); ctx.strokeStyle="#00d4ff"; ctx.lineWidth=1.5;
+  data.forEach(function(v,i){
+    var x=(i/(data.length-1))*w,y=h-((v-mn)/rng)*h;
+    i===0?ctx.moveTo(x,y):ctx.lineTo(x,y);
+  });
+  ctx.stroke();
+  ctx.beginPath(); ctx.fillStyle="rgba(0,212,255,0.06)";
+  data.forEach(function(v,i){
+    var x=(i/(data.length-1))*w,y=h-((v-mn)/rng)*h;
+    i===0?ctx.moveTo(x,y):ctx.lineTo(x,y);
+  });
+  ctx.lineTo(w,h); ctx.lineTo(0,h); ctx.closePath(); ctx.fill();
+}
+
+function loadSummary() {
+  fetch("/daily-summary").then(function(r){return r.json()}).then(function(d){
+    function set(id,v,cls){var e=document.getElementById(id);if(e){e.textContent=v;if(cls){e.className=cls;}}
+    var pv=d.portfolio_value||10000;
+    var pnl=d.total_pnl||0;
+    var wr=(d.win_rate||0)*100;
+    var today=d.today_pnl||0;
+    set("h-port","$"+pv.toFixed(2));
+    set("d-port","$"+pv.toFixed(2));
+    set("h-pnl",(today>=0?"+":"")+"$"+today.toFixed(2),today>=0?"hs-v pos":"hs-v neg");
+    set("d-pnl",(pnl>=0?"+":"")+"$"+pnl.toFixed(2),pnl>=0?"mv pos":"mv neg");
+    set("d-pnl-pct",((pnl/10000)*100).toFixed(3)+"% all time");
+    set("h-wr",wr.toFixed(1)+"%");
+    set("d-wr",wr.toFixed(1)+"%");
+    var w=d.wins||0,l=d.losses||0,tot=(d.total_trades||0);
+    set("d-wl",w+"W · "+l+"L · "+tot+" total");
+    set("d-best","+"+(d.best_trade||0).toFixed(2));
+    set("d-worst",(d.worst_trade||0).toFixed(2));
+    var dpbar=document.getElementById("d-wr-bar");if(dpbar)dpbar.style.width=wr+"%";
+    var portbar=document.getElementById("d-port-bar");if(portbar)portbar.style.width=Math.min(100,(pv/15000)*100)+"%";
+    set("h-regime",(d.regime||"UNKNOWN").replace("TRENDING_DOWN","TREND↓").replace("TRENDING_UP","TREND↑"));
+    set("ep-curr","$"+pv.toFixed(2));
+    set("ep-target","$15,000.00");
+    var epct=Math.max(0,Math.min(100,((pv-10000)/5000)*100));
+    set("ep-pct",epct.toFixed(1)+"%");
+    var epbar=document.getElementById("ep-bar");if(epbar)epbar.style.width=epct+"%";
+    if(d.equity_curve&&d.equity_curve.length>1) drawEquity(d.equity_curve);
+  }).catch(function(){});
+}
+
+function loadStratPerf() {
+  fetch("/strategy-performance").then(function(r){return r.json()}).then(function(d){
+    var t=document.getElementById("strat-perf-tbl");if(!t)return;
+    var rows="<tr><th>Strategy</th><th>Trades</th><th>Win%</th><th>P&L</th></tr>";
+    (d.strategies||[]).forEach(function(s){
+      var wr=((s.win_rate||0)*100).toFixed(1);
+      var pnl=(s.total_pnl||0).toFixed(2);
+      var cls=parseFloat(pnl)>=0?"pos":"neg";
+      rows+="<tr><td class='neu'>"+s.name+"</td><td>"+s.total_trades+"</td><td style='color:var(--gold)'>"+wr+"%</td><td class='"+cls+"'>$"+pnl+"</td></tr>";
+    });
+    t.innerHTML=rows;
+  }).catch(function(){});
+}
+
+function loadOpenPos() {
+  fetch("/open-positions").then(function(r){return r.json()}).then(function(d){
+    var none=document.getElementById("pos-none");
+    var data=document.getElementById("pos-data");
+    if(!d||!d.position){
+      if(none)none.style.display="block";
+      if(data)data.style.display="none";
+      return;
+    }
+    if(none)none.style.display="none";
+    if(data)data.style.display="block";
+    var p=d.position;
+    function set(id,v,cls){var e=document.getElementById(id);if(e){e.textContent=v;if(cls)e.className=cls;}}
+    set("pos-meta","XAUUSD · "+(p.qty||0.01)+" lot");
+    set("pos-strat",p.strategy||"SMC_AGENT");
+    set("pos-entry","$"+(p.open_price||0).toFixed(2));
+    set("pos-cur","$"+(p.current_price||0).toFixed(2));
+    set("pos-sl","$"+(p.stop_loss||0).toFixed(2));
+    set("pos-tp","$"+(p.take_profit||0).toFixed(2));
+    var pnl=p.unrealized_pnl||0;
+    set("pos-pnl-live",(pnl>=0?"+":"")+"$"+pnl.toFixed(2),pnl>=0?"pos":"neg");
+    var side=p.side||"LONG";
+    var badge=document.getElementById("pos-side-badge");
+    if(badge)badge.innerHTML="<span class='bdg "+(side==="LONG"?"bg":"br")+"'>"+side+"</span>";
+  }).catch(function(){});
+}
+
+function loadProtection() {
+  fetch("/daily-summary").then(function(r){return r.json()}).then(function(d){
+    var el=document.getElementById("protection-list"); if(!el) return;
+    var html="";
+    var items=[
+      ["Circuit Breaker",d.circuit_breaker_safe?"SAFE":"TRIGGERED",d.circuit_breaker_safe?"bg":"br"],
+      ["News Guard","ACTIVE","bg"],
+      ["Kill Switch",d.kill_switch_active?"ON":"OFF",d.kill_switch_active?"br":"bc"],
+      ["Daily Loss",(d.daily_loss_pct||0).toFixed(3)+"%","bo"],
+      ["Weekly Loss",(d.weekly_loss_pct||0).toFixed(3)+"%","bo"],
+      ["Self-Tuning",d.self_tuning_dry_run?"DRY-RUN":"LIVE",d.self_tuning_dry_run?"bo":"bg"],
+    ];
+    items.forEach(function(i){
+      html+="<div style='display:flex;justify-content:space-between;align-items:center;font-size:9px'><span style='color:var(--text3)'>"+i[0]+"</span><span class='bdg "+i[2]+"'>"+i[1]+"</span></div>";
+    });
+    el.innerHTML=html;
+  }).catch(function(){});
+}
+
+function loadAgents() {
+  fetch("/agent-performance").then(function(r){return r.json()}).then(function(d){
+    var agents=d.agents||[];
+    agents.forEach(function(a){
+      var card=document.querySelector(".acard .an");
+      AGENTS_DATA.forEach(function(ad,i){
+        if(ad.n===a.name){
+          var el=document.querySelectorAll(".acard")[i];
+          if(el&&a.trades>0){
+            var wr=a.win_rate||0;
+            var last=el.querySelectorAll(".ast");
+            if(last[0])last[0].querySelector("span:last-child").textContent=a.trades+" trades";
+            if(last[1])last[1].querySelector("span:last-child").textContent=wr+"%";
+          }
+        }
+      });
+    });
+  }).catch(function(){});
+}
+
+function loadMonitor() {
+  fetch("/monitor-report").then(function(r){return r.json()}).then(function(d){
+    var el=document.getElementById("monitor-card"); if(!el) return;
+    var latest=d.latest;
+    if(!latest){el.innerHTML="<div style='font-size:9px;color:var(--text3)'>No monitor reports yet</div>";return;}
+    var healthy=latest.healthy;
+    var html="<div style='display:flex;align-items:center;gap:8px;margin-bottom:8px'>";
+    html+="<span class='bdg "+(healthy?"bg":"br")+"'>"+( healthy?"ALL SYSTEMS OK":"ISSUES FOUND")+"</span>";
+    html+="<span style='font-size:8px;color:var(--text3)'>"+new Date(latest.time).toLocaleTimeString()+"</span></div>";
+    if(latest.issues&&latest.issues.length){
+      latest.issues.forEach(function(i){html+="<div style='font-size:9px;color:var(--gold);margin-bottom:2px'>⚠ "+i+"</div>";});
+    }
+    if(latest.fixed&&latest.fixed.length){
+      latest.fixed.forEach(function(f){html+="<div style='font-size:9px;color:var(--green);margin-bottom:2px'>✓ "+f+"</div>";});
+    }
+    el.innerHTML=html;
+  }).catch(function(){});
+}
+
+function loadSharedKnowledge() {
+  fetch("/strategy-findings").then(function(r){return r.json()}).then(function(d){
+  }).catch(function(){});
+}
+
+function loadStratStatus() {
+  fetch("/strategy-status").then(function(r){return r.json()}).then(function(d){
+    var el=document.getElementById("strat-status-list"); if(!el) return;
+    var statuses=d.statuses||[];
+    if(!statuses.length){el.innerHTML="<div style='font-size:9px;color:var(--text3)'>Loading...</div>";return;}
+    var colorMap={green:"var(--green)",orange:"var(--gold)",red:"var(--red)",yellow:"var(--gold)"};
+    var html="";
+    statuses.forEach(function(s){
+      var c=colorMap[s.color]||"var(--text2)";
+      html+="<div style='display:flex;justify-content:space-between;align-items:center;padding:4px 0;border-bottom:1px solid var(--border);font-size:9px'>";
+      html+="<span style='color:var(--cyan);font-weight:600'>"+s.strategy+"</span>";
+      html+="<div style='text-align:right'><div style='color:"+c+";font-weight:600'>"+s.status+"</div>";
+      html+="<div style='font-size:8px;color:var(--text3)'>"+s.reason+"</div></div></div>";
+    });
+    el.innerHTML=html;
+  }).catch(function(){});
+}
+
+function loadTuneRecs() {
+  fetch("/tuning-recommendations").then(function(r){return r.json()}).then(function(d){
+    var el=document.getElementById("tune-recs"); if(!el) return;
+    var recs=d.recommendations||[];
+    if(!recs.length){el.innerHTML="<div style='color:var(--text3)'>No recommendations yet — needs 20+ trades per variant</div>";return;}
+    var html="";
+    recs.slice(0,3).forEach(function(r){
+      html+="<div style='background:var(--bg3);border-left:2px solid "+(r.applied?"var(--green)":"var(--cyan)")+";padding:6px 8px;border-radius:0 4px 4px 0;margin-bottom:4px'>";
+      html+="<div style='font-size:8px;color:var(--text3);margin-bottom:2px'>"+new Date(r.time).toLocaleString()+" · "+r.strategy+"."+r.param+(r.applied?" · APPLIED":"")+"</div>";
+      html+="<div style='font-size:9px;color:var(--text2)'>"+r.recommendation.substring(0,120)+"...</div></div>";
+    });
+    el.innerHTML=html;
+  }).catch(function(){});
+}
+
+function loadProbeStatus() {
+  fetch("/rule-probe-status").then(function(r){return r.json()}).then(function(d){
+    var el=document.getElementById("probe-status"); if(!el) return;
+    var state=d.probe_state||{};
+    var keys=Object.keys(state);
+    if(!keys.length){el.innerHTML="<div style='color:var(--text3)'>No rules being tracked for re-testing yet</div>";return;}
+    var html="";
+    keys.forEach(function(k){
+      var s=state[k];
+      html+="<div style='margin-bottom:6px'><div style='font-size:9px;color:var(--cyan)'>"+k+"</div>";
+      html+="<div style='font-size:8px;color:var(--text3)'>Probes: "+s.probes_done_this_cycle+"/3 · Cycle started: "+new Date(s.last_probe_cycle_start).toLocaleDateString()+"</div></div>";
+    });
+    el.innerHTML=html;
+  }).catch(function(){});
+}
+
+function loadSelfRules() {
+  fetch("/self-imposed-rules").then(function(r){return r.json()}).then(function(d){
+    var el=document.getElementById("self-rules-list"); if(!el) return;
+    var rules=d.rules||{};
+    var strats=Object.keys(rules);
+    if(!strats.length){el.innerHTML="<div style='font-size:9px;color:var(--text3)'>No self-imposed rules yet — created from strong patterns</div>";return;}
+    var html="";
+    strats.forEach(function(s){
+      var r=rules[s];
+      var hasR=(r.avoid_regimes&&r.avoid_regimes.length)||(r.avoid_sessions&&r.avoid_sessions.length)||r.min_poc_distance_pct>0;
+      if(!hasR) return;
+      html+="<div style='margin-bottom:6px'><div style='font-size:9px;color:var(--gold);font-weight:600'>"+s+"</div>";
+      if(r.avoid_regimes&&r.avoid_regimes.length) html+="<div style='font-size:8px;color:var(--red)'>⊘ Avoids: "+r.avoid_regimes.join(", ")+"</div>";
+      if(r.avoid_sessions&&r.avoid_sessions.length) html+="<div style='font-size:8px;color:var(--red)'>⊘ Sessions: "+r.avoid_sessions.join(", ")+"</div>";
+      if(r.min_poc_distance_pct>0) html+="<div style='font-size:8px;color:var(--red)'>⊘ Min POC dist: "+r.min_poc_distance_pct+"%</div>";
+      html+="</div>";
+    });
+    el.innerHTML=html||"<div style='font-size:9px;color:var(--text3)'>No active restrictions</div>";
+  }).catch(function(){});
+}
+
+function loadLessons() {
+  fetch("/diagnostic-lessons").then(function(r){return r.json()}).then(function(d){
+    var el=document.getElementById("lessons-list"); if(!el) return;
+    var lessons=d.lessons||[];
+    if(!lessons.length){el.innerHTML="<div style='font-size:9px;color:var(--text3)'>No diagnostic lessons yet</div>";return;}
+    var html="";
+    lessons.slice(0,8).forEach(function(l){
+      var pos=(l.pnl||0)>=0;
+      html+="<div class='lesson' style='border-color:"+(pos?"var(--green)":"var(--red)")+"'>";
+      html+="<div class='lt'>"+new Date(l.time).toLocaleString()+" · "+(pos?"WIN":"LOSS")+" $"+(l.pnl||0).toFixed(2)+"</div>";
+      html+="<div class='lx'>"+(l.diagnosis||"")+"</div></div>";
+    });
+    el.innerHTML=html;
+  }).catch(function(){});
+}
+
+function loadPatterns() {
+  fetch("/strategy-findings").then(function(r){return r.json()}).then(function(d){
+    var el=document.getElementById("patterns-list"); if(!el) return;
+    var findings=d.findings||{};
+    var strats=Object.keys(findings);
+    if(!strats.length){el.innerHTML="<div style='font-size:9px;color:var(--text3)'>No patterns yet — needs 5+ trades per condition</div>";return;}
+    var html="";
+    strats.forEach(function(s){
+      var info=findings[s];
+      html+="<div class='card' style='margin-bottom:8px'><div style='color:var(--gold);font-size:10px;font-weight:600;margin-bottom:4px'>"+s+"</div>";
+      (info.findings||[]).forEach(function(f){
+        var bad=f.indexOf("worse")!==-1;
+        html+="<div style='font-size:9px;color:"+(bad?"var(--red)":"var(--green)")+";margin-bottom:2px'>• "+f+"</div>";
+      });
+      html+="</div>";
+    });
+    el.innerHTML=html;
+  }).catch(function(){});
+}
+
+function loadSLReviews() {
+  fetch("/sl-review-results").then(function(r){return r.json()}).then(function(d){
+    var el=document.getElementById("sl-list"); if(!el) return;
+    var results=d.results||[];
+    if(!results.length){el.innerHTML="<div style='font-size:9px;color:var(--text3)'>No SL reviews yet</div>";return;}
+    var html="";
+    results.slice(0,6).forEach(function(r){
+      var tight=r.diagnosis.indexOf("SL-TOO-TIGHT")===0;
+      html+="<div class='lesson' style='border-color:"+(tight?"var(--gold)":"var(--text3)")+"'>";
+      html+="<div class='lt'>"+new Date(r.time).toLocaleString()+"</div>";
+      html+="<div class='lx'>"+r.diagnosis+"</div></div>";
+    });
+    el.innerHTML=html;
+  }).catch(function(){});
+}
+
+function loadSelfRulesBrain() {
+  fetch("/self-imposed-rules").then(function(r){return r.json()}).then(function(d){
+    var el=document.getElementById("rules-list"); if(!el) return;
+    var rules=d.rules||{};
+    var strats=Object.keys(rules);
+    if(!strats.length){el.innerHTML="<div style='font-size:9px;color:var(--text3)'>No self-imposed rules yet</div>";return;}
+    var html="";
+    strats.forEach(function(s){
+      var r=rules[s];
+      html+="<div class='card' style='margin-bottom:8px'><div style='color:var(--gold);font-weight:600;font-size:10px;margin-bottom:4px'>"+s+"</div>";
+      if(r.avoid_regimes&&r.avoid_regimes.length) html+="<div style='font-size:9px;color:var(--red)'>⊘ Avoid regimes: "+r.avoid_regimes.join(", ")+"</div>";
+      if(r.avoid_sessions&&r.avoid_sessions.length) html+="<div style='font-size:9px;color:var(--red)'>⊘ Avoid sessions: "+r.avoid_sessions.join(", ")+"</div>";
+      if(r.min_poc_distance_pct>0) html+="<div style='font-size:9px;color:var(--red)'>⊘ Min POC: "+r.min_poc_distance_pct+"%</div>";
+      html+="</div>";
+    });
+    el.innerHTML=html;
+  }).catch(function(){});
+}
+
+function loadPaused() {
+  fetch("/paused-strategies").then(function(r){return r.json()}).then(function(d){
+    var el=document.getElementById("paused-list"); if(!el) return;
+    var paused=d.paused||{};
+    var strats=Object.keys(paused);
+    if(!strats.length){el.innerHTML="<div style='font-size:9px;color:var(--text3)'>No paused strategies</div>";return;}
+    var html="";
+    strats.forEach(function(s){
+      var info=paused[s];
+      html+="<div style='display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid var(--border)'>";
+      html+="<div><div style='font-size:10px;color:var(--text)'>"+s+"</div>";
+      html+="<div style='font-size:8px;color:var(--text3)'>"+((info.reason||"").substring(0,50))+"</div></div>";
+      html+="<button class='cbtn gr' style='padding:3px 8px;font-size:9px' onclick='resumeStrategy(""+s+"")'>RESUME</button></div>";
+    });
+    el.innerHTML=html;
+  }).catch(function(){});
+}
+
+function loadTrades() {
+  fetch("/trade-history").then(function(r){return r.json()}).then(function(d){
+    var t=document.getElementById("trade-hist-tbl"); if(!t) return;
+    var html="<tr><th>#</th><th>Side</th><th>Entry</th><th>Exit</th><th>P&L</th><th>Strategy</th><th>Date</th></tr>";
+    (d.trades||[]).slice(0,30).forEach(function(tr){
+      var pos=(tr.pnl||0)>=0;
+      var side=tr.side||"--";
+      html+="<tr><td style='color:var(--text3)'>#"+tr.id+"</td>";
+      html+="<td class='"+(side==="LONG"?"pos":"neg")+"'>"+side+"</td>";
+      html+="<td>$"+(tr.open_price||0).toFixed(2)+"</td>";
+      html+="<td>$"+(tr.close_price||0).toFixed(2)+"</td>";
+      html+="<td class='"+(pos?"pos":"neg")+"'>$"+(tr.pnl||0).toFixed(2)+"</td>";
+      html+="<td><span class='bdg bc'>"+(tr.strategy||"--")+"</span></td>";
+      html+="<td style='color:var(--text3);font-size:8px'>"+(tr.date||"--")+"</td></tr>";
+    });
+    t.innerHTML=html;
+  }).catch(function(){});
+}
+
+function loadMonitorLog() {
+  fetch("/monitor-report").then(function(r){return r.json()}).then(function(d){
+    var el=document.getElementById("monitor-log-content"); if(!el) return;
+    var latest=d.latest;
+    if(!latest){el.innerHTML="<div style='font-size:9px;color:var(--text3)'>No monitor reports yet</div>";return;}
+    var html="<div class='card'>";
+    html+="<div style='display:flex;align-items:center;gap:8px;margin-bottom:8px'>";
+    html+="<span class='bdg "+(latest.healthy?"bg":"br")+"'>"+( latest.healthy?"HEALTHY":"ISSUES")+"</span>";
+    html+="<span style='font-size:8px;color:var(--text3)'>"+new Date(latest.time).toLocaleString()+" · "+d.total_reports+" total reports</span></div>";
+    if(latest.issues&&latest.issues.length){
+      html+="<div style='font-size:9px;color:var(--gold);margin-bottom:4px'>Issues:</div>";
+      latest.issues.forEach(function(i){html+="<div style='font-size:9px;color:var(--gold);margin-bottom:2px'>⚠ "+i+"</div>";});
+    }
+    if(latest.fixed&&latest.fixed.length){
+      html+="<div style='font-size:9px;color:var(--green);margin-top:4px;margin-bottom:4px'>Auto-fixed:</div>";
+      latest.fixed.forEach(function(f){html+="<div style='font-size:9px;color:var(--green);margin-bottom:2px'>✓ "+f+"</div>";});
+    }
+    if(latest.warnings&&latest.warnings.length){
+      html+="<div style='font-size:9px;color:var(--text3);margin-top:4px'>Warnings:</div>";
+      latest.warnings.forEach(function(w){html+="<div style='font-size:9px;color:var(--text3)'>ℹ "+w+"</div>";});
+    }
+    html+="</div>";
+    el.innerHTML=html;
+  }).catch(function(){});
+}
+
+function loadProbeLog() {
+  fetch("/rule-probe-status").then(function(r){return r.json()}).then(function(d){
+    var el=document.getElementById("probe-log-content"); if(!el) return;
+    var state=d.probe_state||{};
+    var results=d.probe_results||{};
+    var keys=Object.keys(state);
+    if(!keys.length){el.innerHTML="<div style='font-size:9px;color:var(--text3)'>No probe cycles running yet</div>";return;}
+    var html="";
+    keys.forEach(function(k){
+      var s=state[k];
+      var recs=results[k]||[];
+      html+="<div class='card' style='margin-bottom:8px'>";
+      html+="<div style='font-size:10px;color:var(--cyan);font-weight:600;margin-bottom:4px'>"+k+"</div>";
+      html+="<div style='font-size:9px;color:var(--text3)'>Cycle: "+new Date(s.last_probe_cycle_start).toLocaleDateString()+"</div>";
+      html+="<div style='font-size:9px;color:var(--text3)'>Probes done: "+s.probes_done_this_cycle+"/3</div>";
+      html+="<div style='font-size:9px;color:var(--text3)'>Total probes: "+recs.length+"</div>";
+      if(recs.length){
+        var wins=recs.filter(function(r){return r.pnl>0}).length;
+        html+="<div style='font-size:9px;color:var(--text2)'>Probe wins: "+wins+"/"+recs.length+"</div>";
+      }
+      html+="</div>";
+    });
+    el.innerHTML=html;
+  }).catch(function(){});
+}
+
+var ksActive=false;
+function loadKSStatus() {
+  fetch("/kill-switch").then(function(r){return r.json()}).then(function(d){
+    ksActive=d.kill_switch_active||false;
+    updateKSUI();
+  }).catch(function(){});
+}
+
+function updateKSUI() {
+  var btn=document.getElementById("ks-btn");
+  var status=document.getElementById("ks-ctrl-status");
+  var banner=document.getElementById("ks-banner");
+  if(btn){btn.textContent=ksActive?"DEACTIVATE KILL SWITCH":"ACTIVATE KILL SWITCH";btn.className=ksActive?"cbtn gr":"cbtn rd";}
+  if(status){status.textContent=ksActive?"KILL SWITCH ACTIVE — No new trades":"Bot is trading normally";status.style.color=ksActive?"var(--red)":"var(--green)";}
+  if(banner){banner.innerHTML=ksActive?"<span class='bdg br'>KILL SWITCH ON</span>":"";}
+}
+
+function toggleKS() {
+  fetch("/kill-switch",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({activate:!ksActive})})
+  .then(function(r){return r.json()}).then(function(d){ksActive=d.kill_switch_active;updateKSUI();}).catch(function(){});
+}
+
+var tuneMode=true;
+function loadTuneMode() {
+  fetch("/self-tuning-mode").then(function(r){return r.json()}).then(function(d){
+    tuneMode=d.dry_run!==false;
+    updateTuneModeUI();
+  }).catch(function(){});
+}
+
+function updateTuneModeUI() {
+  ["tune-mode-label","ctrl-tune-label"].forEach(function(id){
+    var el=document.getElementById(id);
+    if(el) el.innerHTML=tuneMode?"DRY-RUN <span style='color:var(--gold)'>(safe)</span>":"LIVE <span style='color:var(--red)'>(auto-applying)</span>";
+  });
+}
+
+function toggleTuneMode() {
+  fetch("/self-tuning-mode",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({dry_run:!tuneMode})})
+  .then(function(r){return r.json()}).then(function(d){tuneMode=d.dry_run;updateTuneModeUI();}).catch(function(){});
+}
+
+function saveLot() {
+  var v=document.getElementById("lot-input");
+  if(!v) return;
+  fetch("/update-settings",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({lot_size:parseFloat(v.value)})})
+  .catch(function(){});
+}
+
+function resumeStrategy(name) {
+  fetch("/resume-strategy",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({strategy:name})})
+  .then(function(){loadPaused();}).catch(function(){});
+}
+
+function openManualTrade(side) {
+  var sl=document.getElementById("manual-sl");
+  var tp=document.getElementById("manual-tp");
+  fetch("/manual-trade",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({side:side,sl_pct:parseFloat(sl?sl.value:150)/100,tp_pct:parseFloat(tp?tp.value:300)/100})})
+  .catch(function(){});
+}
+
+function closeAllPositions() {
+  fetch("/close-all",{method:"POST"}).catch(function(){});
+}
+
+function modifyPosition() {
+  var sl=document.getElementById("mod-sl");
+  var tp=document.getElementById("mod-tp");
+  fetch("/modify-position",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({stop_loss:parseFloat(sl?sl.value:0),take_profit:parseFloat(tp?tp.value:0)})})
+  .catch(function(){});
+}
+
+function loadAll() {
+  loadSummary();
+  loadStratPerf();
+  loadOpenPos();
+  loadProtection();
+  loadTuneMode();
+  loadKSStatus();
+}
+
+loadAll();
+setInterval(loadAll,15000);
+drawEquity([10000,9998,9996,9997,9995,9993,9991,9990,9991,9990,9988,9987,9986,9985,9986,9987,9986,9999.53]);
+</script>
+</body>
+</html>
