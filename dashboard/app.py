@@ -741,90 +741,90 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
 
 <script>
 var AGENTS_DATA = [
-  {n:"NEWS_AGENT",r:"Gold sentiment",t:"core",stats:[["Bias","NEUTRAL"],["Safe","YES"],["Confidence","0%"]]},
-  {n:"MARKET_AGENT",r:"SMC structure",t:"market",stats:[["Trend","UNKNOWN"],["FVGs","0"],["OBs","0"]]},
-  {n:"SMC_AGENT",r:"ICT entry strategy",t:"core",stats:[["Signal","NONE"],["Waiting","SWEEP"],["R:R","--"]]},
-  {n:"RISK_AGENT",r:"Trade validation",t:"risk",stats:[["CB","SAFE"],["Lot","0.01"],["Open pos","0"]]},
-  {n:"ORCHESTRATOR",r:"Coordinates all agents",t:"core",stats:[["Cycles","--"],["Last","SKIP"],["Quality","--"]]},
-  {n:"MONITOR_AGENT",r:"System health",t:"core",stats:[["Issues","0"],["Fixes","0"],["Status","OK"]]},
-  {n:"VOLUME_AGENT",r:"Volume confirmation",t:"market",stats:[["Ratio","--x"],["Threshold","1.5x"],["Status","--"]]},
-  {n:"MTF_AGENT",r:"Multi-timeframe bias",t:"market",stats:[["Bias","--"],["Score","--"],["Allow","--"]]},
-  {n:"TRADE_MANAGER",r:"Breakeven + trailing",t:"risk",stats:[["BE level","1.0R"],["Trail","2.0R"],["Actions","0"]]},
-  {n:"CORRELATION",r:"DXY dollar check",t:"market",stats:[["DXY","--"],["Impact","--"],["Thresh","0.3%"]]},
-  {n:"WEEKLY_BIAS",r:"Smart money weekly",t:"market",stats:[["Bias","--"],["Confidence","--"],["Target","--"]]},
-  {n:"VOL_FILTER",r:"Open trap zone",t:"risk",stats:[["Status","CLEAR"],["Wait","15min"],["Evolved","YES"]]},
-  {n:"PSYCHOLOGY",r:"Drawdown + state",t:"risk",stats:[["State","CONFIDENT"],["Size","1.0x"],["Min RR","1.5"]]},
-  {n:"MKT_CONDITIONS",r:"Spread + void + session",t:"market",stats:[["Spread","NORMAL"],["Void","CLEAR"],["Session","--"]]},
-  {n:"POSITION_SCALE",r:"50%+50% scale-in",t:"risk",stats:[["Confirm R","0.5R"],["Pending","NONE"],["Evolved","YES"]]},
+  {{n:"NEWS_AGENT",r:"Gold sentiment",t:"core",stats:[["Bias","NEUTRAL"],["Safe","YES"],["Confidence","0%"]]}},
+  {{n:"MARKET_AGENT",r:"SMC structure",t:"market",stats:[["Trend","UNKNOWN"],["FVGs","0"],["OBs","0"]]}},
+  {{n:"SMC_AGENT",r:"ICT entry strategy",t:"core",stats:[["Signal","NONE"],["Waiting","SWEEP"],["R:R","--"]]}},
+  {{n:"RISK_AGENT",r:"Trade validation",t:"risk",stats:[["CB","SAFE"],["Lot","0.01"],["Open pos","0"]]}},
+  {{n:"ORCHESTRATOR",r:"Coordinates all agents",t:"core",stats:[["Cycles","--"],["Last","SKIP"],["Quality","--"]]}},
+  {{n:"MONITOR_AGENT",r:"System health",t:"core",stats:[["Issues","0"],["Fixes","0"],["Status","OK"]]}},
+  {{n:"VOLUME_AGENT",r:"Volume confirmation",t:"market",stats:[["Ratio","--x"],["Threshold","1.5x"],["Status","--"]]}},
+  {{n:"MTF_AGENT",r:"Multi-timeframe bias",t:"market",stats:[["Bias","--"],["Score","--"],["Allow","--"]]}},
+  {{n:"TRADE_MANAGER",r:"Breakeven + trailing",t:"risk",stats:[["BE level","1.0R"],["Trail","2.0R"],["Actions","0"]]}},
+  {{n:"CORRELATION",r:"DXY dollar check",t:"market",stats:[["DXY","--"],["Impact","--"],["Thresh","0.3%"]]}},
+  {{n:"WEEKLY_BIAS",r:"Smart money weekly",t:"market",stats:[["Bias","--"],["Confidence","--"],["Target","--"]]}},
+  {{n:"VOL_FILTER",r:"Open trap zone",t:"risk",stats:[["Status","CLEAR"],["Wait","15min"],["Evolved","YES"]]}},
+  {{n:"PSYCHOLOGY",r:"Drawdown + state",t:"risk",stats:[["State","CONFIDENT"],["Size","1.0x"],["Min RR","1.5"]]}},
+  {{n:"MKT_CONDITIONS",r:"Spread + void + session",t:"market",stats:[["Spread","NORMAL"],["Void","CLEAR"],["Session","--"]]}},
+  {{n:"POSITION_SCALE",r:"50%+50% scale-in",t:"risk",stats:[["Confirm R","0.5R"],["Pending","NONE"],["Evolved","YES"]]}},
 ];
 
-function buildAgents() {
+function buildAgents() {{
   var g = document.getElementById("agrid");
   if (!g) return;
   g.innerHTML = "";
-  AGENTS_DATA.forEach(function(a) {
+  AGENTS_DATA.forEach(function(a) {{
     var d = document.createElement("div");
     d.className = "acard" + (["NEWS_AGENT","SMC_AGENT","ORCHESTRATOR","MONITOR_AGENT"].indexOf(a.n)>=0 ? " lit" : "");
     d.dataset.type = a.t;
-    var stats = a.stats.map(function(s){return '<div class="ast"><span>'+s[0]+'</span><span>'+s[1]+'</span></div>';}).join("");
+    var stats = a.stats.map(function(s){{return '<div class="ast"><span>'+s[0]+'</span><span>'+s[1]+'</span></div>';}}).join("");
     d.innerHTML = '<div class="an">'+a.n+'</div><div class="ar">'+a.r+'</div>'+stats;
     g.appendChild(d);
-  });
-}
+  }});
+}}
 
-function fa(type, btn) {
-  document.querySelectorAll(".tabs .ni2").forEach(function(b){b.classList.remove("on")});
+function fa(type, btn) {{
+  document.querySelectorAll(".tabs .ni2").forEach(function(b){{b.classList.remove("on")}});
   btn.classList.add("on");
-  document.querySelectorAll(".acard").forEach(function(c){
+  document.querySelectorAll(".acard").forEach(function(c){{
     c.style.display = (type==="all"||c.dataset.type===type) ? "block" : "none";
-  });
-}
+  }});
+}}
 
-function sp(name, el) {
-  document.querySelectorAll(".pnl").forEach(function(p){p.classList.remove("on")});
-  document.querySelectorAll(".ni").forEach(function(n){n.classList.remove("on")});
+function sp(name, el) {{
+  document.querySelectorAll(".pnl").forEach(function(p){{p.classList.remove("on")}});
+  document.querySelectorAll(".ni").forEach(function(n){{n.classList.remove("on")}});
   document.getElementById("pnl-"+name).classList.add("on");
   el.classList.add("on");
-  if (name==="agents") { buildAgents(); loadAgents(); loadMonitor(); loadSharedKnowledge(); }
-  if (name==="strat") { loadStratStatus(); loadTuneRecs(); loadProbeStatus(); loadSelfRules(); }
-  if (name==="brain") { loadLessons(); }
-  if (name==="log") { loadTrades(); loadMonitorLog(); }
-  if (name==="ctrl") { loadPaused(); loadKSStatus(); }
-}
+  if (name==="agents") {{ buildAgents(); loadAgents(); loadMonitor(); loadSharedKnowledge(); }}
+  if (name==="strat") {{ loadStratStatus(); loadTuneRecs(); loadProbeStatus(); loadSelfRules(); }}
+  if (name==="brain") {{ loadLessons(); }}
+  if (name==="log") {{ loadTrades(); loadMonitorLog(); }}
+  if (name==="ctrl") {{ loadPaused(); loadKSStatus(); }}
+}}
 
-function sb(s, btn) {
-  document.querySelectorAll("#pnl-brain .ni2").forEach(function(b){b.classList.remove("on")});
+function sb(s, btn) {{
+  document.querySelectorAll("#pnl-brain .ni2").forEach(function(b){{b.classList.remove("on")}});
   btn.classList.add("on");
-  ["lessons","patterns","sl","rules","cluster"].forEach(function(x){
+  ["lessons","patterns","sl","rules","cluster"].forEach(function(x){{
     var el=document.getElementById("brain-"+x);
     if(el) el.style.display=(x===s?"block":"none");
-  });
+  }});
   if (s==="lessons") loadLessons();
   if (s==="patterns") loadPatterns();
   if (s==="sl") loadSLReviews();
   if (s==="rules") loadSelfRulesBrain();
-}
+}}
 
-function sl2(s, btn) {
-  document.querySelectorAll("#pnl-log .ni2").forEach(function(b){b.classList.remove("on")});
+function sl2(s, btn) {{
+  document.querySelectorAll("#pnl-log .ni2").forEach(function(b){{b.classList.remove("on")}});
   btn.classList.add("on");
-  ["trades","monitor","probes"].forEach(function(x){
+  ["trades","monitor","probes"].forEach(function(x){{
     var el=document.getElementById("log-"+x);
     if(el) el.style.display=(x===s?"block":"none");
-  });
+  }});
   if (s==="trades") loadTrades();
   if (s==="monitor") loadMonitorLog();
   if (s==="probes") loadProbeLog();
-}
+}}
 
-function updateClock() {
+function updateClock() {{
   var n=new Date();
   var t=String(n.getUTCHours()).padStart(2,"0")+":"+String(n.getUTCMinutes()).padStart(2,"0")+":"+String(n.getUTCSeconds()).padStart(2,"0");
   var el=document.getElementById("h-time"); if(el) el.textContent=t;
-}
+}}
 setInterval(updateClock,1000); updateClock();
 
-function drawEquity(data) {
+function drawEquity(data) {{
   var c=document.getElementById("eq-canvas"); if(!c) return;
   var ctx=c.getContext("2d");
   c.width=c.offsetWidth||300; c.height=100;
@@ -833,22 +833,22 @@ function drawEquity(data) {
   if(!data||data.length<2) return;
   var mn=Math.min.apply(null,data)-2,mx=Math.max.apply(null,data)+2,rng=mx-mn;
   ctx.beginPath(); ctx.strokeStyle="#00d4ff"; ctx.lineWidth=1.5;
-  data.forEach(function(v,i){
+  data.forEach(function(v,i){{
     var x=(i/(data.length-1))*w,y=h-((v-mn)/rng)*h;
     i===0?ctx.moveTo(x,y):ctx.lineTo(x,y);
-  });
+  }});
   ctx.stroke();
   ctx.beginPath(); ctx.fillStyle="rgba(0,212,255,0.06)";
-  data.forEach(function(v,i){
+  data.forEach(function(v,i){{
     var x=(i/(data.length-1))*w,y=h-((v-mn)/rng)*h;
     i===0?ctx.moveTo(x,y):ctx.lineTo(x,y);
-  });
+  }});
   ctx.lineTo(w,h); ctx.lineTo(0,h); ctx.closePath(); ctx.fill();
-}
+}}
 
-function loadSummary() {
-  fetch("/daily-summary").then(function(r){return r.json()}).then(function(d){
-    function set(id,v,cls){var e=document.getElementById(id);if(e){e.textContent=v;if(cls){e.className=cls;}}}
+function loadSummary() {{
+  fetch("/daily-summary").then(function(r){{return r.json()}}).then(function(d){{
+    function set(id,v,cls){{var e=document.getElementById(id);if(e){{e.textContent=v;if(cls){{e.className=cls;}}}}
     var pv=d.portfolio_value||10000;
     var pnl=d.total_pnl||0;
     var wr=(d.win_rate||0)*100;
@@ -873,36 +873,36 @@ function loadSummary() {
     set("ep-pct",epct.toFixed(1)+"%");
     var epbar=document.getElementById("ep-bar");if(epbar)epbar.style.width=epct+"%";
     if(d.equity_curve&&d.equity_curve.length>1) drawEquity(d.equity_curve);
-  }).catch(function(){});
-}
+  }}).catch(function(){{}});
+}}
 
-function loadStratPerf() {
-  fetch("/strategy-performance").then(function(r){return r.json()}).then(function(d){
+function loadStratPerf() {{
+  fetch("/strategy-performance").then(function(r){{return r.json()}}).then(function(d){{
     var t=document.getElementById("strat-perf-tbl");if(!t)return;
     var rows="<tr><th>Strategy</th><th>Trades</th><th>Win%</th><th>P&L</th></tr>";
-    (d.strategies||[]).forEach(function(s){
+    (d.strategies||[]).forEach(function(s){{
       var wr=((s.win_rate||0)*100).toFixed(1);
       var pnl=(s.total_pnl||0).toFixed(2);
       var cls=parseFloat(pnl)>=0?"pos":"neg";
       rows+="<tr><td class='neu'>"+s.name+"</td><td>"+s.total_trades+"</td><td style='color:var(--gold)'>"+wr+"%</td><td class='"+cls+"'>$"+pnl+"</td></tr>";
-    });
+    }});
     t.innerHTML=rows;
-  }).catch(function(){});
-}
+  }}).catch(function(){{}});
+}}
 
-function loadOpenPos() {
-  fetch("/open-positions").then(function(r){return r.json()}).then(function(d){
+function loadOpenPos() {{
+  fetch("/open-positions").then(function(r){{return r.json()}}).then(function(d){{
     var none=document.getElementById("pos-none");
     var data=document.getElementById("pos-data");
-    if(!d||!d.position){
+    if(!d||!d.position){{
       if(none)none.style.display="block";
       if(data)data.style.display="none";
       return;
-    }
+    }}
     if(none)none.style.display="none";
     if(data)data.style.display="block";
     var p=d.position;
-    function set(id,v,cls){var e=document.getElementById(id);if(e){e.textContent=v;if(cls)e.className=cls;}}
+    function set(id,v,cls){{var e=document.getElementById(id);if(e){{e.textContent=v;if(cls)e.className=cls;}}}
     set("pos-meta","XAUUSD · "+(p.qty||0.01)+" lot");
     set("pos-strat",p.strategy||"SMC_AGENT");
     set("pos-entry","$"+(p.open_price||0).toFixed(2));
@@ -914,11 +914,11 @@ function loadOpenPos() {
     var side=p.side||"LONG";
     var badge=document.getElementById("pos-side-badge");
     if(badge)badge.innerHTML="<span class='bdg "+(side==="LONG"?"bg":"br")+"'>"+side+"</span>";
-  }).catch(function(){});
-}
+  }}).catch(function(){{}});
+}}
 
-function loadProtection() {
-  fetch("/daily-summary").then(function(r){return r.json()}).then(function(d){
+function loadProtection() {{
+  fetch("/daily-summary").then(function(r){{return r.json()}}).then(function(d){{
     var el=document.getElementById("protection-list"); if(!el) return;
     var html="";
     var items=[
@@ -929,114 +929,114 @@ function loadProtection() {
       ["Weekly Loss",(d.weekly_loss_pct||0).toFixed(3)+"%","bo"],
       ["Self-Tuning",d.self_tuning_dry_run?"DRY-RUN":"LIVE",d.self_tuning_dry_run?"bo":"bg"],
     ];
-    items.forEach(function(i){
+    items.forEach(function(i){{
       html+="<div style='display:flex;justify-content:space-between;align-items:center;font-size:9px'><span style='color:var(--text3)'>"+i[0]+"</span><span class='bdg "+i[2]+"'>"+i[1]+"</span></div>";
-    });
+    }});
     el.innerHTML=html;
-  }).catch(function(){});
-}
+  }}).catch(function(){{}});
+}}
 
-function loadAgents() {
-  fetch("/agent-performance").then(function(r){return r.json()}).then(function(d){
+function loadAgents() {{
+  fetch("/agent-performance").then(function(r){{return r.json()}}).then(function(d){{
     var agents=d.agents||[];
-    agents.forEach(function(a){
+    agents.forEach(function(a){{
       var card=document.querySelector(".acard .an");
-      AGENTS_DATA.forEach(function(ad,i){
-        if(ad.n===a.name){
+      AGENTS_DATA.forEach(function(ad,i){{
+        if(ad.n===a.name){{
           var el=document.querySelectorAll(".acard")[i];
-          if(el&&a.trades>0){
+          if(el&&a.trades>0){{
             var wr=a.win_rate||0;
             var last=el.querySelectorAll(".ast");
             if(last[0])last[0].querySelector("span:last-child").textContent=a.trades+" trades";
             if(last[1])last[1].querySelector("span:last-child").textContent=wr+"%";
-          }
-        }
-      });
-    });
-  }).catch(function(){});
-}
+          }}
+        }}
+      }});
+    }});
+  }}).catch(function(){{}});
+}}
 
-function loadMonitor() {
-  fetch("/monitor-report").then(function(r){return r.json()}).then(function(d){
+function loadMonitor() {{
+  fetch("/monitor-report").then(function(r){{return r.json()}}).then(function(d){{
     var el=document.getElementById("monitor-card"); if(!el) return;
     var latest=d.latest;
-    if(!latest){el.innerHTML="<div style='font-size:9px;color:var(--text3)'>No monitor reports yet</div>";return;}
+    if(!latest){{el.innerHTML="<div style='font-size:9px;color:var(--text3)'>No monitor reports yet</div>";return;}}
     var healthy=latest.healthy;
     var html="<div style='display:flex;align-items:center;gap:8px;margin-bottom:8px'>";
     html+="<span class='bdg "+(healthy?"bg":"br")+"'>"+( healthy?"ALL SYSTEMS OK":"ISSUES FOUND")+"</span>";
     html+="<span style='font-size:8px;color:var(--text3)'>"+new Date(latest.time).toLocaleTimeString()+"</span></div>";
-    if(latest.issues&&latest.issues.length){
-      latest.issues.forEach(function(i){html+="<div style='font-size:9px;color:var(--gold);margin-bottom:2px'>⚠ "+i+"</div>";});
-    }
-    if(latest.fixed&&latest.fixed.length){
-      latest.fixed.forEach(function(f){html+="<div style='font-size:9px;color:var(--green);margin-bottom:2px'>✓ "+f+"</div>";});
-    }
+    if(latest.issues&&latest.issues.length){{
+      latest.issues.forEach(function(i){{html+="<div style='font-size:9px;color:var(--gold);margin-bottom:2px'>⚠ "+i+"</div>";}});
+    }}
+    if(latest.fixed&&latest.fixed.length){{
+      latest.fixed.forEach(function(f){{html+="<div style='font-size:9px;color:var(--green);margin-bottom:2px'>✓ "+f+"</div>";}});
+    }}
     el.innerHTML=html;
-  }).catch(function(){});
-}
+  }}).catch(function(){{}});
+}}
 
-function loadSharedKnowledge() {
-  fetch("/strategy-findings").then(function(r){return r.json()}).then(function(d){
-  }).catch(function(){});
-}
+function loadSharedKnowledge() {{
+  fetch("/strategy-findings").then(function(r){{return r.json()}}).then(function(d){{
+  }}).catch(function(){{}});
+}}
 
-function loadStratStatus() {
-  fetch("/strategy-status").then(function(r){return r.json()}).then(function(d){
+function loadStratStatus() {{
+  fetch("/strategy-status").then(function(r){{return r.json()}}).then(function(d){{
     var el=document.getElementById("strat-status-list"); if(!el) return;
     var statuses=d.statuses||[];
-    if(!statuses.length){el.innerHTML="<div style='font-size:9px;color:var(--text3)'>Loading...</div>";return;}
-    var colorMap={green:"var(--green)",orange:"var(--gold)",red:"var(--red)",yellow:"var(--gold)"};
+    if(!statuses.length){{el.innerHTML="<div style='font-size:9px;color:var(--text3)'>Loading...</div>";return;}}
+    var colorMap={{green:"var(--green)",orange:"var(--gold)",red:"var(--red)",yellow:"var(--gold)"}};
     var html="";
-    statuses.forEach(function(s){
+    statuses.forEach(function(s){{
       var c=colorMap[s.color]||"var(--text2)";
       html+="<div style='display:flex;justify-content:space-between;align-items:center;padding:4px 0;border-bottom:1px solid var(--border);font-size:9px'>";
       html+="<span style='color:var(--cyan);font-weight:600'>"+s.strategy+"</span>";
       html+="<div style='text-align:right'><div style='color:"+c+";font-weight:600'>"+s.status+"</div>";
       html+="<div style='font-size:8px;color:var(--text3)'>"+s.reason+"</div></div></div>";
-    });
+    }});
     el.innerHTML=html;
-  }).catch(function(){});
-}
+  }}).catch(function(){{}});
+}}
 
-function loadTuneRecs() {
-  fetch("/tuning-recommendations").then(function(r){return r.json()}).then(function(d){
+function loadTuneRecs() {{
+  fetch("/tuning-recommendations").then(function(r){{return r.json()}}).then(function(d){{
     var el=document.getElementById("tune-recs"); if(!el) return;
     var recs=d.recommendations||[];
-    if(!recs.length){el.innerHTML="<div style='color:var(--text3)'>No recommendations yet — needs 20+ trades per variant</div>";return;}
+    if(!recs.length){{el.innerHTML="<div style='color:var(--text3)'>No recommendations yet — needs 20+ trades per variant</div>";return;}}
     var html="";
-    recs.slice(0,3).forEach(function(r){
+    recs.slice(0,3).forEach(function(r){{
       html+="<div style='background:var(--bg3);border-left:2px solid "+(r.applied?"var(--green)":"var(--cyan)")+";padding:6px 8px;border-radius:0 4px 4px 0;margin-bottom:4px'>";
       html+="<div style='font-size:8px;color:var(--text3);margin-bottom:2px'>"+new Date(r.time).toLocaleString()+" · "+r.strategy+"."+r.param+(r.applied?" · APPLIED":"")+"</div>";
       html+="<div style='font-size:9px;color:var(--text2)'>"+r.recommendation.substring(0,120)+"...</div></div>";
-    });
+    }});
     el.innerHTML=html;
-  }).catch(function(){});
-}
+  }}).catch(function(){{}});
+}}
 
-function loadProbeStatus() {
-  fetch("/rule-probe-status").then(function(r){return r.json()}).then(function(d){
+function loadProbeStatus() {{
+  fetch("/rule-probe-status").then(function(r){{return r.json()}}).then(function(d){{
     var el=document.getElementById("probe-status"); if(!el) return;
-    var state=d.probe_state||{};
+    var state=d.probe_state||{{}};
     var keys=Object.keys(state);
-    if(!keys.length){el.innerHTML="<div style='color:var(--text3)'>No rules being tracked for re-testing yet</div>";return;}
+    if(!keys.length){{el.innerHTML="<div style='color:var(--text3)'>No rules being tracked for re-testing yet</div>";return;}}
     var html="";
-    keys.forEach(function(k){
+    keys.forEach(function(k){{
       var s=state[k];
       html+="<div style='margin-bottom:6px'><div style='font-size:9px;color:var(--cyan)'>"+k+"</div>";
       html+="<div style='font-size:8px;color:var(--text3)'>Probes: "+s.probes_done_this_cycle+"/3 · Cycle started: "+new Date(s.last_probe_cycle_start).toLocaleDateString()+"</div></div>";
-    });
+    }});
     el.innerHTML=html;
-  }).catch(function(){});
-}
+  }}).catch(function(){{}});
+}}
 
-function loadSelfRules() {
-  fetch("/self-imposed-rules").then(function(r){return r.json()}).then(function(d){
+function loadSelfRules() {{
+  fetch("/self-imposed-rules").then(function(r){{return r.json()}}).then(function(d){{
     var el=document.getElementById("self-rules-list"); if(!el) return;
-    var rules=d.rules||{};
+    var rules=d.rules||{{}};
     var strats=Object.keys(rules);
-    if(!strats.length){el.innerHTML="<div style='font-size:9px;color:var(--text3)'>No self-imposed rules yet — created from strong patterns</div>";return;}
+    if(!strats.length){{el.innerHTML="<div style='font-size:9px;color:var(--text3)'>No self-imposed rules yet — created from strong patterns</div>";return;}}
     var html="";
-    strats.forEach(function(s){
+    strats.forEach(function(s){{
       var r=rules[s];
       var hasR=(r.avoid_regimes&&r.avoid_regimes.length)||(r.avoid_sessions&&r.avoid_sessions.length)||r.min_poc_distance_pct>0;
       if(!hasR) return;
@@ -1045,105 +1045,105 @@ function loadSelfRules() {
       if(r.avoid_sessions&&r.avoid_sessions.length) html+="<div style='font-size:8px;color:var(--red)'>⊘ Sessions: "+r.avoid_sessions.join(", ")+"</div>";
       if(r.min_poc_distance_pct>0) html+="<div style='font-size:8px;color:var(--red)'>⊘ Min POC dist: "+r.min_poc_distance_pct+"%</div>";
       html+="</div>";
-    });
+    }});
     el.innerHTML=html||"<div style='font-size:9px;color:var(--text3)'>No active restrictions</div>";
-  }).catch(function(){});
-}
+  }}).catch(function(){{}});
+}}
 
-function loadLessons() {
-  fetch("/diagnostic-lessons").then(function(r){return r.json()}).then(function(d){
+function loadLessons() {{
+  fetch("/diagnostic-lessons").then(function(r){{return r.json()}}).then(function(d){{
     var el=document.getElementById("lessons-list"); if(!el) return;
     var lessons=d.lessons||[];
-    if(!lessons.length){el.innerHTML="<div style='font-size:9px;color:var(--text3)'>No diagnostic lessons yet</div>";return;}
+    if(!lessons.length){{el.innerHTML="<div style='font-size:9px;color:var(--text3)'>No diagnostic lessons yet</div>";return;}}
     var html="";
-    lessons.slice(0,8).forEach(function(l){
+    lessons.slice(0,8).forEach(function(l){{
       var pos=(l.pnl||0)>=0;
       html+="<div class='lesson' style='border-color:"+(pos?"var(--green)":"var(--red)")+"'>";
       html+="<div class='lt'>"+new Date(l.time).toLocaleString()+" · "+(pos?"WIN":"LOSS")+" $"+(l.pnl||0).toFixed(2)+"</div>";
       html+="<div class='lx'>"+(l.diagnosis||"")+"</div></div>";
-    });
+    }});
     el.innerHTML=html;
-  }).catch(function(){});
-}
+  }}).catch(function(){{}});
+}}
 
-function loadPatterns() {
-  fetch("/strategy-findings").then(function(r){return r.json()}).then(function(d){
+function loadPatterns() {{
+  fetch("/strategy-findings").then(function(r){{return r.json()}}).then(function(d){{
     var el=document.getElementById("patterns-list"); if(!el) return;
-    var findings=d.findings||{};
+    var findings=d.findings||{{}};
     var strats=Object.keys(findings);
-    if(!strats.length){el.innerHTML="<div style='font-size:9px;color:var(--text3)'>No patterns yet — needs 5+ trades per condition</div>";return;}
+    if(!strats.length){{el.innerHTML="<div style='font-size:9px;color:var(--text3)'>No patterns yet — needs 5+ trades per condition</div>";return;}}
     var html="";
-    strats.forEach(function(s){
+    strats.forEach(function(s){{
       var info=findings[s];
       html+="<div class='card' style='margin-bottom:8px'><div style='color:var(--gold);font-size:10px;font-weight:600;margin-bottom:4px'>"+s+"</div>";
-      (info.findings||[]).forEach(function(f){
+      (info.findings||[]).forEach(function(f){{
         var bad=f.indexOf("worse")!==-1;
         html+="<div style='font-size:9px;color:"+(bad?"var(--red)":"var(--green)")+";margin-bottom:2px'>• "+f+"</div>";
-      });
+      }});
       html+="</div>";
-    });
+    }});
     el.innerHTML=html;
-  }).catch(function(){});
-}
+  }}).catch(function(){{}});
+}}
 
-function loadSLReviews() {
-  fetch("/sl-review-results").then(function(r){return r.json()}).then(function(d){
+function loadSLReviews() {{
+  fetch("/sl-review-results").then(function(r){{return r.json()}}).then(function(d){{
     var el=document.getElementById("sl-list"); if(!el) return;
     var results=d.results||[];
-    if(!results.length){el.innerHTML="<div style='font-size:9px;color:var(--text3)'>No SL reviews yet</div>";return;}
+    if(!results.length){{el.innerHTML="<div style='font-size:9px;color:var(--text3)'>No SL reviews yet</div>";return;}}
     var html="";
-    results.slice(0,6).forEach(function(r){
+    results.slice(0,6).forEach(function(r){{
       var tight=r.diagnosis.indexOf("SL-TOO-TIGHT")===0;
       html+="<div class='lesson' style='border-color:"+(tight?"var(--gold)":"var(--text3)")+"'>";
       html+="<div class='lt'>"+new Date(r.time).toLocaleString()+"</div>";
       html+="<div class='lx'>"+r.diagnosis+"</div></div>";
-    });
+    }});
     el.innerHTML=html;
-  }).catch(function(){});
-}
+  }}).catch(function(){{}});
+}}
 
-function loadSelfRulesBrain() {
-  fetch("/self-imposed-rules").then(function(r){return r.json()}).then(function(d){
+function loadSelfRulesBrain() {{
+  fetch("/self-imposed-rules").then(function(r){{return r.json()}}).then(function(d){{
     var el=document.getElementById("rules-list"); if(!el) return;
-    var rules=d.rules||{};
+    var rules=d.rules||{{}};
     var strats=Object.keys(rules);
-    if(!strats.length){el.innerHTML="<div style='font-size:9px;color:var(--text3)'>No self-imposed rules yet</div>";return;}
+    if(!strats.length){{el.innerHTML="<div style='font-size:9px;color:var(--text3)'>No self-imposed rules yet</div>";return;}}
     var html="";
-    strats.forEach(function(s){
+    strats.forEach(function(s){{
       var r=rules[s];
       html+="<div class='card' style='margin-bottom:8px'><div style='color:var(--gold);font-weight:600;font-size:10px;margin-bottom:4px'>"+s+"</div>";
       if(r.avoid_regimes&&r.avoid_regimes.length) html+="<div style='font-size:9px;color:var(--red)'>⊘ Avoid regimes: "+r.avoid_regimes.join(", ")+"</div>";
       if(r.avoid_sessions&&r.avoid_sessions.length) html+="<div style='font-size:9px;color:var(--red)'>⊘ Avoid sessions: "+r.avoid_sessions.join(", ")+"</div>";
       if(r.min_poc_distance_pct>0) html+="<div style='font-size:9px;color:var(--red)'>⊘ Min POC: "+r.min_poc_distance_pct+"%</div>";
       html+="</div>";
-    });
+    }});
     el.innerHTML=html;
-  }).catch(function(){});
-}
+  }}).catch(function(){{}});
+}}
 
-function loadPaused() {
-  fetch("/paused-strategies").then(function(r){return r.json()}).then(function(d){
+function loadPaused() {{
+  fetch("/paused-strategies").then(function(r){{return r.json()}}).then(function(d){{
     var el=document.getElementById("paused-list"); if(!el) return;
-    var paused=d.paused||{};
+    var paused=d.paused||{{}};
     var strats=Object.keys(paused);
-    if(!strats.length){el.innerHTML="<div style='font-size:9px;color:var(--text3)'>No paused strategies</div>";return;}
+    if(!strats.length){{el.innerHTML="<div style='font-size:9px;color:var(--text3)'>No paused strategies</div>";return;}}
     var html="";
-    strats.forEach(function(s){
+    strats.forEach(function(s){{
       var info=paused[s];
       html+="<div style='display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid var(--border)'>";
       html+="<div><div style='font-size:10px;color:var(--text)'>"+s+"</div>";
       html+="<div style='font-size:8px;color:var(--text3)'>"+((info.reason||"").substring(0,50))+"</div></div>";
       html+="<button class='cbtn gr' style='padding:3px 8px;font-size:9px' onclick='resumeStrategy(""+s+"")'>RESUME</button></div>";
-    });
+    }});
     el.innerHTML=html;
-  }).catch(function(){});
-}
+  }}).catch(function(){{}});
+}}
 
-function loadTrades() {
-  fetch("/trade-history").then(function(r){return r.json()}).then(function(d){
+function loadTrades() {{
+  fetch("/trade-history").then(function(r){{return r.json()}}).then(function(d){{
     var t=document.getElementById("trade-hist-tbl"); if(!t) return;
     var html="<tr><th>#</th><th>Side</th><th>Entry</th><th>Exit</th><th>P&L</th><th>Strategy</th><th>Date</th></tr>";
-    (d.trades||[]).slice(0,30).forEach(function(tr){
+    (d.trades||[]).slice(0,30).forEach(function(tr){{
       var pos=(tr.pnl||0)>=0;
       var side=tr.side||"--";
       html+="<tr><td style='color:var(--text3)'>#"+tr.id+"</td>";
@@ -1153,46 +1153,46 @@ function loadTrades() {
       html+="<td class='"+(pos?"pos":"neg")+"'>$"+(tr.pnl||0).toFixed(2)+"</td>";
       html+="<td><span class='bdg bc'>"+(tr.strategy||"--")+"</span></td>";
       html+="<td style='color:var(--text3);font-size:8px'>"+(tr.date||"--")+"</td></tr>";
-    });
+    }});
     t.innerHTML=html;
-  }).catch(function(){});
-}
+  }}).catch(function(){{}});
+}}
 
-function loadMonitorLog() {
-  fetch("/monitor-report").then(function(r){return r.json()}).then(function(d){
+function loadMonitorLog() {{
+  fetch("/monitor-report").then(function(r){{return r.json()}}).then(function(d){{
     var el=document.getElementById("monitor-log-content"); if(!el) return;
     var latest=d.latest;
-    if(!latest){el.innerHTML="<div style='font-size:9px;color:var(--text3)'>No monitor reports yet</div>";return;}
+    if(!latest){{el.innerHTML="<div style='font-size:9px;color:var(--text3)'>No monitor reports yet</div>";return;}}
     var html="<div class='card'>";
     html+="<div style='display:flex;align-items:center;gap:8px;margin-bottom:8px'>";
     html+="<span class='bdg "+(latest.healthy?"bg":"br")+"'>"+( latest.healthy?"HEALTHY":"ISSUES")+"</span>";
     html+="<span style='font-size:8px;color:var(--text3)'>"+new Date(latest.time).toLocaleString()+" · "+d.total_reports+" total reports</span></div>";
-    if(latest.issues&&latest.issues.length){
+    if(latest.issues&&latest.issues.length){{
       html+="<div style='font-size:9px;color:var(--gold);margin-bottom:4px'>Issues:</div>";
-      latest.issues.forEach(function(i){html+="<div style='font-size:9px;color:var(--gold);margin-bottom:2px'>⚠ "+i+"</div>";});
-    }
-    if(latest.fixed&&latest.fixed.length){
+      latest.issues.forEach(function(i){{html+="<div style='font-size:9px;color:var(--gold);margin-bottom:2px'>⚠ "+i+"</div>";}});
+    }}
+    if(latest.fixed&&latest.fixed.length){{
       html+="<div style='font-size:9px;color:var(--green);margin-top:4px;margin-bottom:4px'>Auto-fixed:</div>";
-      latest.fixed.forEach(function(f){html+="<div style='font-size:9px;color:var(--green);margin-bottom:2px'>✓ "+f+"</div>";});
-    }
-    if(latest.warnings&&latest.warnings.length){
+      latest.fixed.forEach(function(f){{html+="<div style='font-size:9px;color:var(--green);margin-bottom:2px'>✓ "+f+"</div>";}});
+    }}
+    if(latest.warnings&&latest.warnings.length){{
       html+="<div style='font-size:9px;color:var(--text3);margin-top:4px'>Warnings:</div>";
-      latest.warnings.forEach(function(w){html+="<div style='font-size:9px;color:var(--text3)'>ℹ "+w+"</div>";});
-    }
+      latest.warnings.forEach(function(w){{html+="<div style='font-size:9px;color:var(--text3)'>ℹ "+w+"</div>";}});
+    }}
     html+="</div>";
     el.innerHTML=html;
-  }).catch(function(){});
-}
+  }}).catch(function(){{}});
+}}
 
-function loadProbeLog() {
-  fetch("/rule-probe-status").then(function(r){return r.json()}).then(function(d){
+function loadProbeLog() {{
+  fetch("/rule-probe-status").then(function(r){{return r.json()}}).then(function(d){{
     var el=document.getElementById("probe-log-content"); if(!el) return;
-    var state=d.probe_state||{};
-    var results=d.probe_results||{};
+    var state=d.probe_state||{{}};
+    var results=d.probe_results||{{}};
     var keys=Object.keys(state);
-    if(!keys.length){el.innerHTML="<div style='font-size:9px;color:var(--text3)'>No probe cycles running yet</div>";return;}
+    if(!keys.length){{el.innerHTML="<div style='font-size:9px;color:var(--text3)'>No probe cycles running yet</div>";return;}}
     var html="";
-    keys.forEach(function(k){
+    keys.forEach(function(k){{
       var s=state[k];
       var recs=results[k]||[];
       html+="<div class='card' style='margin-bottom:8px'>";
@@ -1200,96 +1200,96 @@ function loadProbeLog() {
       html+="<div style='font-size:9px;color:var(--text3)'>Cycle: "+new Date(s.last_probe_cycle_start).toLocaleDateString()+"</div>";
       html+="<div style='font-size:9px;color:var(--text3)'>Probes done: "+s.probes_done_this_cycle+"/3</div>";
       html+="<div style='font-size:9px;color:var(--text3)'>Total probes: "+recs.length+"</div>";
-      if(recs.length){
-        var wins=recs.filter(function(r){return r.pnl>0}).length;
+      if(recs.length){{
+        var wins=recs.filter(function(r){{return r.pnl>0}}).length;
         html+="<div style='font-size:9px;color:var(--text2)'>Probe wins: "+wins+"/"+recs.length+"</div>";
-      }
+      }}
       html+="</div>";
-    });
+    }});
     el.innerHTML=html;
-  }).catch(function(){});
-}
+  }}).catch(function(){{}});
+}}
 
 var ksActive=false;
-function loadKSStatus() {
-  fetch("/kill-switch").then(function(r){return r.json()}).then(function(d){
+function loadKSStatus() {{
+  fetch("/kill-switch").then(function(r){{return r.json()}}).then(function(d){{
     ksActive=d.kill_switch_active||false;
     updateKSUI();
-  }).catch(function(){});
-}
+  }}).catch(function(){{}});
+}}
 
-function updateKSUI() {
+function updateKSUI() {{
   var btn=document.getElementById("ks-btn");
   var status=document.getElementById("ks-ctrl-status");
   var banner=document.getElementById("ks-banner");
-  if(btn){btn.textContent=ksActive?"DEACTIVATE KILL SWITCH":"ACTIVATE KILL SWITCH";btn.className=ksActive?"cbtn gr":"cbtn rd";}
-  if(status){status.textContent=ksActive?"KILL SWITCH ACTIVE — No new trades":"Bot is trading normally";status.style.color=ksActive?"var(--red)":"var(--green)";}
-  if(banner){banner.innerHTML=ksActive?"<span class='bdg br'>KILL SWITCH ON</span>":"";}
-}
+  if(btn){{btn.textContent=ksActive?"DEACTIVATE KILL SWITCH":"ACTIVATE KILL SWITCH";btn.className=ksActive?"cbtn gr":"cbtn rd";}}
+  if(status){{status.textContent=ksActive?"KILL SWITCH ACTIVE — No new trades":"Bot is trading normally";status.style.color=ksActive?"var(--red)":"var(--green)";}}
+  if(banner){{banner.innerHTML=ksActive?"<span class='bdg br'>KILL SWITCH ON</span>":"";}}
+}}
 
-function toggleKS() {
-  fetch("/kill-switch",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({activate:!ksActive})})
-  .then(function(r){return r.json()}).then(function(d){ksActive=d.kill_switch_active;updateKSUI();}).catch(function(){});
-}
+function toggleKS() {{
+  fetch("/kill-switch",{{method:"POST",headers:{{"Content-Type":"application/json"}},body:JSON.stringify({{activate:!ksActive}})}})
+  .then(function(r){{return r.json()}}).then(function(d){{ksActive=d.kill_switch_active;updateKSUI();}}).catch(function(){{}});
+}}
 
 var tuneMode=true;
-function loadTuneMode() {
-  fetch("/self-tuning-mode").then(function(r){return r.json()}).then(function(d){
+function loadTuneMode() {{
+  fetch("/self-tuning-mode").then(function(r){{return r.json()}}).then(function(d){{
     tuneMode=d.dry_run!==false;
     updateTuneModeUI();
-  }).catch(function(){});
-}
+  }}).catch(function(){{}});
+}}
 
-function updateTuneModeUI() {
-  ["tune-mode-label","ctrl-tune-label"].forEach(function(id){
+function updateTuneModeUI() {{
+  ["tune-mode-label","ctrl-tune-label"].forEach(function(id){{
     var el=document.getElementById(id);
     if(el) el.innerHTML=tuneMode?"DRY-RUN <span style='color:var(--gold)'>(safe)</span>":"LIVE <span style='color:var(--red)'>(auto-applying)</span>";
-  });
-}
+  }});
+}}
 
-function toggleTuneMode() {
-  fetch("/self-tuning-mode",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({dry_run:!tuneMode})})
-  .then(function(r){return r.json()}).then(function(d){tuneMode=d.dry_run;updateTuneModeUI();}).catch(function(){});
-}
+function toggleTuneMode() {{
+  fetch("/self-tuning-mode",{{method:"POST",headers:{{"Content-Type":"application/json"}},body:JSON.stringify({{dry_run:!tuneMode}})}})
+  .then(function(r){{return r.json()}}).then(function(d){{tuneMode=d.dry_run;updateTuneModeUI();}}).catch(function(){{}});
+}}
 
-function saveLot() {
+function saveLot() {{
   var v=document.getElementById("lot-input");
   if(!v) return;
-  fetch("/update-settings",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({lot_size:parseFloat(v.value)})})
-  .catch(function(){});
-}
+  fetch("/update-settings",{{method:"POST",headers:{{"Content-Type":"application/json"}},body:JSON.stringify({{lot_size:parseFloat(v.value)}})}})
+  .catch(function(){{}});
+}}
 
-function resumeStrategy(name) {
-  fetch("/resume-strategy",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({strategy:name})})
-  .then(function(){loadPaused();}).catch(function(){});
-}
+function resumeStrategy(name) {{
+  fetch("/resume-strategy",{{method:"POST",headers:{{"Content-Type":"application/json"}},body:JSON.stringify({{strategy:name}})}})
+  .then(function(){{loadPaused();}}).catch(function(){{}});
+}}
 
-function openManualTrade(side) {
+function openManualTrade(side) {{
   var sl=document.getElementById("manual-sl");
   var tp=document.getElementById("manual-tp");
-  fetch("/manual-trade",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({side:side,sl_pct:parseFloat(sl?sl.value:150)/100,tp_pct:parseFloat(tp?tp.value:300)/100})})
-  .catch(function(){});
-}
+  fetch("/manual-trade",{{method:"POST",headers:{{"Content-Type":"application/json"}},body:JSON.stringify({{side:side,sl_pct:parseFloat(sl?sl.value:150)/100,tp_pct:parseFloat(tp?tp.value:300)/100}})}})
+  .catch(function(){{}});
+}}
 
-function closeAllPositions() {
-  fetch("/close-all",{method:"POST"}).catch(function(){});
-}
+function closeAllPositions() {{
+  fetch("/close-all",{{method:"POST"}}).catch(function(){{}});
+}}
 
-function modifyPosition() {
+function modifyPosition() {{
   var sl=document.getElementById("mod-sl");
   var tp=document.getElementById("mod-tp");
-  fetch("/modify-position",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({stop_loss:parseFloat(sl?sl.value:0),take_profit:parseFloat(tp?tp.value:0)})})
-  .catch(function(){});
-}
+  fetch("/modify-position",{{method:"POST",headers:{{"Content-Type":"application/json"}},body:JSON.stringify({{stop_loss:parseFloat(sl?sl.value:0),take_profit:parseFloat(tp?tp.value:0)}})}})
+  .catch(function(){{}});
+}}
 
-function loadAll() {
+function loadAll() {{
   loadSummary();
   loadStratPerf();
   loadOpenPos();
   loadProtection();
   loadTuneMode();
   loadKSStatus();
-}
+}}
 
 loadAll();
 setInterval(loadAll,15000);
