@@ -102,9 +102,9 @@ class Orchestrator:
             print(f"  [MarketConditions] Error: {_e} — continuing")
             mkt_cond = {"allow": True, "reason": "Error — defaulting to allow"}
 
-        # Agent 10: Correlation check (DXY)
+        # Agent 10: Correlation check (DXY) — direction unknown yet, just check DXY state
         try:
-            correlation = self.correlation_agent.analyze(signal.get("signal", "NONE") if "signal" in dir() else "NONE")
+            correlation = self.correlation_agent.analyze("NONE")
             print(f"  [CorrelationAgent] DXY={correlation['dxy_change']}% | Confirmed={correlation['confirmed']} | {correlation['reason']}")
         except Exception as _e:
             print(f"  [CorrelationAgent] Error: {_e} — skipping")

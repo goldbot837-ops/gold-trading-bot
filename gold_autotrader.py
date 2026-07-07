@@ -730,6 +730,18 @@ def check_and_save_stops():
                 check_and_auto_pause_strategy("SMC_AGENT")
         except Exception as spe:
             print(f"  [SMCAgent] Self-pause hook error: {spe}")
+
+        try:
+            from agents.strategy_selector_agent import StrategySelectorAgent
+            entry_ctx = get_entry_context_for_trade(c.id)
+            sel_regime  = entry_ctx.get("regime", "UNKNOWN")
+            sel_session = entry_ctx.get("session", "UNKNOWN")
+            sel_strategy = get_strategy_for_trade(c.id)
+            selector = StrategySelectorAgent()
+            selector.record_outcome(sel_strategy, sel_regime, sel_session,
+                                   "WIN" if (c.pnl or 0) > 0 else "LOSS")
+        except Exception as sse:
+            print(f"  [StrategySelector] Outcome hook error: {sse}")
         try:
             from agents.trade_manager_agent import TradeManagerAgent
             tm = TradeManagerAgent()
@@ -1396,7 +1408,6 @@ def check_rapid_loss_streak(strategy_name: str):
     except Exception as e:
         print(f"  [RapidPause] Error: {e}")
 
-
 def check_rapid_loss_streak(strategy_name: str):
     """
     Faster safety check — runs every loop, pauses a strategy immediately
@@ -1819,7 +1830,6 @@ def get_entry_context_for_trade(trade_id: str) -> dict:
     except Exception:
         return {}
 
-
 def queue_stop_loss_for_review(c):
     """
     Queues a stopped-out trade for delayed review (30+ min later)
@@ -1893,7 +1903,6 @@ def process_pending_sl_reviews():
         save_memory("pending_sl_review", still_pending)
     except Exception as e:
         print(f"  [SLReview] Process error: {e}")
-
 
 def write_diagnostic_lesson(c) -> str:
     """
@@ -2348,7 +2357,6 @@ def run_smc_agent(regime):
         import traceback
         print(f"  [SMC_AGENT] Error: {e}")
         traceback.print_exc()
-
 
 def run_smc_agent(regime):
     """Run the 5-agent SMC/ICT trading system."""
