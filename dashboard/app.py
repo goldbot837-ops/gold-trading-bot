@@ -635,58 +635,111 @@ def monitor_report():
 
 @app.route("/agent-performance")
 def agent_performance():
+    """
+    Each agent tracks its own learning in its own memory key (most agents
+    self-tune a threshold/parameter from a "samples" list of past outcomes;
+    a few have no adaptive state at all). Read each agent's real source
+    instead of the single shared 'agent_memory' key, which only NEWS_AGENT
+    and SMC_AGENT ever write to.
+    """
     try:
-        import psycopg2
-        from database import get_conn
-        conn = get_conn()
-        cur = conn.cursor()
-        cur.execute("SELECT value FROM bot_memory WHERE key='agent_memory'")
-        row = cur.fetchone()
-        cur.close(); conn.close()
-        memory = row[0] if row and row[0] else {}
+        from database import load_memory
 
         all_agents = [
-            {"name": "NEWS_AGENT", "role": "Gold sentiment analysis"},
-            {"name": "MARKET_AGENT", "role": "SMC market structure"},
-            {"name": "SMC_AGENT", "role": "ICT entry strategy"},
-            {"name": "RISK_AGENT", "role": "Trade validation"},
-            {"name": "ORCHESTRATOR", "role": "Coordinates all agents"},
-            {"name": "MONITOR_AGENT", "role": "System health & auto-repair"},
-            {"name": "VOLUME_AGENT", "role": "Volume confirmation"},
-            {"name": "MTF_AGENT", "role": "Multi-timeframe confluence"},
-            {"name": "TRADE_MANAGER_AGENT", "role": "Breakeven & trailing SL"},
-            {"name": "CORRELATION_AGENT", "role": "DXY dollar correlation"},
-            {"name": "WEEKLY_BIAS_AGENT", "role": "Weekly smart money bias"},
-            {"name": "VOLATILITY_FILTER_AGENT", "role": "Open trap zone filter"},
-            {"name": "PSYCHOLOGY_AGENT", "role": "Drawdown & mental state"},
-            {"name": "MARKET_CONDITIONS_AGENT", "role": "Spread, void & session bias"},
-            {"name": "POSITION_SCALING_AGENT", "role": "Partial position scaling"},
+            {"name": "NEWS_AGENT",              "role": "Gold sentiment analysis",       "source": "agent_memory"},
+            {"name": "MARKET_AGENT",             "role": "SMC market structure",          "source": "none"},
+            {"name": "SMC_AGENT",                "role": "ICT entry strategy",            "source": "agent_memory"},
+            {"name": "RISK_AGENT",               "role": "Trade validation",              "source": "none"},
+            {"name": "ORCHESTRATOR",             "role": "Coordinates all agents",        "source": "none"},
+            {"name": "MONITOR_AGENT",            "role": "System health & auto-repair",   "source": "monitor_reports"},
+            {"name": "VOLUME_AGENT",             "role": "Volume confirmation",           "source": "volume_agent_evolution"},
+            {"name": "MTF_AGENT",                "role": "Multi-timeframe confluence",    "source": "mtf_agent_evolution"},
+            {"name": "TRADE_MANAGER_AGENT",      "role": "Breakeven & trailing SL",       "source": "trade_manager_evolution"},
+            {"name": "CORRELATION_AGENT",        "role": "DXY dollar correlation",        "source": "correlation_agent_evolution"},
+            {"name": "WEEKLY_BIAS_AGENT",        "role": "Weekly smart money bias",       "source": "weekly_bias_evolution"},
+            {"name": "VOLATILITY_FILTER_AGENT",  "role": "Open trap zone filter",         "source": "volatility_filter_evolution"},
+            {"name": "PSYCHOLOGY_AGENT",         "role": "Drawdown & mental state",       "source": "psychology_evolution"},
+            {"name": "MARKET_CONDITIONS_AGENT",  "role": "Spread, void & session bias",   "source": "session_bias_memory"},
+            {"name": "POSITION_SCALING_AGENT",   "role": "Partial position scaling",      "source": "scaling_evolution"},
         ]
 
+        agent_memory_cache = load_memory("agent_memory", {})
         agents = []
+
         for agent_info in all_agents:
-            name = agent_info["name"]
-            records = memory.get(name, [])
-            completed = [r for r in records if r.get("outcome")]
-            if not completed:
-                agents.append({
-                    "name": name, "role": agent_info["role"],
+            name, source = agent_info["name"], agent_info["source"]
+            base = {"name": name, "role": agent_info["role"]}
+
+            if source == "agent_memory":
+                records = agent_memory_cache.get(name, [])
+                completed = [r for r in records if r.get("outcome")]
+                if not completed:
+                    base.update({"trades": 0, "win_rate": 0, "avg_pnl": 0, "status": "Learning — no trades yet"})
+                else:
+                    wins = sum(1 for r in completed if r["outcome"] == "WIN")
+                    avg_pnl = sum(r["pnl"] for r in completed) / len(completed)
+                    wr = round(wins / len(completed) * 100, 1)
+                    base.update({
+                        "trades": len(completed), "wins": wins, "losses": len(completed) - wins,
+                        "win_rate": wr, "avg_pnl": round(avg_pnl, 4),
+                        "status": "Performing" if wr >= 50 else "Learning" if len(completed) < 10 else "Needs improvement",
+                    })
+
+            elif source == "none":
+                base.update({
                     "trades": 0, "win_rate": 0, "avg_pnl": 0,
-                    "status": "Learning — no trades yet"
+                    "status": "No adaptive memory — deterministic/rule-based agent",
                 })
+
+            elif source == "monitor_reports":
+                history = load_memory("monitor_reports", [])
+                issues_found = sum(len(r.get("issues", [])) for r in history)
+                issues_fixed = sum(len(r.get("fixed", [])) for r in history)
+                base.update({
+                    "trades": len(history), "win_rate": 0, "avg_pnl": 0,
+                    "reports": len(history), "issues_found": issues_found, "issues_fixed": issues_fixed,
+                    "status": (f"{len(history)} health checks — {issues_fixed}/{issues_found} issues auto-fixed"
+                               if history else "Learning — no reports yet"),
+                })
+
+            elif source == "session_bias_memory":
+                memory = load_memory("session_bias_memory", {})
+                total_trades = sum(v.get("trades", 0) for v in memory.values())
+                total_wins   = sum(v.get("wins", 0) for v in memory.values())
+                if total_trades == 0:
+                    base.update({"trades": 0, "win_rate": 0, "avg_pnl": 0, "status": "Learning — no trades yet"})
+                else:
+                    wr = round(total_wins / total_trades * 100, 1)
+                    base.update({
+                        "trades": total_trades, "wins": total_wins, "losses": total_trades - total_wins,
+                        "win_rate": wr, "avg_pnl": 0,
+                        "status": "Performing" if wr >= 50 else "Learning" if total_trades < 20 else "Needs improvement",
+                    })
+
             else:
-                wins = sum(1 for r in completed if r["outcome"] == "WIN")
-                avg_pnl = sum(r["pnl"] for r in completed) / len(completed)
-                wr = round(wins / len(completed) * 100, 1)
-                agents.append({
-                    "name": name, "role": agent_info["role"],
-                    "trades": len(completed),
-                    "wins": wins,
-                    "losses": len(completed) - wins,
-                    "win_rate": wr,
-                    "avg_pnl": round(avg_pnl, 4),
-                    "status": "Performing" if wr >= 50 else "Learning" if len(completed) < 10 else "Needs improvement"
-                })
+                # Per-agent "<name>_evolution" key: {..learned params.., "samples": [{"outcome": "WIN"/"LOSS"/None, ...}]}
+                memory = load_memory(source, {})
+                samples = memory.get("samples", [])
+                learned_params = {k: v for k, v in memory.items() if k != "samples"}
+                completed = [s for s in samples if s.get("outcome")]
+                if not completed:
+                    base.update({
+                        "trades": 0, "win_rate": 0, "avg_pnl": 0,
+                        "status": "Learning — no outcomes recorded yet",
+                        "learned_params": learned_params,
+                    })
+                else:
+                    wins = sum(1 for s in completed if s["outcome"] == "WIN")
+                    wr = round(wins / len(completed) * 100, 1)
+                    base.update({
+                        "trades": len(completed), "wins": wins, "losses": len(completed) - wins,
+                        "win_rate": wr, "avg_pnl": 0,
+                        "status": "Performing" if wr >= 50 else "Learning" if len(completed) < 20 else "Needs improvement",
+                        "learned_params": learned_params,
+                    })
+
+            agents.append(base)
+
         return jsonify({"agents": agents})
     except Exception as e:
         return jsonify({"agents": [], "error": str(e)})
