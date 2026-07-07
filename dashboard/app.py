@@ -3,6 +3,9 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from flask import Flask, redirect, render_template_string, jsonify, request, session, Response
 from shared_state import feed, broker
+
+DASHBOARD_HTML = open(os.path.join(os.path.dirname(__file__), "templates", "index.html")).read()
+
 from config import STOP_LOSS_PCT, TAKE_PROFIT_PCT
 from dataclasses import asdict
 from datetime import datetime
@@ -120,6 +123,10 @@ def logout():
 
 @app.route("/")
 def index():
+    if not auth(): return redirect("/login")
+    return Response(DASHBOARD_HTML, mimetype="text/html")
+@app.route("/old-index-disabled")
+def index_old_disabled():
     if not auth(): return redirect("/login")
     try:
         # Read all stats from database — single source of truth
