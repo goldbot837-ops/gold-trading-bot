@@ -2281,13 +2281,13 @@ def run_smc_agent(regime):
             }})
             print(f"  [SMC_AGENT] → {decision['action']} at ${pos.open_fill.price_final:,.2f} | SL=${pos.stop_loss:,.2f} | TP=${pos.take_profit:,.2f} | R:R={decision['rr']}")
             try:
-            try:
                 from agents.agent_memory import record_agent_signal
                 _cond = {"regime": regime, "session": decision.get("agents", {}).get("news", {}).get("bias", "UNKNOWN"), "rr": decision.get("rr", 0)}
                 record_agent_signal(pos.id, "SMC_AGENT", decision["action"], _cond, float(decision.get("rr", 0)))
                 record_agent_signal(pos.id, "NEWS_AGENT", decision["action"], _cond, float(decision.get("agents", {}).get("news", {}).get("confidence", 0)))
             except Exception as _ae:
                 print(f"  [AgentMemory] Signal record error: {_ae}")
+            try:
                 notify_trade_opened(side=decision["action"], price=pos.open_fill.price_final, sl=pos.stop_loss, tp=pos.take_profit, qty=pos.quantity, strategy="SMC_AGENT")
             except Exception as _ne:
                 print(f"  [Notifier] {_ne}")
