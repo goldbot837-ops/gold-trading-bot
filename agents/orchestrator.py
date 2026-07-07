@@ -20,6 +20,9 @@ from agents.mtf_agent import MTFAgent
 from agents.correlation_agent import CorrelationAgent
 from agents.weekly_bias_agent import WeeklyBiasAgent
 from agents.volatility_filter_agent import VolatilityFilterAgent
+from agents.psychology_agent import PsychologyAgent
+from agents.market_conditions_agent import MarketConditionsAgent
+from agents.position_scaling_agent import PositionScalingAgent
 
 
 class Orchestrator:
@@ -34,7 +37,10 @@ class Orchestrator:
         self.mtf_agent        = MTFAgent()
         self.correlation_agent = CorrelationAgent()
         self.weekly_bias_agent = WeeklyBiasAgent()
-        self.volatility_filter = VolatilityFilterAgent()
+        self.volatility_filter    = VolatilityFilterAgent()
+        self.psychology_agent     = PsychologyAgent()
+        self.market_conditions    = MarketConditionsAgent()
+        self.position_scaling     = PositionScalingAgent()
 
     def run(self, df_1h, df_5m, portfolio_value: float = 10000.0) -> dict:
         """
@@ -55,6 +61,17 @@ class Orchestrator:
         # Agent 2: Market structure
         market = self.market_agent.analyze(df_1h, df_5m)
         print(f"  [MarketAgent] Bias={market['bias']} | Trend={market['trend']} | {len(market['fvgs'])} FVGs")
+
+        # Agent 13: Psychology & Drawdown state
+        psychology = self.psychology_agent.analyze(portfolio_value)
+        print(f"  [PsychologyAgent] State={psychology['state']} | Size={psychology['size_multiplier']}x | {psychology['reason'][:80]}")
+
+        # Agent 14: Market conditions (spread, liquidity void, session bias)
+        current_px = float(df_5m["Close"].iloc[-1]) if df_5m is not None and len(df_5m) > 0 else 0
+        mkt_cond = self.market_conditions.analyze(df_5m, current_px)
+        print(f"  [MarketConditions] Allow={mkt_cond['allow']} | {mkt_cond['reason'][:80]}")
+        if not mkt_cond["allow"]:
+            return {"action": "SKIP", "reason": f"MarketConditions: {mkt_cond['reason']}", "agents": {}}
 
         # Agent 10: Correlation check (DXY)
         correlation = self.correlation_agent.analyze(signal.get("signal", "NONE") if "signal" in dir() else "NONE")
