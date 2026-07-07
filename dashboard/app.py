@@ -127,9 +127,9 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
 .ni span{font-size:7px;color:var(--text2);letter-spacing:1px;text-transform:uppercase;font-weight:500}
 .ni.on span{color:var(--cyan)}
 .ndiv{width:28px;height:1px;background:var(--border);margin:4px 0}
-.main{flex:1;overflow:hidden;position:relative}
-.pnl{display:none;height:100%;overflow-y:auto;padding:12px;scrollbar-width:thin;scrollbar-color:var(--border2) transparent}
-.pnl.on{display:block}
+.main{flex:1;overflow:hidden;position:relative;display:flex;flex-direction:column}
+.pnl{display:none;flex:1;overflow-y:auto;padding:12px;scrollbar-width:thin;scrollbar-color:var(--border2) transparent}
+.pnl.on{display:flex;flex-direction:column}
 .pnl::-webkit-scrollbar{width:4px}
 .pnl::-webkit-scrollbar-track{background:transparent}
 .pnl::-webkit-scrollbar-thumb{background:var(--border2);border-radius:2px}
