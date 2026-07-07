@@ -15,6 +15,8 @@ from strategies.smc_agent import SMCAgent
 from agents.agent_memory import (
     record_agent_signal, get_agent_confidence_multiplier
 )
+from agents.volume_agent import VolumeAgent
+from agents.mtf_agent import MTFAgent
 
 
 class Orchestrator:
@@ -25,6 +27,8 @@ class Orchestrator:
         self.market_agent = MarketAgent()
         self.smc_agent    = SMCAgent()
         self.risk_agent   = RiskAgent()
+        self.volume_agent = VolumeAgent()
+        self.mtf_agent    = MTFAgent()
 
     def run(self, df_1h, df_5m, portfolio_value: float = 10000.0) -> dict:
         """
@@ -45,6 +49,24 @@ class Orchestrator:
         # Agent 2: Market structure
         market = self.market_agent.analyze(df_1h, df_5m)
         print(f"  [MarketAgent] Bias={market['bias']} | Trend={market['trend']} | {len(market['fvgs'])} FVGs")
+
+        # Agent 7: Volume confirmation
+        volume = self.volume_agent.analyze(df_5m)
+        print(f"  [VolumeAgent]  Confirmed={volume['confirmed']} | Ratio={volume['volume_ratio']}x | {volume['reason']}")
+        if not volume["confirmed"]:
+            return {"action": "SKIP", "reason": f"VolumeAgent rejected: {volume['reason']}", "agents": {"news": news, "volume": volume}}
+
+        # Agent 8: MTF confluence
+        import yfinance as yf
+        df_daily = yf.download("GC=F", period="1y", interval="1d", auto_adjust=True, progress=False)
+        df_4h    = yf.download("GC=F", period="60d", interval="4h", auto_adjust=True, progress=False)
+        for df in [df_daily, df_4h]:
+            if hasattr(df.columns, 'get_level_values'):
+                df.columns = df.columns.get_level_values(0)
+        mtf = self.mtf_agent.analyze(df_daily, df_4h, df_1h, df_5m)
+        print(f"  [MTFAgent]     Bias={mtf['bias']} | Score={mtf['score']} | Allow={mtf['allow']} | {mtf['reason']}")
+        if not mtf["allow"]:
+            return {"action": "SKIP", "reason": f"MTFAgent rejected: {mtf['reason']}", "agents": {"news": news, "volume": volume, "mtf": mtf}}
 
         # Agent 3: SMC signal
         signal = self.smc_agent.get_signal(df_1h, df_5m)

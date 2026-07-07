@@ -711,6 +711,13 @@ def check_and_save_stops():
             record_agent_outcome(c.id, c.pnl or 0)
         except Exception as ae:
             print(f"  [AgentMemory] Outcome hook error: {ae}")
+        try:
+            from agents.trade_manager_agent import TradeManagerAgent
+            tm = TradeManagerAgent()
+            final_r = abs(c.pnl or 0) / max(0.01, abs(c.open_fill.price_final - c.stop_loss) * c.quantity)
+            tm.record_outcome(c.id, final_r, "WIN" if (c.pnl or 0) > 0 else "LOSS")
+        except Exception as tme:
+            print(f"  [TradeManager] Outcome hook error: {tme}")
 
         try:
             diagnosis = write_diagnostic_lesson(c)
@@ -2783,6 +2790,13 @@ def loop():
             monitor.run(broker)
         except Exception as me:
             print(f"  [MonitorAgent] Error: {me}")
+
+        try:
+            from agents.trade_manager_agent import TradeManagerAgent
+            trade_manager = TradeManagerAgent()
+            trade_manager.manage(broker, feed)
+        except Exception as tme:
+            print(f"  [TradeManager] Loop error: {tme}")
 
         if poc_counter >= 48:
             poc_counter = 0
