@@ -19,7 +19,7 @@
 }
 html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);font-family:"Inter",sans-serif}
 .scanline{position:fixed;top:0;left:0;right:0;height:1px;background:linear-gradient(90deg,transparent 0%,var(--cyan) 50%,transparent 100%);animation:scanmove 6s linear infinite;z-index:999;opacity:0.4;pointer-events:none}
-@keyframes scanmove{0%{top:0;opacity:0.4}100%{top:100vh;opacity:0}
+@keyframes scanmove{0%{top:0;opacity:0.4}100%{top:100vh;opacity:0}}
 .hdr{display:flex;align-items:center;justify-content:space-between;padding:8px 16px;background:var(--bg2);border-bottom:1px solid var(--border2);height:48px;flex-shrink:0}
 .logo{font-family:"Orbitron",monospace;font-size:16px;font-weight:900;color:var(--cyan);letter-spacing:3px}
 .logo em{color:var(--gold);font-style:normal}
@@ -29,7 +29,7 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
 .hs-v{font-family:"Orbitron",monospace;font-size:12px;font-weight:700}
 .live{display:flex;align-items:center;gap:6px;font-size:9px;color:var(--green);letter-spacing:1px}
 .dot{width:6px;height:6px;background:var(--green);border-radius:50%;animation:blink 1.5s infinite}
-@keyframes blink{0%,100%{opacity:1}50%{opacity:0.3}
+@keyframes blink{0%,100%{opacity:1}50%{opacity:0.3}}
 .wrap{display:flex;height:calc(100vh - 48px)}
 .side{width:56px;background:var(--bg2);border-right:1px solid var(--border2);display:flex;flex-direction:column;align-items:center;padding:8px 0;gap:2px;flex-shrink:0;overflow-y:auto}
 .ni{width:40px;height:40px;border-radius:6px;display:flex;flex-direction:column;align-items:center;justify-content:center;cursor:pointer;border:1px solid transparent;transition:all 0.15s;gap:2px}
@@ -765,7 +765,7 @@ function drawEquity(data) {
 
 function loadSummary() {
   fetch("/daily-summary").then(function(r){return r.json()}).then(function(d){
-    function set(id,v,cls){var e=document.getElementById(id);if(e){e.textContent=v;if(cls){e.className=cls;}}
+    function set(id,v,cls){var e=document.getElementById(id);if(e){e.textContent=v;if(cls){e.className=cls;}}}
     var pv=d.portfolio_value||10000;
     var pnl=d.total_pnl||0;
     var wr=(d.win_rate||0)*100;
@@ -1050,7 +1050,7 @@ function loadPaused() {
       html+="<div style='display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid var(--border)'>";
       html+="<div><div style='font-size:10px;color:var(--text)'>"+s+"</div>";
       html+="<div style='font-size:8px;color:var(--text3)'>"+((info.reason||"").substring(0,50))+"</div></div>";
-      html+="<button class='cbtn gr' style='padding:3px 8px;font-size:9px' onclick='resumeStrategy(""+s+"")'>RESUME</button></div>";
+      html+="<button class='cbtn gr' style='padding:3px 8px;font-size:9px' onclick='resumeStrategy(\""+s+"\")'>RESUME</button></div>";
     });
     el.innerHTML=html;
   }).catch(function(){});
