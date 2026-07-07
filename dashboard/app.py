@@ -721,7 +721,7 @@ def strategy_performance():
 @app.route("/strategy-library-status")
 def strategy_library_status():
     """
-    Returns all 20 strategies in the library with a win rate and a
+    Returns all 27 strategies in the library with a win rate and a
     confidence-adjusted score, derived entirely from the self-evolved
     strategy_selector_evolution memory key (wins/trades per
     strategy:regime:session).

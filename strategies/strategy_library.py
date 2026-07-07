@@ -1,5 +1,5 @@
 """
-Strategy Library — All 20 XAUUSD Strategies
+Strategy Library — All 27 XAUUSD Strategies
 Each strategy has:
 - get_signal(df_1h, df_5m, df_4h, df_daily) → signal dict
 - ideal_conditions → what market conditions suit this strategy
@@ -1322,6 +1322,417 @@ class TrendFilterStrategy:
             return {"signal": "NONE", "reason": f"Trend filter error: {e}"}
 
 
+# ── Strategy 21: CISD (Change in State of Delivery) ─────────────
+class CISDStrategy:
+    name = "CISD"
+    ideal_conditions = {
+        "regime":  ["TRENDING_UP", "TRENDING_DOWN", "RANGING"],
+        "session": ["LONDON", "NEW_YORK"],
+        "min_adx": 15,
+    }
+
+    def get_signal(self, df_1h, df_5m, df_4h=None, df_daily=None):
+        if not is_session("LONDON", "NEW_YORK"):
+            return {"signal": "NONE", "reason": "Off session"}
+        if not market_is_active(df_5m):
+            return {"signal": "NONE", "reason": "Market too quiet — ATR below minimum"}
+        try:
+            opens  = df_1h["Open"].values
+            closes = df_1h["Close"].values
+            price  = float(df_5m["Close"].iloc[-1])
+            atr    = get_atr(df_5m)
+
+            # Most recent 2-candle bearish/bullish leg — a close back through its
+            # open marks a change in state of delivery (sellers/buyers lost control).
+            bear_open = None
+            for i in range(len(closes) - 2, max(0, len(closes) - 15), -1):
+                if closes[i] < opens[i] and closes[i-1] < opens[i-1]:
+                    bear_open = float(opens[i])
+                    break
+            bull_open = None
+            for i in range(len(closes) - 2, max(0, len(closes) - 15), -1):
+                if closes[i] > opens[i] and closes[i-1] > opens[i-1]:
+                    bull_open = float(opens[i])
+                    break
+
+            if bear_open is not None and price > bear_open and float(closes[-2]) <= bear_open:
+                if not has_confirmation_candle(df_5m, "LONG"):
+                    return {"signal": "NONE", "reason": "No confirmation candle — waiting for close"}
+                if not has_displacement_candle(df_5m, "LONG"):
+                    return {"signal": "NONE", "reason": "No displacement candle — weak institutional move"}
+                htf = check_htf_bias(df_1h, df_4h, "LONG")
+                if not htf["aligned"]:
+                    return {"signal": "NONE", "reason": f"HTF conflict: {htf['reason']}"}
+                return {"signal": "LONG", "entry": price,
+                        "sl": price - atr*1.5, "tp": price + atr*3,
+                        "rr": 2.0, "reason": f"CISD LONG: closed back above bearish leg open {bear_open:.1f}"}
+            elif bull_open is not None and price < bull_open and float(closes[-2]) >= bull_open:
+                if not has_confirmation_candle(df_5m, "SHORT"):
+                    return {"signal": "NONE", "reason": "No confirmation candle — waiting for close"}
+                if not has_displacement_candle(df_5m, "SHORT"):
+                    return {"signal": "NONE", "reason": "No displacement candle — weak institutional move"}
+                htf = check_htf_bias(df_1h, df_4h, "SHORT")
+                if not htf["aligned"]:
+                    return {"signal": "NONE", "reason": f"HTF conflict: {htf['reason']}"}
+                return {"signal": "SHORT", "entry": price,
+                        "sl": price + atr*1.5, "tp": price - atr*3,
+                        "rr": 2.0, "reason": f"CISD SHORT: closed back below bullish leg open {bull_open:.1f}"}
+            return {"signal": "NONE", "reason": "No change in state of delivery detected"}
+        except Exception as e:
+            return {"signal": "NONE", "reason": f"CISD error: {e}"}
+
+
+# ── Strategy 22: Equal High/Equal Low Sweep ─────────────────────
+class EqualHighLowSweepStrategy:
+    name = "EQH_EQL_SWEEP"
+    ideal_conditions = {
+        "regime":  ["TRENDING_UP", "TRENDING_DOWN", "RANGING"],
+        "session": ["LONDON", "NEW_YORK"],
+        "min_adx": 0,
+    }
+
+    def get_signal(self, df_1h, df_5m, df_4h=None, df_daily=None):
+        if not is_session("LONDON", "NEW_YORK"):
+            return {"signal": "NONE", "reason": "Off session"}
+        if not market_is_active(df_5m):
+            return {"signal": "NONE", "reason": "Market too quiet — ATR below minimum"}
+        try:
+            highs  = df_5m["High"].values
+            lows   = df_5m["Low"].values
+            closes = df_5m["Close"].values
+            price  = float(closes[-1])
+            atr    = get_atr(df_5m)
+            tol    = atr * 0.15
+
+            recent_highs = highs[-30:-2]
+            recent_lows  = lows[-30:-2]
+            if len(recent_highs) == 0 or len(recent_lows) == 0:
+                return {"signal": "NONE", "reason": "Not enough data for EQH/EQL"}
+            eqh = float(max(recent_highs))
+            eql = float(min(recent_lows))
+            eqh_count = sum(1 for h in recent_highs if abs(h - eqh) <= tol)
+            eql_count = sum(1 for l in recent_lows if abs(l - eql) <= tol)
+
+            if eqh_count >= 2 and float(highs[-2]) > eqh and float(closes[-2]) < eqh:
+                if not has_confirmation_candle(df_5m, "SHORT"):
+                    return {"signal": "NONE", "reason": "No confirmation candle — waiting for close"}
+                if not has_displacement_candle(df_5m, "SHORT"):
+                    return {"signal": "NONE", "reason": "No displacement candle — weak institutional move"}
+                htf = check_htf_bias(df_1h, df_4h, "SHORT")
+                if not htf["aligned"]:
+                    return {"signal": "NONE", "reason": f"HTF conflict: {htf['reason']}"}
+                return {"signal": "SHORT", "entry": price,
+                        "sl": float(highs[-2]) + atr*0.3, "tp": price - atr*2.5,
+                        "rr": 2.0, "reason": f"Equal highs swept at {eqh:.1f} — SHORT"}
+            elif eql_count >= 2 and float(lows[-2]) < eql and float(closes[-2]) > eql:
+                if not has_confirmation_candle(df_5m, "LONG"):
+                    return {"signal": "NONE", "reason": "No confirmation candle — waiting for close"}
+                if not has_displacement_candle(df_5m, "LONG"):
+                    return {"signal": "NONE", "reason": "No displacement candle — weak institutional move"}
+                htf = check_htf_bias(df_1h, df_4h, "LONG")
+                if not htf["aligned"]:
+                    return {"signal": "NONE", "reason": f"HTF conflict: {htf['reason']}"}
+                return {"signal": "LONG", "entry": price,
+                        "sl": float(lows[-2]) - atr*0.3, "tp": price + atr*2.5,
+                        "rr": 2.0, "reason": f"Equal lows swept at {eql:.1f} — LONG"}
+            return {"signal": "NONE", "reason": "No equal high/low sweep detected"}
+        except Exception as e:
+            return {"signal": "NONE", "reason": f"EQH/EQL error: {e}"}
+
+
+# ── Strategy 23: Balanced Price Range (BPR) ──────────────────────
+class BPRStrategy:
+    name = "BPR"
+    ideal_conditions = {
+        "regime":  ["TRENDING_UP", "TRENDING_DOWN"],
+        "session": ["LONDON", "NEW_YORK"],
+        "min_adx": 15,
+    }
+
+    def get_signal(self, df_1h, df_5m, df_4h=None, df_daily=None):
+        if not is_session("LONDON", "NEW_YORK"):
+            return {"signal": "NONE", "reason": "Off session"}
+        if not market_is_active(df_5m):
+            return {"signal": "NONE", "reason": "Market too quiet — ATR below minimum"}
+        try:
+            highs  = df_5m["High"].values
+            lows   = df_5m["Low"].values
+            closes = df_5m["Close"].values
+            price  = float(closes[-1])
+            atr    = get_atr(df_5m)
+
+            # A BPR forms where a bullish FVG and a bearish FVG overlap —
+            # a sharp move followed by a fast reversal that leaves an
+            # imbalance in both directions. Price re-entering it tends to
+            # rebalance then continue in the higher-timeframe direction.
+            bpr = None
+            for i in range(len(closes) - 4, max(0, len(closes) - 20), -1):
+                bull_gap = lows[i+1] > highs[i-1]
+                if not bull_gap:
+                    continue
+                for j in range(i+1, min(len(closes)-1, i+4)):
+                    bear_gap = highs[j+1] < lows[j-1]
+                    if bear_gap:
+                        overlap_low  = max(highs[i-1], highs[j+1])
+                        overlap_high = min(lows[i+1], lows[j-1])
+                        if overlap_low < overlap_high:
+                            bpr = (float(overlap_low), float(overlap_high))
+                            break
+                if bpr:
+                    break
+
+            if not bpr:
+                return {"signal": "NONE", "reason": "No balanced price range detected"}
+
+            bpr_low, bpr_high = bpr
+            if not (bpr_low <= price <= bpr_high):
+                return {"signal": "NONE", "reason": f"Price outside BPR ({bpr_low:.1f}-{bpr_high:.1f})"}
+
+            ema20 = float(pd.Series(df_1h["Close"].values).ewm(span=20, adjust=False).mean().iloc[-1])
+            direction = "LONG" if price > ema20 else "SHORT"
+
+            if direction == "LONG":
+                if not has_confirmation_candle(df_5m, "LONG"):
+                    return {"signal": "NONE", "reason": "No confirmation candle — waiting for close"}
+                if not has_displacement_candle(df_5m, "LONG"):
+                    return {"signal": "NONE", "reason": "No displacement candle — weak institutional move"}
+                htf = check_htf_bias(df_1h, df_4h, "LONG")
+                if not htf["aligned"]:
+                    return {"signal": "NONE", "reason": f"HTF conflict: {htf['reason']}"}
+                return {"signal": "LONG", "entry": price,
+                        "sl": bpr_low - atr*0.5, "tp": price + atr*2.5,
+                        "rr": 2.0, "reason": f"BPR rebalance LONG at {bpr_low:.1f}-{bpr_high:.1f}"}
+            else:
+                if not has_confirmation_candle(df_5m, "SHORT"):
+                    return {"signal": "NONE", "reason": "No confirmation candle — waiting for close"}
+                if not has_displacement_candle(df_5m, "SHORT"):
+                    return {"signal": "NONE", "reason": "No displacement candle — weak institutional move"}
+                htf = check_htf_bias(df_1h, df_4h, "SHORT")
+                if not htf["aligned"]:
+                    return {"signal": "NONE", "reason": f"HTF conflict: {htf['reason']}"}
+                return {"signal": "SHORT", "entry": price,
+                        "sl": bpr_high + atr*0.5, "tp": price - atr*2.5,
+                        "rr": 2.0, "reason": f"BPR rebalance SHORT at {bpr_low:.1f}-{bpr_high:.1f}"}
+        except Exception as e:
+            return {"signal": "NONE", "reason": f"BPR error: {e}"}
+
+
+# ── Strategy 24: US10Y Yield Correlation ─────────────────────────
+class US10YCorrelationStrategy:
+    name = "US10Y_CORRELATION"
+    ideal_conditions = {
+        "regime":  ["TRENDING_UP", "TRENDING_DOWN", "RANGING"],
+        "session": ["LONDON", "NEW_YORK"],
+        "min_adx": 0,
+    }
+
+    def get_signal(self, df_1h, df_5m, df_4h=None, df_daily=None):
+        if not is_session("LONDON", "NEW_YORK"):
+            return {"signal": "NONE", "reason": "Off session"}
+        try:
+            import yfinance as yf
+            yields = yf.download("^TNX", period="5d", interval="1h", auto_adjust=True, progress=False)
+            if isinstance(yields.columns, pd.MultiIndex):
+                yields.columns = yields.columns.get_level_values(0)
+            yields = yields.dropna()
+            if len(yields) < 6:
+                return {"signal": "NONE", "reason": "10Y yield data unavailable"}
+
+            yclose = yields["Close"].values
+            yield_change = (float(yclose[-1]) - float(yclose[-6])) / float(yclose[-6]) * 100
+
+            price = float(df_5m["Close"].iloc[-1])
+            atr   = get_atr(df_5m)
+
+            # Gold moves inverse to real yields — falling yields cheapen the
+            # opportunity cost of holding gold (bullish), rising yields raise it
+            # (bearish).
+            if yield_change < -0.5:
+                if not has_confirmation_candle(df_5m, "LONG"):
+                    return {"signal": "NONE", "reason": "No confirmation candle — waiting for close"}
+                if not has_displacement_candle(df_5m, "LONG"):
+                    return {"signal": "NONE", "reason": "No displacement candle — weak institutional move"}
+                htf = check_htf_bias(df_1h, df_4h, "LONG")
+                if not htf["aligned"]:
+                    return {"signal": "NONE", "reason": f"HTF conflict: {htf['reason']}"}
+                return {"signal": "LONG", "entry": price,
+                        "sl": price - atr*1.5, "tp": price + atr*3,
+                        "rr": 2.0, "reason": f"10Y yields falling {yield_change:.2f}% — gold LONG"}
+            elif yield_change > 0.5:
+                if not has_confirmation_candle(df_5m, "SHORT"):
+                    return {"signal": "NONE", "reason": "No confirmation candle — waiting for close"}
+                if not has_displacement_candle(df_5m, "SHORT"):
+                    return {"signal": "NONE", "reason": "No displacement candle — weak institutional move"}
+                htf = check_htf_bias(df_1h, df_4h, "SHORT")
+                if not htf["aligned"]:
+                    return {"signal": "NONE", "reason": f"HTF conflict: {htf['reason']}"}
+                return {"signal": "SHORT", "entry": price,
+                        "sl": price + atr*1.5, "tp": price - atr*3,
+                        "rr": 2.0, "reason": f"10Y yields rising {yield_change:.2f}% — gold SHORT"}
+            return {"signal": "NONE", "reason": f"10Y yield flat ({yield_change:.2f}%) — no correlation edge"}
+        except Exception as e:
+            return {"signal": "NONE", "reason": f"US10Y error: {e}"}
+
+
+# ── Strategy 25: COMEX Open Breakout ─────────────────────────────
+class COMEXOpenStrategy:
+    name = "COMEX_OPEN"
+    ideal_conditions = {
+        "regime":  ["TRENDING_UP", "TRENDING_DOWN", "RANGING"],
+        "session": ["NEW_YORK"],
+        "min_adx": 0,
+    }
+
+    def get_signal(self, df_1h, df_5m, df_4h=None, df_daily=None):
+        hour   = datetime.now(timezone.utc).hour
+        minute = datetime.now(timezone.utc).minute
+        # COMEX gold futures pit session opens 8:20am NY = 13:20 UTC
+        if not (hour == 13 and 20 <= minute <= 50):
+            return {"signal": "NONE", "reason": "COMEX open window only 13:20-13:50 UTC"}
+        try:
+            highs  = df_5m["High"].values
+            lows   = df_5m["Low"].values
+            closes = df_5m["Close"].values
+            price  = float(closes[-1])
+            atr    = get_atr(df_5m)
+            pre_open_high = float(max(highs[-8:-4]))
+            pre_open_low  = float(min(lows[-8:-4]))
+            if price > pre_open_high + atr*0.1:
+                if not has_confirmation_candle(df_5m, "LONG"):
+                    return {"signal": "NONE", "reason": "No confirmation candle — waiting for close"}
+                if not has_displacement_candle(df_5m, "LONG"):
+                    return {"signal": "NONE", "reason": "No displacement candle — weak institutional move"}
+                htf = check_htf_bias(df_1h, df_4h, "LONG")
+                if not htf["aligned"]:
+                    return {"signal": "NONE", "reason": f"HTF conflict: {htf['reason']}"}
+                return {"signal": "LONG", "entry": price,
+                        "sl": pre_open_high - atr*0.3, "tp": price + atr*2.5,
+                        "rr": 2.0, "reason": f"COMEX open breakout LONG above {pre_open_high:.1f}"}
+            elif price < pre_open_low - atr*0.1:
+                if not has_confirmation_candle(df_5m, "SHORT"):
+                    return {"signal": "NONE", "reason": "No confirmation candle — waiting for close"}
+                if not has_displacement_candle(df_5m, "SHORT"):
+                    return {"signal": "NONE", "reason": "No displacement candle — weak institutional move"}
+                htf = check_htf_bias(df_1h, df_4h, "SHORT")
+                if not htf["aligned"]:
+                    return {"signal": "NONE", "reason": f"HTF conflict: {htf['reason']}"}
+                return {"signal": "SHORT", "entry": price,
+                        "sl": pre_open_low + atr*0.3, "tp": price - atr*2.5,
+                        "rr": 2.0, "reason": f"COMEX open breakout SHORT below {pre_open_low:.1f}"}
+            return {"signal": "NONE", "reason": "No COMEX open breakout"}
+        except Exception as e:
+            return {"signal": "NONE", "reason": f"COMEX open error: {e}"}
+
+
+# ── Strategy 26: LVN Breakout ─────────────────────────────────────
+class LVNBreakoutStrategy:
+    name = "LVN_BREAKOUT"
+    ideal_conditions = {
+        "regime":  ["TRENDING_UP", "TRENDING_DOWN"],
+        "session": ["LONDON", "NEW_YORK"],
+        "min_adx": 15,
+    }
+
+    def get_signal(self, df_1h, df_5m, df_4h=None, df_daily=None):
+        if not is_session("LONDON", "NEW_YORK"):
+            return {"signal": "NONE", "reason": "Off session"}
+        if not market_is_active(df_5m):
+            return {"signal": "NONE", "reason": "Market too quiet — ATR below minimum"}
+        try:
+            closes  = df_5m["Close"].values[-50:]
+            price   = float(closes[-1])
+            atr     = get_atr(df_5m)
+            bucket_size = atr * 0.5
+            if bucket_size == 0:
+                return {"signal": "NONE", "reason": "No range to bucket"}
+            buckets = {}
+            for c in closes:
+                bucket = round(c / bucket_size) * bucket_size
+                buckets[bucket] = buckets.get(bucket, 0) + 1
+            # Low Volume Node — a price level barely traded. Little resting
+            # liquidity there means a breakout through it tends to move fast
+            # rather than stall like it would at a high volume node.
+            lvn = min(buckets, key=buckets.get)
+            dist = abs(price - lvn)
+            if dist < atr * 0.3 and float(closes[-1]) != float(closes[-2]):
+                direction = "LONG" if closes[-1] > closes[-2] else "SHORT"
+                if direction == "LONG":
+                    if not has_confirmation_candle(df_5m, "LONG"):
+                        return {"signal": "NONE", "reason": "No confirmation candle — waiting for close"}
+                    if not has_displacement_candle(df_5m, "LONG"):
+                        return {"signal": "NONE", "reason": "No displacement candle — weak institutional move"}
+                    htf = check_htf_bias(df_1h, df_4h, "LONG")
+                    if not htf["aligned"]:
+                        return {"signal": "NONE", "reason": f"HTF conflict: {htf['reason']}"}
+                    return {"signal": "LONG", "entry": price,
+                            "sl": lvn - atr*1.0, "tp": price + atr*3,
+                            "rr": 2.0, "reason": f"LVN breakout LONG through {lvn:.1f} — thin liquidity, fast continuation"}
+                else:
+                    if not has_confirmation_candle(df_5m, "SHORT"):
+                        return {"signal": "NONE", "reason": "No confirmation candle — waiting for close"}
+                    if not has_displacement_candle(df_5m, "SHORT"):
+                        return {"signal": "NONE", "reason": "No displacement candle — weak institutional move"}
+                    htf = check_htf_bias(df_1h, df_4h, "SHORT")
+                    if not htf["aligned"]:
+                        return {"signal": "NONE", "reason": f"HTF conflict: {htf['reason']}"}
+                    return {"signal": "SHORT", "entry": price,
+                            "sl": lvn + atr*1.0, "tp": price - atr*3,
+                            "rr": 2.0, "reason": f"LVN breakout SHORT through {lvn:.1f} — thin liquidity, fast continuation"}
+            return {"signal": "NONE", "reason": f"Price not breaking through LVN ({lvn:.1f})"}
+        except Exception as e:
+            return {"signal": "NONE", "reason": f"LVN error: {e}"}
+
+
+# ── Strategy 27: Stop Hunt Reversal ───────────────────────────────
+class StopHuntReversalStrategy:
+    name = "STOP_HUNT_REVERSAL"
+    ideal_conditions = {
+        "regime":  ["TRENDING_UP", "TRENDING_DOWN", "RANGING", "CHOPPY"],
+        "session": ["LONDON", "NEW_YORK", "ASIAN"],
+        "min_adx": 0,
+    }
+
+    def get_signal(self, df_1h, df_5m, df_4h=None, df_daily=None):
+        try:
+            highs  = df_5m["High"].values
+            lows   = df_5m["Low"].values
+            closes = df_5m["Close"].values
+            opens  = df_5m["Open"].values
+            price  = float(closes[-1])
+            atr    = get_atr(df_5m)
+            recent_high = float(max(highs[-20:-2]))
+            recent_low  = float(min(lows[-20:-2]))
+
+            wick_up   = float(highs[-2]) - max(float(opens[-2]), float(closes[-2]))
+            wick_down = min(float(opens[-2]), float(closes[-2])) - float(lows[-2])
+
+            if float(highs[-2]) > recent_high and wick_up > atr * 0.6 and float(closes[-2]) < recent_high:
+                if not has_confirmation_candle(df_5m, "SHORT"):
+                    return {"signal": "NONE", "reason": "No confirmation candle — waiting for close"}
+                if not has_displacement_candle(df_5m, "SHORT"):
+                    return {"signal": "NONE", "reason": "No displacement candle — weak institutional move"}
+                htf = check_htf_bias(df_1h, df_4h, "SHORT")
+                if not htf["aligned"]:
+                    return {"signal": "NONE", "reason": f"HTF conflict: {htf['reason']}"}
+                return {"signal": "SHORT", "entry": price,
+                        "sl": float(highs[-2]) + atr*0.3, "tp": price - atr*2.5,
+                        "rr": 2.0, "reason": f"Stop hunt above {recent_high:.1f} rejected — SHORT"}
+            elif float(lows[-2]) < recent_low and wick_down > atr * 0.6 and float(closes[-2]) > recent_low:
+                if not has_confirmation_candle(df_5m, "LONG"):
+                    return {"signal": "NONE", "reason": "No confirmation candle — waiting for close"}
+                if not has_displacement_candle(df_5m, "LONG"):
+                    return {"signal": "NONE", "reason": "No displacement candle — weak institutional move"}
+                htf = check_htf_bias(df_1h, df_4h, "LONG")
+                if not htf["aligned"]:
+                    return {"signal": "NONE", "reason": f"HTF conflict: {htf['reason']}"}
+                return {"signal": "LONG", "entry": price,
+                        "sl": float(lows[-2]) - atr*0.3, "tp": price + atr*2.5,
+                        "rr": 2.0, "reason": f"Stop hunt below {recent_low:.1f} rejected — LONG"}
+            return {"signal": "NONE", "reason": "No stop hunt reversal detected"}
+        except Exception as e:
+            return {"signal": "NONE", "reason": f"Stop hunt error: {e}"}
+
+
 # ── Strategy Registry ────────────────────────────────────────────
 ALL_STRATEGIES = [
     SMCICTStrategy(),
@@ -1344,6 +1755,13 @@ ALL_STRATEGIES = [
     FRVPStrategy(),
     SMATrendStrategy(),
     TrendFilterStrategy(),
+    CISDStrategy(),
+    EqualHighLowSweepStrategy(),
+    BPRStrategy(),
+    US10YCorrelationStrategy(),
+    COMEXOpenStrategy(),
+    LVNBreakoutStrategy(),
+    StopHuntReversalStrategy(),
 ]
 
 STRATEGY_MAP = {s.name: s for s in ALL_STRATEGIES}
