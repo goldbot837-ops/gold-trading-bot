@@ -17,6 +17,9 @@ from agents.agent_memory import (
 )
 from agents.volume_agent import VolumeAgent
 from agents.mtf_agent import MTFAgent
+from agents.correlation_agent import CorrelationAgent
+from agents.weekly_bias_agent import WeeklyBiasAgent
+from agents.volatility_filter_agent import VolatilityFilterAgent
 
 
 class Orchestrator:
@@ -27,8 +30,11 @@ class Orchestrator:
         self.market_agent = MarketAgent()
         self.smc_agent    = SMCAgent()
         self.risk_agent   = RiskAgent()
-        self.volume_agent = VolumeAgent()
-        self.mtf_agent    = MTFAgent()
+        self.volume_agent     = VolumeAgent()
+        self.mtf_agent        = MTFAgent()
+        self.correlation_agent = CorrelationAgent()
+        self.weekly_bias_agent = WeeklyBiasAgent()
+        self.volatility_filter = VolatilityFilterAgent()
 
     def run(self, df_1h, df_5m, portfolio_value: float = 10000.0) -> dict:
         """
@@ -49,6 +55,24 @@ class Orchestrator:
         # Agent 2: Market structure
         market = self.market_agent.analyze(df_1h, df_5m)
         print(f"  [MarketAgent] Bias={market['bias']} | Trend={market['trend']} | {len(market['fvgs'])} FVGs")
+
+        # Agent 10: Correlation check (DXY)
+        correlation = self.correlation_agent.analyze(signal.get("signal", "NONE") if "signal" in dir() else "NONE")
+        print(f"  [CorrelationAgent] DXY={correlation['dxy_change']}% | Confirmed={correlation['confirmed']} | {correlation['reason']}")
+
+        # Agent 11: Weekly bias
+        import yfinance as yf
+        df_daily_wb = yf.download("GC=F", period="30d", interval="1d", auto_adjust=True, progress=False)
+        if hasattr(df_daily_wb.columns, 'get_level_values'):
+            df_daily_wb.columns = df_daily_wb.columns.get_level_values(0)
+        weekly = self.weekly_bias_agent.analyze(df_daily_wb)
+        print(f"  [WeeklyBias]       Bias={weekly['bias']} | Confidence={weekly['confidence']} | {weekly['reason']}")
+
+        # Agent 12: Market open volatility filter
+        vol_filter = self.volatility_filter.analyze()
+        print(f"  [VolFilter]        Allow={vol_filter['allow']} | {vol_filter['reason']}")
+        if not vol_filter["allow"]:
+            return {"action": "SKIP", "reason": f"VolFilter: {vol_filter['reason']}", "agents": {}}
 
         # Agent 7: Volume confirmation
         volume = self.volume_agent.analyze(df_5m)
