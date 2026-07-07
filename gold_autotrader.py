@@ -2777,6 +2777,13 @@ def loop():
         except Exception as sle:
             print(f"  [SLReview] Loop error: {sle}")
 
+        try:
+            from agents.monitor_agent import MonitorAgent
+            monitor = MonitorAgent()
+            monitor.run(broker)
+        except Exception as me:
+            print(f"  [MonitorAgent] Error: {me}")
+
         if poc_counter >= 48:
             poc_counter = 0
             run_once()

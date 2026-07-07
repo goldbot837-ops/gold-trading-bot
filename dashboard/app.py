@@ -630,6 +630,60 @@ td{padding:9px 8px;border-bottom:1px solid #0f0f0f;color:#bbb}
     <p style="font-size:10px;color:#444;margin-top:10px">D1 strategies need both to agree for LONG. HTF trades independently. POC checks every 30 minutes.</p>
   </div>
 
+  <!-- MONITOR AGENT -->
+  <div class="sec" id="monitor-section" style="border:1px solid #1a1a1a;border-radius:12px;padding:20px;margin-bottom:16px;background:#0a0a0a">
+    <h3 style="margin-bottom:16px">🔧 Monitor Agent — Self-Healing System</h3>
+    <div id="monitor-report-list"><div style="color:#333;font-size:12px">Loading...</div></div>
+  </div>
+
+  <script>
+  function loadMonitorReport() {
+    fetch('/monitor-report')
+    .then(r => r.json())
+    .then(data => {
+      var el = document.getElementById('monitor-report-list');
+      var latest = data.latest;
+      if (!latest) {
+        el.innerHTML = '<div style="color:#333;font-size:12px">No monitor reports yet — runs every 5 minutes</div>';
+        return;
+      }
+      var healthy = latest.healthy;
+      var html = '<div style="display:flex;align-items:center;gap:10px;margin-bottom:12px">';
+      html += '<div style="background:' + (healthy ? '#0a1a0a' : '#1a0a0a') + ';border:1px solid ' + (healthy ? '#00e676' : '#ff1744') + ';border-radius:6px;padding:8px 16px;font-weight:700;color:' + (healthy ? '#00e676' : '#ff1744') + '">' + (healthy ? 'ALL SYSTEMS HEALTHY' : 'ISSUES DETECTED') + '</div>';
+      html += '<div style="color:#555;font-size:11px">' + new Date(latest.time).toLocaleString() + ' | ' + data.total_reports + ' reports total</div>';
+      html += '</div>';
+
+      if (latest.issues && latest.issues.length > 0) {
+        html += '<div style="margin-bottom:8px"><div style="color:#ff9800;font-size:11px;font-weight:700;margin-bottom:4px">ISSUES FOUND:</div>';
+        latest.issues.forEach(function(i) {
+          html += '<div style="color:#ff9800;font-size:11px;padding:2px 0">⚠️ ' + i + '</div>';
+        });
+        html += '</div>';
+      }
+
+      if (latest.fixed && latest.fixed.length > 0) {
+        html += '<div style="margin-bottom:8px"><div style="color:#00e676;font-size:11px;font-weight:700;margin-bottom:4px">AUTO-FIXED:</div>';
+        latest.fixed.forEach(function(f) {
+          html += '<div style="color:#00e676;font-size:11px;padding:2px 0">✅ ' + f + '</div>';
+        });
+        html += '</div>';
+      }
+
+      if (latest.warnings && latest.warnings.length > 0) {
+        html += '<div><div style="color:#888;font-size:11px;font-weight:700;margin-bottom:4px">WARNINGS:</div>';
+        latest.warnings.forEach(function(w) {
+          html += '<div style="color:#555;font-size:11px;padding:2px 0">ℹ️ ' + w + '</div>';
+        });
+        html += '</div>';
+      }
+
+      el.innerHTML = html;
+    }).catch(function(){});
+  }
+  loadMonitorReport();
+  setInterval(loadMonitorReport, 30000);
+  </script>
+
   <!-- AGENT PERFORMANCE -->
   <div class="sec" id="agent-perf-section" style="border:1px solid #1a1a1a;border-radius:12px;padding:20px;margin-bottom:16px;background:#0a0a0a">
     <h3 style="margin-bottom:16px">🤖 Agent Performance — Self-Learning AI Agents</h3>
@@ -1666,6 +1720,21 @@ def resume_strategy():
         return jsonify({"status": "resumed", "strategy": strat})
     except Exception as e:
         return jsonify({"error": str(e)}), 500
+
+@app.route("/monitor-report")
+def monitor_report():
+    try:
+        import psycopg2
+        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        cur = conn.cursor()
+        cur.execute("SELECT value FROM bot_memory WHERE key='monitor_reports'")
+        row = cur.fetchone()
+        cur.close(); conn.close()
+        reports = row[0] if row and row[0] else []
+        latest = reports[-1] if reports else None
+        return jsonify({"latest": latest, "total_reports": len(reports)})
+    except Exception as e:
+        return jsonify({"latest": None, "error": str(e)})
 
 @app.route("/agent-performance")
 def agent_performance():
