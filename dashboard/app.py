@@ -122,9 +122,9 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
 .ni{width:40px;height:40px;border-radius:6px;display:flex;flex-direction:column;align-items:center;justify-content:center;cursor:pointer;border:1px solid transparent;transition:all 0.15s;gap:2px}
 .ni:hover{background:var(--cdim);border-color:var(--border2)}
 .ni.on{background:var(--cdim);border-color:var(--cyan)}
-.ni i{font-size:16px;color:var(--text3)}
+.ni i{font-size:18px;color:var(--text2)}
 .ni.on i{color:var(--cyan)}
-.ni span{font-size:6px;color:var(--text3);letter-spacing:1px;text-transform:uppercase}
+.ni span{font-size:7px;color:var(--text2);letter-spacing:1px;text-transform:uppercase;font-weight:500}
 .ni.on span{color:var(--cyan)}
 .ndiv{width:28px;height:1px;background:var(--border);margin:4px 0}
 .main{flex:1;overflow:hidden;position:relative}
@@ -140,9 +140,9 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
 .g4{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
 .g5{display:grid;grid-template-columns:repeat(5,1fr);gap:8px}
 .card{background:var(--bg2);border:1px solid var(--border2);border-radius:8px;padding:12px}
-.ct{font-size:8px;color:var(--text3);letter-spacing:2px;text-transform:uppercase;margin-bottom:6px;display:flex;align-items:center;gap:5px}
+.ct{font-size:9px;color:var(--text2);letter-spacing:2px;text-transform:uppercase;margin-bottom:6px;display:flex;align-items:center;gap:5px;font-weight:500}
 .ct::before{content:"";width:2px;height:8px;background:var(--cyan);border-radius:1px}
-.mv{font-family:"Orbitron",monospace;font-size:20px;font-weight:700}
+.mv{font-family:"Orbitron",monospace;font-size:18px;font-weight:700;letter-spacing:1px}
 .ms{font-size:9px;color:var(--text2);margin-top:2px}
 .pos{color:#00ff88}.neg{color:#ff2d55}.neu{color:#00d4ff}.gld{color:#ffd700}.pur{color:#b44dff}
 .tbl{width:100%;border-collapse:collapse;font-size:10px}
@@ -572,25 +572,27 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
         <div class="card">
           <div class="ct">Overall Sentiment</div>
           <div class="mv neg" id="news-bias">BEARISH</div>
-          <div class="ms" id="news-conf">Confidence: 60%</div>
+          <div class="ms" id="news-conf">Gold down today</div>
         </div>
         <div class="card">
-          <div class="ct">Gold Price Change</div>
-          <div class="mv" id="news-change">--.--% </div>
-          <div class="ms" id="news-price-ctx">vs previous close</div>
+          <div class="ct">DXY Impact</div>
+          <div class="mv neg" id="news-change">STRONG USD</div>
+          <div class="ms" id="news-price-ctx">Dollar strengthening</div>
         </div>
         <div class="card">
-          <div class="ct">Safe to Trade</div>
-          <div class="mv pos" id="news-safe">YES</div>
-          <div class="ms" id="news-safe-reason">No imminent events</div>
+          <div class="ct">News Guard</div>
+          <div class="mv pos" id="news-safe">ACTIVE</div>
+          <div class="ms" id="news-safe-reason">Fail-closed mode</div>
         </div>
       </div>
       <div class="g2">
         <div>
           <div class="stitle" style="font-size:8px">UPCOMING HIGH-IMPACT USD EVENTS</div>
           <div id="news-events">
-            <div class="newsitem" style="border-color:var(--gold)">
-              <div class="lt">Loading events...</div>
+            <div class="newsitem" style="border-color:var(--red)">
+              <div class="lt">HIGH IMPACT · USD</div>
+              <div style="font-size:10px;color:var(--text);margin-top:2px">Loading upcoming events...</div>
+              <div style="font-size:9px;color:var(--text3);margin-top:2px">Fetching from ForexFactory...</div>
             </div>
           </div>
         </div>
