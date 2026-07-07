@@ -2259,6 +2259,24 @@ def run_smc_agent(regime):
         orch = Orchestrator()
         decision = orch.run(df_1h, df_5m, portfolio_val)
 
+        # Apply Psychology Agent size multiplier
+        try:
+            from agents.psychology_agent import PsychologyAgent
+            psych = PsychologyAgent()
+            psych_state = psych.analyze(portfolio_val)
+            if decision.get("action") in ("LONG", "SHORT"):
+                original_lot = decision.get("lot_size", 0.01)
+                decision["lot_size"] = round(original_lot * psych_state["size_multiplier"], 4)
+                decision["lot_size"] = max(0.01, decision["lot_size"])
+                print(f"  [PsychologyAgent] State={psych_state['state']} | Size adjusted: {original_lot} → {decision['lot_size']}")
+                # Also enforce min R:R from psychology state
+                if decision.get("rr", 0) < psych_state["min_rr"]:
+                    print(f"  [PsychologyAgent] R:R {decision['rr']} below state minimum {psych_state['min_rr']} — skipping")
+                    decision["action"] = "SKIP"
+                    decision["reason"] = f"Psychology state {psych_state['state']} requires min R:R {psych_state['min_rr']}"
+        except Exception as _pe:
+            print(f"  [PsychologyAgent] Hook error: {_pe}")
+
         print(f"  [SMC_AGENT] Decision: {decision['action']} — {decision['reason']}")
 
         if decision["action"] in ("LONG", "SHORT"):
@@ -2280,6 +2298,14 @@ def run_smc_agent(regime):
                     "rr": decision.get("rr"),
                 }),
             })
+            try:
+                from agents.position_scaling_agent import PositionScalingAgent
+                scaler = PositionScalingAgent()
+                scale_plan = scaler.get_entry_plan(decision["entry"], decision["sl"], decision["tp"], decision["action"], decision["lot_size"])
+                save_memory("pending_scale_in", {"pos_id": pos.id, "second_lot": scale_plan["second_lot"], "confirm_level": scale_plan["confirm_level"], "side": decision["action"], "sl": decision["sl"], "tp": decision["tp"], "time": datetime.now(timezone.utc).isoformat()})
+                print(f"  [ScalingAgent] {scale_plan['reason']}")
+            except Exception as _se:
+                print(f"  [ScalingAgent] Error: {_se}")
             save_memory("open_positions", {pos.id: {
                 "id": pos.id, "symbol": GOLD_TICKER, "side": decision["action"],
                 "qty": pos.quantity, "open_price": pos.open_fill.price_final,
@@ -2797,6 +2823,38 @@ def loop():
             trade_manager.manage(broker, feed)
         except Exception as tme:
             print(f"  [TradeManager] Loop error: {tme}")
+
+        try:
+            pending_scale = load_memory("pending_scale_in", {})
+            if pending_scale and pending_scale.get("confirm_level"):
+                tick = feed.get_price(GOLD_TICKER)
+                px = tick["price"]
+                side = pending_scale["side"]
+                confirm = pending_scale["confirm_level"]
+                already_scaled = pending_scale.get("scaled", False)
+                if not already_scaled and not has_pos() and not db_has_pos():
+                    if (side == "LONG" and px >= confirm) or (side == "SHORT" and px <= confirm):
+                        lot2 = pending_scale["second_lot"]
+                        sl_pct = abs(px - pending_scale["sl"]) / px
+                        tp_pct = abs(px - pending_scale["tp"]) / px
+                        pos2 = broker.open_position(GOLD_TICKER, side, lot2, sl_pct, tp_pct)
+                        brain.record_trade({
+                            "trade_id": pos2.id, "symbol": GOLD_TICKER, "side": side,
+                            "open_price": pos2.open_fill.price_final, "quantity": pos2.quantity,
+                            "fees": pos2.open_fill.fee_amt, "open_time": pos2.open_time,
+                            "market_conditions": {"strategy": "SMC_AGENT", "entry_type": "SCALE_IN"},
+                        })
+                        save_memory("open_positions", {pos2.id: {
+                            "id": pos2.id, "symbol": GOLD_TICKER, "side": side,
+                            "qty": pos2.quantity, "open_price": pos2.open_fill.price_final,
+                            "stop_loss": pos2.stop_loss, "take_profit": pos2.take_profit,
+                            "open_time": pos2.open_time, "strategy": "SMC_AGENT_SCALE",
+                        }})
+                        pending_scale["scaled"] = True
+                        save_memory("pending_scale_in", pending_scale)
+                        print(f"  [ScalingAgent] Scale-in executed: {side} {lot2} lots at ${px:.2f}")
+        except Exception as sle:
+            print(f"  [ScalingAgent] Scale-in loop error: {sle}")
 
         if poc_counter >= 48:
             poc_counter = 0
