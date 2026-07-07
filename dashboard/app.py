@@ -630,6 +630,44 @@ td{padding:9px 8px;border-bottom:1px solid #0f0f0f;color:#bbb}
     <p style="font-size:10px;color:#444;margin-top:10px">D1 strategies need both to agree for LONG. HTF trades independently. POC checks every 30 minutes.</p>
   </div>
 
+  <!-- AGENT PERFORMANCE -->
+  <div class="sec" id="agent-perf-section" style="border:1px solid #1a1a1a;border-radius:12px;padding:20px;margin-bottom:16px;background:#0a0a0a">
+    <h3 style="margin-bottom:16px">🤖 Agent Performance — Self-Learning AI Agents</h3>
+    <div id="agent-perf-list"><div style="color:#333;font-size:12px">Loading...</div></div>
+  </div>
+
+  <script>
+  function loadAgentPerf() {
+    fetch('/agent-performance')
+    .then(r => r.json())
+    .then(data => {
+      var el = document.getElementById('agent-perf-list');
+      var agents = data.agents || [];
+      if (agents.length === 0) {
+        el.innerHTML = '<div style="color:#333;font-size:12px">No agent data yet — agents learn after SMC_AGENT completes its first trades</div>';
+        return;
+      }
+      var html = '<table style="width:100%;border-collapse:collapse">';
+      html += '<tr style="color:#555;font-size:11px;text-align:left"><th style="padding:6px 0">AGENT</th><th>TRADES</th><th>WIN RATE</th><th>AVG PNL</th><th>STATUS</th></tr>';
+      agents.forEach(function(a) {
+        var wr_color = a.win_rate >= 50 ? '#00e676' : a.win_rate >= 30 ? '#ff9800' : '#ff1744';
+        var status = a.trades < 10 ? 'Learning...' : a.win_rate >= 50 ? 'Performing' : 'Needs data';
+        html += '<tr style="border-top:1px solid #1a1a1a">';
+        html += '<td style="padding:10px 0;color:#f5c518;font-weight:600">' + a.name + '</td>';
+        html += '<td>' + a.trades + '</td>';
+        html += '<td style="color:' + wr_color + '">' + a.win_rate + '%</td>';
+        html += '<td style="color:' + (a.avg_pnl >= 0 ? "#00e676" : "#ff1744") + '">$' + a.avg_pnl.toFixed(3) + '</td>';
+        html += '<td style="color:#888;font-size:11px">' + status + '</td>';
+        html += '</tr>';
+      });
+      html += '</table>';
+      el.innerHTML = html;
+    }).catch(function(){});
+  }
+  loadAgentPerf();
+  setInterval(loadAgentPerf, 30000);
+  </script>
+
   <!-- STRATEGY PERFORMANCE -->
   <div class="sec" id="strategy-perf" style="border:1px solid #1a1a1a;border-radius:12px;padding:20px;margin-bottom:16px;background:#0a0a0a">
     <h3 style="margin-bottom:16px">📊 Strategy Performance</h3>
@@ -1628,6 +1666,37 @@ def resume_strategy():
         return jsonify({"status": "resumed", "strategy": strat})
     except Exception as e:
         return jsonify({"error": str(e)}), 500
+
+@app.route("/agent-performance")
+def agent_performance():
+    try:
+        import psycopg2
+        conn = psycopg2.connect("postgresql://postgres:FvYTAqVleQreLliGUMmHwNBJtBMAlQfE@reseau.proxy.rlwy.net:56940/railway")
+        cur = conn.cursor()
+        cur.execute("SELECT value FROM bot_memory WHERE key='agent_memory'")
+        row = cur.fetchone()
+        cur.close(); conn.close()
+        memory = row[0] if row and row[0] else {}
+        agents = []
+        for agent_name, records in memory.items():
+            completed = [r for r in records if r.get("outcome")]
+            if not completed:
+                agents.append({"name": agent_name, "trades": 0, "win_rate": 0, "avg_pnl": 0, "patterns": []})
+                continue
+            wins = sum(1 for r in completed if r["outcome"] == "WIN")
+            avg_pnl = sum(r["pnl"] for r in completed) / len(completed)
+            agents.append({
+                "name": agent_name,
+                "trades": len(completed),
+                "wins": wins,
+                "losses": len(completed) - wins,
+                "win_rate": round(wins / len(completed) * 100, 1),
+                "avg_pnl": round(avg_pnl, 4),
+                "patterns": [],
+            })
+        return jsonify({"agents": agents})
+    except Exception as e:
+        return jsonify({"agents": [], "error": str(e)})
 
 @app.route("/strategy-performance")
 def strategy_performance():
