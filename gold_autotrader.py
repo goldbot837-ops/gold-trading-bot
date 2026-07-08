@@ -756,6 +756,18 @@ def _check_and_save_stops_impl():
             print(f"  [TradeManager] Outcome hook error: {tme}")
 
         try:
+            if get_strategy_for_trade(c.id) == "HOURLY_ENGINE":
+                from agents.hourly_engine import HourlyEngine
+                entry_ctx = get_entry_context_for_trade(c.id)
+                confluence_count = entry_ctx.get("confluence_count")
+                agreeing_factors = entry_ctx.get("agreeing_factors")
+                if confluence_count is not None and agreeing_factors is not None:
+                    HourlyEngine().record_outcome(confluence_count, agreeing_factors,
+                                                   "WIN" if (c.pnl or 0) > 0 else "LOSS")
+        except Exception as hee:
+            print(f"  [HourlyEngine] Outcome hook error: {hee}")
+
+        try:
             diagnosis = write_diagnostic_lesson(c)
             print(f"  [Diagnosis] {diagnosis}")
             diag_lessons = load_memory("diagnostic_lessons", [])
@@ -2197,6 +2209,94 @@ def run_once():
         traceback.print_exc()
 
 
+def run_hourly_engine(regime):
+    """
+    Runs the 10-factor confluence engine exactly once per newly-closed H1
+    candle. Called every 5-minute loop tick; check_new_candle() is what
+    actually gates it down to an hourly cadence.
+    """
+    if is_strategy_paused("HOURLY_ENGINE"):
+        print(f"  [HourlyEngine] ⏸️ PAUSED - skipping (auto-paused for low win rate)")
+        return
+    try:
+        from agents.hourly_engine import HourlyEngine
+        engine = HourlyEngine()
+
+        df_1h = yf.download("GC=F", period="30d", interval="1h", auto_adjust=True, progress=False)
+        if isinstance(df_1h.columns, pd.MultiIndex):
+            df_1h.columns = df_1h.columns.get_level_values(0)
+        df_1h = df_1h.dropna()
+
+        if not engine.check_new_candle(df_1h):
+            return  # no new H1 candle since last tick — nothing to do yet
+
+        print(f"\n[HourlyEngine] New H1 candle detected — evaluating confluence...")
+
+        df_5m = yf.download("GC=F", period="2d", interval="5m", auto_adjust=True, progress=False)
+        if isinstance(df_5m.columns, pd.MultiIndex):
+            df_5m.columns = df_5m.columns.get_level_values(0)
+        df_5m = df_5m.dropna()
+
+        df_4h = yf.download("GC=F", period="60d", interval="4h", auto_adjust=True, progress=False)
+        if isinstance(df_4h.columns, pd.MultiIndex):
+            df_4h.columns = df_4h.columns.get_level_values(0)
+        df_4h = df_4h.dropna()
+
+        df_daily = yf.download("GC=F", period="1y", interval="1d", auto_adjust=True, progress=False)
+        if isinstance(df_daily.columns, pd.MultiIndex):
+            df_daily.columns = df_daily.columns.get_level_values(0)
+        df_daily = df_daily.dropna()
+
+        portfolio_val = broker.status_report()["portfolio_value"]
+        signal = engine.run(df_1h, df_5m, df_4h, df_daily, portfolio_val)
+        print(f"  [HourlyEngine] {signal.get('signal')} — {signal.get('reason','')[:120]}")
+
+        if signal.get("signal") not in ("LONG", "SHORT"):
+            return
+        if has_pos() or db_has_pos():
+            print(f"  [HourlyEngine] → SKIP. Position already open.")
+            return
+
+        price = signal["entry"]
+        cb_safe, cb_reason = circuit_breaker_safe(price)
+        if not cb_safe:
+            print(f"  [HourlyEngine] ⛔ {cb_reason}")
+            return
+
+        side   = signal["signal"]
+        sl_pct = abs(price - signal["sl"]) / price
+        tp_pct = abs(price - signal["tp"]) / price
+
+        pos = broker.open_position(GOLD_TICKER, side, get_streak_adjusted_lot_size("HOURLY_ENGINE"), sl_pct, tp_pct)
+        brain.record_trade({
+            "trade_id": pos.id, "symbol": GOLD_TICKER, "side": side,
+            "open_price": pos.open_fill.price_final, "quantity": pos.quantity,
+            "fees": pos.open_fill.fee_amt, "open_time": pos.open_time,
+            "market_conditions": build_entry_context(df_5m, price, regime, {
+                "strategy": "HOURLY_ENGINE",
+                "confluence_count": signal.get("confluence_count"),
+                "agreeing_factors": signal.get("agreeing_factors"),
+            }),
+        })
+        save_memory("open_positions", {pos.id: {
+            "id": pos.id, "symbol": GOLD_TICKER, "side": side,
+            "qty": pos.quantity, "open_price": pos.open_fill.price_final,
+            "stop_loss": pos.stop_loss, "take_profit": pos.take_profit,
+            "open_time": pos.open_time,
+        }})
+        print(f"  [HourlyEngine] → Opened {side} at ${pos.open_fill.price_final:,.2f} "
+              f"| confluence {signal.get('confluence_count')}/10")
+        try:
+            notify_trade_opened(side=side, price=pos.open_fill.price_final, sl=pos.stop_loss,
+                                 tp=pos.take_profit, qty=pos.quantity, strategy="HOURLY_ENGINE")
+        except Exception as _ne:
+            print(f"  [Notifier] {_ne}")
+    except Exception as e:
+        import traceback
+        print(f"  [HourlyEngine] Error: {e}")
+        traceback.print_exc()
+
+
 def tick_monitor_loop():
     """Runs continuously in a daemon thread, checking stops/take-profits every
     1 second instead of waiting for the 5-minute loop() cadence, so exits are
@@ -2232,6 +2332,7 @@ def loop():
         run_london(regime)
         run_poc_5m(regime)
         run_poc_single(regime)
+        run_hourly_engine(regime)
 
         try:
             process_pending_sl_reviews()

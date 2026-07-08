@@ -1812,6 +1812,834 @@ class AdvancedSupportResistanceStrategy:
             return {"error": str(e)}
 
 
+# ── Strategy 29: Hourly Engine (wrapper) ──────────────────────────
+class HourlyEngineStrategy:
+    """
+    Thin adapter so the 10-factor confluence engine in agents/hourly_engine.py
+    can be selected/scored like any other strategy. The real logic and
+    candle-boundary state live in the engine; imported lazily to avoid a
+    circular import (agents.hourly_engine imports helpers from this module).
+    """
+    name = "HOURLY_ENGINE"
+    ideal_conditions = {
+        "regime":  ["TRENDING_UP", "TRENDING_DOWN", "RANGING"],
+        "session": ["LONDON", "NEW_YORK"],
+        "min_adx": 0,
+    }
+    _engine = None
+
+    def get_signal(self, df_1h, df_5m, df_4h=None, df_daily=None):
+        try:
+            from agents.hourly_engine import HourlyEngine
+            if HourlyEngineStrategy._engine is None:
+                HourlyEngineStrategy._engine = HourlyEngine()
+            return HourlyEngineStrategy._engine.run(df_1h, df_5m, df_4h, df_daily)
+        except Exception as e:
+            return {"signal": "NONE", "reason": f"Hourly engine wrapper error: {e}"}
+
+
+# ── Strategy 30: H1 Opening Range Breakout ────────────────────────
+class H1OpeningRangeBreakout:
+    name = "H1_ORB"
+    ideal_conditions = {
+        "regime":  ["TRENDING_UP", "TRENDING_DOWN"],
+        "session": ["LONDON", "NEW_YORK"],
+        "min_adx": 15,
+    }
+
+    def get_signal(self, df_1h, df_5m, df_4h=None, df_daily=None):
+        try:
+            if not is_session("LONDON", "NEW_YORK"):
+                return {"signal": "NONE", "reason": "Outside London/NY session"}
+            if df_5m is None or len(df_5m) < 15:
+                return {"signal": "NONE", "reason": "Insufficient 5m data"}
+
+            current_hour = df_5m.index[-1].floor("h")
+            hour_bars = df_5m[df_5m.index >= current_hour]
+            if len(hour_bars) < 1:
+                return {"signal": "NONE", "reason": "No bars in current hour yet"}
+            opening = hour_bars.iloc[0]
+            o_high, o_low = float(opening["High"]), float(opening["Low"])
+            price = float(df_5m["Close"].iloc[-1])
+            atr = get_atr(df_5m)
+            if atr == 0:
+                return {"signal": "NONE", "reason": "Zero ATR"}
+            buffer = self._get_evolved_break_atr()
+
+            direction = None
+            if price > o_high + atr * buffer:
+                direction = "LONG"
+            elif price < o_low - atr * buffer:
+                direction = "SHORT"
+            if direction is None:
+                return {"signal": "NONE", "reason": f"Inside opening range [{o_low:.2f}, {o_high:.2f}]"}
+
+            if not has_confirmation_candle(df_5m, direction):
+                return {"signal": "NONE", "reason": "No confirmation candle — waiting for close"}
+            if not has_displacement_candle(df_5m, direction):
+                return {"signal": "NONE", "reason": "No displacement candle — weak institutional move"}
+            htf = check_htf_bias(df_1h, df_4h, direction)
+            if not htf["aligned"]:
+                return {"signal": "NONE", "reason": f"HTF conflict: {htf['reason']}"}
+
+            sl = o_low - atr * 0.5 if direction == "LONG" else o_high + atr * 0.5
+            risk = abs(price - sl)
+            if risk == 0:
+                return {"signal": "NONE", "reason": "Zero risk distance"}
+            tp = price + risk * 2.0 if direction == "LONG" else price - risk * 2.0
+            return {"signal": direction, "entry": price, "sl": sl, "tp": tp, "rr": 2.0,
+                    "reason": f"H1 opening range breakout beyond [{o_low:.2f}, {o_high:.2f}] — {direction}"}
+        except Exception as e:
+            return {"signal": "NONE", "reason": f"H1 ORB error: {e}"}
+
+    def _get_evolved_break_atr(self) -> float:
+        try:
+            return float(load_memory("h1_orb_evolution", {"break_atr": 0.1}).get("break_atr", 0.1))
+        except Exception:
+            return 0.1
+
+    def record_outcome(self, break_atr: float, outcome: str):
+        try:
+            memory = load_memory("h1_orb_evolution", {"break_atr": 0.1, "samples": []})
+            samples = memory.get("samples", [])
+            samples.append({"break_atr": break_atr, "outcome": outcome, "time": datetime.now(timezone.utc).isoformat()})
+            samples = samples[-100:]
+            memory["samples"] = samples
+            if len(samples) >= 20:
+                threshold = memory["break_atr"]
+                tight = [s for s in samples if s["break_atr"] <= threshold]
+                loose = [s for s in samples if s["break_atr"] > threshold]
+                if len(tight) >= 8 and len(loose) >= 8:
+                    tight_win = sum(1 for s in tight if s["outcome"] == "WIN") / len(tight)
+                    loose_win = sum(1 for s in loose if s["outcome"] == "WIN") / len(loose)
+                    old = threshold
+                    if tight_win > loose_win + 0.15:
+                        memory["break_atr"] = max(0.05, round(threshold - 0.02, 3))
+                    elif loose_win > tight_win + 0.15:
+                        memory["break_atr"] = min(0.5, round(threshold + 0.02, 3))
+                    if memory["break_atr"] != old:
+                        print(f"  [H1ORB] Self-evolved break_atr: {old} -> {memory['break_atr']}")
+            save_memory("h1_orb_evolution", memory)
+        except Exception as e:
+            print(f"  [H1ORB] Evolution error: {e}")
+
+    def get_stats(self) -> dict:
+        try:
+            memory = load_memory("h1_orb_evolution", {"break_atr": 0.1, "samples": []})
+            completed = [s for s in memory.get("samples", []) if s.get("outcome")]
+            wins = sum(1 for s in completed if s["outcome"] == "WIN")
+            return {"trades": len(completed), "wins": wins,
+                    "win_rate": round(wins / len(completed) * 100, 1) if completed else 0,
+                    "break_atr": memory.get("break_atr", 0.1)}
+        except Exception as e:
+            return {"error": str(e)}
+
+
+# ── Strategy 31: H1 Liquidity Sweep Reversal ──────────────────────
+class H1LiquiditySweepReversal:
+    name = "H1_LIQUIDITY_SWEEP"
+    ideal_conditions = {
+        "regime":  ["TRENDING_UP", "TRENDING_DOWN", "RANGING", "CHOPPY"],
+        "session": ["LONDON", "NEW_YORK"],
+        "min_adx": 0,
+    }
+
+    def get_signal(self, df_1h, df_5m, df_4h=None, df_daily=None):
+        try:
+            if not is_session("LONDON", "NEW_YORK"):
+                return {"signal": "NONE", "reason": "Outside London/NY session"}
+            if df_1h is None or len(df_1h) < 5:
+                return {"signal": "NONE", "reason": "Insufficient H1 data"}
+            atr = get_atr(df_5m)
+            if atr == 0:
+                return {"signal": "NONE", "reason": "Zero ATR"}
+
+            prior = df_1h.iloc[-3]
+            swept = df_1h.iloc[-2]
+            p_high, p_low = float(prior["High"]), float(prior["Low"])
+            s_high, s_low, s_close = float(swept["High"]), float(swept["Low"]), float(swept["Close"])
+            wick_frac = self._get_evolved_wick_frac()
+
+            direction, level = None, None
+            if s_low < p_low and s_close > p_low and (p_low - s_low) >= atr * wick_frac:
+                direction, level = "LONG", p_low
+            elif s_high > p_high and s_close < p_high and (s_high - p_high) >= atr * wick_frac:
+                direction, level = "SHORT", p_high
+            if direction is None:
+                return {"signal": "NONE", "reason": "No H1 liquidity sweep detected"}
+
+            if not has_confirmation_candle(df_5m, direction):
+                return {"signal": "NONE", "reason": "No confirmation candle — waiting for close"}
+            if not has_displacement_candle(df_5m, direction):
+                return {"signal": "NONE", "reason": "No displacement candle — weak institutional move"}
+            htf = check_htf_bias(df_1h, df_4h, direction)
+            if not htf["aligned"]:
+                return {"signal": "NONE", "reason": f"HTF conflict: {htf['reason']}"}
+
+            price = float(df_5m["Close"].iloc[-1])
+            sl = level - atr if direction == "LONG" else level + atr
+            risk = abs(price - sl)
+            if risk == 0:
+                return {"signal": "NONE", "reason": "Zero risk distance"}
+            tp = price + risk * 2.0 if direction == "LONG" else price - risk * 2.0
+            return {"signal": direction, "entry": price, "sl": sl, "tp": tp, "rr": 2.0,
+                    "reason": f"H1 liquidity sweep at {level:.2f} — {direction}"}
+        except Exception as e:
+            return {"signal": "NONE", "reason": f"H1 sweep error: {e}"}
+
+    def _get_evolved_wick_frac(self) -> float:
+        try:
+            return float(load_memory("h1_sweep_evolution", {"wick_frac": 0.3}).get("wick_frac", 0.3))
+        except Exception:
+            return 0.3
+
+    def record_outcome(self, wick_frac: float, outcome: str):
+        try:
+            memory = load_memory("h1_sweep_evolution", {"wick_frac": 0.3, "samples": []})
+            samples = memory.get("samples", [])
+            samples.append({"wick_frac": wick_frac, "outcome": outcome, "time": datetime.now(timezone.utc).isoformat()})
+            samples = samples[-100:]
+            memory["samples"] = samples
+            if len(samples) >= 20:
+                threshold = memory["wick_frac"]
+                tight = [s for s in samples if s["wick_frac"] <= threshold]
+                loose = [s for s in samples if s["wick_frac"] > threshold]
+                if len(tight) >= 8 and len(loose) >= 8:
+                    tight_win = sum(1 for s in tight if s["outcome"] == "WIN") / len(tight)
+                    loose_win = sum(1 for s in loose if s["outcome"] == "WIN") / len(loose)
+                    old = threshold
+                    if tight_win > loose_win + 0.15:
+                        memory["wick_frac"] = max(0.1, round(threshold - 0.05, 3))
+                    elif loose_win > tight_win + 0.15:
+                        memory["wick_frac"] = min(1.0, round(threshold + 0.05, 3))
+                    if memory["wick_frac"] != old:
+                        print(f"  [H1Sweep] Self-evolved wick_frac: {old} -> {memory['wick_frac']}")
+            save_memory("h1_sweep_evolution", memory)
+        except Exception as e:
+            print(f"  [H1Sweep] Evolution error: {e}")
+
+    def get_stats(self) -> dict:
+        try:
+            memory = load_memory("h1_sweep_evolution", {"wick_frac": 0.3, "samples": []})
+            completed = [s for s in memory.get("samples", []) if s.get("outcome")]
+            wins = sum(1 for s in completed if s["outcome"] == "WIN")
+            return {"trades": len(completed), "wins": wins,
+                    "win_rate": round(wins / len(completed) * 100, 1) if completed else 0,
+                    "wick_frac": memory.get("wick_frac", 0.3)}
+        except Exception as e:
+            return {"error": str(e)}
+
+
+# ── Strategy 32: Previous Hour Break ──────────────────────────────
+class PreviousHourBreak:
+    name = "PREV_HOUR_BREAK"
+    ideal_conditions = {
+        "regime":  ["TRENDING_UP", "TRENDING_DOWN"],
+        "session": ["LONDON", "NEW_YORK"],
+        "min_adx": 20,
+    }
+
+    def get_signal(self, df_1h, df_5m, df_4h=None, df_daily=None):
+        try:
+            if not is_session("LONDON", "NEW_YORK"):
+                return {"signal": "NONE", "reason": "Outside London/NY session"}
+            if df_1h is None or len(df_1h) < 3:
+                return {"signal": "NONE", "reason": "Insufficient H1 data"}
+            prev = df_1h.iloc[-2]
+            p_high, p_low = float(prev["High"]), float(prev["Low"])
+            price = float(df_5m["Close"].iloc[-1])
+            atr = get_atr(df_5m)
+            if atr == 0:
+                return {"signal": "NONE", "reason": "Zero ATR"}
+            buffer = self._get_evolved_buffer_atr()
+
+            direction = None
+            if price > p_high + atr * buffer:
+                direction = "LONG"
+            elif price < p_low - atr * buffer:
+                direction = "SHORT"
+            if direction is None:
+                return {"signal": "NONE", "reason": f"Inside previous H1 range [{p_low:.2f}, {p_high:.2f}]"}
+
+            if not has_confirmation_candle(df_5m, direction):
+                return {"signal": "NONE", "reason": "No confirmation candle — waiting for close"}
+            if not has_displacement_candle(df_5m, direction):
+                return {"signal": "NONE", "reason": "No displacement candle — weak institutional move"}
+            htf = check_htf_bias(df_1h, df_4h, direction)
+            if not htf["aligned"]:
+                return {"signal": "NONE", "reason": f"HTF conflict: {htf['reason']}"}
+
+            sl = p_low - atr * 0.5 if direction == "LONG" else p_high + atr * 0.5
+            risk = abs(price - sl)
+            if risk == 0:
+                return {"signal": "NONE", "reason": "Zero risk distance"}
+            tp = price + risk * 1.8 if direction == "LONG" else price - risk * 1.8
+            return {"signal": direction, "entry": price, "sl": sl, "tp": tp, "rr": 1.8,
+                    "reason": f"Previous H1 range break [{p_low:.2f}, {p_high:.2f}] — {direction}"}
+        except Exception as e:
+            return {"signal": "NONE", "reason": f"Previous hour break error: {e}"}
+
+    def _get_evolved_buffer_atr(self) -> float:
+        try:
+            return float(load_memory("prev_hour_break_evolution", {"buffer_atr": 0.15}).get("buffer_atr", 0.15))
+        except Exception:
+            return 0.15
+
+    def record_outcome(self, buffer_atr: float, outcome: str):
+        try:
+            memory = load_memory("prev_hour_break_evolution", {"buffer_atr": 0.15, "samples": []})
+            samples = memory.get("samples", [])
+            samples.append({"buffer_atr": buffer_atr, "outcome": outcome, "time": datetime.now(timezone.utc).isoformat()})
+            samples = samples[-100:]
+            memory["samples"] = samples
+            if len(samples) >= 20:
+                threshold = memory["buffer_atr"]
+                tight = [s for s in samples if s["buffer_atr"] <= threshold]
+                loose = [s for s in samples if s["buffer_atr"] > threshold]
+                if len(tight) >= 8 and len(loose) >= 8:
+                    tight_win = sum(1 for s in tight if s["outcome"] == "WIN") / len(tight)
+                    loose_win = sum(1 for s in loose if s["outcome"] == "WIN") / len(loose)
+                    old = threshold
+                    if tight_win > loose_win + 0.15:
+                        memory["buffer_atr"] = max(0.05, round(threshold - 0.02, 3))
+                    elif loose_win > tight_win + 0.15:
+                        memory["buffer_atr"] = min(0.5, round(threshold + 0.02, 3))
+                    if memory["buffer_atr"] != old:
+                        print(f"  [PrevHourBreak] Self-evolved buffer_atr: {old} -> {memory['buffer_atr']}")
+            save_memory("prev_hour_break_evolution", memory)
+        except Exception as e:
+            print(f"  [PrevHourBreak] Evolution error: {e}")
+
+    def get_stats(self) -> dict:
+        try:
+            memory = load_memory("prev_hour_break_evolution", {"buffer_atr": 0.15, "samples": []})
+            completed = [s for s in memory.get("samples", []) if s.get("outcome")]
+            wins = sum(1 for s in completed if s["outcome"] == "WIN")
+            return {"trades": len(completed), "wins": wins,
+                    "win_rate": round(wins / len(completed) * 100, 1) if completed else 0,
+                    "buffer_atr": memory.get("buffer_atr", 0.15)}
+        except Exception as e:
+            return {"error": str(e)}
+
+
+# ── Strategy 33: H1 Mean Reversion ────────────────────────────────
+class H1MeanReversion:
+    name = "H1_MEAN_REVERSION"
+    ideal_conditions = {
+        "regime":  ["RANGING", "CHOPPY"],
+        "session": ["LONDON", "NEW_YORK"],
+        "min_adx": 0,
+    }
+
+    def get_signal(self, df_1h, df_5m, df_4h=None, df_daily=None):
+        try:
+            if not is_session("LONDON", "NEW_YORK"):
+                return {"signal": "NONE", "reason": "Outside London/NY session"}
+            if df_1h is None or len(df_1h) < 25:
+                return {"signal": "NONE", "reason": "Insufficient H1 data"}
+            closes = df_1h["Close"].values
+            ema20 = float(pd.Series(closes).ewm(span=20, adjust=False).mean().iloc[-1])
+            price_1h = float(closes[-1])
+            atr = get_atr(df_1h)
+            if atr == 0:
+                return {"signal": "NONE", "reason": "Zero ATR"}
+            dist_atr = (price_1h - ema20) / atr
+            threshold = self._get_evolved_extension_atr()
+
+            direction = None
+            if dist_atr <= -threshold:
+                direction = "LONG"
+            elif dist_atr >= threshold:
+                direction = "SHORT"
+            if direction is None:
+                return {"signal": "NONE", "reason": f"Only {dist_atr:.2f} ATR from EMA20 (need {threshold:.2f})"}
+
+            if not has_confirmation_candle(df_5m, direction):
+                return {"signal": "NONE", "reason": "No confirmation candle — waiting for close"}
+            if not has_displacement_candle(df_5m, direction):
+                return {"signal": "NONE", "reason": "No displacement candle — weak institutional move"}
+            htf = check_htf_bias(df_1h, df_4h, direction)
+            if not htf["aligned"]:
+                return {"signal": "NONE", "reason": f"HTF conflict: {htf['reason']}"}
+
+            price = float(df_5m["Close"].iloc[-1])
+            sl = price - atr * 1.2 if direction == "LONG" else price + atr * 1.2
+            risk = abs(price - sl)
+            if risk == 0:
+                return {"signal": "NONE", "reason": "Zero risk distance"}
+            tp = ema20
+            rr = abs(tp - price) / risk
+            if rr < 1.5:
+                tp = price + risk * 1.5 if direction == "LONG" else price - risk * 1.5
+                rr = 1.5
+            return {"signal": direction, "entry": price, "sl": sl, "tp": tp, "rr": round(rr, 2),
+                    "reason": f"H1 mean reversion — {dist_atr:.2f} ATR from EMA20 — {direction}"}
+        except Exception as e:
+            return {"signal": "NONE", "reason": f"H1 mean reversion error: {e}"}
+
+    def _get_evolved_extension_atr(self) -> float:
+        try:
+            return float(load_memory("h1_mean_reversion_evolution", {"extension_atr": 1.5}).get("extension_atr", 1.5))
+        except Exception:
+            return 1.5
+
+    def record_outcome(self, extension_atr: float, outcome: str):
+        try:
+            memory = load_memory("h1_mean_reversion_evolution", {"extension_atr": 1.5, "samples": []})
+            samples = memory.get("samples", [])
+            samples.append({"extension_atr": extension_atr, "outcome": outcome, "time": datetime.now(timezone.utc).isoformat()})
+            samples = samples[-100:]
+            memory["samples"] = samples
+            if len(samples) >= 20:
+                threshold = memory["extension_atr"]
+                tight = [s for s in samples if s["extension_atr"] <= threshold]
+                loose = [s for s in samples if s["extension_atr"] > threshold]
+                if len(tight) >= 8 and len(loose) >= 8:
+                    tight_win = sum(1 for s in tight if s["outcome"] == "WIN") / len(tight)
+                    loose_win = sum(1 for s in loose if s["outcome"] == "WIN") / len(loose)
+                    old = threshold
+                    if tight_win > loose_win + 0.15:
+                        memory["extension_atr"] = max(0.8, round(threshold - 0.1, 2))
+                    elif loose_win > tight_win + 0.15:
+                        memory["extension_atr"] = min(3.0, round(threshold + 0.1, 2))
+                    if memory["extension_atr"] != old:
+                        print(f"  [H1MeanReversion] Self-evolved extension_atr: {old} -> {memory['extension_atr']}")
+            save_memory("h1_mean_reversion_evolution", memory)
+        except Exception as e:
+            print(f"  [H1MeanReversion] Evolution error: {e}")
+
+    def get_stats(self) -> dict:
+        try:
+            memory = load_memory("h1_mean_reversion_evolution", {"extension_atr": 1.5, "samples": []})
+            completed = [s for s in memory.get("samples", []) if s.get("outcome")]
+            wins = sum(1 for s in completed if s["outcome"] == "WIN")
+            return {"trades": len(completed), "wins": wins,
+                    "win_rate": round(wins / len(completed) * 100, 1) if completed else 0,
+                    "extension_atr": memory.get("extension_atr", 1.5)}
+        except Exception as e:
+            return {"error": str(e)}
+
+
+# ── Strategy 34: H1 Volume Profile Rotation ───────────────────────
+class H1VolumeProfileRotation:
+    name = "H1_VOLUME_PROFILE"
+    ideal_conditions = {
+        "regime":  ["RANGING", "CHOPPY"],
+        "session": ["LONDON", "NEW_YORK"],
+        "min_adx": 0,
+    }
+
+    def get_signal(self, df_1h, df_5m, df_4h=None, df_daily=None):
+        try:
+            if not is_session("LONDON", "NEW_YORK"):
+                return {"signal": "NONE", "reason": "Outside London/NY session"}
+            if df_1h is None or len(df_1h) < 50 or "Volume" not in df_1h.columns:
+                return {"signal": "NONE", "reason": "Insufficient H1 volume data"}
+            closes = df_1h["Close"].values[-50:]
+            vols   = df_1h["Volume"].values[-50:]
+            atr = get_atr(df_1h)
+            if atr == 0:
+                return {"signal": "NONE", "reason": "Zero ATR"}
+            bucket_size = atr * 0.5
+            buckets = {}
+            for c, v in zip(closes, vols):
+                b = round(c / bucket_size) * bucket_size
+                buckets[b] = buckets.get(b, 0) + v
+            poc = max(buckets, key=buckets.get)
+            total = sum(buckets.values())
+            sorted_b = sorted(buckets.keys(), key=lambda b: abs(b - poc))
+            captured, va = 0.0, []
+            for b in sorted_b:
+                captured += buckets[b]
+                va.append(b)
+                if captured >= total * 0.70:
+                    break
+            vah, val = max(va), min(va)
+            price_1h = float(closes[-1])
+            tol = self._get_evolved_tol_atr()
+
+            direction = None
+            if abs(price_1h - val) <= atr * tol:
+                direction = "LONG"
+            elif abs(price_1h - vah) <= atr * tol:
+                direction = "SHORT"
+            if direction is None:
+                return {"signal": "NONE", "reason": f"Price not near VAL({val:.2f})/VAH({vah:.2f})"}
+
+            if not has_confirmation_candle(df_5m, direction):
+                return {"signal": "NONE", "reason": "No confirmation candle — waiting for close"}
+            if not has_displacement_candle(df_5m, direction):
+                return {"signal": "NONE", "reason": "No displacement candle — weak institutional move"}
+            htf = check_htf_bias(df_1h, df_4h, direction)
+            if not htf["aligned"]:
+                return {"signal": "NONE", "reason": f"HTF conflict: {htf['reason']}"}
+
+            price = float(df_5m["Close"].iloc[-1])
+            sl = val - atr if direction == "LONG" else vah + atr
+            risk = abs(price - sl)
+            if risk == 0:
+                return {"signal": "NONE", "reason": "Zero risk distance"}
+            tp = vah if direction == "LONG" else val
+            rr = abs(tp - price) / risk
+            if rr < 1.5:
+                tp = price + risk * 1.5 if direction == "LONG" else price - risk * 1.5
+                rr = 1.5
+            return {"signal": direction, "entry": price, "sl": sl, "tp": tp, "rr": round(rr, 2),
+                    "reason": f"H1 volume profile rotation — POC {poc:.2f} VAL {val:.2f} VAH {vah:.2f} — {direction}"}
+        except Exception as e:
+            return {"signal": "NONE", "reason": f"H1 volume profile error: {e}"}
+
+    def _get_evolved_tol_atr(self) -> float:
+        try:
+            return float(load_memory("h1_volume_profile_evolution", {"tol_atr": 0.5}).get("tol_atr", 0.5))
+        except Exception:
+            return 0.5
+
+    def record_outcome(self, tol_atr: float, outcome: str):
+        try:
+            memory = load_memory("h1_volume_profile_evolution", {"tol_atr": 0.5, "samples": []})
+            samples = memory.get("samples", [])
+            samples.append({"tol_atr": tol_atr, "outcome": outcome, "time": datetime.now(timezone.utc).isoformat()})
+            samples = samples[-100:]
+            memory["samples"] = samples
+            if len(samples) >= 20:
+                threshold = memory["tol_atr"]
+                tight = [s for s in samples if s["tol_atr"] <= threshold]
+                loose = [s for s in samples if s["tol_atr"] > threshold]
+                if len(tight) >= 8 and len(loose) >= 8:
+                    tight_win = sum(1 for s in tight if s["outcome"] == "WIN") / len(tight)
+                    loose_win = sum(1 for s in loose if s["outcome"] == "WIN") / len(loose)
+                    old = threshold
+                    if tight_win > loose_win + 0.15:
+                        memory["tol_atr"] = max(0.2, round(threshold - 0.05, 3))
+                    elif loose_win > tight_win + 0.15:
+                        memory["tol_atr"] = min(1.0, round(threshold + 0.05, 3))
+                    if memory["tol_atr"] != old:
+                        print(f"  [H1VolumeProfile] Self-evolved tol_atr: {old} -> {memory['tol_atr']}")
+            save_memory("h1_volume_profile_evolution", memory)
+        except Exception as e:
+            print(f"  [H1VolumeProfile] Evolution error: {e}")
+
+    def get_stats(self) -> dict:
+        try:
+            memory = load_memory("h1_volume_profile_evolution", {"tol_atr": 0.5, "samples": []})
+            completed = [s for s in memory.get("samples", []) if s.get("outcome")]
+            wins = sum(1 for s in completed if s["outcome"] == "WIN")
+            return {"trades": len(completed), "wins": wins,
+                    "win_rate": round(wins / len(completed) * 100, 1) if completed else 0,
+                    "tol_atr": memory.get("tol_atr", 0.5)}
+        except Exception as e:
+            return {"error": str(e)}
+
+
+# ── Strategy 35: H1 Initial Balance ───────────────────────────────
+class H1InitialBalance:
+    name = "H1_INITIAL_BALANCE"
+    ideal_conditions = {
+        "regime":  ["TRENDING_UP", "TRENDING_DOWN"],
+        "session": ["LONDON", "NEW_YORK"],
+        "min_adx": 15,
+    }
+
+    def get_signal(self, df_1h, df_5m, df_4h=None, df_daily=None):
+        try:
+            if not is_session("LONDON", "NEW_YORK"):
+                return {"signal": "NONE", "reason": "Outside London/NY session"}
+            if df_5m is None or len(df_5m) < 15:
+                return {"signal": "NONE", "reason": "Insufficient 5m data"}
+
+            session_start_hour = 7 if is_session("LONDON") else 12
+            today = df_5m.index[-1].normalize()
+            ib_start = today + pd.Timedelta(hours=session_start_hour)
+            ib_end   = ib_start + pd.Timedelta(hours=1)
+            ib_bars  = df_5m[(df_5m.index >= ib_start) & (df_5m.index < ib_end)]
+            if len(ib_bars) < 1:
+                return {"signal": "NONE", "reason": "No initial-balance bars yet this session"}
+            ib_high, ib_low = float(ib_bars["High"].max()), float(ib_bars["Low"].min())
+            price = float(df_5m["Close"].iloc[-1])
+            atr = get_atr(df_5m)
+            if atr == 0:
+                return {"signal": "NONE", "reason": "Zero ATR"}
+            buffer = self._get_evolved_buffer_atr()
+
+            direction = None
+            if price > ib_high + atr * buffer:
+                direction = "LONG"
+            elif price < ib_low - atr * buffer:
+                direction = "SHORT"
+            if direction is None:
+                return {"signal": "NONE", "reason": f"Inside initial balance [{ib_low:.2f}, {ib_high:.2f}]"}
+
+            if not has_confirmation_candle(df_5m, direction):
+                return {"signal": "NONE", "reason": "No confirmation candle — waiting for close"}
+            if not has_displacement_candle(df_5m, direction):
+                return {"signal": "NONE", "reason": "No displacement candle — weak institutional move"}
+            htf = check_htf_bias(df_1h, df_4h, direction)
+            if not htf["aligned"]:
+                return {"signal": "NONE", "reason": f"HTF conflict: {htf['reason']}"}
+
+            sl = ib_low - atr * 0.5 if direction == "LONG" else ib_high + atr * 0.5
+            risk = abs(price - sl)
+            if risk == 0:
+                return {"signal": "NONE", "reason": "Zero risk distance"}
+            tp = price + risk * 2.0 if direction == "LONG" else price - risk * 2.0
+            return {"signal": direction, "entry": price, "sl": sl, "tp": tp, "rr": 2.0,
+                    "reason": f"Initial balance breakout [{ib_low:.2f}, {ib_high:.2f}] — {direction}"}
+        except Exception as e:
+            return {"signal": "NONE", "reason": f"H1 initial balance error: {e}"}
+
+    def _get_evolved_buffer_atr(self) -> float:
+        try:
+            return float(load_memory("h1_initial_balance_evolution", {"buffer_atr": 0.15}).get("buffer_atr", 0.15))
+        except Exception:
+            return 0.15
+
+    def record_outcome(self, buffer_atr: float, outcome: str):
+        try:
+            memory = load_memory("h1_initial_balance_evolution", {"buffer_atr": 0.15, "samples": []})
+            samples = memory.get("samples", [])
+            samples.append({"buffer_atr": buffer_atr, "outcome": outcome, "time": datetime.now(timezone.utc).isoformat()})
+            samples = samples[-100:]
+            memory["samples"] = samples
+            if len(samples) >= 20:
+                threshold = memory["buffer_atr"]
+                tight = [s for s in samples if s["buffer_atr"] <= threshold]
+                loose = [s for s in samples if s["buffer_atr"] > threshold]
+                if len(tight) >= 8 and len(loose) >= 8:
+                    tight_win = sum(1 for s in tight if s["outcome"] == "WIN") / len(tight)
+                    loose_win = sum(1 for s in loose if s["outcome"] == "WIN") / len(loose)
+                    old = threshold
+                    if tight_win > loose_win + 0.15:
+                        memory["buffer_atr"] = max(0.05, round(threshold - 0.02, 3))
+                    elif loose_win > tight_win + 0.15:
+                        memory["buffer_atr"] = min(0.5, round(threshold + 0.02, 3))
+                    if memory["buffer_atr"] != old:
+                        print(f"  [H1InitialBalance] Self-evolved buffer_atr: {old} -> {memory['buffer_atr']}")
+            save_memory("h1_initial_balance_evolution", memory)
+        except Exception as e:
+            print(f"  [H1InitialBalance] Evolution error: {e}")
+
+    def get_stats(self) -> dict:
+        try:
+            memory = load_memory("h1_initial_balance_evolution", {"buffer_atr": 0.15, "samples": []})
+            completed = [s for s in memory.get("samples", []) if s.get("outcome")]
+            wins = sum(1 for s in completed if s["outcome"] == "WIN")
+            return {"trades": len(completed), "wins": wins,
+                    "win_rate": round(wins / len(completed) * 100, 1) if completed else 0,
+                    "buffer_atr": memory.get("buffer_atr", 0.15)}
+        except Exception as e:
+            return {"error": str(e)}
+
+
+# ── Strategy 36: H1 Momentum Ignition ─────────────────────────────
+class H1MomentumIgnition:
+    name = "H1_MOMENTUM_IGNITION"
+    ideal_conditions = {
+        "regime":  ["TRENDING_UP", "TRENDING_DOWN"],
+        "session": ["LONDON", "NEW_YORK"],
+        "min_adx": 20,
+    }
+
+    def get_signal(self, df_1h, df_5m, df_4h=None, df_daily=None):
+        try:
+            if not is_session("LONDON", "NEW_YORK"):
+                return {"signal": "NONE", "reason": "Outside London/NY session"}
+            if df_1h is None or len(df_1h) < 15:
+                return {"signal": "NONE", "reason": "Insufficient H1 data"}
+            recent = df_1h.iloc[-11:-1]
+            avg_body = float((recent["Close"] - recent["Open"]).abs().mean())
+            candle = df_1h.iloc[-2]
+            o, h, l, c = float(candle["Open"]), float(candle["High"]), float(candle["Low"]), float(candle["Close"])
+            body = abs(c - o)
+            rng  = h - l
+            if rng == 0 or avg_body == 0:
+                return {"signal": "NONE", "reason": "Insufficient range/body data"}
+            body_pct = body / rng
+            multiple = self._get_evolved_min_multiple()
+
+            direction = None
+            if body >= avg_body * multiple and body_pct > 0.6:
+                direction = "LONG" if c > o else "SHORT"
+            if direction is None:
+                return {"signal": "NONE", "reason": f"No H1 ignition candle (body {body:.2f} vs avg {avg_body:.2f})"}
+
+            if not has_confirmation_candle(df_5m, direction):
+                return {"signal": "NONE", "reason": "No confirmation candle — waiting for close"}
+            if not has_displacement_candle(df_5m, direction):
+                return {"signal": "NONE", "reason": "No displacement candle — weak institutional move"}
+            htf = check_htf_bias(df_1h, df_4h, direction)
+            if not htf["aligned"]:
+                return {"signal": "NONE", "reason": f"HTF conflict: {htf['reason']}"}
+
+            price = float(df_5m["Close"].iloc[-1])
+            atr = get_atr(df_5m)
+            if atr == 0:
+                return {"signal": "NONE", "reason": "Zero ATR"}
+            sl = l - atr * 0.3 if direction == "LONG" else h + atr * 0.3
+            risk = abs(price - sl)
+            if risk == 0:
+                return {"signal": "NONE", "reason": "Zero risk distance"}
+            tp = price + risk * 2.0 if direction == "LONG" else price - risk * 2.0
+            return {"signal": direction, "entry": price, "sl": sl, "tp": tp, "rr": 2.0,
+                    "reason": f"H1 momentum ignition candle (body {body/avg_body:.1f}x avg) — {direction}"}
+        except Exception as e:
+            return {"signal": "NONE", "reason": f"H1 momentum ignition error: {e}"}
+
+    def _get_evolved_min_multiple(self) -> float:
+        try:
+            return float(load_memory("h1_momentum_ignition_evolution", {"min_multiple": 1.5}).get("min_multiple", 1.5))
+        except Exception:
+            return 1.5
+
+    def record_outcome(self, multiple: float, outcome: str):
+        try:
+            memory = load_memory("h1_momentum_ignition_evolution", {"min_multiple": 1.5, "samples": []})
+            samples = memory.get("samples", [])
+            samples.append({"multiple": multiple, "outcome": outcome, "time": datetime.now(timezone.utc).isoformat()})
+            samples = samples[-100:]
+            memory["samples"] = samples
+            if len(samples) >= 20:
+                threshold = memory["min_multiple"]
+                tight = [s for s in samples if s["multiple"] <= threshold]
+                loose = [s for s in samples if s["multiple"] > threshold]
+                if len(tight) >= 8 and len(loose) >= 8:
+                    tight_win = sum(1 for s in tight if s["outcome"] == "WIN") / len(tight)
+                    loose_win = sum(1 for s in loose if s["outcome"] == "WIN") / len(loose)
+                    old = threshold
+                    if loose_win > tight_win + 0.15:
+                        memory["min_multiple"] = min(3.0, round(threshold + 0.1, 2))
+                    elif tight_win > loose_win + 0.15:
+                        memory["min_multiple"] = max(1.1, round(threshold - 0.1, 2))
+                    if memory["min_multiple"] != old:
+                        print(f"  [H1MomentumIgnition] Self-evolved min_multiple: {old} -> {memory['min_multiple']}")
+            save_memory("h1_momentum_ignition_evolution", memory)
+        except Exception as e:
+            print(f"  [H1MomentumIgnition] Evolution error: {e}")
+
+    def get_stats(self) -> dict:
+        try:
+            memory = load_memory("h1_momentum_ignition_evolution", {"min_multiple": 1.5, "samples": []})
+            completed = [s for s in memory.get("samples", []) if s.get("outcome")]
+            wins = sum(1 for s in completed if s["outcome"] == "WIN")
+            return {"trades": len(completed), "wins": wins,
+                    "win_rate": round(wins / len(completed) * 100, 1) if completed else 0,
+                    "min_multiple": memory.get("min_multiple", 1.5)}
+        except Exception as e:
+            return {"error": str(e)}
+
+
+# ── Strategy 37: H1 Candle Pattern Trend ──────────────────────────
+class H1CandlePatternTrend:
+    name = "H1_CANDLE_PATTERN"
+    ideal_conditions = {
+        "regime":  ["TRENDING_UP", "TRENDING_DOWN"],
+        "session": ["LONDON", "NEW_YORK"],
+        "min_adx": 15,
+    }
+
+    def get_signal(self, df_1h, df_5m, df_4h=None, df_daily=None):
+        try:
+            if not is_session("LONDON", "NEW_YORK"):
+                return {"signal": "NONE", "reason": "Outside London/NY session"}
+            if df_1h is None or len(df_1h) < 5:
+                return {"signal": "NONE", "reason": "Insufficient H1 data"}
+            prev = df_1h.iloc[-3]
+            cur  = df_1h.iloc[-2]
+            p_o, p_c = float(prev["Open"]), float(prev["Close"])
+            c_o, c_h, c_l, c_c = float(cur["Open"]), float(cur["High"]), float(cur["Low"]), float(cur["Close"])
+            body = abs(c_c - c_o)
+            rng  = c_h - c_l
+            if rng == 0:
+                return {"signal": "NONE", "reason": "Zero range candle"}
+            body_pct = body / rng
+            pattern = None
+
+            if p_c < p_o and c_c > c_o and c_o <= p_c and c_c >= p_o:
+                direction, pattern = "LONG", "ENGULFING"
+            elif p_c > p_o and c_c < c_o and c_o >= p_c and c_c <= p_o:
+                direction, pattern = "SHORT", "ENGULFING"
+            else:
+                direction = None
+                min_wick_ratio = self._get_evolved_min_wick_ratio()
+                if body_pct < 0.3:
+                    lower_wick = min(c_o, c_c) - c_l
+                    upper_wick = c_h - max(c_o, c_c)
+                    if lower_wick > body * min_wick_ratio and lower_wick > upper_wick:
+                        direction, pattern = "LONG", "PIN_BAR"
+                    elif upper_wick > body * min_wick_ratio and upper_wick > lower_wick:
+                        direction, pattern = "SHORT", "PIN_BAR"
+
+            if direction is None:
+                return {"signal": "NONE", "reason": "No engulfing/pin-bar pattern on H1"}
+
+            if not has_confirmation_candle(df_5m, direction):
+                return {"signal": "NONE", "reason": "No confirmation candle — waiting for close"}
+            if not has_displacement_candle(df_5m, direction):
+                return {"signal": "NONE", "reason": "No displacement candle — weak institutional move"}
+            htf = check_htf_bias(df_1h, df_4h, direction)
+            if not htf["aligned"]:
+                return {"signal": "NONE", "reason": f"HTF conflict: {htf['reason']}"}
+
+            price = float(df_5m["Close"].iloc[-1])
+            atr = get_atr(df_5m)
+            if atr == 0:
+                return {"signal": "NONE", "reason": "Zero ATR"}
+            sl = c_l - atr * 0.3 if direction == "LONG" else c_h + atr * 0.3
+            risk = abs(price - sl)
+            if risk == 0:
+                return {"signal": "NONE", "reason": "Zero risk distance"}
+            tp = price + risk * 1.8 if direction == "LONG" else price - risk * 1.8
+            return {"signal": direction, "entry": price, "sl": sl, "tp": tp, "rr": 1.8,
+                    "reason": f"H1 {pattern.lower()} pattern — {direction}", "pattern": pattern}
+        except Exception as e:
+            return {"signal": "NONE", "reason": f"H1 candle pattern error: {e}"}
+
+    def _get_evolved_min_wick_ratio(self) -> float:
+        try:
+            return float(load_memory("h1_candle_pattern_evolution", {"min_wick_ratio": 2.0}).get("min_wick_ratio", 2.0))
+        except Exception:
+            return 2.0
+
+    def record_outcome(self, pattern: str, outcome: str):
+        """Self-evolution: tracks win rate per pattern type (engulfing vs pin
+        bar) and adjusts the pin-bar minimum wick-to-body ratio."""
+        try:
+            memory = load_memory("h1_candle_pattern_evolution", {"min_wick_ratio": 2.0, "by_pattern": {}})
+            memory.setdefault("by_pattern", {})
+            entry = memory["by_pattern"].setdefault(pattern, {"wins": 0, "trades": 0})
+            entry["trades"] += 1
+            if outcome == "WIN":
+                entry["wins"] += 1
+
+            pin = memory["by_pattern"].get("PIN_BAR", {"wins": 0, "trades": 0})
+            eng = memory["by_pattern"].get("ENGULFING", {"wins": 0, "trades": 0})
+            if pin["trades"] >= 10 and eng["trades"] >= 10:
+                pin_wr = pin["wins"] / pin["trades"]
+                eng_wr = eng["wins"] / eng["trades"]
+                old = memory["min_wick_ratio"]
+                if pin_wr < eng_wr - 0.15:
+                    memory["min_wick_ratio"] = min(4.0, round(old + 0.25, 2))
+                elif pin_wr > eng_wr + 0.15:
+                    memory["min_wick_ratio"] = max(1.5, round(old - 0.25, 2))
+                if memory["min_wick_ratio"] != old:
+                    print(f"  [H1CandlePattern] Self-evolved min_wick_ratio: {old} -> {memory['min_wick_ratio']}")
+            save_memory("h1_candle_pattern_evolution", memory)
+        except Exception as e:
+            print(f"  [H1CandlePattern] Evolution error: {e}")
+
+    def get_stats(self) -> dict:
+        try:
+            memory = load_memory("h1_candle_pattern_evolution", {"min_wick_ratio": 2.0, "by_pattern": {}})
+            stats = {}
+            for pattern, v in memory.get("by_pattern", {}).items():
+                trades, wins = v.get("trades", 0), v.get("wins", 0)
+                stats[pattern] = {"trades": trades, "wins": wins,
+                                  "win_rate": round(wins / trades * 100, 1) if trades else 0}
+            return {"min_wick_ratio": memory.get("min_wick_ratio", 2.0), "by_pattern": stats}
+        except Exception as e:
+            return {"error": str(e)}
+
+
 # ── Strategy Registry ────────────────────────────────────────────
 ALL_STRATEGIES = [
     SMCICTStrategy(),
@@ -1842,6 +2670,15 @@ ALL_STRATEGIES = [
     LVNBreakoutStrategy(),
     StopHuntReversalStrategy(),
     AdvancedSupportResistanceStrategy(),
+    HourlyEngineStrategy(),
+    H1OpeningRangeBreakout(),
+    H1LiquiditySweepReversal(),
+    PreviousHourBreak(),
+    H1MeanReversion(),
+    H1VolumeProfileRotation(),
+    H1InitialBalance(),
+    H1MomentumIgnition(),
+    H1CandlePatternTrend(),
 ]
 
 STRATEGY_MAP = {s.name: s for s in ALL_STRATEGIES}
