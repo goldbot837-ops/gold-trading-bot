@@ -1,5 +1,5 @@
 """
-Strategy Library — All 27 XAUUSD Strategies
+Strategy Library — All 28 XAUUSD Strategies
 Each strategy has:
 - get_signal(df_1h, df_5m, df_4h, df_daily) → signal dict
 - ideal_conditions → what market conditions suit this strategy
@@ -9,6 +9,7 @@ Each strategy has:
 import pandas as pd
 import numpy as np
 from datetime import datetime, timezone
+from database import load_memory, save_memory
 
 
 def get_atr(df, period=14):
@@ -1601,6 +1602,216 @@ class StopHuntReversalStrategy:
             return {"signal": "NONE", "reason": f"Stop hunt error: {e}"}
 
 
+# ── Strategy 28: Advanced Support & Resistance ────────────────────
+class AdvancedSupportResistanceStrategy:
+    name = "ADVANCED_SR"
+    ideal_conditions = {
+        "regime":  ["TRENDING_UP", "TRENDING_DOWN"],
+        "session": ["LONDON", "NEW_YORK"],
+        "min_adx": 20,
+    }
+
+    ROUND_STEP = 25.0  # gold tends to respect $25 round-number levels
+
+    def get_signal(self, df_1h, df_5m, df_4h=None, df_daily=None):
+        try:
+            if not is_session("LONDON", "NEW_YORK"):
+                return {"signal": "NONE", "reason": "Advanced S/R only trades London/NY sessions"}
+
+            if df_1h is None or len(df_1h) < 30 or df_5m is None or len(df_5m) < 25:
+                return {"signal": "NONE", "reason": "Insufficient data for S/R analysis"}
+
+            price = float(df_5m["Close"].iloc[-1])
+            atr   = get_atr(df_5m)
+            if atr == 0:
+                return {"signal": "NONE", "reason": "Zero ATR — cannot size stop"}
+
+            # Rejection candle: last CLOSED 5m candle. Distance-to-level and the
+            # wick/close rejection pattern are both measured off THIS candle, not
+            # the live price — by the time a displacement candle has followed the
+            # rejection, price has already moved away from the level.
+            c = df_5m.iloc[-2]
+            o, h, l, cl = float(c["Open"]), float(c["High"]), float(c["Low"]), float(c["Close"])
+
+            levels = self._find_levels(df_1h, df_4h, df_daily, cl)
+            if not levels:
+                return {"signal": "NONE", "reason": "No S/R levels identified"}
+
+            # Nearest level within its (self-evolved) minimum approach distance
+            candidate = None
+            for lvl in levels:
+                threshold = self._get_evolved_min_distance(lvl["type"])
+                dist_pct = abs(cl - lvl["price"]) / cl
+                if dist_pct <= threshold and (candidate is None or dist_pct < candidate["dist_pct"]):
+                    candidate = {"price": lvl["price"], "type": lvl["type"], "dist_pct": dist_pct}
+
+            if candidate is None:
+                return {"signal": "NONE", "reason": "Price not within range of any key S/R level"}
+
+            level_price = candidate["price"]
+            level_type  = candidate["type"]
+
+            # Rejection pattern: wicks beyond the level, closes back inside it.
+            direction = None
+            if l < level_price and cl > level_price:
+                direction = "LONG"   # support held — wicked below, closed back above
+            elif h > level_price and cl < level_price:
+                direction = "SHORT"  # resistance held — wicked above, closed back below
+
+            if direction is None:
+                return {"signal": "NONE", "reason": f"No rejection candle at {level_type} ${level_price:.2f}"}
+
+            # Volume spike confirmation at the rejection candle
+            if "Volume" not in df_5m.columns or len(df_5m) < 21:
+                return {"signal": "NONE", "reason": "No volume data — cannot confirm rejection"}
+            volumes = df_5m["Volume"].values
+            avg_vol = float(volumes[-21:-1].mean())
+            rej_vol = float(volumes[-2])
+            if avg_vol == 0 or rej_vol < avg_vol * 1.5:
+                return {"signal": "NONE", "reason": f"Rejection volume {rej_vol:.0f} below 1.5x average ({avg_vol*1.5:.0f})"}
+
+            # Strict HTF trend alignment — only LONG at support in an uptrend,
+            # only SHORT at resistance in a downtrend; both 1H and 4H must agree.
+            htf = check_htf_bias(df_1h, df_4h, direction)
+            if htf["score"] < 2:
+                return {"signal": "NONE", "reason": f"HTF trend not fully aligned for {direction}: {htf['reason']}"}
+
+            if not has_confirmation_candle(df_5m, direction):
+                return {"signal": "NONE", "reason": "No confirmation candle — waiting for close"}
+            if not has_displacement_candle(df_5m, direction):
+                return {"signal": "NONE", "reason": "No displacement candle — weak institutional move"}
+
+            sl = level_price - atr if direction == "LONG" else level_price + atr
+            risk = abs(price - sl)
+            if risk == 0:
+                return {"signal": "NONE", "reason": "Zero risk distance — invalid setup"}
+
+            next_level = self._next_opposite_level(levels, price, direction)
+            tp = next_level["price"] if next_level else (price + risk * 1.5 if direction == "LONG" else price - risk * 1.5)
+            rr = abs(tp - price) / risk
+            if rr < 1.5:
+                # Next level doesn't clear the minimum — extend to the 1.5R floor
+                tp = price + risk * 1.5 if direction == "LONG" else price - risk * 1.5
+                rr = 1.5
+
+            return {
+                "signal": direction, "entry": price, "sl": sl, "tp": tp, "rr": round(rr, 2),
+                "reason": f"S/R rejection at {level_type} ${level_price:.2f} ({candidate['dist_pct']*100:.3f}% away) — {direction}",
+                "level_type": level_type,
+                "level_price": round(level_price, 2),
+            }
+        except Exception as e:
+            return {"signal": "NONE", "reason": f"Advanced S/R error: {e}"}
+
+    def _find_levels(self, df_1h, df_4h, df_daily, price) -> list:
+        """Major S/R levels: swing highs/lows (1H + 4H), round numbers, and
+        previous day's high/low."""
+        levels = []
+
+        def swings(df, window=3, lookback=100):
+            found = []
+            if df is None or len(df) < lookback:
+                return found
+            highs = df["High"].values[-lookback:]
+            lows  = df["Low"].values[-lookback:]
+            for i in range(window, len(highs) - window):
+                seg_h = highs[i - window:i + window + 1]
+                if highs[i] == max(seg_h):
+                    found.append({"price": float(highs[i]), "type": "SWING_HIGH"})
+                seg_l = lows[i - window:i + window + 1]
+                if lows[i] == min(seg_l):
+                    found.append({"price": float(lows[i]), "type": "SWING_LOW"})
+            return found
+
+        levels += swings(df_1h)
+        levels += swings(df_4h)
+
+        base = round(price / self.ROUND_STEP) * self.ROUND_STEP
+        for mult in range(-3, 4):
+            levels.append({"price": float(base + mult * self.ROUND_STEP), "type": "ROUND_NUMBER"})
+
+        if df_daily is not None and len(df_daily) >= 2:
+            levels.append({"price": float(df_daily["High"].iloc[-2]), "type": "PREV_DAY_HIGH"})
+            levels.append({"price": float(df_daily["Low"].iloc[-2]),  "type": "PREV_DAY_LOW"})
+
+        # De-duplicate near-identical levels (within 0.05% of each other)
+        deduped = []
+        for lvl in sorted(levels, key=lambda x: x["price"]):
+            if deduped and abs(lvl["price"] - deduped[-1]["price"]) / max(lvl["price"], 1) < 0.0005:
+                continue
+            deduped.append(lvl)
+        return deduped
+
+    def _next_opposite_level(self, levels, price, direction):
+        if direction == "LONG":
+            above = [lvl for lvl in levels if lvl["price"] > price]
+            return min(above, key=lambda x: x["price"]) if above else None
+        below = [lvl for lvl in levels if lvl["price"] < price]
+        return max(below, key=lambda x: x["price"]) if below else None
+
+    def _get_evolved_min_distance(self, level_type: str) -> float:
+        try:
+            memory = load_memory("advanced_sr_evolution", {})
+            return float(memory.get(level_type, {}).get("min_distance_pct", 0.001))
+        except Exception:
+            return 0.001
+
+    def record_outcome(self, level_type: str, dist_pct: float, outcome: str):
+        """
+        Self-evolution: tracks win rate per S/R level type (round numbers, swing
+        highs, swing lows, previous day high/low) and adjusts that type's minimum
+        approach-distance threshold based on which distances actually win.
+        Call this when a trade taken through this strategy closes.
+        """
+        try:
+            memory = load_memory("advanced_sr_evolution", {})
+            entry = memory.get(level_type, {"min_distance_pct": 0.001, "samples": []})
+            samples = entry.get("samples", [])
+            samples.append({"dist_pct": dist_pct, "outcome": outcome,
+                             "time": datetime.now(timezone.utc).isoformat()})
+            samples = samples[-100:]
+            entry["samples"] = samples
+
+            if len(samples) >= 20:
+                threshold = entry["min_distance_pct"]
+                tight = [s for s in samples if s["dist_pct"] <= threshold]
+                loose = [s for s in samples if s["dist_pct"] > threshold]
+                if len(tight) >= 8 and len(loose) >= 8:
+                    tight_win = sum(1 for s in tight if s["outcome"] == "WIN") / len(tight)
+                    loose_win = sum(1 for s in loose if s["outcome"] == "WIN") / len(loose)
+                    old = entry["min_distance_pct"]
+                    if tight_win > loose_win + 0.15:
+                        entry["min_distance_pct"] = max(0.0003, round(entry["min_distance_pct"] - 0.0002, 5))
+                    elif loose_win > tight_win + 0.15:
+                        entry["min_distance_pct"] = min(0.003, round(entry["min_distance_pct"] + 0.0002, 5))
+                    if entry["min_distance_pct"] != old:
+                        print(f"  [AdvancedSR] Self-evolved {level_type} min distance: {old:.4%} -> {entry['min_distance_pct']:.4%}")
+
+            memory[level_type] = entry
+            save_memory("advanced_sr_evolution", memory)
+        except Exception as e:
+            print(f"  [AdvancedSR] Evolution error: {e}")
+
+    def get_stats(self) -> dict:
+        """Win rate per S/R level type, for dashboard/inspection."""
+        try:
+            memory = load_memory("advanced_sr_evolution", {})
+            stats = {}
+            for level_type, entry in memory.items():
+                samples = entry.get("samples", [])
+                completed = [s for s in samples if s.get("outcome")]
+                wins = sum(1 for s in completed if s["outcome"] == "WIN")
+                stats[level_type] = {
+                    "trades":     len(completed),
+                    "wins":       wins,
+                    "win_rate":   round(wins / len(completed) * 100, 1) if completed else 0,
+                    "min_distance_pct": entry.get("min_distance_pct", 0.001),
+                }
+            return stats
+        except Exception as e:
+            return {"error": str(e)}
+
+
 # ── Strategy Registry ────────────────────────────────────────────
 ALL_STRATEGIES = [
     SMCICTStrategy(),
@@ -1630,6 +1841,7 @@ ALL_STRATEGIES = [
     COMEXOpenStrategy(),
     LVNBreakoutStrategy(),
     StopHuntReversalStrategy(),
+    AdvancedSupportResistanceStrategy(),
 ]
 
 STRATEGY_MAP = {s.name: s for s in ALL_STRATEGIES}
