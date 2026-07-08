@@ -11,6 +11,7 @@ from database import load_memory, save_memory
 AGENT_MEMORY_KEY = "agent_memory"
 MIN_SAMPLES = 10
 MIN_CONFIDENCE_GAP = 15
+MID_TRADE_WEIGHT = 0.4  # weight of a still-open provisional signal vs a fully closed one
 
 
 def record_agent_signal(trade_id: str, agent_name: str, signal: str,
@@ -32,6 +33,54 @@ def record_agent_signal(trade_id: str, agent_name: str, signal: str,
         save_memory(AGENT_MEMORY_KEY, memory)
     except Exception as e:
         print(f"  [AgentMemory] Record error: {e}")
+
+
+def record_mid_trade_signal(trade_id: str, current_r: float):
+    """
+    Mid-trade feedback hook — called on every tick while a position is still
+    open (from TradeManagerAgent). Lets agents start reacting to how a trade
+    is developing instead of only updating weights once it fully closes.
+    Sets a "provisional_outcome" once the trade has moved a full R in either
+    direction; this never overwrites the real "outcome" recorded at close.
+    """
+    try:
+        memory = load_memory(AGENT_MEMORY_KEY, {})
+        changed = False
+        for agent_name, records in memory.items():
+            for r in records:
+                if r.get("trade_id") == trade_id and r.get("outcome") is None:
+                    r["mid_trade_r"] = round(current_r, 3)
+                    new_provisional = "WIN" if current_r >= 1.0 else "LOSS" if current_r <= -1.0 else None
+                    if r.get("provisional_outcome") != new_provisional:
+                        r["provisional_outcome"] = new_provisional
+                        changed = True
+        if changed:
+            save_memory(AGENT_MEMORY_KEY, memory)
+    except Exception as e:
+        print(f"  [AgentMemory] Mid-trade signal error: {e}")
+
+
+def _weighted_win_rate(records: list) -> tuple:
+    """
+    Win rate across both closed and still-open (provisional) records.
+    Closed outcomes weight 1.0; mid-trade provisional signals weight
+    MID_TRADE_WEIGHT so an in-progress trade nudges confidence without
+    dominating a real, closed track record.
+    """
+    total_w = 0.0
+    win_w = 0.0
+    for r in records:
+        if r.get("outcome"):
+            w, is_win = 1.0, r["outcome"] == "WIN"
+        elif r.get("provisional_outcome"):
+            w, is_win = MID_TRADE_WEIGHT, r["provisional_outcome"] == "WIN"
+        else:
+            continue
+        total_w += w
+        win_w += w if is_win else 0.0
+    if total_w == 0:
+        return 0.0, 0.0
+    return (win_w / total_w * 100.0), total_w
 
 
 def record_agent_outcome(trade_id: str, pnl: float):
@@ -129,19 +178,24 @@ def get_shared_knowledge() -> dict:
 def get_agent_stats(agent_name: str) -> dict:
     try:
         memory = load_memory(AGENT_MEMORY_KEY, {})
-        records = [r for r in memory.get(agent_name, []) if r.get("outcome")]
-        if not records:
-            return {"trades": 0, "win_rate": 0, "avg_pnl": 0, "patterns": []}
-        wins    = sum(1 for r in records if r["outcome"] == "WIN")
-        avg_pnl = sum(r["pnl"] for r in records) / len(records)
-        win_rate = (wins / len(records)) * 100
+        all_records = memory.get(agent_name, [])
+        closed = [r for r in all_records if r.get("outcome")]
+        # Pattern detection also sees still-open trades with a mid-trade
+        # provisional_outcome, at reduced weight — this is what lets
+        # confidence react within a trade instead of only after it closes.
+        pattern_records = [r for r in all_records if r.get("outcome") or r.get("provisional_outcome")]
+        if not closed:
+            return {"trades": 0, "win_rate": 0, "avg_pnl": 0, "patterns": analyze_agent_patterns(agent_name, pattern_records)}
+        wins    = sum(1 for r in closed if r["outcome"] == "WIN")
+        avg_pnl = sum(r["pnl"] for r in closed) / len(closed)
+        win_rate = (wins / len(closed)) * 100
         return {
-            "trades":   len(records),
+            "trades":   len(closed),
             "wins":     wins,
-            "losses":   len(records) - wins,
+            "losses":   len(closed) - wins,
             "win_rate": round(win_rate, 1),
             "avg_pnl":  round(avg_pnl, 4),
-            "patterns": analyze_agent_patterns(agent_name, records),
+            "patterns": analyze_agent_patterns(agent_name, pattern_records),
         }
     except Exception as e:
         print(f"  [AgentMemory] Stats error: {e}")
@@ -149,10 +203,10 @@ def get_agent_stats(agent_name: str) -> dict:
 
 
 def analyze_agent_patterns(agent_name: str, records: list) -> list:
-    if len(records) < MIN_SAMPLES:
+    overall_win_rate, overall_n = _weighted_win_rate(records)
+    if overall_n < MIN_SAMPLES:
         return []
     patterns = []
-    overall_win_rate = sum(1 for r in records if r["outcome"] == "WIN") / len(records) * 100
 
     for bucket_key in ["session", "regime"]:
         buckets = {}
@@ -160,17 +214,16 @@ def analyze_agent_patterns(agent_name: str, records: list) -> list:
             key = r.get("conditions", {}).get(bucket_key, "UNKNOWN")
             buckets.setdefault(key, []).append(r)
         for key, recs in buckets.items():
-            if len(recs) < 5:
+            wr, n = _weighted_win_rate(recs)
+            if n < 5:
                 continue
-            wins = sum(1 for r in recs if r["outcome"] == "WIN")
-            wr   = (wins / len(recs)) * 100
-            gap  = wr - overall_win_rate
+            gap = wr - overall_win_rate
             if abs(gap) >= MIN_CONFIDENCE_GAP:
                 patterns.append({
                     "type":           bucket_key,
                     "key":            key,
                     "win_rate":       round(wr, 1),
-                    "trades":         len(recs),
+                    "trades":         round(n, 1),
                     "gap":            round(gap, 1),
                     "recommendation": "prefer" if gap > 0 else "avoid"
                 })

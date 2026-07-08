@@ -3,11 +3,13 @@ Agent 2 — Market Analysis Agent
 Analyzes gold market structure using SMC/ICT concepts.
 Detects: trend direction, key levels, FVGs, Order Blocks.
 Completely free — pure price action math.
+Self-evolving: tracks which trend regimes actually win from outcomes.
 """
 
 import pandas as pd
 import numpy as np
 from datetime import datetime, timezone
+from database import load_memory, save_memory
 
 
 class MarketAgent:
@@ -116,3 +118,43 @@ class MarketAgent:
                     "low":  round(float(data.iloc[i]["Low"]), 2),
                 })
         return obs[-3:] if obs else []
+
+    def trust_score(self, trend: str) -> float:
+        """Self-evolved win-rate trust for a given trend regime (0-1, default 0.5)."""
+        try:
+            memory = load_memory("market_agent_evolution", {"trend_trust": {}})
+            return float(memory.get("trend_trust", {}).get(trend, 0.5))
+        except Exception:
+            return 0.5
+
+    def evolve(self, trend: str, bias: str, outcome: str):
+        """
+        Self-evolution: tracks win rate per trend regime (UPTREND/DOWNTREND/RANGING).
+        Other agents (Orchestrator's vote, QualityScorer) can read trust_score()
+        to discount structure calls that have been unreliable recently.
+        """
+        try:
+            memory = load_memory("market_agent_evolution", {"trend_trust": {}, "samples": []})
+            samples = memory.get("samples", [])
+            samples.append({
+                "trend": trend, "bias": bias, "outcome": outcome,
+                "time": datetime.now(timezone.utc).isoformat()
+            })
+            samples = samples[-150:]
+
+            if len(samples) >= 20:
+                trend_trust = memory.get("trend_trust", {})
+                for t in set(s["trend"] for s in samples):
+                    t_samples = [s for s in samples if s["trend"] == t]
+                    if len(t_samples) >= 8:
+                        wr = sum(1 for s in t_samples if s["outcome"] == "WIN") / len(t_samples)
+                        old = trend_trust.get(t)
+                        trend_trust[t] = round(wr, 2)
+                        if old != trend_trust[t]:
+                            print(f"  [MarketAgent] Self-evolved trust for {t}: {wr:.0%} win rate ({len(t_samples)} samples)")
+                memory["trend_trust"] = trend_trust
+
+            memory["samples"] = samples
+            save_memory("market_agent_evolution", memory)
+        except Exception as e:
+            print(f"  [MarketAgent] Evolution error: {e}")

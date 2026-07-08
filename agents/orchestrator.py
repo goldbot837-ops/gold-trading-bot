@@ -6,6 +6,7 @@ Combines: News bias + Market structure + SMC signal + Risk validation
 
 import sys
 import os
+from concurrent.futures import ThreadPoolExecutor
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from agents.news_agent import NewsAgent
@@ -42,9 +43,47 @@ class Orchestrator:
         self.quality_scorer       = TradeQualityScorer()
         self.strategy_selector    = StrategySelectorAgent()
 
+    def _safe_result(self, future, default, label):
+        try:
+            return future.result()
+        except Exception as e:
+            print(f"  [{label}] Error: {e} — using defaults")
+            return default
+
+    def _consensus(self, direction, news, market, mtf, correlation, weekly,
+                    volume, vol_filter, psychology, mkt_cond, risk) -> dict:
+        """
+        8-of-11 agent consensus gate. Counts only the agents that produce a real
+        pre-trade directional or approve/block signal — Monitor, Trade Manager,
+        Position Scaling, and the Orchestrator itself are excluded since they
+        have no pre-trade opinion. The selected strategy's own signal counts as
+        one vote (it's the candidate direction being evaluated).
+        """
+        # Agent biases use BULLISH/BEARISH/NEUTRAL; the candidate signal direction
+        # uses LONG/SHORT — map the latter onto the former before comparing.
+        expected_bias = {"LONG": "BULLISH", "SHORT": "BEARISH"}.get(direction, direction)
+        dxy_bias = correlation.get("dxy_bias", "NEUTRAL")
+        votes = {
+            "NEWS_AGENT":              news.get("bias") in (expected_bias, "NEUTRAL"),
+            "MARKET_AGENT":            market.get("bias") in (expected_bias, "NEUTRAL"),
+            "SMC_AGENT":               True,  # the candidate signal itself
+            "MTF_AGENT":               mtf.get("bias") in (expected_bias, "NEUTRAL"),
+            "CORRELATION_AGENT":       not ((dxy_bias == "STRONG_USD" and direction == "LONG") or
+                                             (dxy_bias == "WEAK_USD" and direction == "SHORT")),
+            "WEEKLY_BIAS_AGENT":       weekly.get("bias") in (expected_bias, "NEUTRAL"),
+            "VOLUME_AGENT":            bool(volume.get("confirmed")),
+            "VOLATILITY_FILTER_AGENT": bool(vol_filter.get("allow", True)),
+            "PSYCHOLOGY_AGENT":        True,  # sizing-only, never a directional veto
+            "MARKET_CONDITIONS_AGENT": bool(mkt_cond.get("allow", True)),
+            "RISK_AGENT":              bool(risk.get("approved")),
+        }
+        agree = sum(1 for v in votes.values() if v)
+        detail = ", ".join(f"{k}={'Y' if v else 'N'}" for k, v in votes.items())
+        return {"agree": agree, "total": len(votes), "required": 8, "votes": votes, "detail": detail}
+
     def run(self, df_1h, df_5m, portfolio_value: float = 10000.0) -> dict:
         """
-        Runs all agents in sequence and returns final decision.
+        Runs all agents and returns final decision.
         Downloads ALL timeframe data ONCE at the start and reuses across agents.
         """
         print(f"\n[Orchestrator] Running all agents...")
@@ -65,8 +104,38 @@ class Orchestrator:
             print(f"  [Orchestrator] Data download error: {_de}")
             df_daily = df_4h = None
 
+        current_px = float(df_5m["Close"].iloc[-1]) if df_5m is not None and len(df_5m) > 0 else 0
+
+        # Run all independent, I/O-bound agents in parallel — none of these depend
+        # on each other's output, only on the market data already loaded above.
+        # Threads (not processes) are correct since every call here is network/DB
+        # bound, not CPU-bound, so the GIL never becomes the bottleneck.
+        # Trade-off: we no longer short-circuit on an early gate (e.g. NewsAgent
+        # blocking) before running the rest — a blocked cycle still pays for all
+        # 9 calls, accepted in exchange for turning a multi-minute sequential
+        # scan into a few seconds.
+        with ThreadPoolExecutor(max_workers=9) as pool:
+            f_news    = pool.submit(self.news_agent.analyze)
+            f_market  = pool.submit(self.market_agent.analyze, df_1h, df_5m)
+            f_psych   = pool.submit(self.psychology_agent.analyze, portfolio_value)
+            f_mktcond = pool.submit(self.market_conditions.analyze, df_5m, current_px)
+            f_corr    = pool.submit(self.correlation_agent.analyze, "NONE")
+            f_weekly  = pool.submit(self.weekly_bias_agent.analyze, df_daily)
+            f_volfilt = pool.submit(self.volatility_filter.analyze)
+            f_volume  = pool.submit(self.volume_agent.analyze, df_5m)
+            f_mtf     = pool.submit(self.mtf_agent.analyze, df_daily, df_4h, df_1h, df_5m)
+
+            news        = f_news.result()
+            market      = f_market.result()
+            psychology  = self._safe_result(f_psych, {"state": "CONFIDENT", "size_multiplier": 1.0, "min_rr": 1.5, "min_confluence": 4}, "PsychologyAgent")
+            mkt_cond    = self._safe_result(f_mktcond, {"allow": True, "reason": "Error — defaulting to allow"}, "MarketConditions")
+            correlation = self._safe_result(f_corr, {"confirmed": True, "dxy_change": 0, "dxy_bias": "NEUTRAL", "reason": "Error — defaulting to allow"}, "CorrelationAgent")
+            weekly      = f_weekly.result()
+            vol_filter  = self._safe_result(f_volfilt, {"allow": True, "reason": "Error — defaulting to allow"}, "VolFilter")
+            volume      = f_volume.result()
+            mtf         = f_mtf.result()
+
         # Agent 1: News
-        news = self.news_agent.analyze()
         print(f"  [NewsAgent]   Bias={news['bias']} | Safe={news['safe_to_trade']} | {news['reason']}")
         news_conditions = {"session": news.get("bias", "NEUTRAL"), "regime": "N/A"}
         news_multiplier = get_agent_confidence_multiplier("NEWS_AGENT", news_conditions)
@@ -76,58 +145,33 @@ class Orchestrator:
             return {"action": "SKIP", "reason": f"NewsAgent blocked: {news['reason']}", "agents": {"news": news}}
 
         # Agent 2: Market structure
-        market = self.market_agent.analyze(df_1h, df_5m)
         print(f"  [MarketAgent] Bias={market['bias']} | Trend={market['trend']} | {len(market['fvgs'])} FVGs")
 
         # Agent 13: Psychology & Drawdown state
-        try:
-            psychology = self.psychology_agent.analyze(portfolio_value)
-            print(f"  [PsychologyAgent] State={psychology['state']} | Size={psychology['size_multiplier']}x | {psychology['reason'][:80]}")
-        except Exception as _e:
-            print(f"  [PsychologyAgent] Error: {_e} — using defaults")
-            psychology = {"state": "CONFIDENT", "size_multiplier": 1.0, "min_rr": 1.5, "min_confluence": 4}
+        print(f"  [PsychologyAgent] State={psychology['state']} | Size={psychology['size_multiplier']}x | {psychology['reason'][:80]}")
 
         # Agent 14: Market conditions (spread, liquidity void, session bias)
-        try:
-            current_px = float(df_5m["Close"].iloc[-1]) if df_5m is not None and len(df_5m) > 0 else 0
-            mkt_cond = self.market_conditions.analyze(df_5m, current_px)
-            print(f"  [MarketConditions] Allow={mkt_cond['allow']} | {mkt_cond['reason'][:80]}")
-            if not mkt_cond["allow"]:
-                return {"action": "SKIP", "reason": f"MarketConditions: {mkt_cond['reason']}", "agents": {}}
-        except Exception as _e:
-            print(f"  [MarketConditions] Error: {_e} — continuing")
-            mkt_cond = {"allow": True, "reason": "Error — defaulting to allow"}
+        print(f"  [MarketConditions] Allow={mkt_cond['allow']} | {mkt_cond['reason'][:80]}")
+        if not mkt_cond["allow"]:
+            return {"action": "SKIP", "reason": f"MarketConditions: {mkt_cond['reason']}", "agents": {}}
 
         # Agent 10: Correlation check (DXY) — direction unknown yet, just check DXY state
-        try:
-            correlation = self.correlation_agent.analyze("NONE")
-            print(f"  [CorrelationAgent] DXY={correlation['dxy_change']}% | Confirmed={correlation['confirmed']} | {correlation['reason']}")
-        except Exception as _e:
-            print(f"  [CorrelationAgent] Error: {_e} — skipping")
-            correlation = {"confirmed": True, "dxy_change": 0, "reason": "Error — defaulting to allow"}
+        print(f"  [CorrelationAgent] DXY={correlation['dxy_change']}% | Confirmed={correlation['confirmed']} | {correlation['reason']}")
 
         # Agent 11: Weekly bias (uses pre-downloaded daily data)
-        weekly = self.weekly_bias_agent.analyze(df_daily)
         print(f"  [WeeklyBias]       Bias={weekly['bias']} | Confidence={weekly['confidence']} | {weekly['reason']}")
 
         # Agent 12: Market open volatility filter
-        try:
-            vol_filter = self.volatility_filter.analyze()
-            print(f"  [VolFilter]        Allow={vol_filter['allow']} | {vol_filter['reason']}")
-            if not vol_filter["allow"]:
-                return {"action": "SKIP", "reason": f"VolFilter: {vol_filter['reason']}", "agents": {}}
-        except Exception as _e:
-            print(f"  [VolFilter] Error: {_e} — continuing")
-            vol_filter = {"allow": True, "reason": "Error — defaulting to allow"}
+        print(f"  [VolFilter]        Allow={vol_filter['allow']} | {vol_filter['reason']}")
+        if not vol_filter["allow"]:
+            return {"action": "SKIP", "reason": f"VolFilter: {vol_filter['reason']}", "agents": {}}
 
         # Agent 7: Volume confirmation
-        volume = self.volume_agent.analyze(df_5m)
         print(f"  [VolumeAgent]  Confirmed={volume['confirmed']} | Ratio={volume['volume_ratio']}x | {volume['reason']}")
         if not volume["confirmed"]:
             return {"action": "SKIP", "reason": f"VolumeAgent rejected: {volume['reason']}", "agents": {"news": news, "volume": volume}}
 
         # Agent 8: MTF confluence (uses pre-downloaded data)
-        mtf = self.mtf_agent.analyze(df_daily, df_4h, df_1h, df_5m)
         print(f"  [MTFAgent]     Bias={mtf['bias']} | Score={mtf['score']} | Allow={mtf['allow']} | {mtf['reason']}")
         if not mtf["allow"]:
             return {"action": "SKIP", "reason": f"MTFAgent rejected: {mtf['reason']}", "agents": {"news": news, "volume": volume, "mtf": mtf}}
@@ -187,6 +231,15 @@ class Orchestrator:
 
         if not risk["approved"]:
             return {"action": "SKIP", "reason": f"RiskAgent blocked: {risk['reason']}", "agents": {"news": news, "market": market, "signal": signal, "risk": risk}}
+
+        # Agent consensus gate: require at least 8 of 11 pre-trade agents to agree
+        consensus = self._consensus(signal["signal"], news, market, mtf, correlation,
+                                     weekly, volume, vol_filter, psychology, mkt_cond, risk)
+        print(f"  [Consensus]   {consensus['agree']}/{consensus['total']} agree (need {consensus['required']}) | {consensus['detail']}")
+        if consensus["agree"] < consensus["required"]:
+            return {"action": "SKIP",
+                    "reason": f"Consensus {consensus['agree']}/{consensus['total']} agents agree (need {consensus['required']})",
+                    "agents": {"news": news, "market": market, "signal": signal, "risk": risk, "consensus": consensus}}
 
         # Score trade quality using all agent results
         try:

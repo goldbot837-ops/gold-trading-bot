@@ -1,4 +1,4 @@
-import sys, os, time
+import sys, os, time, threading
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from shared_state import feed, broker
@@ -35,6 +35,10 @@ GOLD_TICKER     = "GOLD"
 START_CAPITAL   = 10000.0
 
 cb = CircuitBreaker(starting_capital=START_CAPITAL)
+
+# Serializes check_and_save_stops() between the 1-second tick monitor thread
+# and the existing 5-minute loop so a position can never be closed twice.
+_stops_lock = threading.Lock()
 
 # ── Phase 1: Continuous Self-Tuning - Parameter Registry ──────────
 TUNABLE_PARAMS = {
@@ -692,7 +696,14 @@ def get_open_id(side=None):
 
 
 def check_and_save_stops():
-    """Check stops and save any closed trades to database."""
+    """Check stops and save any closed trades to database.
+    Thread-safe: serialized against the 1-second tick monitor thread via _stops_lock
+    so a position can never be closed twice by both threads racing each other."""
+    with _stops_lock:
+        return _check_and_save_stops_impl()
+
+
+def _check_and_save_stops_impl():
     stopped = broker.check_stops()
     for c in stopped:
         tag = "PROFIT" if c.pnl > 0 else "LOSS"
@@ -1514,7 +1525,7 @@ def circuit_breaker_safe(price: float) -> tuple:
         # Also reload fresh state from DB to catch any loss recorded since last tick
         cb._reset_daily_if_needed()
         cb._reset_weekly_if_needed()
-        return cb.is_safe(price, portfolio_val)
+        return cb.is_safe(price, portfolio_val, broker)
     except Exception as e:
         print(f"  [CircuitBreaker] Check error: {e} — blocking trade as safety precaution")
         return False, f"Circuit breaker check failed ({e}) — blocking trade as safety precaution"
@@ -2186,6 +2197,18 @@ def run_once():
         traceback.print_exc()
 
 
+def tick_monitor_loop():
+    """Runs continuously in a daemon thread, checking stops/take-profits every
+    1 second instead of waiting for the 5-minute loop() cadence, so exits are
+    precise. Serialized against loop() via _stops_lock inside check_and_save_stops()."""
+    while True:
+        time.sleep(1)
+        try:
+            check_and_save_stops()
+        except Exception as e:
+            print(f"  [TickMonitor] Error: {e}")
+
+
 def loop():
     poc_counter = 0
     while True:
@@ -2274,10 +2297,11 @@ if __name__ == "__main__":
     print("  RANGING/CHOPPY → POC + London Killzone + POC_5M")
     print("  POC_5M: 5min candles, runs every 5 minutes, ALL regimes")
     print("  All trades saved to PostgreSQL")
-    print("  Stops checked every 5 minutes")
+    print("  Stops checked every 1 second (tick monitor) + every 5 minutes (main loop)")
     print("="*55)
     import time
     print("[Startup] Waiting 10s before first run to allow DB sync...")
     time.sleep(10)
+    threading.Thread(target=tick_monitor_loop, daemon=True, name="TickMonitor").start()
     run_once()
     loop()

@@ -7,6 +7,8 @@ Rules:
 2. If daily loss exceeds 1.5% of portfolio — stop all trading for the day
 3. If weekly loss exceeds 4% — stop all trading for the week
 4. If any single trade loses more than 1% — flag and review before next trade
+5. No more than MAX_TRADES_PER_DAY trades may be opened in a day
+6. After any losing trade, wait LOSS_COOLDOWN_MINUTES before opening another
 
 All limits are conservative and can be adjusted in config.
 """
@@ -21,6 +23,8 @@ MAX_HOURLY_MOVE_PCT  = 0.015   # 1.5% price move in 1 hour = pause
 MAX_DAILY_LOSS_PCT   = 0.015   # 1.5% portfolio daily loss = stop for day
 MAX_WEEKLY_LOSS_PCT  = 0.040   # 4.0% portfolio weekly loss = stop for week
 PAUSE_HOURS          = 2       # hours to pause after price spike
+MAX_TRADES_PER_DAY   = 3       # max trades opened per day
+LOSS_COOLDOWN_MINUTES = 30     # cooldown after any losing trade
 
 class CircuitBreaker:
     def __init__(self, starting_capital: float = 10000.0):
@@ -38,6 +42,7 @@ class CircuitBreaker:
             "last_price_time":   None,
             "triggered_today":   False,
             "triggered_week":    False,
+            "last_loss_time":    None,
         }
         saved = load_memory("circuit_breaker", default)
         for k, v in default.items():
@@ -123,6 +128,7 @@ class CircuitBreaker:
         loss_pct = abs(pnl) / portfolio_value
         self.state["daily_loss"]  += loss_pct
         self.state["weekly_loss"] += loss_pct
+        self.state["last_loss_time"] = datetime.now(timezone.utc).isoformat()
         self._save_state()
 
         if self.state["daily_loss"] >= MAX_DAILY_LOSS_PCT:
@@ -137,10 +143,49 @@ class CircuitBreaker:
 
         return True, ""
 
-    def is_safe(self, current_price: float, portfolio_value: float) -> tuple:
+    def check_loss_cooldown(self) -> tuple:
+        """
+        Blocks new trades for LOSS_COOLDOWN_MINUTES after any losing trade.
+        Returns (safe, reason).
+        """
+        last_loss = self.state.get("last_loss_time")
+        if not last_loss:
+            return True, ""
+        try:
+            last_loss_time = datetime.fromisoformat(last_loss)
+            if last_loss_time.tzinfo is None:
+                last_loss_time = last_loss_time.replace(tzinfo=timezone.utc)
+            elapsed_min = (datetime.now(timezone.utc) - last_loss_time).total_seconds() / 60
+            if elapsed_min < LOSS_COOLDOWN_MINUTES:
+                remaining = int(LOSS_COOLDOWN_MINUTES - elapsed_min)
+                return False, f"Post-loss cooldown active — {remaining} minute(s) remaining"
+        except Exception:
+            pass
+        return True, ""
+
+    def check_daily_trade_cap(self, broker) -> tuple:
+        """
+        Blocks new trades once MAX_TRADES_PER_DAY have been opened today.
+        Counts both open and closed positions by their open_time, read directly
+        off the broker (no separate counter to keep in sync). Returns (safe, reason).
+        """
+        if broker is None:
+            return True, ""
+        try:
+            today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+            all_positions = list(broker.positions.values()) + list(broker.closed_trades)
+            count_today = sum(1 for p in all_positions if getattr(p, "open_time", "")[:10] == today)
+            if count_today >= MAX_TRADES_PER_DAY:
+                return False, f"Daily trade cap reached: {count_today}/{MAX_TRADES_PER_DAY} trades opened today"
+        except Exception:
+            return True, ""
+        return True, ""
+
+    def is_safe(self, current_price: float, portfolio_value: float, broker=None) -> tuple:
         """
         Master check. Returns (True, '') if safe to trade.
         Returns (False, reason) if circuit breaker is active.
+        `broker` is optional — pass it to also enforce the daily trade cap.
         """
         self._reset_daily_if_needed()
         self._reset_weekly_if_needed()
@@ -152,6 +197,14 @@ class CircuitBreaker:
             return False, f"Weekly loss limit active: {self.state['weekly_loss']*100:.2f}% lost this week"
 
         safe, reason = self.check_price_spike(current_price)
+        if not safe:
+            return False, reason
+
+        safe, reason = self.check_loss_cooldown()
+        if not safe:
+            return False, reason
+
+        safe, reason = self.check_daily_trade_cap(broker)
         if not safe:
             return False, reason
 
@@ -167,6 +220,9 @@ class CircuitBreaker:
             "max_daily_pct":     MAX_DAILY_LOSS_PCT * 100,
             "max_weekly_pct":    MAX_WEEKLY_LOSS_PCT * 100,
             "max_hourly_move":   MAX_HOURLY_MOVE_PCT * 100,
+            "last_loss_time":    self.state.get("last_loss_time"),
+            "max_trades_per_day": MAX_TRADES_PER_DAY,
+            "loss_cooldown_minutes": LOSS_COOLDOWN_MINUTES,
         }
 
 if __name__ == "__main__":

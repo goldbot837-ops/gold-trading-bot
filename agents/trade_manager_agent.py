@@ -6,6 +6,7 @@ Self-evolving: learns optimal breakeven and partial TP levels.
 import pandas as pd
 from datetime import datetime, timezone
 from database import load_memory, save_memory
+from agents.agent_memory import record_mid_trade_signal
 
 
 class TradeManagerAgent:
@@ -38,6 +39,13 @@ class TradeManagerAgent:
                     current_r = (current_price - entry) / risk
                 else:
                     current_r = (entry - current_price) / risk
+
+                # Mid-trade feedback: let agents react to how this trade is
+                # developing right now instead of waiting for it to close.
+                try:
+                    record_mid_trade_signal(pos_id, current_r)
+                except Exception as mfe:
+                    print(f"  [TradeManager] Mid-trade feedback error: {mfe}")
 
                 # Move SL to breakeven after evolved BE_R reached
                 be_r = params["breakeven_r"]
