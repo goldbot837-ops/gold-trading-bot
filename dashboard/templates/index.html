@@ -332,6 +332,11 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
         <div style="font-size:9px;color:var(--text3);margin-bottom:6px">Every strategy is evaluated every cycle — only the single highest reward:risk candidate is traded.</div>
         <div id="arb-status" style="font-size:10px;color:var(--text3)">Loading...</div>
       </div>
+      <div class="card" style="margin-bottom:10px">
+        <div class="ct">Meta Decision Engine · Why The Last Library Trade Happened</div>
+        <div style="font-size:9px;color:var(--text3);margin-bottom:6px">Consolidates every agent that fed into the decision — nothing here re-decides anything, it explains what already happened.</div>
+        <div id="rationale-status">Loading...</div>
+      </div>
       <div class="g2">
         <div>
           <div class="card" style="margin-bottom:10px">
@@ -719,7 +724,7 @@ function sp(name, el) {
   if(target){ target.style.display="block"; target.classList.add("on"); }
   el.classList.add("on");
   if (name==="agents") { buildAgents(); loadAgents(); loadMonitor(); loadSharedKnowledge(); }
-  if (name==="strat") { loadStratStatus(); loadTuneRecs(); loadProbeStatus(); loadSelfRules(); loadStrategyLibrary(); loadArbitrationStatus(); loadSelectorLast(); loadTPSLStatus(); loadTradeManagerStatus(); }
+  if (name==="strat") { loadStratStatus(); loadTuneRecs(); loadProbeStatus(); loadSelfRules(); loadStrategyLibrary(); loadArbitrationStatus(); loadSelectorLast(); loadTPSLStatus(); loadTradeManagerStatus(); loadTradeRationale(); }
   if (name==="brain") { loadLessons(); loadMLReadiness(); loadPerformanceMetrics(); }
   if (name==="log") { loadTrades(); loadMonitorLog(); }
   if (name==="ctrl") { loadPaused(); loadKSStatus(); }
@@ -1218,6 +1223,25 @@ function loadSelectorLast() {
       });
       html+="</div>";
     }
+    el.innerHTML=html;
+  }).catch(function(){});
+}
+
+function loadTradeRationale() {
+  fetch("/trade-rationale").then(function(r){return r.json()}).then(function(d){
+    var el=document.getElementById("rationale-status"); if(!el) return;
+    if(!d.summary){el.innerHTML="<div style='font-size:9px;color:var(--text3)'>No library trade yet</div>";return;}
+    var html="<div style='font-size:11px;color:var(--gold);font-weight:600;margin-bottom:6px'>"+d.action+" "+d.strategy+
+              " · confidence "+(d.confidence_score!=null?d.confidence_score:"--")+"/100 ("+(d.grade||"--")+") · R:R "+(d.rr!=null?d.rr:"--")+"</div>";
+    html+="<div style='font-size:9px;color:var(--text2);margin-bottom:8px'>"+d.summary+"</div>";
+    if(d.factors&&d.factors.length){
+      html+="<div style='display:flex;flex-wrap:wrap;gap:4px'>";
+      d.factors.forEach(function(f){
+        html+="<span style='padding:2px 6px;border-radius:3px;font-size:8.5px;background:"+(f.favorable?"rgba(0,230,150,.12)":"rgba(255,255,255,.06)")+";color:"+(f.favorable?"var(--green)":"var(--text3)")+"'>"+f.label+": "+f.value+"</span>";
+      });
+      html+="</div>";
+    }
+    if(d.time) html+="<div style='margin-top:6px;font-size:8px;color:var(--text3)'>"+toIST(d.time)+"</div>";
     el.innerHTML=html;
   }).catch(function(){});
 }

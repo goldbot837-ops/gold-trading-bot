@@ -2061,6 +2061,13 @@ def run_smc_agent(regime):
                 notify_trade_opened(side=decision["action"], price=pos.open_fill.price_final, sl=pos.stop_loss, tp=pos.take_profit, qty=pos.quantity, strategy=strategy_name)
             except Exception as _ne:
                 print(f"  [Notifier] {_ne}")
+            try:
+                if decision.get("rationale"):
+                    save_memory("last_trade_rationale", {**decision["rationale"], "pos_id": pos.id,
+                                                          "time": datetime.now(timezone.utc).isoformat()})
+                    print(f"  [MetaDecisionEngine] {decision['rationale']['summary']}")
+            except Exception as _me:
+                print(f"  [MetaDecisionEngine] Save error: {_me}")
 
     except Exception as e:
         import traceback

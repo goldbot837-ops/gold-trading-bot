@@ -345,7 +345,7 @@ class Orchestrator:
         print(f"  [Orchestrator] Learned confidence multiplier applied: {learned_mult:.2f}x (news={news_multiplier:.2f}x, smc={smc_multiplier:.2f}x)")
 
         # All agents agree — execute trade
-        return {
+        final_decision = {
             "action":        signal["signal"],
             "entry":         signal["entry"],
             "sl":            signal["sl"],
@@ -367,5 +367,12 @@ class Orchestrator:
                 "news": news, "market": market, "signal": signal, "risk": risk,
                 "volume": volume, "mtf": mtf, "correlation": correlation,
                 "weekly": weekly, "vol_filter": vol_filter, "cot": cot,
+                "consensus": consensus,
             }
         }
+        try:
+            from agents.meta_decision_engine import MetaDecisionEngine
+            final_decision["rationale"] = MetaDecisionEngine().summarize(final_decision)
+        except Exception as _me:
+            print(f"  [MetaDecisionEngine] Error: {_me}")
+        return final_decision

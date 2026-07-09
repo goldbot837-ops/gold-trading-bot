@@ -900,6 +900,20 @@ def arbitration_status():
     except Exception as e:
         return jsonify({"candidates": [], "winner": None, "error": str(e)})
 
+@app.route("/trade-rationale")
+def trade_rationale():
+    """
+    MetaDecisionEngine's consolidated, human-readable explanation of the
+    most recent library trade — every factor that went into it (news,
+    market structure, MTF alignment, consensus, quality score, R:R) in
+    one place instead of scattered across agent log lines.
+    """
+    try:
+        data = safe_load_memory("last_trade_rationale", {})
+        return jsonify(data or {"summary": None})
+    except Exception as e:
+        return jsonify({"summary": None, "error": str(e)})
+
 @app.route("/selector-last-decision")
 def selector_last_decision():
     """
