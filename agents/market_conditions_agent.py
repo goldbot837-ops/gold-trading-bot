@@ -11,10 +11,19 @@ from database import load_memory, save_memory
 class MarketConditionsAgent:
     name = "MARKET_CONDITIONS_AGENT"
 
-    def analyze(self, df_5m: pd.DataFrame, current_price: float, bid_ask_spread: float = 0.25) -> dict:
+    def analyze(self, df_5m: pd.DataFrame, current_price: float) -> dict:
         result = {"allow": True, "warnings": [], "reason": ""}
         try:
-            # Check 1: Spread awareness
+            # Check 1: Spread awareness. There's no live bid/ask feed wired
+            # into this bot (shared_state.py's GoldFeed only returns a single
+            # spot price from gold-api.com) — this used to be a hardcoded
+            # bid_ask_spread=0.25 parameter that the Orchestrator never
+            # actually overrode, so this check could never fire (0.25 was
+            # always below the 0.50 max). Estimating a realistic
+            # session/volatility-aware spread instead of a fixed placeholder
+            # means it now genuinely reflects when spreads really do widen.
+            bid_ask_spread = self._estimate_spread(df_5m)
+            result["estimated_spread"] = bid_ask_spread
             max_spread = self._get_evolved_max_spread()
             if bid_ask_spread > max_spread:
                 result["allow"] = False
@@ -73,6 +82,42 @@ class MarketConditionsAgent:
             return {"avoid": False, "reason": f"{day_name} {session} — no strong bias yet"}
         except Exception:
             return {"avoid": False, "reason": "Session bias check failed"}
+
+    def _estimate_spread(self, df: pd.DataFrame) -> float:
+        """
+        Models a realistic gold spread from session + recent volatility,
+        since no live bid/ask feed is available. Real XAUUSD spreads behave
+        this way: tightest during the London/NY overlap (highest liquidity),
+        wider outside it, and blow out sharply around the daily close/open
+        rollover and during volatility spikes — this mirrors that shape
+        instead of returning a fixed number.
+        """
+        try:
+            now = datetime.now(timezone.utc)
+            hour, minute = now.hour, now.minute
+
+            if 12 <= hour < 16:
+                base = 0.15   # London/NY overlap — tightest, highest liquidity
+            elif 7 <= hour < 21:
+                base = 0.25   # London or NY alone
+            else:
+                base = 0.45   # Asian session / off-hours — thinner liquidity
+
+            # Daily close/open rollover — real brokers widen sharply here
+            if (hour == 21 and minute >= 55) or (hour == 22 and minute <= 10):
+                base = 1.20
+
+            # Volatility spike adjustment: recent ATR vs. its own longer average
+            if df is not None and len(df) >= 30:
+                tr = (df["High"] - df["Low"]).rolling(14).mean()
+                recent_atr   = float(tr.iloc[-1])
+                baseline_atr = float(tr.iloc[-30:].mean())
+                if baseline_atr > 0 and recent_atr > baseline_atr * 1.5:
+                    base *= 1.8
+
+            return round(base, 2)
+        except Exception:
+            return 0.30
 
     def _get_evolved_max_spread(self) -> float:
         try:

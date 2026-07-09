@@ -576,9 +576,34 @@ def evaluate_rule_probe(strategy_name: str, rule_type: str, rule_value: str):
         print(f"  [RuleRetest] Evaluate error: {e}")
 
 
-def get_streak_adjusted_lot_size(strategy_name: str) -> float:
+def get_volatility_adjustment(atr: float, avg_atr: float) -> float:
     """
-    Adjusts the base lot size based on this strategy's recent streak.
+    Position notional has always been a fixed fraction of cash regardless
+    of how wide the current ATR-based stop is — meaning dollar risk grew
+    directly WITH volatility instead of staying roughly constant (the
+    opposite of standard risk management: size down when volatility is
+    elevated, size up slightly when it's calm). Returns a bounded
+    multiplier (0.5x-1.3x) to apply to the base lot size, derived from
+    current ATR vs. its own recent average, rather than replacing the
+    sizing model entirely (which would risk positions many times larger
+    than any lot-size setting ever intended).
+    """
+    try:
+        if not atr or not avg_atr or avg_atr <= 0:
+            return 1.0
+        vol_ratio = atr / avg_atr
+        if vol_ratio <= 0:
+            return 1.0
+        adjustment = 1.0 / vol_ratio
+        return round(max(0.5, min(1.3, adjustment)), 3)
+    except Exception:
+        return 1.0
+
+
+def get_streak_adjusted_lot_size(strategy_name: str, atr: float = None, avg_atr: float = None) -> float:
+    """
+    Adjusts the base lot size based on this strategy's recent streak, then
+    applies a volatility-normalizing multiplier if ATR context is given.
     4+ losses in last 5 trades -> 50% size (cautious)
     4+ wins in last 5 trades -> 125% size (capped, confident)
     Otherwise -> normal size.
@@ -600,26 +625,33 @@ def get_streak_adjusted_lot_size(strategy_name: str) -> float:
         cur.close(); conn.close()
 
         if len(rows) < 5:
-            return base_lot
-
-        losses = sum(1 for r in rows if r[0] <= 0)
-        wins   = sum(1 for r in rows if r[0] > 0)
-
-        if losses >= 4:
-            adjusted = round(base_lot * 0.5, 4)
-            adjusted = max(0.01, adjusted)
-            print(f"  [GraduatedSize] {strategy_name}: {losses}/5 recent losses — reducing lot size {base_lot} -> {adjusted}")
-            return adjusted
-        elif wins >= 4:
-            adjusted = round(base_lot * 1.25, 4)
-            adjusted = min(1.0, adjusted)
-            print(f"  [GraduatedSize] {strategy_name}: {wins}/5 recent wins — increasing lot size {base_lot} -> {adjusted}")
-            return adjusted
+            result = base_lot
         else:
-            return base_lot
+            losses = sum(1 for r in rows if r[0] <= 0)
+            wins   = sum(1 for r in rows if r[0] > 0)
+
+            if losses >= 4:
+                adjusted = round(base_lot * 0.5, 4)
+                adjusted = max(0.01, adjusted)
+                print(f"  [GraduatedSize] {strategy_name}: {losses}/5 recent losses — reducing lot size {base_lot} -> {adjusted}")
+                result = adjusted
+            elif wins >= 4:
+                adjusted = round(base_lot * 1.25, 4)
+                adjusted = min(1.0, adjusted)
+                print(f"  [GraduatedSize] {strategy_name}: {wins}/5 recent wins — increasing lot size {base_lot} -> {adjusted}")
+                result = adjusted
+            else:
+                result = base_lot
     except Exception as e:
         print(f"  [GraduatedSize] Error: {e}")
-        return base_lot
+        result = base_lot
+
+    vol_adj = get_volatility_adjustment(atr, avg_atr)
+    if vol_adj != 1.0:
+        vol_result = round(max(0.01, result * vol_adj), 4)
+        print(f"  [VolSize] {strategy_name}: volatility adjustment {vol_adj:.2f}x — {result} -> {vol_result}")
+        return vol_result
+    return result
 
 
 def get_lot_size():
@@ -1835,7 +1867,9 @@ def run_london(regime):
             print(f"  [LONDON] → SKIP. Position already open — no conflicting trade.")
             return
 
-        atr    = float((df["High"] - df["Low"]).rolling(14).mean().iloc[-1])
+        atr_series = (df["High"] - df["Low"]).rolling(14).mean()
+        atr    = float(atr_series.iloc[-1])
+        avg_atr = float(atr_series.iloc[-30:].mean()) if len(atr_series) >= 30 else atr
         sl_pct = (atr * 1.5) / price
         tp_pct = (atr * 2.5) / price
 
@@ -1873,7 +1907,7 @@ def run_london(regime):
             return {
                 "strategy": "LONDON_KILLZONE", "side": "LONG", "price": price,
                 "sl_pct": sl_pct, "tp_pct": tp_pct,
-                "lot": get_streak_adjusted_lot_size("LONDON_KILLZONE"),
+                "lot": get_streak_adjusted_lot_size("LONDON_KILLZONE", atr=atr, avg_atr=avg_atr),
                 "market_conditions": {"regime": regime, "strategy": "LONDON_KILLZONE",
                                        "tune_sl_mult": _tune_sl_mult, "tune_sl_is_test": _tune_sl_is_test,
                                        "tune_tp_mult": _tune_tp_mult, "tune_tp_is_test": _tune_tp_is_test},
@@ -1883,7 +1917,7 @@ def run_london(regime):
             return {
                 "strategy": "LONDON_KILLZONE", "side": "SHORT", "price": price,
                 "sl_pct": sl_pct, "tp_pct": tp_pct,
-                "lot": get_streak_adjusted_lot_size("LONDON_KILLZONE"),
+                "lot": get_streak_adjusted_lot_size("LONDON_KILLZONE", atr=atr, avg_atr=avg_atr),
                 "market_conditions": {"regime": regime, "strategy": "LONDON_KILLZONE",
                                        "tune_sl_mult": _tune_sl_mult, "tune_sl_is_test": _tune_sl_is_test,
                                        "tune_tp_mult": _tune_tp_mult, "tune_tp_is_test": _tune_tp_is_test},
@@ -2030,6 +2064,9 @@ def run_poc_single(regime):
 
         signal, price, poc = poc_single.get_current_signal(df)
         sl_pct, tp_pct     = poc_single.get_sl_tp(df, price)
+        _atr_series_ps = (df["High"] - df["Low"]).rolling(14).mean()
+        _vol_atr = float(_atr_series_ps.iloc[-1])
+        _vol_avg_atr = float(_atr_series_ps.iloc[-30:].mean()) if len(_atr_series_ps) >= 30 else _vol_atr
 
         # Piece 3: if a live-applied tuned SL/TP exists for this regime, use it
         # instead of the strategy's hardcoded default (only takes effect when
@@ -2099,7 +2136,7 @@ def run_poc_single(regime):
             return {
                 "strategy": "POC_SINGLE", "side": "LONG", "price": price,
                 "sl_pct": sl_pct, "tp_pct": tp_pct,
-                "lot": round(get_streak_adjusted_lot_size("POC_SINGLE") * _probe_lot_mult, 4),
+                "lot": round(get_streak_adjusted_lot_size("POC_SINGLE", atr=_vol_atr, avg_atr=_vol_avg_atr) * _probe_lot_mult, 4),
                 "market_conditions": build_entry_context(df, price, regime, {"strategy": "POC_SINGLE", "poc": poc, "tune_sl_mult": _tune_sl_mult, "tune_sl_is_test": _tune_sl_is_test, "tune_tp_mult": _tune_tp_mult, "tune_tp_is_test": _tune_tp_is_test, "is_rule_probe": self_is_probe, "probe_rule_type": "avoid_regimes" if self_is_probe else None, "probe_rule_value": regime if self_is_probe else None}),
             }
 
@@ -2107,7 +2144,7 @@ def run_poc_single(regime):
             return {
                 "strategy": "POC_SINGLE", "side": "SHORT", "price": price,
                 "sl_pct": sl_pct, "tp_pct": tp_pct,
-                "lot": round(get_streak_adjusted_lot_size("POC_SINGLE") * _probe_lot_mult, 4),
+                "lot": round(get_streak_adjusted_lot_size("POC_SINGLE", atr=_vol_atr, avg_atr=_vol_avg_atr) * _probe_lot_mult, 4),
                 "market_conditions": build_entry_context(df, price, regime, {"strategy": "POC_SINGLE", "poc": poc, "tune_sl_mult": _tune_sl_mult, "tune_sl_is_test": _tune_sl_is_test, "tune_tp_mult": _tune_tp_mult, "tune_tp_is_test": _tune_tp_is_test, "is_rule_probe": self_is_probe, "probe_rule_type": "avoid_regimes" if self_is_probe else None, "probe_rule_value": regime if self_is_probe else None}),
             }
         else:
@@ -2132,6 +2169,9 @@ def run_poc_5m(regime):
 
         signal, price, poc = poc_5m.get_current_signal(df)
         sl_pct, tp_pct     = poc_5m.get_sl_tp(df, price)
+        _atr_series_p5 = (df["High"] - df["Low"]).rolling(14).mean()
+        _vol_atr = float(_atr_series_p5.iloc[-1])
+        _vol_avg_atr = float(_atr_series_p5.iloc[-30:].mean()) if len(_atr_series_p5) >= 30 else _vol_atr
 
         # Piece 3: live-tuned SL/TP override for this regime, if one has been promoted
         try:
@@ -2197,7 +2237,7 @@ def run_poc_5m(regime):
             return {
                 "strategy": "POC_5M", "side": "LONG", "price": price,
                 "sl_pct": sl_pct, "tp_pct": tp_pct,
-                "lot": round(get_streak_adjusted_lot_size("POC_5M") * _probe_lot_mult, 4),
+                "lot": round(get_streak_adjusted_lot_size("POC_5M", atr=_vol_atr, avg_atr=_vol_avg_atr) * _probe_lot_mult, 4),
                 "market_conditions": build_entry_context(df, price, regime, {"strategy": "POC_5M", "poc": poc, "tune_sl_mult": _tune_sl_mult, "tune_sl_is_test": _tune_sl_is_test, "tune_tp_mult": _tune_tp_mult, "tune_tp_is_test": _tune_tp_is_test, "is_rule_probe": self_is_probe, "probe_rule_type": "avoid_regimes" if self_is_probe else None, "probe_rule_value": regime if self_is_probe else None}),
             }
 
@@ -2205,7 +2245,7 @@ def run_poc_5m(regime):
             return {
                 "strategy": "POC_5M", "side": "SHORT", "price": price,
                 "sl_pct": sl_pct, "tp_pct": tp_pct,
-                "lot": round(get_streak_adjusted_lot_size("POC_5M") * _probe_lot_mult, 4),
+                "lot": round(get_streak_adjusted_lot_size("POC_5M", atr=_vol_atr, avg_atr=_vol_avg_atr) * _probe_lot_mult, 4),
                 "market_conditions": build_entry_context(df, price, regime, {"strategy": "POC_5M", "poc": poc, "tune_sl_mult": _tune_sl_mult, "tune_sl_is_test": _tune_sl_is_test, "tune_tp_mult": _tune_tp_mult, "tune_tp_is_test": _tune_tp_is_test, "is_rule_probe": self_is_probe, "probe_rule_type": "avoid_regimes" if self_is_probe else None, "probe_rule_value": regime if self_is_probe else None}),
             }
         else:
@@ -2548,7 +2588,9 @@ def run_seasonality_bias(regime):
             return
 
         price = float(df["Close"].iloc[-1])
-        atr   = float((df["High"] - df["Low"]).rolling(14).mean().iloc[-1])
+        atr_series = (df["High"] - df["Low"]).rolling(14).mean()
+        atr = float(atr_series.iloc[-1])
+        avg_atr = float(atr_series.iloc[-30:].mean()) if len(atr_series) >= 30 else atr
         if not atr or atr != atr:
             return
 
@@ -2567,7 +2609,7 @@ def run_seasonality_bias(regime):
         return {
             "strategy": name, "side": side, "price": price,
             "sl_pct": sl_pct, "tp_pct": tp_pct,
-            "lot": get_streak_adjusted_lot_size(name),
+            "lot": get_streak_adjusted_lot_size(name, atr=atr, avg_atr=avg_atr),
             "market_conditions": {"regime": regime, "strategy": name,
                                    "month_win_rate": round(win_rate, 2), "month_avg_ret": round(avg_ret, 5)},
         }
@@ -2616,7 +2658,9 @@ def run_session_overlap_breakout(regime):
         range_high = float(pre_bars["High"].max())
         range_low  = float(pre_bars["Low"].min())
         price = float(df["Close"].iloc[-1])
-        atr   = float((df["High"] - df["Low"]).rolling(14).mean().iloc[-1])
+        atr_series = (df["High"] - df["Low"]).rolling(14).mean()
+        atr = float(atr_series.iloc[-1])
+        avg_atr = float(atr_series.iloc[-30:].mean()) if len(atr_series) >= 30 else atr
         if not atr or atr != atr:
             return
         buffer = atr * 0.15
@@ -2642,7 +2686,7 @@ def run_session_overlap_breakout(regime):
         return {
             "strategy": name, "side": side, "price": price,
             "sl_pct": sl_pct, "tp_pct": tp_pct,
-            "lot": get_streak_adjusted_lot_size(name),
+            "lot": get_streak_adjusted_lot_size(name, atr=atr, avg_atr=avg_atr),
             "market_conditions": {"regime": regime, "strategy": name,
                                    "range_high": round(range_high, 2), "range_low": round(range_low, 2)},
         }
@@ -2686,7 +2730,9 @@ def run_ema50_trend(regime):
 
         price = float(df["Close"].iloc[-1])
         ema50 = float(df["Close"].ewm(span=50, adjust=False).mean().iloc[-1])
-        atr   = float((df["High"] - df["Low"]).rolling(14).mean().iloc[-1])
+        atr_series = (df["High"] - df["Low"]).rolling(14).mean()
+        atr = float(atr_series.iloc[-1])
+        avg_atr = float(atr_series.iloc[-30:].mean()) if len(atr_series) >= 30 else atr
         if not atr or atr != atr:  # NaN guard
             print(f"  [{name}] ATR unavailable — skipping")
             return
@@ -2728,7 +2774,7 @@ def run_ema50_trend(regime):
         return {
             "strategy": name, "side": side, "price": price,
             "sl_pct": sl_pct, "tp_pct": tp_pct,
-            "lot": get_streak_adjusted_lot_size(name),
+            "lot": get_streak_adjusted_lot_size(name, atr=atr, avg_atr=avg_atr),
             "market_conditions": {"regime": regime, "strategy": name, "ema50": round(ema50, 2), "atr": round(atr, 2),
                                    "tune_sl_mult": _tune_sl_mult, "tune_sl_is_test": _tune_sl_is_test,
                                    "tune_tp_mult": _tune_tp_mult, "tune_tp_is_test": _tune_tp_is_test},

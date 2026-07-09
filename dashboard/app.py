@@ -795,6 +795,48 @@ def strategy_performance():
     except Exception as e:
         return jsonify({"strategies": [], "error": str(e)})
 
+@app.route("/ml-readiness")
+def ml_readiness():
+    """
+    Tracks progress toward having enough real trade history to train an
+    actual model (e.g. gradient boosting) that learns the real, non-linear
+    relationship between all 16 agents' signals and trade outcomes,
+    instead of the current linear/manual combination (9-of-12 consensus
+    vote + an additive quality score). Deliberately NOT training or
+    deploying a live model yet: with only ~50 trades, any model trained
+    now would just fit noise and could make worse decisions than the
+    current rule-based system. This just reports how close the real data
+    is to a reasonable minimum sample size, so that decision is made with
+    real numbers instead of arbitrarily "soon".
+    """
+    try:
+        import psycopg2
+        conn = get_conn()
+        cur = conn.cursor()
+        cur.execute("""
+            SELECT count(*) FROM trades
+            WHERE close_price IS NOT NULL AND pnl IS NOT NULL
+            AND market_conditions ? 'dxy_change'
+        """)
+        feature_complete = cur.fetchone()[0]
+        cur.execute("SELECT count(*) FROM trades WHERE close_price IS NOT NULL AND pnl IS NOT NULL")
+        total_closed = cur.fetchone()[0]
+        cur.close(); conn.close()
+        target = 200
+        return jsonify({
+            "feature_complete_trades": feature_complete,
+            "total_closed_trades": total_closed,
+            "target_minimum": target,
+            "pct_ready": round(min(100, feature_complete / target * 100), 1),
+            "ready": feature_complete >= target,
+            "note": ("Not enough SMC_AGENT trade history yet to train a real model without overfitting — "
+                     f"{feature_complete}/{target} needed. The per-cycle strategies (POC, LONDON, etc.) don't "
+                     "carry agent-level features since they're pure price-action, not agent-driven decisions.")
+        })
+    except Exception as e:
+        return jsonify({"feature_complete_trades": 0, "total_closed_trades": 0, "target_minimum": 200,
+                         "pct_ready": 0, "ready": False, "error": str(e)})
+
 @app.route("/agent-snapshot")
 def agent_snapshot():
     """
