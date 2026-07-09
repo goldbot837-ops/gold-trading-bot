@@ -341,18 +341,37 @@ class HonestBroker:
             print(f"[Broker] Position restore error: {e}")
 
     def _save_state(self):
-        os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
         state = {
             "cash":            self.cash,
             "peak_capital":    self.peak_capital,
             "starting_capital":self.starting_capital,
-            "closed_trades":   [asdict(t) for t in self.closed_trades]
         }
-        with open(DB_PATH, "w") as f:
-            json.dump(state, f, indent=2)
+        # Postgres is the real, durable persistence — survives every restart
+        # and redeploy since it's not tied to any one container's disk.
+        # This was the missing half of the equation: _load_state() has
+        # always tried to read "broker_state" from here, but nothing ever
+        # wrote it, so cash silently reset to the $10,000 starting default
+        # on every fresh deploy (masked for a long time by a stale,
+        # accidentally-committed copy of the local JSON fallback below,
+        # which has since been removed from git for exactly this reason).
+        try:
+            from database import save_memory
+            save_memory("broker_state", state)
+        except Exception as e:
+            print(f"[Broker] DB save error: {e}")
+        # Local file kept only as a same-process/same-container fallback if
+        # the DB write above ever fails — not relied on for real durability.
+        try:
+            os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
+            with open(DB_PATH, "w") as f:
+                json.dump({**state, "closed_trades": [asdict(t) for t in self.closed_trades]}, f, indent=2)
+        except Exception as e:
+            print(f"[Broker] Local state save error: {e}")
 
     def _load_state(self):
-        # Try PostgreSQL first (survives restarts)
+        cash_restored = False
+
+        # Try PostgreSQL first (survives restarts and redeploys)
         try:
             from database import load_memory
             state = load_memory("broker_state", None)
@@ -361,25 +380,38 @@ class HonestBroker:
                 self.peak_capital     = state.get("peak_capital", self.peak_capital)
                 self.starting_capital = state.get("starting_capital", self.starting_capital)
                 print(f"[Broker] Restored from DB: cash=${self.cash:.2f}")
-                # Restore open positions after cash is restored
-                self._restore_positions_from_db()
-                self._restore_closed_trades_from_db()
-                return
+                cash_restored = True
         except Exception as e:
             print(f"[Broker] DB load error: {e}")
-        # Fallback to local file
-        if not os.path.exists(DB_PATH):
-            self._restore_positions_from_db()
-            self._restore_closed_trades_from_db()
-            return
-        try:
-            with open(DB_PATH) as f:
-                state = json.load(f)
-            self.cash             = state.get("cash", self.cash)
-            self.peak_capital     = state.get("peak_capital", self.peak_capital)
-            self.starting_capital = state.get("starting_capital", self.starting_capital)
-        except Exception as e:
-            print(f"[Broker] Could not load state: {e}. Starting fresh.")
-        # Always try to restore positions
+
+        # Fallback to local file (same-container only, not durable across redeploys)
+        if not cash_restored and os.path.exists(DB_PATH):
+            try:
+                with open(DB_PATH) as f:
+                    state = json.load(f)
+                self.cash             = state.get("cash", self.cash)
+                self.peak_capital     = state.get("peak_capital", self.peak_capital)
+                self.starting_capital = state.get("starting_capital", self.starting_capital)
+                cash_restored = True
+            except Exception as e:
+                print(f"[Broker] Could not load local state: {e}")
+
         self._restore_positions_from_db()
         self._restore_closed_trades_from_db()
+
+        if not cash_restored and self.closed_trades:
+            # Neither Postgres nor the local file had a persisted cash value
+            # (this happens on a brand new container the first time this fix
+            # runs, since "broker_state" was never actually written to
+            # Postgres before — see _save_state()). Rather than silently sit
+            # at the raw starting-capital default while real closed trades
+            # already show a real total PnL, reconcile cash from that real
+            # trade history instead of quietly showing a wrong number.
+            realized_pnl = sum(t.pnl for t in self.closed_trades if t.pnl is not None)
+            self.cash = round(self.starting_capital + realized_pnl, 2)
+            if self.cash > self.peak_capital:
+                self.peak_capital = self.cash
+            print(f"[Broker] No persisted cash found — reconciled from {len(self.closed_trades)} "
+                  f"real closed trade(s): cash=${self.cash:.2f} (starting ${self.starting_capital:.2f} "
+                  f"+ realized PnL ${realized_pnl:+.2f})")
+            self._save_state()  # persist the reconciled value immediately
