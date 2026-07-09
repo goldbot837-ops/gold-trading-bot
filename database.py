@@ -6,7 +6,15 @@ from datetime import datetime
 def get_conn():
     database_url = os.environ.get("DATABASE_URL") or os.environ.get("RAILWAY_DATABASE_URL")
     if database_url:
-        return psycopg2.connect(database_url, sslmode="require")
+        # "prefer" instead of "require": Railway's internal private-network
+        # hostname (*.railway.internal) doesn't necessarily negotiate TLS
+        # the same way its public endpoint does. Since the worker already
+        # connects successfully over the same internal network, this is
+        # unlikely to be the actual blocker here, but "require" would hard-
+        # fail any environment where the internal path genuinely has no TLS
+        # — "prefer" uses encryption when available and falls back cleanly
+        # otherwise, which is the safe default for Railway's private network.
+        return psycopg2.connect(database_url, sslmode="prefer")
     if os.environ.get("PGHOST"):
         return psycopg2.connect(
             host     = os.environ.get("PGHOST", "localhost"),
