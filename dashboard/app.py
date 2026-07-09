@@ -1104,7 +1104,30 @@ def api_debug():
     try:
         from database import load_memory
         db_open = load_memory("open_positions", {})
-        return jsonify({"db_open": db_open, "broker_positions": len(broker.positions), "gold_price": gold_price})
+        result = {"db_open": db_open, "broker_positions": len(broker.positions), "gold_price": gold_price}
+        # Diagnostics for tracking down cases where a bot_memory key the
+        # worker clearly wrote (per its own logs) doesn't show up here -
+        # tells us whether this process can see ANY bot_memory rows at all,
+        # and which Postgres host/db it's actually talking to, so a
+        # dashboard/worker DATABASE_URL mismatch is provable instead of guessed.
+        try:
+            conn = get_conn()
+            cur = conn.cursor()
+            cur.execute("SELECT count(*) FROM bot_memory")
+            total_keys = cur.fetchone()[0]
+            cur.execute("SELECT key, updated_at FROM bot_memory WHERE key='last_arbitration'")
+            row = cur.fetchone()
+            cur.execute("SELECT current_database(), inet_server_addr()::text")
+            db_name, db_host = cur.fetchone()
+            cur.close(); conn.close()
+            result["bot_memory_total_keys"] = total_keys
+            result["last_arbitration_present"] = bool(row)
+            result["last_arbitration_updated_at"] = row[1].isoformat() if row else None
+            result["connected_db"] = db_name
+            result["connected_host"] = db_host
+        except Exception as diag_e:
+            result["diagnostics_error"] = str(diag_e)
+        return jsonify(result)
     except Exception as e:
         return jsonify({"error": str(e)})
 

@@ -1639,12 +1639,19 @@ def execute_best_candidate(candidates: list):
     candidates = [c for c in candidates if c is not None]
     now = datetime.now(timezone.utc).isoformat()
 
+    def _save_arbitration(payload):
+        try:
+            save_memory("last_arbitration", payload)
+        except Exception as e:
+            # Not silently swallowed: if the dashboard's arbitration card
+            # ever shows stale/missing data despite this line executing,
+            # this print (visible in the worker's logs) is what tells us
+            # whether the write itself failed vs. a read/deploy-side issue.
+            print(f"  [Arbitrator] last_arbitration save FAILED: {e}")
+
     if not candidates:
         print("  [Arbitrator] No candidate signals this cycle.")
-        try:
-            save_memory("last_arbitration", {"time": now, "candidates": [], "winner": None, "reason": "No candidate signals this cycle"})
-        except Exception:
-            pass
+        _save_arbitration({"time": now, "candidates": [], "winner": None, "reason": "No candidate signals this cycle"})
         return None
 
     for c in candidates:
@@ -1655,11 +1662,8 @@ def execute_best_candidate(candidates: list):
     if has_pos() or db_has_pos():
         print(f"  [Arbitrator] Position already open -- not opening a new one "
               f"despite {len(candidates)} candidate(s) this cycle.")
-        try:
-            save_memory("last_arbitration", {"time": now, "candidates": ranked, "winner": None,
-                                              "reason": "Position already open — one trade at a time"})
-        except Exception:
-            pass
+        _save_arbitration({"time": now, "candidates": ranked, "winner": None,
+                            "reason": "Position already open — one trade at a time"})
         return None
 
     best = candidates[0]
@@ -1668,12 +1672,9 @@ def execute_best_candidate(candidates: list):
           f"WINNER: {best['strategy']} {best['side']} (score={best['score']:.2f})"
           + (f" | passed over: {others}" if others else ""))
 
-    try:
-        save_memory("last_arbitration", {"time": now, "candidates": ranked,
-                                          "winner": {"strategy": best["strategy"], "side": best["side"], "score": round(best["score"], 3)},
-                                          "reason": f"Highest reward:risk score ({best['score']:.2f}) among {len(candidates)} candidate(s)"})
-    except Exception:
-        pass
+    _save_arbitration({"time": now, "candidates": ranked,
+                        "winner": {"strategy": best["strategy"], "side": best["side"], "score": round(best["score"], 3)},
+                        "reason": f"Highest reward:risk score ({best['score']:.2f}) among {len(candidates)} candidate(s)"})
 
     return _execute_trade(best)
 
@@ -2682,6 +2683,21 @@ if __name__ == "__main__":
     print("  All trades saved to PostgreSQL")
     print("  Stops checked every 1 second (tick monitor) + every 5 minutes (main loop)")
     print("="*55)
+    try:
+        from database import get_conn
+        _conn = get_conn()
+        _cur = _conn.cursor()
+        _cur.execute("SELECT current_database(), inet_server_addr()::text")
+        _db_name, _db_host = _cur.fetchone()
+        _cur.close(); _conn.close()
+        # Compare this against the dashboard's /api/debug "connected_db" /
+        # "connected_host" fields — if they ever differ, the worker and
+        # dashboard are talking to two different Postgres instances, which
+        # would explain a bot_memory key the worker's logs show it writing
+        # never showing up on the dashboard.
+        print(f"[Startup] Connected to Postgres: db={_db_name} host={_db_host}")
+    except Exception as _dbe:
+        print(f"[Startup] Could not confirm DB connection identity: {_dbe}")
     import time
     print("[Startup] Waiting 10s before first run to allow DB sync...")
     time.sleep(10)
