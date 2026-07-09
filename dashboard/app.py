@@ -795,6 +795,41 @@ def strategy_performance():
     except Exception as e:
         return jsonify({"strategies": [], "error": str(e)})
 
+@app.route("/agent-snapshot")
+def agent_snapshot():
+    """
+    Real last-known output from every agent the Orchestrator runs
+    (NewsAgent, MarketAgent, PsychologyAgent, MarketConditionsAgent,
+    CorrelationAgent, WeeklyBiasAgent, VolatilityFilterAgent, VolumeAgent,
+    MTFAgent) — persisted every time SMC_AGENT's orchestrator cycle runs
+    (~every 4h). Replaces the previously-static placeholder values on the
+    Market/News tabs with this snapshot's real numbers.
+    """
+    try:
+        data = safe_load_memory("last_agent_snapshot", {})
+        return jsonify(data if data else {"time": None})
+    except Exception as e:
+        return jsonify({"time": None, "error": str(e)})
+
+@app.route("/news-status")
+def news_status():
+    """Real news/event state: NewsAgent's last snapshot + live upcoming high-impact events + news guard blackout status."""
+    try:
+        from news_guard import get_upcoming_high_impact, is_news_blackout
+        snapshot = safe_load_memory("last_agent_snapshot", {})
+        news = snapshot.get("news", {})
+        blackout, blackout_reason = is_news_blackout()
+        upcoming = get_upcoming_high_impact()
+        return jsonify({
+            "news": news,
+            "snapshot_time": snapshot.get("time"),
+            "blackout": blackout,
+            "blackout_reason": blackout_reason,
+            "upcoming_events": upcoming,
+        })
+    except Exception as e:
+        return jsonify({"news": {}, "upcoming_events": [], "error": str(e)})
+
 @app.route("/arbitration-status")
 def arbitration_status():
     """
@@ -920,6 +955,10 @@ def daily_summary():
         if len(equity_curve) > 200:
             equity_curve = equity_curve[-200:]
 
+        cb_status = safe_cb_status()
+        kill_switch = safe_load_memory("kill_switch", {"active": False})
+        self_tuning = safe_load_memory("self_tuning_settings", {"dry_run": False})
+
         return jsonify({
             "portfolio_value": report["portfolio_value"],
             "total_pnl":       report["total_pnl"],
@@ -928,6 +967,8 @@ def daily_summary():
             "losses":          report["losses"],
             "total_trades":    report["total_trades"],
             "regime":          regime,
+            "drawdown_pct":    report.get("drawdown_pct", 0),
+            "peak_capital":    report.get("peak_capital", report["portfolio_value"]),
             "equity_curve":    equity_curve,
             "today_pnl":       round(sum(today_trades), 2),
             "today_trades":    len(today_trades),
@@ -935,6 +976,14 @@ def daily_summary():
             "week_trades":     len(week_trades),
             "best_trade":      round(best_worst[0] or 0, 2) if best_worst else 0,
             "worst_trade":     round(best_worst[1] or 0, 2) if best_worst else 0,
+            # Protection-system state, previously missing entirely — the
+            # dashboard's "Protection Systems" card was reading these exact
+            # field names from this endpoint but they were never returned.
+            "circuit_breaker_safe": not (cb_status.get("triggered_today") or cb_status.get("triggered_week") or cb_status.get("paused_until")),
+            "kill_switch_active":   bool(kill_switch.get("active", False)),
+            "daily_loss_pct":       cb_status.get("daily_loss_pct", 0),
+            "weekly_loss_pct":      cb_status.get("weekly_loss_pct", 0),
+            "self_tuning_dry_run":  bool(self_tuning.get("dry_run", False)),
         })
     except Exception as e:
         print(f"[Dashboard] daily_summary error: {e}")
@@ -945,6 +994,8 @@ def daily_summary():
             "equity_curve": [report["portfolio_value"]],
             "today_pnl": 0, "week_pnl": 0, "best_trade": 0, "worst_trade": 0,
             "today_trades": 0, "week_trades": 0,
+            "circuit_breaker_safe": True, "kill_switch_active": False,
+            "daily_loss_pct": 0, "weekly_loss_pct": 0, "self_tuning_dry_run": False,
         })
 
 @app.route("/chart-data")
@@ -1098,6 +1149,30 @@ def positions_data():
         return jsonify({"positions": [], "count": 0})
     except Exception as e:
         return jsonify({"error": str(e), "positions": [], "count": 0})
+
+@app.route("/open-position")
+def open_position_single():
+    """
+    Single-open-position view (this bot only ever holds one position at a
+    time) including which strategy opened it — a field the frontend has
+    long expected from a "/open-positions" route that never existed.
+    """
+    try:
+        from database import load_memory
+        db_open = load_memory("open_positions", {})
+        if not db_open:
+            return jsonify({"position": None})
+        p = list(db_open.values())[0]
+        px = gold_price or 0
+        unrealized = (px - p["open_price"]) * p["qty"] if p["side"] == "LONG" else (p["open_price"] - px) * p["qty"]
+        return jsonify({"position": {
+            "side": p["side"], "qty": p["qty"], "strategy": p.get("strategy", "SMC_AGENT"),
+            "open_price": p["open_price"], "current_price": round(px, 2),
+            "stop_loss": p["stop_loss"], "take_profit": p["take_profit"],
+            "unrealized_pnl": round(unrealized, 2), "open_time": p.get("open_time"),
+        }})
+    except Exception as e:
+        return jsonify({"position": None, "error": str(e)})
 
 @app.route("/api/debug")
 def api_debug():

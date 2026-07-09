@@ -135,6 +135,25 @@ class Orchestrator:
             volume      = f_volume.result()
             mtf         = f_mtf.result()
 
+        # Persist every agent's real, just-computed output — regardless of
+        # where this function returns below — so the dashboard can show real
+        # last-known agent state instead of static placeholder text. This is
+        # the only place all of these are guaranteed to be available
+        # together, since several early-return checks below would otherwise
+        # skip saving whichever agents haven't printed yet.
+        try:
+            from datetime import datetime, timezone
+            from database import save_memory
+            save_memory("last_agent_snapshot", {
+                "time": datetime.now(timezone.utc).isoformat(),
+                "news": news, "market": market, "psychology": psychology,
+                "market_conditions": mkt_cond, "correlation": correlation,
+                "weekly_bias": weekly, "volatility_filter": vol_filter,
+                "volume": volume, "mtf": mtf,
+            })
+        except Exception as _se:
+            print(f"  [Orchestrator] Agent snapshot save error: {_se}")
+
         # Agent 1: News
         print(f"  [NewsAgent]   Bias={news['bias']} | Safe={news['safe_to_trade']} | {news['reason']}")
         news_conditions = {"session": news.get("bias", "NEUTRAL"), "regime": "N/A"}
