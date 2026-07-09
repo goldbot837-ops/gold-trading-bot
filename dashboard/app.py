@@ -1450,7 +1450,7 @@ def get_lot_size():
 
 @app.route("/clear-positions", methods=["POST"])
 def clear_positions():
-    if not session.get("authenticated"):
+    if not auth():
         return redirect("/")
     try:
         from database import save_memory
@@ -1459,6 +1459,111 @@ def clear_positions():
         broker.positions.clear()
         print("[Admin] Positions manually cleared")
         return jsonify({"status": "cleared"})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+@app.route("/manual-trade", methods=["POST"])
+def manual_trade():
+    """
+    Backs the CTRL panel's Manual Trade buttons. These called this exact
+    URL from day one, but the endpoint never existed — every click 404'd
+    silently (fetch().catch() swallowed it with no visible error).
+    """
+    if not auth():
+        return jsonify({"error": "not authenticated"}), 401
+    try:
+        from database import load_memory, save_trade
+        data = request.get_json(force=True) or {}
+        side = data.get("side")
+        if side not in ("LONG", "SHORT"):
+            return jsonify({"error": "side must be LONG or SHORT"}), 400
+        sl_pct = float(data.get("sl_pct") or STOP_LOSS_PCT)
+        tp_pct = float(data.get("tp_pct") or TAKE_PROFIT_PCT)
+
+        # Resync with the real, worker-owned state before acting — the web
+        # process's broker object is a separate instance from the worker's,
+        # only the DB is the real shared source of truth between them.
+        broker._load_state()
+        if load_memory("open_positions", {}):
+            return jsonify({"error": "A position is already open — close it before opening a new one"}), 409
+
+        settings = load_memory("user_settings", {"lot_size": 0.01})
+        lot_size = float(settings.get("lot_size", 0.01))
+
+        pos = broker.open_position("GOLD", side, lot_size, sl_pct, tp_pct)
+        save_trade({
+            "trade_id": pos.id, "symbol": "GOLD", "side": side,
+            "open_price": pos.open_fill.price_final, "quantity": pos.quantity,
+            "fees": pos.open_fill.fee_amt, "open_time": pos.open_time,
+            "market_conditions": {"strategy": "MANUAL"},
+        })
+        print(f"[ManualTrade] Opened {side} at ${pos.open_fill.price_final:,.2f} (SL={pos.stop_loss:.2f} TP={pos.take_profit:.2f})")
+        return jsonify({"status": "opened", "pos_id": pos.id, "price": pos.open_fill.price_final,
+                         "sl": pos.stop_loss, "tp": pos.take_profit})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+@app.route("/close-all", methods=["POST"])
+def close_all():
+    """Backs the CTRL panel's CLOSE ALL POSITIONS button (same 404 issue as /manual-trade)."""
+    if not auth():
+        return jsonify({"error": "not authenticated"}), 401
+    try:
+        from database import load_memory, save_trade
+        broker._load_state()
+        db_open = load_memory("open_positions", {})
+        closed = []
+        for pos_id in list(db_open.keys()):
+            try:
+                if pos_id not in broker.positions:
+                    continue
+                pos = broker.close_position(pos_id, reason="manual_close_all")
+                save_trade({
+                    "trade_id": pos.id, "symbol": pos.symbol, "side": pos.side,
+                    "open_price": pos.open_fill.price_final, "close_price": pos.close_fill.price_final,
+                    "quantity": pos.quantity, "pnl": pos.pnl,
+                    "fees": pos.open_fill.fee_amt + pos.close_fill.fee_amt,
+                    "open_time": pos.open_time, "close_time": pos.close_time,
+                    "close_reason": pos.close_reason, "duration_hrs": 0,
+                    "market_conditions": {"strategy": "MANUAL"},
+                })
+                closed.append(pos_id)
+            except Exception as ce:
+                print(f"[CloseAll] {pos_id}: {ce}")
+        print(f"[CloseAll] Closed {len(closed)} position(s)")
+        return jsonify({"status": "closed", "closed": closed})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+@app.route("/modify-position", methods=["POST"])
+def modify_position():
+    """
+    Backs the CTRL panel's Modify Open Position SL/TP button (same 404
+    issue). Operates on whichever position is currently open — the UI has
+    no position picker because this bot only ever holds one position at
+    a time.
+    """
+    if not auth():
+        return jsonify({"error": "not authenticated"}), 401
+    try:
+        data = request.get_json(force=True) or {}
+        new_sl = data.get("stop_loss")
+        new_tp = data.get("take_profit")
+
+        broker._load_state()
+        if not broker.positions:
+            return jsonify({"error": "No open position to modify"}), 404
+        pos_id = next(iter(broker.positions))
+
+        if new_sl:
+            broker.modify_stop(pos_id, float(new_sl))
+        if new_tp:
+            pos = broker.positions[pos_id]
+            pos.take_profit = float(new_tp)
+            broker._sync_positions_to_db()
+
+        print(f"[ModifyPosition] {pos_id}: SL={new_sl} TP={new_tp}")
+        return jsonify({"status": "modified", "pos_id": pos_id, "sl": new_sl, "tp": new_tp})
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 # force redeploy Mon Jun 29 17:23:26 IST 2026
