@@ -25,6 +25,7 @@ from agents.market_conditions_agent import MarketConditionsAgent
 from agents.quality_scorer import TradeQualityScorer
 from agents.strategy_selector_agent import StrategySelectorAgent
 from agents.cot_agent import COTAgent
+from agents.tpsl_agent import TPSLAgent
 
 
 class Orchestrator:
@@ -44,6 +45,7 @@ class Orchestrator:
         self.quality_scorer       = TradeQualityScorer()
         self.strategy_selector    = StrategySelectorAgent()
         self.cot_agent            = COTAgent()
+        self.tpsl_agent           = TPSLAgent()
 
     def _safe_result(self, future, default, label):
         try:
@@ -213,8 +215,9 @@ class Orchestrator:
         except Exception:
             adx_val = 20.0
 
+        regime = market.get("trend", "UNKNOWN")
         selection = self.strategy_selector.select(
-            regime=market.get("trend", "UNKNOWN"),
+            regime=regime,
             session=news.get("bias", "NEUTRAL"),
             adx=adx_val,
             mtf_bias=mtf.get("bias", "NEUTRAL"),
@@ -222,15 +225,51 @@ class Orchestrator:
             weekly_bias=weekly.get("bias", "NEUTRAL"),
             volume_ratio=volume.get("volume_ratio", 1.0),
         )
-        print(f"  [StrategySelector] Best strategy: {selection['strategy_name']} (score {selection['score']}/100)")
 
-        # Run selected strategy
-        selected_strategy = selection["strategy_obj"]
-        signal = selected_strategy.get_signal(df_1h, df_5m, df_4h, df_daily)
-        print(f"  [SelectedStrategy] {selection['strategy_name']}: Signal={signal.get('signal','NONE')} | {signal.get('reason','')[:60]}")
+        # Try candidates in ranked order until one actually has a live
+        # signal. A strategy scoring highest on ideal-conditions match
+        # doesn't mean it has a real setup right now (confirmation candle,
+        # displacement, HTF alignment all still have to line up) — only
+        # trying the #1 pick and giving up on NONE was silently discarding
+        # real signals sitting a rank or two lower every single cycle.
+        signal = {"signal": "NONE"}
+        chosen_name, chosen_score, tried = None, 0, []
+        for candidate in selection["ranked"]:
+            sig = candidate["strategy"].get_signal(df_1h, df_5m, df_4h, df_daily)
+            tried.append(f"{candidate['name']}={sig.get('signal','NONE')}")
+            if sig.get("signal") in ("LONG", "SHORT"):
+                signal = sig
+                chosen_name, chosen_score = candidate["name"], candidate["score"]
+                break
+
+        print(f"  [StrategySelector] Tried: {', '.join(tried[:8])}"
+              f"{' ...' if len(tried) > 8 else ''}")
 
         if signal.get("signal") == "NONE":
-            return {"action": "SKIP", "reason": f"{selection['strategy_name']}: {signal.get('reason','No signal')}", "agents": {}}
+            return {"action": "SKIP",
+                    "reason": f"No signal from any of {len(selection['ranked'])} eligible strategies this cycle",
+                    "agents": {}}
+
+        print(f"  [SelectedStrategy] {chosen_name} (score {chosen_score}/100): Signal={signal['signal']} | {signal.get('reason','')[:60]}")
+        self.strategy_selector.record_selection(chosen_name, regime, news.get("bias", "NEUTRAL"), chosen_score)
+
+        # TPSLAgent takes over risk-parameter sizing from here — replaces
+        # whatever static ATR-multiplier SL/TP the strategy itself proposed
+        # with this (strategy, regime)'s self-evolved multipliers, so stop
+        # and target distances actually adapt from real trade outcomes
+        # instead of being fixed forever inside the strategy's own code.
+        tpsl_key = None
+        try:
+            from strategies.strategy_library import get_atr
+            atr_5m = get_atr(df_5m)
+            tpsl = self.tpsl_agent.decide(chosen_name, regime, signal["signal"],
+                                           float(signal.get("entry", current_px)), atr_5m)
+            signal["sl"], signal["tp"], signal["rr"] = tpsl["sl"], tpsl["tp"], tpsl["rr"]
+            tpsl_key = tpsl["key"]
+            print(f"  [TPSLAgent] {tpsl_key}: SL={signal['sl']:.2f} TP={signal['tp']:.2f} "
+                  f"(sl_mult={tpsl['sl_mult']} tp_mult={tpsl['tp_mult']} rr={tpsl['rr']})")
+        except Exception as _te:
+            print(f"  [TPSLAgent] Error: {_te} — keeping strategy's own SL/TP")
 
         from strategies.strategy_library import get_session as _get_session
         smc_conditions = {"session": _get_session(), "regime": market.get("trend", "UNKNOWN")}
@@ -303,9 +342,10 @@ class Orchestrator:
             "rr":            signal["rr"],
             "lot_size":      final_lot,
             "quality":       quality,
-            "confluence":    signal["confluence"],
+            "confluence":    signal.get("confluence", []),
             "reason":        signal["reason"],
-            "strategy_name": selection["strategy_name"],
+            "strategy_name": chosen_name,
+            "tpsl_key":      tpsl_key,
             # Every agent's raw output, not just the four originally exposed
             # here - gold_autotrader.py needs volume/mtf/correlation/weekly/
             # vol_filter's actual values at trade-open time so each agent's

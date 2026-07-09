@@ -949,6 +949,20 @@ def strategy_library_status():
     except Exception as e:
         return jsonify({"strategies": [], "error": str(e)})
 
+
+@app.route("/tpsl-status")
+def tpsl_status():
+    """
+    Self-evolved stop-loss/take-profit multipliers per (strategy, regime),
+    from TPSLAgent — the shared risk-parameter engine that replaced each of
+    the 37 library strategies' own hardcoded ATR multiplier.
+    """
+    try:
+        from agents.tpsl_agent import TPSLAgent
+        return jsonify(TPSLAgent().get_stats())
+    except Exception as e:
+        return jsonify({"tpsl": [], "error": str(e)})
+
 @app.route("/daily-summary")
 def daily_summary():
     # Real portfolio state from the shared broker — same object the

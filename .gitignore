@@ -3,6 +3,7 @@
 # committed copy makes a broken DB connection silently produce plausible-
 # looking fake numbers instead of an obvious, honest failure.
 data/paper_trades.json
+data/backtest_results.json
 
 # Python
 __pycache__/

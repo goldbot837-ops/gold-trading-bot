@@ -8,7 +8,7 @@ Self-evolving: learns which strategy wins in which conditions.
 
 from datetime import datetime, timezone, timedelta
 from database import load_memory, save_memory
-from strategies.strategy_library import ALL_STRATEGIES, STRATEGY_MAP
+from strategies.strategy_library import ALL_STRATEGIES
 
 
 class StrategySelectorAgent:
@@ -19,7 +19,18 @@ class StrategySelectorAgent:
                volume_ratio: float) -> dict:
         """
         Scores all 27 strategies against current conditions.
-        Returns the single best strategy to run right now.
+        Returns the top strategy AND the full eligible ranked list.
+
+        The ranked list matters: this scoring only measures how well a
+        strategy's ideal_conditions fit right now, not whether it
+        actually has a live signal. A caller that only ever tries the
+        #1-ranked strategy and gives up the moment its get_signal()
+        returns NONE will silently discard real, valid signals sitting
+        a rank or two lower — which is exactly what used to happen
+        here, and looked to the outside like "powerful strategies never
+        trade" when the real cause was never asking them in the first
+        place. Callers should walk `ranked` in order via get_signal()
+        until one actually fires.
         """
         scores = []
 
@@ -35,45 +46,58 @@ class StrategySelectorAgent:
             })
 
         scores.sort(key=lambda x: x["score"], reverse=True)
-        best = scores[0]
 
-        # Check if best strategy is paused
+        # Build the eligible ranked list: paused strategies are excluded
+        # unless conditions are ideal enough (score >= 80) AND they've
+        # been paused >= 24h, in which case they're temporarily allowed
+        # back in at their natural rank (same override rule as before,
+        # just applied to every candidate instead of only the #1 pick).
         paused = load_memory("paused_strategies", {})
-        if best["name"] in paused and best["score"] >= 80:
-            # Conditions are so ideal — temporarily override pause
-            pause_info = paused[best["name"]]
-            paused_at  = datetime.fromisoformat(pause_info.get("paused_at", "2000-01-01T00:00:00"))
-            if paused_at.tzinfo is None:
-                paused_at = paused_at.replace(tzinfo=timezone.utc)
-            hours_paused = (datetime.now(timezone.utc) - paused_at).total_seconds() / 3600
-
-            if hours_paused >= 24:
-                print(f"  [StrategySelector] Temporarily overriding pause on {best['name']} — score {best['score']}/100 (ideal conditions)")
-                save_memory("strategy_selector_override", {
-                    "strategy": best["name"],
-                    "overridden_at": datetime.now(timezone.utc).isoformat(),
-                    "score": best["score"],
-                    "expires_at": (datetime.now(timezone.utc) + timedelta(hours=4)).isoformat()
-                })
+        ranked = []
+        for s in scores:
+            if s["name"] in paused:
+                pause_info = paused[s["name"]]
+                paused_at  = datetime.fromisoformat(pause_info.get("paused_at", "2000-01-01T00:00:00"))
+                if paused_at.tzinfo is None:
+                    paused_at = paused_at.replace(tzinfo=timezone.utc)
+                hours_paused = (datetime.now(timezone.utc) - paused_at).total_seconds() / 3600
+                if s["score"] >= 80 and hours_paused >= 24:
+                    ranked.append(s)
+                # else: still paused, not eligible — skip
             else:
-                # Not paused long enough — pick second best non-paused
-                for s in scores[1:]:
-                    if s["name"] not in paused:
-                        best = s
-                        break
+                ranked.append(s)
 
-        # Record selection for self-evolution
-        self._record_selection(best["name"], regime, session, best["score"])
+        best = ranked[0] if ranked else scores[0]
 
-        print(f"  [StrategySelector] Selected: {best['name']} (score {best['score']}/100)")
-        print(f"  [StrategySelector] Top 3: {[(s['name'], s['score']) for s in scores[:3]]}")
+        print(f"  [StrategySelector] Top 3 eligible: {[(s['name'], s['score']) for s in ranked[:3]]}")
 
         return {
             "strategy_name": best["name"],
             "strategy_obj":  best["strategy"],
             "score":         best["score"],
+            "ranked":        ranked,
             "all_scores":    [(s["name"], s["score"]) for s in scores],
         }
+
+    def record_selection(self, strategy_name: str, regime: str, session: str, score: int):
+        """
+        Call once the caller knows which candidate actually produced a
+        real signal and was used for a trade attempt — not necessarily
+        the #1-ranked one. Also flips on the temporary pause-override
+        memory entry when the chosen strategy was still technically
+        paused (score >= 80 override case), matching the prior behavior.
+        """
+        paused = load_memory("paused_strategies", {})
+        if strategy_name in paused and score >= 80:
+            print(f"  [StrategySelector] Temporarily overriding pause on {strategy_name} — score {score}/100 (ideal conditions)")
+            save_memory("strategy_selector_override", {
+                "strategy": strategy_name,
+                "overridden_at": datetime.now(timezone.utc).isoformat(),
+                "score": score,
+                "expires_at": (datetime.now(timezone.utc) + timedelta(hours=4)).isoformat()
+            })
+        self._record_selection(strategy_name, regime, session, score)
+        print(f"  [StrategySelector] Selected: {strategy_name} (score {score}/100)")
 
     def _score_strategy(self, strategy, regime, session, adx,
                         mtf_bias, dxy_bias, weekly_bias, volume_ratio) -> int:

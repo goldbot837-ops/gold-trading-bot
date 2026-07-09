@@ -830,6 +830,15 @@ def _check_and_save_stops_impl():
                                        "WIN" if (c.pnl or 0) > 0 else "LOSS")
         except Exception as sse:
             print(f"  [StrategySelector] Outcome hook error: {sse}")
+
+        try:
+            entry_ctx = get_entry_context_for_trade(c.id)
+            tpsl_key = entry_ctx.get("tpsl_key")
+            if tpsl_key:
+                from agents.tpsl_agent import TPSLAgent
+                TPSLAgent().evolve(tpsl_key, "WIN" if (c.pnl or 0) > 0 else "LOSS")
+        except Exception as tpe:
+            print(f"  [TPSLAgent] Outcome hook error: {tpe}")
         try:
             from agents.trade_manager_agent import TradeManagerAgent
             tm = TradeManagerAgent()
@@ -2015,6 +2024,7 @@ def run_smc_agent(regime):
                     "via_strategy_selector": True,  # marks this as an Orchestrator/library-selected trade
                     "confluence": decision.get("confluence", []),
                     "rr": decision.get("rr"),
+                    "tpsl_key": decision.get("tpsl_key"),
                     "dxy_change":    _da.get("correlation", {}).get("dxy_change"),
                     "mtf_score":     _da.get("mtf", {}).get("score"),
                     "volume_ratio":  _da.get("volume", {}).get("volume_ratio"),
