@@ -2294,8 +2294,17 @@ def run_once():
             run_poc_single(regime), run_ema50_trend(regime),
         ]
         execute_best_candidate(candidates)
+        # SMC_AGENT was previously only ever called in the RANGING/CHOPPY
+        # branch above, so the entire 37-strategy library was unreachable
+        # during TRENDING_UP/TRENDING_DOWN regimes — even though most of
+        # those strategies explicitly target trending conditions in their
+        # own ideal_conditions. The StrategySelectorAgent already scores
+        # candidates by regime match internally, so this is safe to run
+        # unconditionally here too.
+        run_smc_agent(regime)
 
-        print(f"\n  Portfolio: ${portfolio:,.2f} | PnL: ${report['total_pnl']:+.2f} | Trades: {report['total_trades']}")
+        report = broker.status_report()
+        print(f"\n  Portfolio: ${report['portfolio_value']:,.2f} | PnL: ${report['total_pnl']:+.2f} | Trades: {report['total_trades']}")
 
     except Exception as e:
         import traceback
