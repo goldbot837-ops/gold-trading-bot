@@ -2867,7 +2867,7 @@ def log_cycle_diagnostics(poc_counter: int, regime: str):
               f"LONDON=yes, POC_5M=yes, POC_SINGLE=yes, HOURLY_CONFLUENCE=yes, "
               f"EMA50_TREND={'yes' if _in_london_or_ny_session() else 'no (session)'}, "
               f"SEASONALITY=yes, SESSION_OVERLAP_BREAKOUT={'yes' if in_overlap else 'no (session)'}, "
-              f"SMC_AGENT=every 4h (run_once, independent 9/12-consensus path)")
+              f"SMC_AGENT=yes (every cycle, independent 9/12-consensus path, tries ranked strategies until one fires)")
         print(f"{'='*70}")
     except Exception as e:
         print(f"  [Diagnostics] Error: {e}")
@@ -2972,9 +2972,11 @@ if __name__ == "__main__":
     print("  Every cycle: POC, LONDON, POC_5M, POC_SINGLE, HOURLY_CONFLUENCE,")
     print("  EMA50_TREND all evaluated in parallel - only the single")
     print("  highest reward:risk candidate is actually traded.")
-    print("  SMC_AGENT (37-strategy library, 9/12 consensus) runs every ~4h.")
-    print("  LONDON_ASIAN_SWEEP, EMA50_TREND, POC_SINGLE, POC_5M self-tune")
-    print("  their own SL/TP live once a variant proves itself.")
+    print("  SMC_AGENT (37-strategy library, 9/12 consensus) runs every cycle,")
+    print("  trying ranked strategies until one has a live signal.")
+    print("  TPSLAgent self-evolves SL/TP per strategy+regime for every")
+    print("  library trade; LONDON_ASIAN_SWEEP, EMA50_TREND, POC_SINGLE,")
+    print("  POC_5M self-tune their own SL/TP live once a variant proves itself.")
     print("  All trades saved to PostgreSQL")
     print("  Stops checked every 1 second (tick monitor) + every 5 minutes (main loop)")
     print("="*55)
