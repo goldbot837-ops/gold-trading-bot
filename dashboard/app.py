@@ -7,13 +7,20 @@ from database import get_conn
 
 DASHBOARD_HTML = open(os.path.join(os.path.dirname(__file__), "templates", "index.html")).read()
 
-from config import STOP_LOSS_PCT, TAKE_PROFIT_PCT
+from config import STOP_LOSS_PCT, TAKE_PROFIT_PCT, STARTING_CAPITAL_USD
 from dataclasses import asdict
-from datetime import datetime
+from datetime import datetime, timezone, timedelta
 
 app = Flask(__name__)
 app.secret_key = os.environ.get("DASHBOARD_SECRET", "xauusd-gold-2026")
 PASSWORD = os.environ.get("DASHBOARD_PASSWORD", "dreamproject")
+
+# India Standard Time (UTC+5:30) — all human-facing timestamps use this,
+# regardless of what timezone the underlying host (e.g. Railway) runs in.
+IST = timezone(timedelta(hours=5, minutes=30))
+
+def now_ist() -> datetime:
+    return datetime.now(timezone.utc).astimezone(IST)
 
 gold_price   = 0.0
 gold_live    = False
@@ -57,7 +64,7 @@ def update_prices():
             tick         = feed.get_price("GOLD")
             gold_price   = tick["price"]
             gold_live    = tick["is_live"]
-            last_updated = datetime.now().strftime("%H:%M:%S")
+            last_updated = now_ist().strftime("%H:%M:%S IST")
             s = broker.status_report()
             equity_history.append(round(s["portfolio_value"], 2))
             if len(equity_history) > 200:
@@ -841,9 +848,18 @@ def strategy_library_status():
 
 @app.route("/daily-summary")
 def daily_summary():
+    # Real portfolio state from the shared broker — same object the
+    # auto-trader writes to, so this is never stale/fake.
+    report = broker.status_report()
+    regime = "UNKNOWN"
+    try:
+        regime = safe_load_memory("last_regime", {}).get("regime", "UNKNOWN")
+    except Exception:
+        pass
+
     try:
         import psycopg2
-        from datetime import datetime, timedelta
+        from datetime import timedelta
         conn = get_conn()
         cur = conn.cursor()
 
@@ -858,18 +874,52 @@ def daily_summary():
 
         cur.execute("SELECT MAX(pnl), MIN(pnl) FROM trades WHERE close_price IS NOT NULL AND pnl IS NOT NULL")
         best_worst = cur.fetchone()
+
+        # Real equity curve: starting capital + running sum of closed-trade
+        # PnL in chronological order — actual historical portfolio values,
+        # not a placeholder.
+        cur.execute("""
+            SELECT pnl FROM trades
+            WHERE close_price IS NOT NULL AND pnl IS NOT NULL
+            ORDER BY close_time ASC NULLS LAST, created_at ASC
+        """)
+        pnls_in_order = [r[0] for r in cur.fetchall()]
         cur.close(); conn.close()
 
+        equity_curve = [STARTING_CAPITAL_USD]
+        running = STARTING_CAPITAL_USD
+        for p in pnls_in_order:
+            running += p
+            equity_curve.append(round(running, 2))
+        if len(equity_curve) > 200:
+            equity_curve = equity_curve[-200:]
+
         return jsonify({
-            "today_pnl":   round(sum(today_trades), 2),
-            "today_trades":len(today_trades),
-            "week_pnl":    round(sum(week_trades), 2),
-            "week_trades": len(week_trades),
-            "best_trade":  round(best_worst[0] or 0, 2),
-            "worst_trade": round(best_worst[1] or 0, 2),
+            "portfolio_value": report["portfolio_value"],
+            "total_pnl":       report["total_pnl"],
+            "win_rate":        round(report["win_rate_pct"] / 100, 4),
+            "wins":            report["wins"],
+            "losses":          report["losses"],
+            "total_trades":    report["total_trades"],
+            "regime":          regime,
+            "equity_curve":    equity_curve,
+            "today_pnl":       round(sum(today_trades), 2),
+            "today_trades":    len(today_trades),
+            "week_pnl":        round(sum(week_trades), 2),
+            "week_trades":     len(week_trades),
+            "best_trade":      round(best_worst[0] or 0, 2) if best_worst else 0,
+            "worst_trade":     round(best_worst[1] or 0, 2) if best_worst else 0,
         })
     except Exception as e:
-        return jsonify({"today_pnl":0,"week_pnl":0,"best_trade":0,"worst_trade":0,"today_trades":0,"week_trades":0})
+        print(f"[Dashboard] daily_summary error: {e}")
+        return jsonify({
+            "portfolio_value": report["portfolio_value"], "total_pnl": report["total_pnl"],
+            "win_rate": round(report["win_rate_pct"] / 100, 4), "wins": report["wins"],
+            "losses": report["losses"], "total_trades": report["total_trades"], "regime": regime,
+            "equity_curve": [report["portfolio_value"]],
+            "today_pnl": 0, "week_pnl": 0, "best_trade": 0, "worst_trade": 0,
+            "today_trades": 0, "week_trades": 0,
+        })
 
 @app.route("/chart-data")
 def chart_data():
@@ -960,6 +1010,42 @@ def live_pnl():
         return jsonify({"positions": [], "total_pnl": 0, "gold_price": round(px, 2)})
     except Exception as e:
         return jsonify({"error": str(e), "positions": [], "total_pnl": 0})
+
+@app.route("/trade-history")
+def trade_history():
+    """Real closed-trade log for the dashboard's Trade History table — reads
+    directly from the trades table, most recent first."""
+    try:
+        from database import get_all_trades
+        rows = get_all_trades()
+        trades = []
+        for r in rows:
+            if r.get("close_price") is None or r.get("pnl") is None:
+                continue
+            mc = r.get("market_conditions") or {}
+            strategy = mc.get("strategy", "unknown") if isinstance(mc, dict) else "unknown"
+            close_time = r.get("close_time") or ""
+            date_str = close_time
+            try:
+                dt = datetime.fromisoformat(close_time.replace("Z", "+00:00")) if close_time else None
+                if dt:
+                    if dt.tzinfo is None:
+                        dt = dt.replace(tzinfo=timezone.utc)
+                    date_str = dt.astimezone(IST).strftime("%Y-%m-%d %H:%M IST")
+            except Exception:
+                pass
+            trades.append({
+                "id":          r.get("trade_id") or r.get("id"),
+                "side":        r.get("side"),
+                "open_price":  r.get("open_price"),
+                "close_price": r.get("close_price"),
+                "pnl":         r.get("pnl"),
+                "strategy":    strategy,
+                "date":        date_str,
+            })
+        return jsonify({"trades": trades})
+    except Exception as e:
+        return jsonify({"trades": [], "error": str(e)})
 
 @app.route("/positions-data")
 def positions_data():

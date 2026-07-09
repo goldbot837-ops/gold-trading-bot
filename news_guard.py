@@ -61,11 +61,19 @@ def is_news_blackout():
     events = _fetch_ff_calendar()
     now    = datetime.now(timezone.utc)
 
-    # Fail-closed: if calendar is empty AND we have no cached data AND
-    # fetch has never succeeded, block trading rather than assume no news
+    # NOTE: previously this failed CLOSED (blocked all trading) whenever the
+    # calendar feed had never successfully fetched — e.g. on a cloud host
+    # where the first few outbound requests to nfs.faireconomy.media time out
+    # or get rate-limited. Because _calendar_fetched_at only flips away from
+    # None on a *successful* fetch, a single bad network blip at process
+    # startup could block every trade indefinitely. We now fail OPEN (allow
+    # trading) when the calendar is unavailable, but log loudly so it's
+    # visible in the logs that the news filter is not actually active.
     global _calendar_fetched_at
     if not events and _calendar_fetched_at is None:
-        return True, "News guard: calendar feed unavailable — blocking as safety precaution"
+        print("[NewsGuard] ⚠️ calendar feed unavailable — trading normally "
+              "(news blackout filter is temporarily inactive, not blocking trades)")
+        return False, ""
 
     for e in events:
         if e.get("country","").upper() != "USD":

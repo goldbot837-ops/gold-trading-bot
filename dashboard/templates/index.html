@@ -123,7 +123,7 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
     <div class="hs"><div class="hs-l">XAUUSD</div><div class="hs-v pos" id="h-price">$----.--</div></div>
     <div class="hs"><div class="hs-l">Regime</div><div class="hs-v gld" id="h-regime">---</div></div>
     <div class="hs"><div class="hs-l">Win Rate</div><div class="hs-v" id="h-wr">--.--%</div></div>
-    <div class="hs"><div class="hs-l">UTC</div><div class="hs-v neu" id="h-time">--:--:--</div></div>
+    <div class="hs"><div class="hs-l">IST</div><div class="hs-v neu" id="h-time">--:--:--</div></div>
   </div>
 </div>
 
@@ -741,11 +741,20 @@ function sl2(s, btn) {
 }
 
 function updateClock() {
+  // IST = UTC+5:30, computed from UTC fields so it's correct regardless of
+  // the viewer's browser/OS timezone.
   var n=new Date();
-  var t=String(n.getUTCHours()).padStart(2,"0")+":"+String(n.getUTCMinutes()).padStart(2,"0")+":"+String(n.getUTCSeconds()).padStart(2,"0");
+  var ist=new Date(n.getTime()+(n.getTimezoneOffset()*60000)+(5.5*3600000));
+  var t=String(ist.getHours()).padStart(2,"0")+":"+String(ist.getMinutes()).padStart(2,"0")+":"+String(ist.getSeconds()).padStart(2,"0");
   var el=document.getElementById("h-time"); if(el) el.textContent=t;
 }
 setInterval(updateClock,1000); updateClock();
+
+function toIST(dateInput) {
+  // Formats any timestamp (ISO string, epoch, Date) as IST for display.
+  var d = dateInput instanceof Date ? dateInput : new Date(dateInput);
+  return d.toLocaleString("en-IN", {timeZone: "Asia/Kolkata", hour12: false}) + " IST";
+}
 
 function drawEquity(data) {
   var c=document.getElementById("eq-canvas"); if(!c) return;
@@ -887,7 +896,7 @@ function loadMonitor() {
     var healthy=latest.healthy;
     var html="<div style='display:flex;align-items:center;gap:8px;margin-bottom:8px'>";
     html+="<span class='bdg "+(healthy?"bg":"br")+"'>"+( healthy?"ALL SYSTEMS OK":"ISSUES FOUND")+"</span>";
-    html+="<span style='font-size:8px;color:var(--text3)'>"+new Date(latest.time).toLocaleTimeString()+"</span></div>";
+    html+="<span style='font-size:8px;color:var(--text3)'>"+toIST(latest.time)+"</span></div>";
     if(latest.issues&&latest.issues.length){
       latest.issues.forEach(function(i){html+="<div style='font-size:9px;color:var(--gold);margin-bottom:2px'>⚠ "+i+"</div>";});
     }
@@ -946,7 +955,7 @@ function loadTuneRecs() {
     var html="";
     recs.slice(0,3).forEach(function(r){
       html+="<div style='background:var(--bg3);border-left:2px solid "+(r.applied?"var(--green)":"var(--cyan)")+";padding:6px 8px;border-radius:0 4px 4px 0;margin-bottom:4px'>";
-      html+="<div style='font-size:8px;color:var(--text3);margin-bottom:2px'>"+new Date(r.time).toLocaleString()+" · "+r.strategy+"."+r.param+(r.applied?" · APPLIED":"")+"</div>";
+      html+="<div style='font-size:8px;color:var(--text3);margin-bottom:2px'>"+toIST(r.time)+" · "+r.strategy+"."+r.param+(r.applied?" · APPLIED":"")+"</div>";
       html+="<div style='font-size:9px;color:var(--text2)'>"+r.recommendation.substring(0,120)+"...</div></div>";
     });
     el.innerHTML=html;
@@ -999,7 +1008,7 @@ function loadLessons() {
     lessons.slice(0,8).forEach(function(l){
       var pos=(l.pnl||0)>=0;
       html+="<div class='lesson' style='border-color:"+(pos?"var(--green)":"var(--red)")+"'>";
-      html+="<div class='lt'>"+new Date(l.time).toLocaleString()+" · "+(pos?"WIN":"LOSS")+" $"+(l.pnl||0).toFixed(2)+"</div>";
+      html+="<div class='lt'>"+toIST(l.time)+" · "+(pos?"WIN":"LOSS")+" $"+(l.pnl||0).toFixed(2)+"</div>";
       html+="<div class='lx'>"+(l.diagnosis||"")+"</div></div>";
     });
     el.innerHTML=html;
@@ -1035,7 +1044,7 @@ function loadSLReviews() {
     results.slice(0,6).forEach(function(r){
       var tight=r.diagnosis.indexOf("SL-TOO-TIGHT")===0;
       html+="<div class='lesson' style='border-color:"+(tight?"var(--gold)":"var(--text3)")+"'>";
-      html+="<div class='lt'>"+new Date(r.time).toLocaleString()+"</div>";
+      html+="<div class='lt'>"+toIST(r.time)+"</div>";
       html+="<div class='lx'>"+r.diagnosis+"</div></div>";
     });
     el.innerHTML=html;
@@ -1106,7 +1115,7 @@ function loadMonitorLog() {
     var html="<div class='card'>";
     html+="<div style='display:flex;align-items:center;gap:8px;margin-bottom:8px'>";
     html+="<span class='bdg "+(latest.healthy?"bg":"br")+"'>"+( latest.healthy?"HEALTHY":"ISSUES")+"</span>";
-    html+="<span style='font-size:8px;color:var(--text3)'>"+new Date(latest.time).toLocaleString()+" · "+d.total_reports+" total reports</span></div>";
+    html+="<span style='font-size:8px;color:var(--text3)'>"+toIST(latest.time)+" · "+d.total_reports+" total reports</span></div>";
     if(latest.issues&&latest.issues.length){
       html+="<div style='font-size:9px;color:var(--gold);margin-bottom:4px'>Issues:</div>";
       latest.issues.forEach(function(i){html+="<div style='font-size:9px;color:var(--gold);margin-bottom:2px'>⚠ "+i+"</div>";});

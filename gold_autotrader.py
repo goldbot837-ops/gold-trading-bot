@@ -17,7 +17,17 @@ from brain import BotBrain
 from database import init_db, get_all_trades, save_memory, load_memory
 import yfinance as yf
 import pandas as pd
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
+
+# India Standard Time (UTC+5:30) — all human-facing log timestamps use this,
+# regardless of what timezone the underlying host (e.g. Railway) runs in.
+IST = timezone(timedelta(hours=5, minutes=30))
+
+def now_ist() -> datetime:
+    return datetime.now(timezone.utc).astimezone(IST)
+
+def ist_str(fmt: str = "%Y-%m-%d %H:%M:%S IST") -> str:
+    return now_ist().strftime(fmt)
 
 init_db()
 brain  = BotBrain()
@@ -1550,11 +1560,8 @@ def run_poc(regime):
     if db_has_pos():
         print("  [POC] DB has open position — skipping")
         return
-    if db_has_pos():
-        print("  [POC] DB has open position — skipping")
-        return
     """Run POC mean reversion check."""
-    print(f"\n[POC] {datetime.now().strftime('%H:%M')} — {regime} market")
+    print(f"\n[POC] {ist_str('%H:%M')} — {regime} market")
     try:
         df = get_h1()
         if df.empty:
@@ -1638,7 +1645,7 @@ def run_london(regime):
         print(f"  [LONDON_KILLZONE] \u23f8\ufe0f PAUSED - skipping (auto-paused for low win rate)")
         return
     """London Killzone: one high-quality trade per day."""
-    print(f"\n[LONDON] {datetime.now().strftime('%H:%M')} — Killzone check")
+    print(f"\n[LONDON] {ist_str('%H:%M')} — Killzone check")
     try:
         safe, reason = safe_to_trade()
         if not safe:
@@ -1735,7 +1742,7 @@ def run_smc_agent(regime):
         print(f"  [SMC_AGENT] DB has open position — skipping")
         return
 
-    print(f"\n[SMC_AGENT] {datetime.now().strftime('%H:%M')} — {regime} market")
+    print(f"\n[SMC_AGENT] {ist_str('%H:%M')} — {regime} market")
     try:
         from agents.orchestrator import Orchestrator
         import yfinance as yf
@@ -1835,7 +1842,7 @@ def run_poc_single(regime):
         print(f"  [POC_SINGLE] \u23f8\ufe0f PAUSED - skipping (auto-paused for low win rate)")
         return
     """Run POC Single Candle strategy — fires on every closed 5min candle."""
-    print(f"\n[POC_SINGLE] {datetime.now().strftime('%H:%M')} — {regime} market")
+    print(f"\n[POC_SINGLE] {ist_str('%H:%M')} — {regime} market")
     try:
         import yfinance as yf
         df = yf.download("GC=F", period="2d", interval="5m", auto_adjust=True, progress=False)
@@ -1964,7 +1971,7 @@ def run_poc_5m(regime):
         print(f"  [POC_5M] \u23f8\ufe0f PAUSED - skipping (auto-paused for low win rate)")
         return
     """Run POC 5min candle crossover check."""
-    print(f"\n[POC_5M] {datetime.now().strftime('%H:%M')} — {regime} market")
+    print(f"\n[POC_5M] {ist_str('%H:%M')} — {regime} market")
     try:
         df = fetch_5m_data()
         if df.empty or len(df) < poc_5m.min_periods:
@@ -2064,7 +2071,7 @@ def run_poc_5m(regime):
 
 
 def run_once():
-    now = datetime.now().strftime("%Y-%m-%d %H:%M")
+    now = ist_str("%Y-%m-%d %H:%M")
     print(f"\n{'='*55}")
     print(f"[{now}] Gold Auto-Trader v3.0")
     print(f"  Gen: {brain.params['generation']} | Episode: {brain.params['episode']}")
@@ -2086,6 +2093,7 @@ def run_once():
         run_london(regime)
         run_poc_5m(regime)
         run_poc_single(regime)
+        run_ema50_trend(regime)
         run_smc_agent(regime)
         report = broker.status_report()
         print(f"\n  Portfolio: ${report['portfolio_value']:,.2f} | PnL: ${report['total_pnl']:+.2f} | Trades: {report['total_trades']}")
@@ -2200,6 +2208,7 @@ def run_once():
         run_london(regime)
         run_poc_5m(regime)
         run_poc_single(regime)
+        run_ema50_trend(regime)
 
         print(f"\n  Portfolio: ${portfolio:,.2f} | PnL: ${report['total_pnl']:+.2f} | Trades: {report['total_trades']}")
 
@@ -2297,6 +2306,138 @@ def run_hourly_engine(regime):
         traceback.print_exc()
 
 
+EMA50_SESSION_WINDOWS_UTC = [(7, 16), (12, 21)]  # London 07:00-16:00 UTC, NY 12:00-21:00 UTC
+
+
+def _in_london_or_ny_session() -> bool:
+    hour = datetime.now(timezone.utc).hour
+    return any(start <= hour < end for start, end in EMA50_SESSION_WINDOWS_UTC)
+
+
+def get_h1_resilient() -> pd.DataFrame:
+    """
+    Fetch 1H XAUUSD candles without depending on a single data source.
+    Tries yfinance first (GC=F futures), then Twelve Data (if an API key is
+    configured) as a fallback. Yahoo Finance is known to rate-limit or
+    silently return empty frames when called from some cloud-hosting IP
+    ranges (Railway included) — without a fallback that starves every
+    strategy that needs OHLC data with no visible error.
+    """
+    try:
+        df = get_h1()
+        if not df.empty and len(df) >= 60:
+            return df
+        print(f"  [EMA50] yfinance returned {len(df)} bars — trying Twelve Data fallback")
+    except Exception as e:
+        print(f"  [EMA50] yfinance error: {e} — trying Twelve Data fallback")
+
+    api_key = os.environ.get("TWELVE_DATA_API_KEY", "")
+    if not api_key:
+        print("  [EMA50] No TWELVE_DATA_API_KEY set — cannot use fallback data source")
+        return pd.DataFrame()
+    try:
+        import requests
+        resp = requests.get(
+            "https://api.twelvedata.com/time_series",
+            params={"symbol": "XAU/USD", "interval": "1h", "outputsize": 200,
+                    "apikey": api_key, "format": "JSON"},
+            timeout=10,
+        )
+        data = resp.json()
+        if "values" not in data:
+            print(f"  [EMA50] Twelve Data error: {data.get('message', data)}")
+            return pd.DataFrame()
+        df = pd.DataFrame(data["values"])
+        df = df.rename(columns={"datetime": "timestamp"})
+        df["timestamp"] = pd.to_datetime(df["timestamp"])
+        df = df.set_index("timestamp").sort_index()
+        for col in ["open", "high", "low", "close"]:
+            df[col] = pd.to_numeric(df[col])
+        df.columns = [c.capitalize() for c in df.columns]
+        df = df.dropna()
+        print(f"  [EMA50] Twelve Data fallback: {len(df)} H1 bars")
+        return df
+    except Exception as e:
+        print(f"  [EMA50] Twelve Data fallback failed: {e}")
+        return pd.DataFrame()
+
+
+def run_ema50_trend(regime):
+    """
+    Simplified, low-restriction XAUUSD trend-following fallback strategy.
+    Guarantees the bot still trades even if every other signal-gated
+    strategy stays silent:
+      - price above EMA50 (1H) -> LONG, below -> SHORT
+      - stop = 1.5x ATR(14), target = 2R (2x the stop distance)
+      - only during London (07:00-16:00 UTC) or NY (12:00-21:00 UTC) sessions
+      - still respects the kill switch, circuit breaker, and one-position-
+        at-a-time rule — it is a simpler entry filter, not a bypass of the
+        bot's risk controls.
+    """
+    name = "EMA50_TREND"
+    if is_strategy_paused(name):
+        print(f"  [{name}] ⏸️ PAUSED - skipping (auto-paused for low win rate)")
+        return
+    if is_kill_switch_active():
+        return
+    if not _in_london_or_ny_session():
+        print(f"  [{name}] Outside London/NY session — skipping")
+        return
+    if has_pos() or db_has_pos():
+        print(f"  [{name}] Position already open — skipping")
+        return
+
+    print(f"\n[{name}] {ist_str('%H:%M')} — {regime} market")
+    try:
+        df = get_h1_resilient()
+        if df.empty or len(df) < 55:
+            print(f"  [{name}] Not enough H1 data — skipping")
+            return
+
+        price = float(df["Close"].iloc[-1])
+        ema50 = float(df["Close"].ewm(span=50, adjust=False).mean().iloc[-1])
+        atr   = float((df["High"] - df["Low"]).rolling(14).mean().iloc[-1])
+        if not atr or atr != atr:  # NaN guard
+            print(f"  [{name}] ATR unavailable — skipping")
+            return
+
+        side = "LONG" if price > ema50 else "SHORT"
+        print(f"  [{name}] Price=${price:,.2f} EMA50=${ema50:,.2f} ATR={atr:.2f} -> {side}")
+
+        cb_safe, cb_reason = circuit_breaker_safe(price)
+        if not cb_safe:
+            print(f"  [{name}] ⛔ {cb_reason}")
+            return
+
+        sl_pct = (atr * 1.5) / price
+        tp_pct = sl_pct * 2  # 2R target: reward is 2x the initial risk
+
+        pos = broker.open_position(GOLD_TICKER, side, get_streak_adjusted_lot_size(name), sl_pct, tp_pct)
+        brain.record_trade({
+            "trade_id": pos.id, "symbol": GOLD_TICKER, "side": side,
+            "open_price": pos.open_fill.price_final, "quantity": pos.quantity,
+            "fees": pos.open_fill.fee_amt, "open_time": pos.open_time,
+            "market_conditions": {"regime": regime, "strategy": name, "ema50": round(ema50, 2), "atr": round(atr, 2)},
+        })
+        save_memory("open_positions", {pos.id: {
+            "id": pos.id, "symbol": GOLD_TICKER, "side": side,
+            "qty": pos.quantity, "open_price": pos.open_fill.price_final,
+            "stop_loss": pos.stop_loss, "take_profit": pos.take_profit,
+            "open_time": pos.open_time,
+        }})
+        print(f"  [{name}] → Opened {side} at ${pos.open_fill.price_final:,.2f} | "
+              f"SL=${pos.stop_loss:,.2f} | TP=${pos.take_profit:,.2f}")
+        try:
+            notify_trade_opened(side=side, price=pos.open_fill.price_final, sl=pos.stop_loss,
+                                 tp=pos.take_profit, qty=pos.quantity, strategy=name)
+        except Exception as _ne:
+            print(f"  [Notifier] {_ne}")
+    except Exception as e:
+        import traceback
+        print(f"  [{name}] Error: {e}")
+        traceback.print_exc()
+
+
 def tick_monitor_loop():
     """Runs continuously in a daemon thread, checking stops/take-profits every
     1 second instead of waiting for the 5-minute loop() cadence, so exits are
@@ -2309,6 +2450,42 @@ def tick_monitor_loop():
             print(f"  [TickMonitor] Error: {e}")
 
 
+def log_cycle_diagnostics(poc_counter: int, regime: str):
+    """Prints a summary of every gate the bot checks this cycle, so a glance
+    at the Railway logs shows exactly why trades did or didn't fire —
+    instead of having to infer it from scattered per-strategy prints."""
+    try:
+        save_memory("last_regime", {"regime": regime, "updated_at": datetime.now(timezone.utc).isoformat()})
+    except Exception:
+        pass
+    try:
+        ks_active = is_kill_switch_active()
+        cb_status = cb.get_status()
+        news_safe, news_reason = safe_to_trade()
+        tick = feed.get_price(GOLD_TICKER)
+        report = broker.status_report()
+        print(f"\n{'='*70}")
+        print(f"  CYCLE #{poc_counter} — {ist_str()}")
+        print(f"  Gold price      : ${tick['price']:,.2f} (source: {tick['source']})")
+        print(f"  Regime          : {regime}")
+        print(f"  Session         : {'London/NY (EMA50 eligible)' if _in_london_or_ny_session() else 'outside London/NY'}")
+        print(f"  Kill switch     : {'🛑 ACTIVE — all trading halted' if ks_active else 'off'}")
+        print(f"  Circuit breaker : daily_loss={cb_status['daily_loss_pct']}% (max {cb_status['max_daily_pct']}%) | "
+              f"weekly_loss={cb_status['weekly_loss_pct']}% (max {cb_status['max_weekly_pct']}%) | "
+              f"triggered_today={cb_status['triggered_today']} | triggered_week={cb_status['triggered_week']} | "
+              f"paused_until={cb_status['paused_until']}")
+        print(f"  News guard      : {'safe' if news_safe else f'BLOCKED — {news_reason}'}")
+        print(f"  Portfolio       : ${report['portfolio_value']:,.2f} | Open positions: {len(report['open_positions'])} | "
+              f"Total trades: {report['total_trades']} | Win rate: {report['win_rate_pct']}%")
+        print(f"  Strategies this cycle: POC={'yes' if regime in ('RANGING','CHOPPY') else 'no (regime)'}, "
+              f"LONDON=yes, POC_5M=yes, POC_SINGLE=yes, HOURLY_ENGINE=yes, "
+              f"EMA50_TREND={'yes' if _in_london_or_ny_session() else 'no (session)'}, "
+              f"SMC_AGENT=every 4h (run_once)")
+        print(f"{'='*70}")
+    except Exception as e:
+        print(f"  [Diagnostics] Error: {e}")
+
+
 def loop():
     poc_counter = 0
     while True:
@@ -2316,6 +2493,7 @@ def loop():
         poc_counter += 1
 
         regime = get_regime()
+        log_cycle_diagnostics(poc_counter, regime)
 
         # Manual kill switch — instant pause of all trading
         if is_kill_switch_active():
@@ -2333,6 +2511,7 @@ def loop():
         run_poc_5m(regime)
         run_poc_single(regime)
         run_hourly_engine(regime)
+        run_ema50_trend(regime)
 
         try:
             process_pending_sl_reviews()
