@@ -128,6 +128,11 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
 .netnode.core{border-color:var(--cyan);color:var(--cyan)}
 .netnode.market{border-color:var(--gold);color:var(--gold)}
 .netnode.risk{border-color:var(--purple);color:var(--purple)}
+.netnode{transition:box-shadow 0.3s,transform 0.3s}
+.netnode:hover{box-shadow:0 0 12px currentColor;transform:translate(-50%,-50%) scale(1.08);z-index:3}
+.netsvg{position:absolute;top:0;left:0;width:100%;height:100%;z-index:1;pointer-events:none;overflow:visible}
+.netline{stroke-width:0.3;fill:none;stroke-linecap:round;opacity:0.55;stroke-dasharray:1.2 2.4;animation:netflow 1.6s linear infinite}
+@keyframes netflow{to{stroke-dashoffset:-3.6}}
 .execrow{display:flex;justify-content:space-between;align-items:center;padding:4px 0;border-bottom:1px solid var(--border);font-size:9px}
 .complog{font-size:8.5px;color:var(--text2);padding:3px 0;border-bottom:1px solid var(--border);display:flex;gap:6px}
 .complog .ctime{color:var(--text3);flex-shrink:0;font-family:"JetBrains Mono",monospace}
@@ -871,22 +876,76 @@ function loadTermAgentSnapshot() {
 }
 
 // ── Terminal dashboard: Core Strategy Coordinator (Agent 0) ────────
+var NET_COLORS={core:"#00d4ff",market:"#ffd700",risk:"#b44dff"};
+
 function buildNetGraph() {
   var wrap=document.getElementById("t-netgraph"); if(!wrap) return;
-  var r=95, cx=50, cy=50; // percent-based positions within the wrap
   var n=AGENTS_DATA.length;
+  var svgNS="http://www.w3.org/2000/svg";
+  var svg=document.createElementNS(svgNS,"svg");
+  svg.setAttribute("viewBox","0 0 100 100");
+  svg.setAttribute("preserveAspectRatio","none");
+  svg.classList.add("netsvg");
+
+  var defs=document.createElementNS(svgNS,"defs");
+  var filter=document.createElementNS(svgNS,"filter");
+  filter.setAttribute("id","neonglow");
+  filter.setAttribute("x","-60%"); filter.setAttribute("y","-60%");
+  filter.setAttribute("width","220%"); filter.setAttribute("height","220%");
+  var blur=document.createElementNS(svgNS,"feGaussianBlur");
+  blur.setAttribute("stdDeviation","1.1"); blur.setAttribute("result","blur");
+  var merge=document.createElementNS(svgNS,"feMerge");
+  ["blur","SourceGraphic"].forEach(function(ref){
+    var mn=document.createElementNS(svgNS,"feMergeNode"); mn.setAttribute("in",ref); merge.appendChild(mn);
+  });
+  filter.appendChild(blur); filter.appendChild(merge); defs.appendChild(filter); svg.appendChild(defs);
+
   AGENTS_DATA.forEach(function(a,i){
     var angle=(i/n)*2*Math.PI - Math.PI/2;
-    var x=cx+ (r*0.9) * Math.cos(angle) * 0.42 + 50 - 50;
     var left=50+42*Math.cos(angle);
     var top=50+42*Math.sin(angle);
+    var color=NET_COLORS[a.t]||NET_COLORS.core;
+
+    // Floating neon thread from this agent to the coordinator core
+    var line=document.createElementNS(svgNS,"line");
+    line.setAttribute("x1",left); line.setAttribute("y1",top);
+    line.setAttribute("x2",50);   line.setAttribute("y2",50);
+    line.setAttribute("class","netline");
+    line.setAttribute("stroke",color);
+    line.setAttribute("filter","url(#neonglow)");
+    line.style.animationDelay=(-(i%5)*0.6)+"s";
+    svg.appendChild(line);
+
+    // A small pulse of "energy" traveling along the thread toward the core
+    var pulse=document.createElementNS(svgNS,"circle");
+    pulse.setAttribute("r","0.9");
+    pulse.setAttribute("fill",color);
+    pulse.setAttribute("filter","url(#neonglow)");
+    var animX=document.createElementNS(svgNS,"animate");
+    animX.setAttribute("attributeName","cx");
+    animX.setAttribute("values",left+";50;"+left);
+    animX.setAttribute("dur",(3+i%4)+"s");
+    animX.setAttribute("begin",(-(i%5)*0.6)+"s");
+    animX.setAttribute("repeatCount","indefinite");
+    var animY=document.createElementNS(svgNS,"animate");
+    animY.setAttribute("attributeName","cy");
+    animY.setAttribute("values",top+";50;"+top);
+    animY.setAttribute("dur",(3+i%4)+"s");
+    animY.setAttribute("begin",(-(i%5)*0.6)+"s");
+    animY.setAttribute("repeatCount","indefinite");
+    pulse.appendChild(animX); pulse.appendChild(animY);
+    svg.appendChild(pulse);
+
     var node=document.createElement("div");
     node.className="netnode "+a.t;
     node.style.left=left+"%";
     node.style.top=top+"%";
+    node.style.borderColor=color; node.style.color=color;
     node.textContent=a.n.replace("_AGENT","").replace("_"," ");
     wrap.appendChild(node);
   });
+
+  wrap.insertBefore(svg, wrap.firstChild);
 }
 
 function loadTermCoordinator() {
