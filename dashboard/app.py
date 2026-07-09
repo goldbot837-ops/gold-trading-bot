@@ -1012,6 +1012,15 @@ def tpsl_status():
     except Exception as e:
         return jsonify({"tpsl": [], "error": str(e)})
 
+@app.route("/scale-status")
+def scale_status():
+    """Real pending scale-in plan (PositionScalingAgent), if any."""
+    try:
+        pending = safe_load_memory("pending_scale_in", {})
+        return jsonify(pending or {"pending": False})
+    except Exception as e:
+        return jsonify({"pending": False, "error": str(e)})
+
 @app.route("/daily-summary")
 def daily_summary():
     # Real portfolio state from the shared broker — same object the

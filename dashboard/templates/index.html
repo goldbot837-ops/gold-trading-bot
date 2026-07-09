@@ -425,60 +425,53 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
         </div>
         <div class="card">
           <div class="ct">DXY Correlation</div>
-          <div id="dxy-val" style="font-family:Orbitron,monospace;font-size:18px;font-weight:700;color:var(--red)">+0.3%</div>
-          <div style="font-size:9px;color:var(--text3);margin-top:4px">Dollar strengthening</div>
-          <div style="margin-top:6px;font-size:9px">Gold impact: <span class="neg">BEARISH</span></div>
-          <div style="margin-top:4px;font-size:9px;color:var(--text3)">Threshold: ±0.3% · Auto-evolving</div>
+          <div id="dxy-val" style="font-family:Orbitron,monospace;font-size:18px;font-weight:700">--</div>
+          <div style="font-size:9px;color:var(--text3);margin-top:4px" id="dxy-reason">Loading...</div>
+          <div style="margin-top:6px;font-size:9px" id="dxy-impact">Gold impact: --</div>
+          <div style="margin-top:4px;font-size:9px;color:var(--text3)">Auto-evolving threshold</div>
         </div>
         <div class="card">
           <div class="ct">Weekly Bias</div>
-          <div id="wb-bias" style="font-family:Orbitron,monospace;font-size:18px;font-weight:700;color:var(--red)">BEARISH</div>
-          <div style="font-size:9px;color:var(--text3);margin-top:4px">BSL taken this week</div>
-          <div style="margin-top:6px;font-size:9px">Target: <span class="neg" id="wb-target">SSL ~$3,960</span></div>
-          <div style="margin-top:4px;font-size:9px;color:var(--text3)">Confidence: <span id="wb-conf" class="gld">75%</span></div>
+          <div id="wb-bias" style="font-family:Orbitron,monospace;font-size:18px;font-weight:700">--</div>
+          <div style="font-size:9px;color:var(--text3);margin-top:4px" id="wb-reason">Loading...</div>
+          <div style="margin-top:6px;font-size:9px">Confidence: <span id="wb-conf" class="gld">--</span></div>
         </div>
       </div>
       <div class="g3" style="margin-bottom:10px">
         <div class="card">
+          <div class="ct">Silver / Oil / VIX Context</div>
+          <div style="font-size:9px;color:var(--text3);margin-bottom:6px">Advisory only — never blocks a trade, unlike DXY.</div>
+          <div id="macro-context" style="display:flex;flex-direction:column;gap:5px">Loading...</div>
+        </div>
+        <div class="card">
           <div class="ct">Volume Confirmation</div>
-          <div style="font-family:Orbitron,monospace;font-size:18px;font-weight:700" id="vol-ratio">1.2x</div>
+          <div style="font-family:Orbitron,monospace;font-size:18px;font-weight:700" id="vol-ratio">--</div>
           <div style="font-size:9px;color:var(--text3);margin-top:4px">vs 20-bar average</div>
-          <div style="margin-top:6px;font-size:9px">Threshold: <span class="neu" id="vol-thresh">1.5x</span> (auto-evolved)</div>
-          <div style="margin-top:4px" id="vol-status"><span class="bdg br">BELOW THRESHOLD</span></div>
+          <div style="margin-top:6px;font-size:9px" id="vol-status">--</div>
         </div>
         <div class="card">
           <div class="ct">Volatility Filter</div>
-          <div style="font-family:Orbitron,monospace;font-size:18px;font-weight:700;color:var(--green)" id="vf-status">CLEAR</div>
-          <div style="font-size:9px;color:var(--text3);margin-top:4px">Wait time: 15min after open</div>
-          <div style="margin-top:6px;font-size:9px;color:var(--text3)">London: <span class="pos">Past trap zone</span></div>
-          <div style="margin-top:2px;font-size:9px;color:var(--text3)">NY: <span class="pos">Past trap zone</span></div>
-        </div>
-        <div class="card">
-          <div class="ct">Position Scaling</div>
-          <div id="scale-status" style="font-size:9px;color:var(--text3)">No pending scale-in</div>
-          <div style="margin-top:6px;font-size:9px;color:var(--text3)">Confirm R: <span class="neu">0.5R</span></div>
-          <div style="font-size:9px;color:var(--text3)">First lot: <span>50%</span> · Second: <span>50%</span></div>
+          <div style="font-family:Orbitron,monospace;font-size:18px;font-weight:700" id="vf-status">--</div>
+          <div style="font-size:9px;color:var(--text3);margin-top:4px" id="vf-reason">Loading...</div>
         </div>
       </div>
-      <div class="g2">
+      <div class="g3">
         <div class="card">
           <div class="ct">Market Conditions</div>
-          <div style="display:flex;flex-direction:column;gap:5px" id="mkt-cond-list">
-            <div style="display:flex;justify-content:space-between;font-size:9px"><span style="color:var(--text3)">Session</span><span class="neu">LONDON</span></div>
-            <div style="display:flex;justify-content:space-between;font-size:9px"><span style="color:var(--text3)">Spread</span><span class="pos">NORMAL</span></div>
-            <div style="display:flex;justify-content:space-between;font-size:9px"><span style="color:var(--text3)">Liquidity</span><span class="pos">CLEAR</span></div>
-            <div style="display:flex;justify-content:space-between;font-size:9px"><span style="color:var(--text3)">ATR</span><span id="mkt-atr">$15.65</span></div>
-          </div>
+          <div style="display:flex;flex-direction:column;gap:5px" id="mkt-cond-list">Loading...</div>
         </div>
         <div class="card">
           <div class="ct">Psychology State Detail</div>
           <div style="display:flex;flex-direction:column;gap:5px">
-            <div style="display:flex;justify-content:space-between;font-size:9px"><span style="color:var(--text3)">State</span><span class="gld" id="psych-st">CONFIDENT</span></div>
-            <div style="display:flex;justify-content:space-between;font-size:9px"><span style="color:var(--text3)">Size multiplier</span><span id="psych-sz">1.0x</span></div>
-            <div style="display:flex;justify-content:space-between;font-size:9px"><span style="color:var(--text3)">Min R:R required</span><span id="psych-rr">1.5</span></div>
-            <div style="display:flex;justify-content:space-between;font-size:9px"><span style="color:var(--text3)">Drawdown</span><span class="neg" id="psych-dd">0.14%</span></div>
-            <div style="display:flex;justify-content:space-between;font-size:9px"><span style="color:var(--text3)">Consecutive losses</span><span id="psych-cl">0</span></div>
+            <div style="display:flex;justify-content:space-between;font-size:9px"><span style="color:var(--text3)">State</span><span class="gld" id="psych-st">--</span></div>
+            <div style="display:flex;justify-content:space-between;font-size:9px"><span style="color:var(--text3)">Size multiplier</span><span id="psych-sz">--</span></div>
+            <div style="display:flex;justify-content:space-between;font-size:9px"><span style="color:var(--text3)">Min R:R required</span><span id="psych-rr">--</span></div>
+            <div style="display:flex;justify-content:space-between;font-size:9px"><span style="color:var(--text3)">Consecutive losses</span><span id="psych-cl">--</span></div>
           </div>
+        </div>
+        <div class="card">
+          <div class="ct">Position Scaling</div>
+          <div id="scale-status" style="font-size:9px;color:var(--text3)">Loading...</div>
         </div>
       </div>
     </div>
@@ -724,6 +717,7 @@ function sp(name, el) {
   if(target){ target.style.display="block"; target.classList.add("on"); }
   el.classList.add("on");
   if (name==="agents") { buildAgents(); loadAgents(); loadMonitor(); loadSharedKnowledge(); }
+  if (name==="market") { loadMarketPanel(); }
   if (name==="strat") { loadStratStatus(); loadTuneRecs(); loadProbeStatus(); loadSelfRules(); loadStrategyLibrary(); loadArbitrationStatus(); loadSelectorLast(); loadTPSLStatus(); loadTradeManagerStatus(); loadTradeRationale(); }
   if (name==="brain") { loadLessons(); loadMLReadiness(); loadPerformanceMetrics(); }
   if (name==="log") { loadTrades(); loadMonitorLog(); }
@@ -1224,6 +1218,77 @@ function loadSelectorLast() {
       html+="</div>";
     }
     el.innerHTML=html;
+  }).catch(function(){});
+}
+
+function loadMarketPanel() {
+  fetch("/agent-snapshot").then(function(r){return r.json()}).then(function(d){
+    if(!d || !d.time) return;
+    var mtf=d.mtf||{}, corr=d.correlation||{}, wb=d.weekly_bias||{}, vol=d.volume||{},
+        vf=d.volatility_filter||{}, mc=d.market_conditions||{}, psych=d.psychology||{};
+
+    var aligns=mtf.alignments||[];
+    var rowIds={"Daily":"mtf-d","4H":"mtf-4h","1H":"mtf-1h"};
+    aligns.forEach(function(a){
+      var parts=a.split(": "); var tf=parts[0], bias=parts[1]||"NEUTRAL";
+      var id=rowIds[tf]; if(!id) return;
+      var el=document.getElementById(id); if(!el) return;
+      var col=bias==="BULLISH"?"var(--green)":bias==="BEARISH"?"var(--red)":"var(--cyan)";
+      el.style.background=col;
+      el.style.width=(bias==="NEUTRAL"?"40%":"85%");
+      var lbl=el.parentElement.nextElementSibling;
+      if(lbl){lbl.textContent=bias;lbl.style.color=col;}
+    });
+
+    var dxyEl=document.getElementById("dxy-val");
+    if(dxyEl){dxyEl.textContent=(corr.dxy_change!=null?corr.dxy_change+"%":"--");dxyEl.style.color=corr.dxy_bias==="STRONG_USD"?"var(--red)":corr.dxy_bias==="WEAK_USD"?"var(--green)":"var(--cyan)";}
+    var dxyReason=document.getElementById("dxy-reason"); if(dxyReason) dxyReason.textContent=corr.reason||"--";
+    var dxyImpact=document.getElementById("dxy-impact"); if(dxyImpact) dxyImpact.textContent="Bias: "+(corr.dxy_bias||"NEUTRAL");
+
+    var wbBias=document.getElementById("wb-bias");
+    if(wbBias){wbBias.textContent=wb.bias||"--";wbBias.style.color=wb.bias==="BULLISH"?"var(--green)":wb.bias==="BEARISH"?"var(--red)":"var(--cyan)";}
+    var wbReason=document.getElementById("wb-reason"); if(wbReason) wbReason.textContent=wb.reason||"--";
+    var wbConf=document.getElementById("wb-conf"); if(wbConf) wbConf.textContent=(wb.confidence||0)+"%";
+
+    var macroEl=document.getElementById("macro-context");
+    if(macroEl){
+      function row(label,val,cls){return "<div style='display:flex;justify-content:space-between;font-size:9px'><span style='color:var(--text3)'>"+label+"</span><span class='"+cls+"'>"+val+"</span></div>";}
+      var silverCls=corr.silver_bias==="DIVERGENCE"?"neg":corr.silver_bias==="ALIGNED"?"pos":"neu";
+      var vixCls=corr.vix_bias==="RISK_OFF"?"pos":corr.vix_bias==="RISK_ON"?"neg":"neu";
+      macroEl.innerHTML =
+        row("Silver", (corr.silver_change!=null?corr.silver_change+"% ":"--")+"("+(corr.silver_bias||"NEUTRAL")+")", silverCls) +
+        row("Oil", (corr.oil_change!=null?corr.oil_change+"% ":"--")+"("+(corr.oil_trend||"NEUTRAL")+")", "neu") +
+        row("VIX", (corr.vix_change!=null?corr.vix_change+"% ":"--")+"("+(corr.vix_bias||"NEUTRAL")+")", vixCls);
+    }
+
+    var volRatio=document.getElementById("vol-ratio"); if(volRatio) volRatio.textContent=(vol.volume_ratio||0)+"x";
+    var volStatus=document.getElementById("vol-status");
+    if(volStatus) volStatus.innerHTML="<span class='bdg "+(vol.confirmed?"bg":"br")+"'>"+(vol.confirmed?"CONFIRMED":"BELOW THRESHOLD")+"</span> <span style='color:var(--text3)'>"+(vol.reason||"")+"</span>";
+
+    var vfStatus=document.getElementById("vf-status");
+    if(vfStatus){vfStatus.textContent=vf.allow?"CLEAR":"BLOCKED";vfStatus.style.color=vf.allow?"var(--green)":"var(--red)";}
+    var vfReason=document.getElementById("vf-reason"); if(vfReason) vfReason.textContent=vf.reason||"--";
+
+    var mktCondEl=document.getElementById("mkt-cond-list");
+    if(mktCondEl){
+      var spread=mc.estimated_spread!=null?"$"+mc.estimated_spread.toFixed(2):"--";
+      var warnings=mc.warnings||[];
+      var html="<div style='display:flex;justify-content:space-between;font-size:9px'><span style='color:var(--text3)'>Allow</span><span class='"+(mc.allow?"pos":"neg")+"'>"+(mc.allow?"CLEAR":"BLOCKED")+"</span></div>";
+      html+="<div style='display:flex;justify-content:space-between;font-size:9px'><span style='color:var(--text3)'>Est. spread</span><span class='neu'>"+spread+"</span></div>";
+      if(warnings.length) warnings.forEach(function(w){html+="<div style='font-size:8.5px;color:var(--gold);margin-top:2px'>⚠ "+w+"</div>";});
+      mktCondEl.innerHTML=html;
+    }
+
+    var psychSt=document.getElementById("psych-st"); if(psychSt) psychSt.textContent=psych.state||"--";
+    var psychSz=document.getElementById("psych-sz"); if(psychSz) psychSz.textContent=(psych.size_multiplier||1.0)+"x";
+    var psychRr=document.getElementById("psych-rr"); if(psychRr) psychRr.textContent=psych.min_rr||"--";
+    var psychCl=document.getElementById("psych-cl"); if(psychCl) psychCl.textContent=psych.reason&&psych.reason.match(/Consecutive losses: (\d+)/)?psych.reason.match(/Consecutive losses: (\d+)/)[1]:"--";
+  }).catch(function(){});
+
+  fetch("/scale-status").then(function(r){return r.json()}).then(function(d){
+    var el=document.getElementById("scale-status"); if(!el) return;
+    if(!d.pos_id){el.textContent="No pending scale-in";return;}
+    el.innerHTML="Pending on <b>"+d.pos_id+"</b> · confirm at "+d.confirm_level+" · second lot "+d.second_lot+" (side "+d.side+")";
   }).catch(function(){});
 }
 
