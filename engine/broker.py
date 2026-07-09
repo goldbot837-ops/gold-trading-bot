@@ -162,6 +162,71 @@ class HonestBroker:
         self._sync_positions_to_db()
         return pos
 
+    def close_partial(self, pos_id, fraction=0.5, reason="partial_tp"):
+        """
+        Closes `fraction` of an open position now, realizing proportional
+        PnL and cash, while the remainder stays open under the same stop
+        and target — used for scaling out (e.g. take 50% off at 1.5R and
+        let the rest run to the original take-profit).
+
+        Returns a new, separately-tracked CLOSED Position representing just
+        the closed slice, so it gets its own row in trade history/stats.
+        The original position's quantity (and its share of the original
+        entry fill's notional/fee) is reduced in place, so a later full
+        close (or another partial) computes PnL correctly on what's left.
+        """
+        pos = self.positions[pos_id]
+        if not (0 < fraction < 1):
+            raise ValueError(f"fraction must be between 0 and 1 (exclusive), got {fraction}")
+
+        tick   = self.feed.get_price(pos.symbol)
+        raw_px = tick["price"]
+        partial_qty = pos.quantity * fraction
+
+        if pos.side == "LONG":
+            fill       = self._apply_fill(raw_px, "SELL", partial_qty, tick["source"], tick["fetched_at"])
+            proceeds   = fill.notional - fill.fee_amt
+            cost_basis = (pos.open_fill.notional + pos.open_fill.fee_amt) * fraction
+            pnl        = proceeds - cost_basis
+            self.cash += proceeds
+        elif pos.side == "SHORT":
+            fill      = self._apply_fill(raw_px, "BUY", partial_qty, tick["source"], tick["fetched_at"])
+            entry_val = pos.open_fill.price_final * partial_qty
+            exit_val  = fill.price_final * partial_qty
+            pnl       = entry_val - exit_val - fill.fee_amt - (pos.open_fill.fee_amt * fraction)
+            self.cash += (pos.open_fill.notional * fraction) + pnl
+        else:
+            raise ValueError(f"Invalid side: {pos.side}")
+
+        partial_open_fill = Fill(
+            price_raw=pos.open_fill.price_raw, slippage_amt=round(pos.open_fill.slippage_amt * fraction, 6),
+            fee_amt=round(pos.open_fill.fee_amt * fraction, 6), price_final=pos.open_fill.price_final,
+            direction=pos.open_fill.direction, quantity=round(partial_qty, 8),
+            notional=round(pos.open_fill.notional * fraction, 6),
+            source=pos.open_fill.source, fetched_at=pos.open_fill.fetched_at,
+        )
+        partial_pos = Position(
+            id=f"{pos.id}_p{str(uuid.uuid4())[:6]}", symbol=pos.symbol, side=pos.side,
+            quantity=round(partial_qty, 8), open_fill=partial_open_fill, open_time=pos.open_time,
+            stop_loss=pos.stop_loss, take_profit=pos.take_profit,
+            close_fill=fill, close_time=tick["fetched_at"], pnl=round(pnl, 6),
+            status="CLOSED", close_reason=reason,
+        )
+        self.closed_trades.append(partial_pos)
+
+        remaining_fraction = 1 - fraction
+        pos.quantity                = round(pos.quantity - partial_qty, 8)
+        pos.open_fill.notional      = round(pos.open_fill.notional * remaining_fraction, 6)
+        pos.open_fill.fee_amt       = round(pos.open_fill.fee_amt * remaining_fraction, 6)
+        pos.open_fill.slippage_amt  = round(pos.open_fill.slippage_amt * remaining_fraction, 6)
+        pos.open_fill.quantity      = pos.quantity
+
+        if self.cash > self.peak_capital:
+            self.peak_capital = self.cash
+        self._save_state()
+        self._sync_positions_to_db()
+        return partial_pos
+
     def check_stops(self):
         closed = []
         for pos_id in list(self.positions.keys()):

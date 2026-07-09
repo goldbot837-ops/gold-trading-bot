@@ -742,6 +742,12 @@ def _check_and_save_stops_impl():
         tag = "PROFIT" if c.pnl > 0 else "LOSS"
         print(f"  → Stop/Target hit | {c.side} | PnL: ${c.pnl:+.2f} ({tag})")
         save_record(c)
+        try:
+            notify_trade_closed(side=c.side, open_price=c.open_fill.price_final,
+                                 close_price=c.close_fill.price_final, pnl=c.pnl or 0,
+                                 reason=c.close_reason or "unknown", strategy=get_strategy_for_trade(c.id))
+        except Exception as nce:
+            print(f"  [Notifier] Close notification error: {nce}")
         if c.close_reason == "stop_loss":
             queue_stop_loss_for_review(c)
         try:
@@ -833,6 +839,49 @@ def _check_and_save_stops_impl():
                         print(f"  [RuleRetest] Recorded probe outcome for {strategy_name_for_cluster} {probe_rule_type}='{probe_rule_value}': PnL ${c.pnl:.2f}")
             except Exception as ste:
                 print(f"  [SelfTune] Hook error: {ste}")
+
+            # Self-evolving agent thresholds: CorrelationAgent, WeeklyBiasAgent,
+            # VolumeAgent, MTFAgent, VolatilityFilterAgent, RiskAgent, and
+            # COTAgent all have real evolve() methods that adjust their own
+            # thresholds from outcomes, but until now nothing ever called
+            # them — they've been dormant since they were written. Only
+            # SMC_AGENT trades carry this per-agent context (set at open
+            # time in run_smc_agent), since these agents only run inside
+            # the Orchestrator.
+            try:
+                evo_ctx = get_entry_context_for_trade(c.id)
+                outcome = "WIN" if (c.pnl or 0) > 0 else "LOSS"
+                side = c.side
+
+                if evo_ctx.get("dxy_change") is not None:
+                    from agents.correlation_agent import CorrelationAgent
+                    CorrelationAgent().evolve(evo_ctx["dxy_change"], side, outcome)
+
+                if evo_ctx.get("weekly_confidence") is not None:
+                    from agents.weekly_bias_agent import WeeklyBiasAgent
+                    WeeklyBiasAgent().evolve(evo_ctx["weekly_confidence"], evo_ctx.get("weekly_bias", "NEUTRAL"), outcome)
+
+                if evo_ctx.get("volume_ratio") is not None:
+                    from agents.volume_agent import VolumeAgent
+                    VolumeAgent().evolve(evo_ctx["volume_ratio"], outcome)
+
+                if evo_ctx.get("mtf_score") is not None:
+                    from agents.mtf_agent import MTFAgent
+                    MTFAgent().evolve(evo_ctx["mtf_score"], outcome)
+
+                if evo_ctx.get("vol_filter_minutes") is not None:
+                    from agents.volatility_filter_agent import VolatilityFilterAgent
+                    VolatilityFilterAgent().evolve(evo_ctx["vol_filter_minutes"], outcome)
+
+                if evo_ctx.get("rr") is not None:
+                    from agents.risk_agent import RiskAgent
+                    RiskAgent().evolve(evo_ctx["rr"], outcome)
+
+                if evo_ctx.get("cot_net_change") is not None:
+                    from agents.cot_agent import COTAgent
+                    COTAgent().evolve(evo_ctx["cot_net_change"], evo_ctx.get("cot_bias", "NEUTRAL"), outcome)
+            except Exception as aee:
+                print(f"  [AgentEvolve] Hook error: {aee}")
 
             cluster_msg = detect_overtrading_cluster(strategy_name_for_cluster)
             if cluster_msg:
@@ -1907,6 +1956,11 @@ def run_smc_agent(regime):
             tp_pct = abs(entry - tp) / entry
 
             pos = broker.open_position(GOLD_TICKER, decision["action"], decision["lot_size"], sl_pct, tp_pct)
+            # Snapshot the exact per-agent values that led to THIS trade, not
+            # just whatever the "last" values happen to be when it closes —
+            # this is what makes it possible for each agent's evolve() to
+            # learn from the outcome of the specific decision it contributed to.
+            _da = decision.get("agents", {})
             brain.record_trade({
                 "trade_id": pos.id, "symbol": GOLD_TICKER, "side": decision["action"],
                 "open_price": pos.open_fill.price_final, "quantity": pos.quantity,
@@ -1915,6 +1969,14 @@ def run_smc_agent(regime):
                     "strategy": strategy_name,
                     "confluence": decision.get("confluence", []),
                     "rr": decision.get("rr"),
+                    "dxy_change":    _da.get("correlation", {}).get("dxy_change"),
+                    "mtf_score":     _da.get("mtf", {}).get("score"),
+                    "volume_ratio":  _da.get("volume", {}).get("volume_ratio"),
+                    "weekly_bias":       _da.get("weekly", {}).get("bias"),
+                    "weekly_confidence": _da.get("weekly", {}).get("confidence"),
+                    "vol_filter_minutes": _da.get("vol_filter", {}).get("minutes_into_session"),
+                    "cot_net_change": _da.get("cot", {}).get("net_change"),
+                    "cot_bias":       _da.get("cot", {}).get("bias"),
                 }),
             })
             try:
@@ -2177,6 +2239,7 @@ def run_once():
         candidates = [
             run_poc(regime), run_london(regime), run_poc_5m(regime),
             run_poc_single(regime), run_ema50_trend(regime),
+            run_seasonality_bias(regime), run_session_overlap_breakout(regime),
         ]
         execute_best_candidate(candidates)
         run_smc_agent(regime)  # independent institutional path — its own 8/11-agent consensus decides
@@ -2293,6 +2356,7 @@ def run_once():
         candidates = [
             run_london(regime), run_poc_5m(regime),
             run_poc_single(regime), run_ema50_trend(regime),
+            run_seasonality_bias(regime), run_session_overlap_breakout(regime),
         ]
         execute_best_candidate(candidates)
         # SMC_AGENT was previously only ever called in the RANGING/CHOPPY
@@ -2444,6 +2508,150 @@ def get_h1_resilient() -> pd.DataFrame:
         return pd.DataFrame()
 
 
+def run_seasonality_bias(regime):
+    """
+    Data-driven seasonal bias strategy: computes THIS calendar month's real
+    historical average daily return and win rate for gold from the same
+    daily data every other strategy already uses (no hardcoded assumptions
+    about "gold is strong in September" etc.) — only trades if the current
+    month has shown a genuinely strong historical edge (60%+ win rate in
+    the expected direction over 20+ historical daily samples).
+    """
+    name = "SEASONALITY"
+    if is_strategy_paused(name):
+        print(f"  [{name}] ⏸️ PAUSED - skipping (auto-paused for low win rate)")
+        return
+    if has_pos() or db_has_pos():
+        return
+    try:
+        df = get_daily()
+        if df.empty or len(df) < 400:
+            return
+
+        months = pd.Series(df.index.month, index=df.index)
+        rets = df["Close"].pct_change()
+        current_month = datetime.now(timezone.utc).month
+        month_rets = rets[months == current_month].dropna()
+        if len(month_rets) < 20:
+            print(f"  [{name}] Not enough historical samples for month {current_month} ({len(month_rets)})")
+            return
+
+        win_rate = float((month_rets > 0).mean())
+        avg_ret  = float(month_rets.mean())
+
+        if win_rate >= 0.60 and avg_ret > 0:
+            side = "LONG"
+        elif win_rate <= 0.40 and avg_ret < 0:
+            side = "SHORT"
+        else:
+            print(f"  [{name}] No strong seasonal edge this month (win_rate={win_rate:.0%} over {len(month_rets)} samples)")
+            return
+
+        price = float(df["Close"].iloc[-1])
+        atr   = float((df["High"] - df["Low"]).rolling(14).mean().iloc[-1])
+        if not atr or atr != atr:
+            return
+
+        print(f"  [{name}] Month {current_month} historical win_rate={win_rate:.0%} avg_ret={avg_ret:+.3%} over {len(month_rets)} days -> {side}")
+
+        cb_safe, cb_reason = circuit_breaker_safe(price)
+        if not cb_safe:
+            print(f"  [{name}] ⛔ {cb_reason}")
+            return
+
+        # Wider stop/target than the intraday strategies — this is a slow,
+        # macro-timeframe idea meant to be held for days, not hours.
+        sl_pct = (atr * 2.0) / price
+        tp_pct = (atr * 4.0) / price
+
+        return {
+            "strategy": name, "side": side, "price": price,
+            "sl_pct": sl_pct, "tp_pct": tp_pct,
+            "lot": get_streak_adjusted_lot_size(name),
+            "market_conditions": {"regime": regime, "strategy": name,
+                                   "month_win_rate": round(win_rate, 2), "month_avg_ret": round(avg_ret, 5)},
+        }
+    except Exception as e:
+        import traceback
+        print(f"  [{name}] Error: {e}")
+        traceback.print_exc()
+
+
+LONDON_NY_OVERLAP_START_UTC = 12
+LONDON_NY_OVERLAP_END_UTC   = 16
+
+
+def run_session_overlap_breakout(regime):
+    """
+    Trades a breakout of the pre-overlap consolidation range during the
+    London/NY overlap (12:00-16:00 UTC) — historically gold's highest
+    liquidity window. Distinct from EMA50_TREND (broad trend-following
+    across any session) and LONDON_KILLZONE (Asian-range sweep specifically
+    at the London open): this looks at the tighter 2-hour range that forms
+    right before NY joins London, and trades a genuine breakout of it.
+    """
+    name = "SESSION_OVERLAP_BREAKOUT"
+    if is_strategy_paused(name):
+        print(f"  [{name}] ⏸️ PAUSED - skipping (auto-paused for low win rate)")
+        return
+    now_hour = datetime.now(timezone.utc).hour
+    if not (LONDON_NY_OVERLAP_START_UTC <= now_hour < LONDON_NY_OVERLAP_END_UTC):
+        return
+    if has_pos() or db_has_pos():
+        return
+    try:
+        df = get_15m()
+        if df.empty or len(df) < 40:
+            return
+
+        today = datetime.now(timezone.utc).date()
+        idx_hours = df.index.hour
+        idx_dates = df.index.date
+        pre_mask = (idx_dates == today) & (idx_hours >= LONDON_NY_OVERLAP_START_UTC - 2) & (idx_hours < LONDON_NY_OVERLAP_START_UTC)
+        pre_bars = df[pre_mask]
+        if len(pre_bars) < 4:
+            print(f"  [{name}] Not enough pre-overlap bars yet ({len(pre_bars)})")
+            return
+
+        range_high = float(pre_bars["High"].max())
+        range_low  = float(pre_bars["Low"].min())
+        price = float(df["Close"].iloc[-1])
+        atr   = float((df["High"] - df["Low"]).rolling(14).mean().iloc[-1])
+        if not atr or atr != atr:
+            return
+        buffer = atr * 0.15
+
+        if price > range_high + buffer:
+            side = "LONG"
+        elif price < range_low - buffer:
+            side = "SHORT"
+        else:
+            print(f"  [{name}] Inside pre-overlap range (${range_low:,.2f}-${range_high:,.2f}) — no breakout")
+            return
+
+        print(f"  [{name}] Breakout of ${range_low:,.2f}-${range_high:,.2f} range -> {side} at ${price:,.2f}")
+
+        cb_safe, cb_reason = circuit_breaker_safe(price)
+        if not cb_safe:
+            print(f"  [{name}] ⛔ {cb_reason}")
+            return
+
+        sl_pct = (atr * 1.5) / price
+        tp_pct = (atr * 3.0) / price
+
+        return {
+            "strategy": name, "side": side, "price": price,
+            "sl_pct": sl_pct, "tp_pct": tp_pct,
+            "lot": get_streak_adjusted_lot_size(name),
+            "market_conditions": {"regime": regime, "strategy": name,
+                                   "range_high": round(range_high, 2), "range_low": round(range_low, 2)},
+        }
+    except Exception as e:
+        import traceback
+        print(f"  [{name}] Error: {e}")
+        traceback.print_exc()
+
+
 def run_ema50_trend(regime):
     """
     Simplified, low-restriction XAUUSD trend-following fallback strategy.
@@ -2570,11 +2778,14 @@ def log_cycle_diagnostics(poc_counter: int, regime: str):
         print(f"  News guard      : {'safe' if news_safe else f'BLOCKED — {news_reason}'}")
         print(f"  Portfolio       : ${report['portfolio_value']:,.2f} | Open positions: {len(report['open_positions'])} | "
               f"Total trades: {report['total_trades']} | Win rate: {report['win_rate_pct']}%")
+        overlap_hour = datetime.now(timezone.utc).hour
+        in_overlap = LONDON_NY_OVERLAP_START_UTC <= overlap_hour < LONDON_NY_OVERLAP_END_UTC
         print(f"  Strategies evaluated this cycle (only the single best-scoring signal is traded): "
               f"POC={'yes' if regime in ('RANGING','CHOPPY') else 'no (regime)'}, "
               f"LONDON=yes, POC_5M=yes, POC_SINGLE=yes, HOURLY_ENGINE=yes, "
               f"EMA50_TREND={'yes' if _in_london_or_ny_session() else 'no (session)'}, "
-              f"SMC_AGENT=every 4h (run_once, independent 8/11-consensus path)")
+              f"SEASONALITY=yes, SESSION_OVERLAP_BREAKOUT={'yes' if in_overlap else 'no (session)'}, "
+              f"SMC_AGENT=every 4h (run_once, independent 9/12-consensus path)")
         print(f"{'='*70}")
     except Exception as e:
         print(f"  [Diagnostics] Error: {e}")
@@ -2607,6 +2818,8 @@ def loop():
         candidates.append(run_poc_single(regime))
         candidates.append(run_hourly_engine(regime))
         candidates.append(run_ema50_trend(regime))
+        candidates.append(run_seasonality_bias(regime))
+        candidates.append(run_session_overlap_breakout(regime))
 
         # Every strategy above gets evaluated every single cycle (all day,
         # every day) - only the single highest-quality signal is actually

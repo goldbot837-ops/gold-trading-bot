@@ -392,7 +392,7 @@ def strategy_status():
         cb_paused_until = cb_state.get("paused_until")
 
         strategies = ["SMA9_EMA30", "TREND_FILTER", "HTF", "LONDON_KILLZONE", "POC", "POC_5M", "POC_SINGLE",
-                      "HOURLY_ENGINE", "EMA50_TREND", "SMC_AGENT"]
+                      "HOURLY_ENGINE", "EMA50_TREND", "SMC_AGENT", "SEASONALITY", "SESSION_OVERLAP_BREAKOUT"]
         statuses = []
 
         for strat in strategies:

@@ -24,6 +24,7 @@ from agents.psychology_agent import PsychologyAgent
 from agents.market_conditions_agent import MarketConditionsAgent
 from agents.quality_scorer import TradeQualityScorer
 from agents.strategy_selector_agent import StrategySelectorAgent
+from agents.cot_agent import COTAgent
 
 
 class Orchestrator:
@@ -42,6 +43,7 @@ class Orchestrator:
         self.market_conditions    = MarketConditionsAgent()
         self.quality_scorer       = TradeQualityScorer()
         self.strategy_selector    = StrategySelectorAgent()
+        self.cot_agent            = COTAgent()
 
     def _safe_result(self, future, default, label):
         try:
@@ -51,9 +53,9 @@ class Orchestrator:
             return default
 
     def _consensus(self, direction, news, market, mtf, correlation, weekly,
-                    volume, vol_filter, psychology, mkt_cond, risk) -> dict:
+                    volume, vol_filter, psychology, mkt_cond, risk, cot) -> dict:
         """
-        8-of-11 agent consensus gate. Counts only the agents that produce a real
+        9-of-12 agent consensus gate. Counts only the agents that produce a real
         pre-trade directional or approve/block signal — Monitor, Trade Manager,
         Position Scaling, and the Orchestrator itself are excluded since they
         have no pre-trade opinion. The selected strategy's own signal counts as
@@ -76,10 +78,11 @@ class Orchestrator:
             "PSYCHOLOGY_AGENT":        True,  # sizing-only, never a directional veto
             "MARKET_CONDITIONS_AGENT": bool(mkt_cond.get("allow", True)),
             "RISK_AGENT":              bool(risk.get("approved")),
+            "COT_AGENT":               cot.get("bias", "NEUTRAL") in (expected_bias, "NEUTRAL"),
         }
         agree = sum(1 for v in votes.values() if v)
         detail = ", ".join(f"{k}={'Y' if v else 'N'}" for k, v in votes.items())
-        return {"agree": agree, "total": len(votes), "required": 8, "votes": votes, "detail": detail}
+        return {"agree": agree, "total": len(votes), "required": 9, "votes": votes, "detail": detail}
 
     def run(self, df_1h, df_5m, portfolio_value: float = 10000.0) -> dict:
         """
@@ -114,7 +117,7 @@ class Orchestrator:
         # blocking) before running the rest — a blocked cycle still pays for all
         # 9 calls, accepted in exchange for turning a multi-minute sequential
         # scan into a few seconds.
-        with ThreadPoolExecutor(max_workers=9) as pool:
+        with ThreadPoolExecutor(max_workers=10) as pool:
             f_news    = pool.submit(self.news_agent.analyze)
             f_market  = pool.submit(self.market_agent.analyze, df_1h, df_5m)
             f_psych   = pool.submit(self.psychology_agent.analyze, portfolio_value)
@@ -124,6 +127,7 @@ class Orchestrator:
             f_volfilt = pool.submit(self.volatility_filter.analyze)
             f_volume  = pool.submit(self.volume_agent.analyze, df_5m)
             f_mtf     = pool.submit(self.mtf_agent.analyze, df_daily, df_4h, df_1h, df_5m)
+            f_cot     = pool.submit(self.cot_agent.analyze)
 
             news        = f_news.result()
             market      = f_market.result()
@@ -134,6 +138,7 @@ class Orchestrator:
             vol_filter  = self._safe_result(f_volfilt, {"allow": True, "reason": "Error — defaulting to allow"}, "VolFilter")
             volume      = f_volume.result()
             mtf         = f_mtf.result()
+            cot         = self._safe_result(f_cot, {"bias": "NEUTRAL", "net_change": 0, "reason": "Error — defaulting to neutral"}, "COTAgent")
 
         # Persist every agent's real, just-computed output — regardless of
         # where this function returns below — so the dashboard can show real
@@ -149,7 +154,7 @@ class Orchestrator:
                 "news": news, "market": market, "psychology": psychology,
                 "market_conditions": mkt_cond, "correlation": correlation,
                 "weekly_bias": weekly, "volatility_filter": vol_filter,
-                "volume": volume, "mtf": mtf,
+                "volume": volume, "mtf": mtf, "cot": cot,
             })
         except Exception as _se:
             print(f"  [Orchestrator] Agent snapshot save error: {_se}")
@@ -194,6 +199,9 @@ class Orchestrator:
         print(f"  [MTFAgent]     Bias={mtf['bias']} | Score={mtf['score']} | Allow={mtf['allow']} | {mtf['reason']}")
         if not mtf["allow"]:
             return {"action": "SKIP", "reason": f"MTFAgent rejected: {mtf['reason']}", "agents": {"news": news, "volume": volume, "mtf": mtf}}
+
+        # Agent 16: Commitment of Traders (institutional positioning, advisory - one vote, never a hard block)
+        print(f"  [COTAgent]     Bias={cot['bias']} | NetChange={cot.get('net_change', 0):+,} | {cot['reason']}")
 
         # Strategy Selector: pick best strategy for current conditions
         try:
@@ -253,7 +261,7 @@ class Orchestrator:
 
         # Agent consensus gate: require at least 8 of 11 pre-trade agents to agree
         consensus = self._consensus(signal["signal"], news, market, mtf, correlation,
-                                     weekly, volume, vol_filter, psychology, mkt_cond, risk)
+                                     weekly, volume, vol_filter, psychology, mkt_cond, risk, cot)
         print(f"  [Consensus]   {consensus['agree']}/{consensus['total']} agree (need {consensus['required']}) | {consensus['detail']}")
         if consensus["agree"] < consensus["required"]:
             return {"action": "SKIP",
@@ -298,5 +306,15 @@ class Orchestrator:
             "confluence":    signal["confluence"],
             "reason":        signal["reason"],
             "strategy_name": selection["strategy_name"],
-            "agents":        {"news": news, "market": market, "signal": signal, "risk": risk}
+            # Every agent's raw output, not just the four originally exposed
+            # here - gold_autotrader.py needs volume/mtf/correlation/weekly/
+            # vol_filter's actual values at trade-open time so each agent's
+            # evolve() can be called with the exact data that led to this
+            # trade when it eventually closes. Without this, evolve() has no
+            # way to know what to learn from.
+            "agents": {
+                "news": news, "market": market, "signal": signal, "risk": risk,
+                "volume": volume, "mtf": mtf, "correlation": correlation,
+                "weekly": weekly, "vol_filter": vol_filter, "cot": cot,
+            }
         }

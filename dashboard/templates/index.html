@@ -213,6 +213,7 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
               </div>
             </div>
             <div style="margin-top:6px;font-size:8px;color:var(--text3);flex-shrink:0">DXY: <span id="t-dxy" class="neu">--</span> &middot; News guard: <span id="t-newsguard">--</span></div>
+            <div style="margin-top:4px;font-size:8px;color:var(--text3);flex-shrink:0">COT (institutional): <span id="t-cot" class="neu">--</span></div>
           </div>
           <div class="tpanel" style="flex:1.05">
             <div class="phdr"><i class="ti ti-chart-candlestick"></i><b>Agent 2 &middot; Technical Analysis</b></div>
@@ -656,6 +657,7 @@ var AGENTS_DATA = [
   {n:"PSYCHOLOGY",r:"Drawdown + state",t:"risk",stats:[["State","CONFIDENT"],["Size","1.0x"],["Min RR","1.5"]]},
   {n:"MKT_CONDITIONS",r:"Spread + void + session",t:"market",stats:[["Spread","NORMAL"],["Void","CLEAR"],["Session","--"]]},
   {n:"POSITION_SCALE",r:"50%+50% scale-in",t:"risk",stats:[["Confirm R","0.5R"],["Pending","NONE"],["Evolved","YES"]]},
+  {n:"COT_AGENT",r:"CFTC institutional positioning",t:"market",stats:[["Bias","--"],["Net change","--"],["Updated","weekly"]]},
 ];
 
 function buildAgents() {
@@ -840,14 +842,19 @@ function loadTermAgentSnapshot() {
       var el=document.getElementById("t-market-structure"); if(el) el.textContent="No SMC_AGENT cycle has run yet (runs every ~4h)";
       return;
     }
-    var wb=d.weekly_bias||{}, corr=d.correlation||{}, mkt=d.market||{}, mtf=d.mtf||{}, vol=d.volume||{}, vf=d.volatility_filter||{}, mc=d.market_conditions||{};
+    var wb=d.weekly_bias||{}, corr=d.correlation||{}, mkt=d.market||{}, mtf=d.mtf||{}, vol=d.volume||{}, vf=d.volatility_filter||{}, mc=d.market_conditions||{}, cot=d.cot||{};
 
-    // Agent 1: weekly bias + DXY
+    // Agent 1: weekly bias + DXY + COT
     var wbBias=document.getElementById("t-wb-bias");
     if(wbBias){wbBias.textContent=wb.bias||"--";wbBias.className="mv "+(wb.bias==="BULLISH"?"pos":wb.bias==="BEARISH"?"neg":"neu");wbBias.style.fontSize="15px";}
     var wbConf=document.getElementById("t-wb-conf"); if(wbConf) wbConf.textContent="confidence "+(wb.confidence||0)+"%";
     var dxyEl=document.getElementById("t-dxy");
     if(dxyEl){ dxyEl.textContent=(corr.dxy_change!==undefined?corr.dxy_change+"% ("+(corr.dxy_bias||"NEUTRAL")+")":"--"); }
+    var cotEl=document.getElementById("t-cot");
+    if(cotEl){
+      cotEl.textContent=cot.bias?(cot.bias+" ("+(cot.net_change>=0?"+":"")+(cot.net_change||0).toLocaleString()+" contracts, "+(cot.report_date||"--")+")"):"--";
+      cotEl.className=cot.bias==="BULLISH"?"pos":cot.bias==="BEARISH"?"neg":"neu";
+    }
 
     // Agent 2: market structure
     var msEl=document.getElementById("t-market-structure");

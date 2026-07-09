@@ -1,19 +1,37 @@
 """
-Email notifier for Gold Bot.
-Sends email when trade opens or closes.
+Notifier for Gold Bot.
+Sends email and/or Telegram messages when a trade opens or closes.
 """
 import smtplib
 import os
+import requests
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from datetime import datetime
 
-SENDER_EMAIL   = "goldbot837@gmail.com"
-SENDER_PASS    = "nrprokgjcnzmrvqw"
-RECEIVER_EMAIL = "lokanayakuduaparichitudu@gmail.com"
+# All credentials come from the environment only — this file used to have
+# a real Gmail app password committed in plain text, which is a genuine
+# credential leak once pushed to a public/shared repo. If EMAIL_* isn't
+# set, email notifications are just skipped (logged once) rather than
+# failing loudly on every cycle.
+SENDER_EMAIL   = os.environ.get("EMAIL_SENDER", "")
+SENDER_PASS    = os.environ.get("EMAIL_PASSWORD", "")
+RECEIVER_EMAIL = os.environ.get("EMAIL_RECEIVER", "")
+
+TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
+TELEGRAM_CHAT_ID   = os.environ.get("TELEGRAM_CHAT_ID", "")
+
+_warned_email = False
+_warned_telegram = False
 
 
 def send_email(subject: str, body: str):
+    global _warned_email
+    if not (SENDER_EMAIL and SENDER_PASS and RECEIVER_EMAIL):
+        if not _warned_email:
+            print("[Notifier] Email not configured — set EMAIL_SENDER/EMAIL_PASSWORD/EMAIL_RECEIVER to enable it")
+            _warned_email = True
+        return
     try:
         msg = MIMEMultipart("alternative")
         msg["Subject"] = subject
@@ -40,6 +58,26 @@ def send_email(subject: str, body: str):
         print(f"[Notifier] Email failed: {e}")
 
 
+def send_telegram(text: str):
+    """Sends a plain-text message via a Telegram bot — near-instant mobile
+    push notification, no email client needed. Set TELEGRAM_BOT_TOKEN (from
+    @BotFather) and TELEGRAM_CHAT_ID (your own chat id, from @userinfobot or
+    the bot's getUpdates response) to enable."""
+    global _warned_telegram
+    if not (TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID):
+        if not _warned_telegram:
+            print("[Notifier] Telegram not configured — set TELEGRAM_BOT_TOKEN/TELEGRAM_CHAT_ID to enable it")
+            _warned_telegram = True
+        return
+    try:
+        url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
+        resp = requests.post(url, json={"chat_id": TELEGRAM_CHAT_ID, "text": text, "parse_mode": "HTML"}, timeout=10)
+        if resp.status_code != 200:
+            print(f"[Notifier] Telegram failed: {resp.status_code} {resp.text[:200]}")
+    except Exception as e:
+        print(f"[Notifier] Telegram error: {e}")
+
+
 def notify_trade_opened(side: str, price: float, sl: float, tp: float, qty: float, strategy: str):
     emoji  = "🟢" if side == "LONG" else "🔴"
     subject = f"{emoji} Gold Bot — {side} trade opened at ${price:,.2f}"
@@ -56,6 +94,11 @@ Take Profit: ${tp:,.2f}
 Gold Bot is managing this trade automatically.
 """
     send_email(subject, body)
+    send_telegram(
+        f"{emoji} <b>TRADE OPENED</b>\n"
+        f"Strategy: {strategy}\nSide: {side}\nEntry: ${price:,.2f}\nLot: {qty:.4f}\n"
+        f"SL: ${sl:,.2f}  |  TP: ${tp:,.2f}"
+    )
 
 
 def notify_trade_closed(side: str, open_price: float, close_price: float, pnl: float, reason: str, strategy: str):
@@ -76,3 +119,8 @@ Close Reason: {reason}
 {"Great trade! Keep it up." if profit else "Don't worry — the bot learns from every trade."}
 """
     send_email(subject, body)
+    send_telegram(
+        f"{emoji} <b>TRADE CLOSED — {result}</b>\n"
+        f"Strategy: {strategy}\nSide: {side}\nEntry: ${open_price:,.2f}\nExit: ${close_price:,.2f}\n"
+        f"P&amp;L: {'+' if profit else ''}{pnl:.2f} USD\nReason: {reason}"
+    )
