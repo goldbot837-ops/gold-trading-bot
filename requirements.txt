@@ -8,3 +8,4 @@ ta
 httpx
 schedule
 python-dotenv
+metaapi-cloud-sdk
