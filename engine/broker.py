@@ -239,6 +239,65 @@ class HonestBroker:
         except Exception as e:
             print(f"[Broker] DB sync error: {e}")
 
+    def _restore_closed_trades_from_db(self):
+        """
+        Restore closed-trade history from the trades table so status_report()
+        (total_pnl, wins, losses, win_rate_pct, total_trades) reflects real
+        history after a restart, instead of resetting to empty every time the
+        process restarts (Railway redeploys included) while `cash` — loaded
+        separately above — keeps the real, already-changed balance. Without
+        this, the dashboard shows "0 trades / $0 PnL" right after every
+        restart even though the portfolio value itself is correct.
+        """
+        if self.closed_trades:
+            return  # already populated this process
+        try:
+            from database import get_all_trades
+            rows = get_all_trades()
+        except Exception as e:
+            print(f"[Broker] Closed-trade restore error: {e}")
+            return
+
+        restored = 0
+        for r in rows:
+            if r.get("close_price") is None or r.get("pnl") is None:
+                continue
+            try:
+                side = r["side"]
+                qty = float(r.get("quantity") or 0)
+                open_price = float(r["open_price"])
+                close_price = float(r["close_price"])
+                open_fill = Fill(
+                    price_raw=open_price, slippage_amt=0.0,
+                    fee_amt=float(r.get("fees") or 0.0), price_final=open_price,
+                    direction="BUY" if side == "LONG" else "SELL",
+                    quantity=qty, notional=round(open_price * qty, 6),
+                    source="restored_from_db", fetched_at=r.get("open_time") or "",
+                )
+                close_fill = Fill(
+                    price_raw=close_price, slippage_amt=0.0, fee_amt=0.0,
+                    price_final=close_price,
+                    direction="SELL" if side == "LONG" else "BUY",
+                    quantity=qty, notional=round(close_price * qty, 6),
+                    source="restored_from_db", fetched_at=r.get("close_time") or "",
+                )
+                pos = Position(
+                    id=r.get("trade_id") or str(r.get("id")),
+                    symbol=r.get("symbol", "GOLD"), side=side, quantity=qty,
+                    open_fill=open_fill, open_time=r.get("open_time") or "",
+                    stop_loss=0.0, take_profit=0.0,
+                    close_fill=close_fill, close_time=r.get("close_time"),
+                    pnl=float(r["pnl"]), status="CLOSED",
+                    close_reason=r.get("close_reason"),
+                )
+                self.closed_trades.append(pos)
+                restored += 1
+            except Exception as e:
+                print(f"[Broker] Could not restore closed trade {r.get('trade_id')}: {e}")
+
+        if restored:
+            print(f"[Broker] ✅ Restored {restored} closed trade(s) from database for accurate stats")
+
     def _restore_positions_from_db(self):
         """Restore open positions from database after restart."""
         try:
@@ -304,12 +363,14 @@ class HonestBroker:
                 print(f"[Broker] Restored from DB: cash=${self.cash:.2f}")
                 # Restore open positions after cash is restored
                 self._restore_positions_from_db()
+                self._restore_closed_trades_from_db()
                 return
         except Exception as e:
             print(f"[Broker] DB load error: {e}")
         # Fallback to local file
         if not os.path.exists(DB_PATH):
             self._restore_positions_from_db()
+            self._restore_closed_trades_from_db()
             return
         try:
             with open(DB_PATH) as f:
@@ -321,3 +382,4 @@ class HonestBroker:
             print(f"[Broker] Could not load state: {e}. Starting fresh.")
         # Always try to restore positions
         self._restore_positions_from_db()
+        self._restore_closed_trades_from_db()
