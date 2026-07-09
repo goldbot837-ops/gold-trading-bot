@@ -245,6 +245,17 @@ class Orchestrator:
         print(f"  [StrategySelector] Tried: {', '.join(tried[:8])}"
               f"{' ...' if len(tried) > 8 else ''}")
 
+        try:
+            from datetime import datetime as _dt, timezone as _tz
+            from database import save_memory as _save_mem
+            _save_mem("last_strategy_attempt", {
+                "time": _dt.now(_tz.utc).isoformat(),
+                "regime": regime, "tried": tried, "n_ranked": len(selection["ranked"]),
+                "chosen": chosen_name,
+            })
+        except Exception:
+            pass
+
         if signal.get("signal") == "NONE":
             return {"action": "SKIP",
                     "reason": f"No signal from any of {len(selection['ranked'])} eligible strategies this cycle",

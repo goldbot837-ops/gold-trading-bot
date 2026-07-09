@@ -888,14 +888,35 @@ def arbitration_status():
 
 @app.route("/selector-last-decision")
 def selector_last_decision():
-    """Most recent pick made by the SMC library's internal StrategySelectorAgent (27-strategy institutional path, runs every ~4h)."""
+    """
+    Most recent pick made by the SMC library's internal StrategySelectorAgent
+    (37-strategy institutional path, runs every cycle alongside the per-cycle
+    strategies) plus the full ranked fallback attempt: the selector tries
+    candidates in ranked order until one actually has a live signal, so
+    `attempt.tried` shows every strategy that was asked and what it said,
+    not just the one that ended up trading.
+    """
     try:
         history = safe_load_memory("strategy_selector_history", [])
-        if not history:
-            return jsonify({"decision": None})
-        return jsonify({"decision": history[-1]})
+        attempt = safe_load_memory("last_strategy_attempt", {})
+        return jsonify({
+            "decision": history[-1] if history else None,
+            "attempt": attempt or None,
+        })
     except Exception as e:
-        return jsonify({"decision": None, "error": str(e)})
+        return jsonify({"decision": None, "attempt": None, "error": str(e)})
+
+@app.route("/trade-manager-status")
+def trade_manager_status():
+    """
+    TradeManagerAgent's current self-evolved breakeven/trailing/partial-TP
+    parameters and recent in-trade management actions.
+    """
+    try:
+        from agents.trade_manager_agent import TradeManagerAgent
+        return jsonify(TradeManagerAgent().get_stats())
+    except Exception as e:
+        return jsonify({"error": str(e)})
 
 @app.route("/strategy-library-status")
 def strategy_library_status():

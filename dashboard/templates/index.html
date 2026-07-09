@@ -229,7 +229,7 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
         <!-- CENTER COLUMN -->
         <div class="tcol">
           <div class="tpanel" style="flex:1.5">
-            <div class="phdr"><i class="ti ti-hierarchy-3"></i><b>Core Strategy Coordinator</b><span class="phsub">15 agents</span></div>
+            <div class="phdr"><i class="ti ti-hierarchy-3"></i><b>Core Strategy Coordinator</b><span class="phsub">18 agents</span></div>
             <div class="netwrap" id="t-netgraph">
               <div class="netcenter"><b id="t-net-regime">--</b><span id="t-net-kill">--</span></div>
             </div>
@@ -335,7 +335,7 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
       <div class="g2">
         <div>
           <div class="card" style="margin-bottom:10px">
-            <div class="ct">Strategy Selector · Last Decision <span style="font-size:8px;color:var(--text3)">(SMC library, every ~4h)</span></div>
+            <div class="ct">Strategy Selector · Last Decision <span style="font-size:8px;color:var(--text3)">(SMC library, every cycle)</span></div>
             <div id="selector-last" style="font-size:10px;color:var(--text3)">Loading...</div>
           </div>
           <div class="card" style="margin-bottom:10px">
@@ -385,8 +385,20 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
           </div>
         </div>
       </div>
+      <div class="g2" style="margin-top:10px">
+        <div class="card">
+          <div class="ct">TPSL Agent · Self-Evolved Stop/Target Sizing</div>
+          <div style="font-size:9px;color:var(--text3);margin-bottom:6px">Replaces each library strategy's hardcoded ATR multiplier — learns SL/TP distance per strategy+regime from real outcomes.</div>
+          <div id="tpsl-list">Loading...</div>
+        </div>
+        <div class="card">
+          <div class="ct">Trade Manager · Breakeven / Trailing / Partial TP</div>
+          <div style="font-size:9px;color:var(--text3);margin-bottom:6px">Manages every open position live — self-evolves all four levels from real trade outcomes.</div>
+          <div id="tm-status">Loading...</div>
+        </div>
+      </div>
       <div class="card" style="margin-top:10px">
-        <div class="ct">Strategy Library · All 27 Strategies</div>
+        <div class="ct">Strategy Library · All 37 Strategies</div>
         <table class="tbl" id="strat-lib-tbl">
           <tr><th>#</th><th>Strategy</th><th>Trades</th><th>Win%</th><th>Score</th></tr>
         </table>
@@ -666,6 +678,8 @@ var AGENTS_DATA = [
   {n:"MKT_CONDITIONS",r:"Spread + void + session",t:"market",stats:[["Spread","NORMAL"],["Void","CLEAR"],["Session","--"]]},
   {n:"POSITION_SCALE",r:"50%+50% scale-in",t:"risk",stats:[["Confirm R","0.5R"],["Pending","NONE"],["Evolved","YES"]]},
   {n:"COT_AGENT",r:"CFTC institutional positioning",t:"market",stats:[["Bias","--"],["Net change","--"],["Updated","weekly"]]},
+  {n:"STRATEGY_SELECTOR",r:"Ranks &amp; tries all 37 library strategies",t:"core",stats:[["Chosen","--"],["Score","--/100"],["Tried","0"]]},
+  {n:"TPSL_AGENT",r:"Self-evolving stop/target sizing",t:"risk",stats:[["SL mult","--"],["TP mult","--"],["R:R","--"]]},
 ];
 
 function buildAgents() {
@@ -700,7 +714,7 @@ function sp(name, el) {
   if(target){ target.style.display="block"; target.classList.add("on"); }
   el.classList.add("on");
   if (name==="agents") { buildAgents(); loadAgents(); loadMonitor(); loadSharedKnowledge(); }
-  if (name==="strat") { loadStratStatus(); loadTuneRecs(); loadProbeStatus(); loadSelfRules(); loadStrategyLibrary(); loadArbitrationStatus(); loadSelectorLast(); }
+  if (name==="strat") { loadStratStatus(); loadTuneRecs(); loadProbeStatus(); loadSelfRules(); loadStrategyLibrary(); loadArbitrationStatus(); loadSelectorLast(); loadTPSLStatus(); loadTradeManagerStatus(); }
   if (name==="brain") { loadLessons(); loadMLReadiness(); }
   if (name==="log") { loadTrades(); loadMonitorLog(); }
   if (name==="ctrl") { loadPaused(); loadKSStatus(); }
@@ -1182,11 +1196,61 @@ function loadArbitrationStatus() {
 function loadSelectorLast() {
   fetch("/selector-last-decision").then(function(r){return r.json()}).then(function(d){
     var el=document.getElementById("selector-last"); if(!el) return;
-    var dec=d.decision;
-    if(!dec){el.innerHTML="No decision recorded yet";return;}
-    el.innerHTML="<b>"+dec.strategy+"</b> · "+dec.regime+"/"+dec.session+" · score "+dec.score+"/100"+
-                 (dec.outcome?" · <span class='"+(dec.outcome==="WIN"?"pos":"neg")+"'>"+dec.outcome+"</span>":" · pending")+
-                 (dec.time?"<div style='margin-top:4px;font-size:9px;color:var(--text3)'>"+toIST(dec.time)+"</div>":"");
+    var dec=d.decision, att=d.attempt;
+    var html="";
+    if(!dec){html="No decision recorded yet";}
+    else{
+      html="<b>"+dec.strategy+"</b> · "+dec.regime+"/"+dec.session+" · score "+dec.score+"/100"+
+           (dec.outcome?" · <span class='"+(dec.outcome==="WIN"?"pos":"neg")+"'>"+dec.outcome+"</span>":" · pending")+
+           (dec.time?"<div style='margin-top:4px;font-size:9px;color:var(--text3)'>"+toIST(dec.time)+"</div>":"");
+    }
+    if(att&&att.tried&&att.tried.length){
+      html+="<div style='margin-top:8px;font-size:8px;color:var(--text3);letter-spacing:1px'>TRIED THIS CYCLE ("+att.tried.length+"/"+att.n_ranked+" eligible)</div>";
+      html+="<div style='margin-top:3px;font-size:9px;display:flex;flex-wrap:wrap;gap:4px'>";
+      att.tried.forEach(function(t){
+        var fired=t.indexOf("=NONE")===-1;
+        html+="<span style='padding:1px 5px;border-radius:3px;background:"+(fired?"rgba(0,230,150,.12)":"rgba(255,255,255,.06)")+";color:"+(fired?"var(--green)":"var(--text3)")+"'>"+t+"</span>";
+      });
+      html+="</div>";
+    }
+    el.innerHTML=html;
+  }).catch(function(){});
+}
+
+function loadTPSLStatus() {
+  fetch("/tpsl-status").then(function(r){return r.json()}).then(function(d){
+    var el=document.getElementById("tpsl-list"); if(!el) return;
+    var rows=d.tpsl||[];
+    if(!rows.length){el.innerHTML="<div style='font-size:9px;color:var(--text3)'>No self-evolved SL/TP data yet — every (strategy, regime) starts at the 1.5 / 3.0 ATR default</div>";return;}
+    rows.sort(function(a,b){return b.trades-a.trades;});
+    var html="<table class='tbl'><tr><th>Strategy:Regime</th><th>SL (ATR)</th><th>TP (ATR)</th><th>Trades</th><th>Win%</th></tr>";
+    rows.slice(0,12).forEach(function(r){
+      html+="<tr><td>"+r.key+"</td><td>"+r.sl_mult+"x</td><td>"+r.tp_mult+"x</td><td>"+r.trades+"</td><td>"+r.win_rate+"%</td></tr>";
+    });
+    html+="</table>";
+    el.innerHTML=html;
+  }).catch(function(){});
+}
+
+function loadTradeManagerStatus() {
+  fetch("/trade-manager-status").then(function(r){return r.json()}).then(function(d){
+    var el=document.getElementById("tm-status"); if(!el) return;
+    if(d.error){el.innerHTML="<div style='font-size:9px;color:var(--text3)'>No data yet</div>";return;}
+    var html="<div class='g4' style='flex-shrink:0'>";
+    html+="<div class='tstat'><div class='mv tv gld' style='font-size:13px'>"+d.breakeven_r+"R</div><div class='tl'>Breakeven</div></div>";
+    html+="<div class='tstat'><div class='mv tv gld' style='font-size:13px'>"+d.trail_r+"R</div><div class='tl'>Trail</div></div>";
+    html+="<div class='tstat'><div class='mv tv gld' style='font-size:13px'>"+d.partial_tp_r+"R</div><div class='tl'>Partial TP</div></div>";
+    html+="<div class='tstat'><div class='mv tv gld' style='font-size:13px'>"+Math.round(d.partial_tp_pct*100)+"%</div><div class='tl'>Partial size</div></div>";
+    html+="</div>";
+    if(d.recent_actions&&d.recent_actions.length){
+      html+="<div style='margin-top:8px;font-size:8px;color:var(--text3);letter-spacing:1px'>RECENT ACTIONS</div>";
+      d.recent_actions.slice(0,6).forEach(function(a){
+        var outcomeCls=a.outcome==="WIN"?"pos":(a.outcome==="LOSS"?"neg":"neu");
+        html+="<div style='font-size:9px;color:var(--text2);padding:3px 0;border-bottom:1px solid var(--border)'>"+
+              a.action+" @ "+a.r_at_action.toFixed(1)+"R"+(a.outcome?" · <span class='"+outcomeCls+"'>"+a.outcome+"</span>":" · pending")+"</div>";
+      });
+    }
+    el.innerHTML=html;
   }).catch(function(){});
 }
 

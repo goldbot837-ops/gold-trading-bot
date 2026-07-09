@@ -223,3 +223,32 @@ class TradeManagerAgent:
             save_memory("trade_manager_evolution", memory)
         except Exception as e:
             print(f"  [TradeManager] Outcome error: {e}")
+
+    def get_stats(self) -> dict:
+        """Current evolved parameters + recent management actions, for the dashboard."""
+        try:
+            memory = load_memory("trade_manager_evolution", {
+                "breakeven_r": 1.0, "trail_r": 2.0,
+                "partial_tp_r": 1.5, "partial_tp_pct": 0.5, "samples": []
+            })
+            samples = memory.get("samples", [])
+            completed = [s for s in samples if s.get("outcome")]
+            by_action = {}
+            for s in completed:
+                a = s["action"]
+                by_action.setdefault(a, {"trades": 0, "wins": 0})
+                by_action[a]["trades"] += 1
+                if s["outcome"] == "WIN":
+                    by_action[a]["wins"] += 1
+            for a, d in by_action.items():
+                d["win_rate"] = round(d["wins"] / d["trades"] * 100, 1) if d["trades"] else 0
+            return {
+                "breakeven_r":    round(float(memory.get("breakeven_r", 1.0)), 2),
+                "trail_r":        round(float(memory.get("trail_r", 2.0)), 2),
+                "partial_tp_r":   round(float(memory.get("partial_tp_r", 1.5)), 2),
+                "partial_tp_pct": round(float(memory.get("partial_tp_pct", 0.5)), 2),
+                "by_action": by_action,
+                "recent_actions": samples[-10:][::-1],
+            }
+        except Exception as e:
+            return {"error": str(e)}
