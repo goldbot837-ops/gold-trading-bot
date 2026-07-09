@@ -1686,7 +1686,7 @@ def run_poc(regime):
         print("  [POC] DB has open position — skipping")
         return
     """Run POC mean reversion check. Returns a candidate dict, or None."""
-    print(f"\n[POC] {ist_str('%H:%M')} — {regime} market")
+    print(f"\n[POC] {ist_str('%H:%M IST')} — {regime} market")
     try:
         df = get_h1()
         if df.empty:
@@ -1746,7 +1746,7 @@ def run_london(regime):
         print(f"  [LONDON_KILLZONE] \u23f8\ufe0f PAUSED - skipping (auto-paused for low win rate)")
         return
     """London Killzone: one high-quality trade per day."""
-    print(f"\n[LONDON] {ist_str('%H:%M')} — Killzone check")
+    print(f"\n[LONDON] {ist_str('%H:%M IST')} — Killzone check")
     try:
         safe, reason = safe_to_trade()
         if not safe:
@@ -1853,7 +1853,7 @@ def run_smc_agent(regime):
         print(f"  [SMC_AGENT] DB has open position — skipping")
         return
 
-    print(f"\n[SMC_AGENT] {ist_str('%H:%M')} — {regime} market")
+    print(f"\n[SMC_AGENT] {ist_str('%H:%M IST')} — {regime} market")
     try:
         from agents.orchestrator import Orchestrator
         import yfinance as yf
@@ -1953,7 +1953,7 @@ def run_poc_single(regime):
         print(f"  [POC_SINGLE] \u23f8\ufe0f PAUSED - skipping (auto-paused for low win rate)")
         return
     """Run POC Single Candle strategy — fires on every closed 5min candle."""
-    print(f"\n[POC_SINGLE] {ist_str('%H:%M')} — {regime} market")
+    print(f"\n[POC_SINGLE] {ist_str('%H:%M IST')} — {regime} market")
     try:
         import yfinance as yf
         df = yf.download("GC=F", period="2d", interval="5m", auto_adjust=True, progress=False)
@@ -2060,7 +2060,7 @@ def run_poc_5m(regime):
         print(f"  [POC_5M] \u23f8\ufe0f PAUSED - skipping (auto-paused for low win rate)")
         return
     """Run POC 5min candle crossover check."""
-    print(f"\n[POC_5M] {ist_str('%H:%M')} — {regime} market")
+    print(f"\n[POC_5M] {ist_str('%H:%M IST')} — {regime} market")
     try:
         df = fetch_5m_data()
         if df.empty or len(df) < poc_5m.min_periods:
@@ -2155,9 +2155,9 @@ def run_poc_5m(regime):
 
 
 def run_once():
-    now = ist_str("%Y-%m-%d %H:%M")
+    now = ist_str("%Y-%m-%d %H:%M IST")
     print(f"\n{'='*55}")
-    print(f"[{now}] Gold Auto-Trader v3.0")
+    print(f"[{now}] Gold Auto-Trader v5.0")
     print(f"  Gen: {brain.params['generation']} | Episode: {brain.params['episode']}")
 
     safe, reason = safe_to_trade()
@@ -2459,7 +2459,7 @@ def run_ema50_trend(regime):
         print(f"  [{name}] Position already open — skipping")
         return
 
-    print(f"\n[{name}] {ist_str('%H:%M')} — {regime} market")
+    print(f"\n[{name}] {ist_str('%H:%M IST')} — {regime} market")
     try:
         df = get_h1_resilient()
         if df.empty or len(df) < 55:
