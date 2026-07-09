@@ -148,6 +148,20 @@ class HonestBroker:
         self._sync_positions_to_db()
         return pos
 
+    def modify_stop(self, pos_id, new_stop_loss):
+        """
+        Updates an open position's stop loss in place — used by
+        TradeManagerAgent for breakeven moves and trailing stops. This
+        method didn't exist at all before, so every breakeven/trailing
+        call TradeManagerAgent made was silently failing via its own
+        try/except with no visible error, and no open position ever
+        actually got its stop moved.
+        """
+        pos = self.positions[pos_id]
+        pos.stop_loss = round(new_stop_loss, 2)
+        self._sync_positions_to_db()
+        return pos
+
     def check_stops(self):
         closed = []
         for pos_id in list(self.positions.keys()):

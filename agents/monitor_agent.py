@@ -43,7 +43,8 @@ class MonitorAgent:
 
         # Check 3: All strategies paused simultaneously
         paused = load_memory("paused_strategies", {})
-        all_strategies = ["POC", "POC_5M", "POC_SINGLE", "SMC_AGENT", "LONDON_KILLZONE"]
+        all_strategies = ["POC", "POC_5M", "POC_SINGLE", "SMC_AGENT", "LONDON_KILLZONE",
+                           "HOURLY_ENGINE", "EMA50_TREND"]
         all_paused = all(s in paused for s in all_strategies)
         if all_paused:
             issues.append("ALL strategies are paused simultaneously — bot is completely idle")
@@ -70,11 +71,13 @@ class MonitorAgent:
                 except Exception:
                     pass
 
-        # Check 5: News guard never successfully fetched
+        # Check 5: News guard never successfully fetched (fails open now, not
+        # closed — this is a heads-up that the filter is inactive, not that
+        # trades are being blocked)
         from news_guard import _calendar_fetched_at
         if _calendar_fetched_at is None:
-            issues.append("NewsGuard has never successfully fetched calendar — all trades being blocked")
-            warnings.append("Check internet connectivity or ForexFactory availability")
+            issues.append("NewsGuard has never successfully fetched the calendar — news blackout filter is inactive (trading continues normally, just without news-event filtering)")
+            warnings.append("Check internet connectivity or ForexFactory (nfs.faireconomy.media) availability")
 
         # Check 6: Agent memory growing too large
         agent_mem = load_memory("agent_memory", {})
