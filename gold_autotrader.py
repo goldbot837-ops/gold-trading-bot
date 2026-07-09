@@ -1940,20 +1940,19 @@ def run_smc_agent(regime):
     print(f"\n[SMC_AGENT] {ist_str('%H:%M IST')} — {regime} market")
     try:
         from agents.orchestrator import Orchestrator
-        import yfinance as yf
 
-        df_1h = yf.download("GC=F", period="30d", interval="1h", auto_adjust=True, progress=False)
-        if isinstance(df_1h.columns, pd.MultiIndex):
-            df_1h.columns = df_1h.columns.get_level_values(0)
-        df_1h = df_1h.dropna()
-
-        df_5m = yf.download("GC=F", period="2d", interval="5m", auto_adjust=True, progress=False)
-        if isinstance(df_5m.columns, pd.MultiIndex):
-            df_5m.columns = df_5m.columns.get_level_values(0)
-        df_5m = df_5m.dropna()
+        # Resilient fetches (yfinance -> Twelve Data fallback) instead of a
+        # bare yfinance-only call — this is exactly what silently starved
+        # SMC_AGENT of data on a transient Yahoo Finance hiccup (logged as
+        # "Not enough data" with no way to recover until the next lucky
+        # fetch). get_h1_resilient() already exists for EMA50_TREND;
+        # fetch_5m_data() already exists for POC_5M — reusing both here
+        # instead of leaving this one path as the only unprotected fetch.
+        df_1h = get_h1_resilient()
+        df_5m = fetch_5m_data()
 
         if len(df_1h) < 50 or len(df_5m) < 20:
-            print(f"  [SMC_AGENT] Not enough data")
+            print(f"  [SMC_AGENT] Not enough data (1H={len(df_1h)} bars, 5M={len(df_5m)} bars)")
             return
 
         portfolio_val = broker.status_report()["portfolio_value"]
@@ -2430,20 +2429,21 @@ def run_hourly_engine(regime):
         from agents.hourly_engine import HourlyEngine
         engine = HourlyEngine()
 
-        df_1h = yf.download("GC=F", period="30d", interval="1h", auto_adjust=True, progress=False)
-        if isinstance(df_1h.columns, pd.MultiIndex):
-            df_1h.columns = df_1h.columns.get_level_values(0)
-        df_1h = df_1h.dropna()
+        # Resilient fetches (yfinance -> Twelve Data fallback) instead of a
+        # bare yfinance-only call, matching EMA50_TREND/SMC_AGENT — a
+        # transient Yahoo Finance hiccup here previously meant this whole
+        # engine silently produced nothing for that cycle with no fallback.
+        df_1h = get_h1_resilient()
+        if df_1h.empty:
+            print(f"  [HourlyEngine] No 1H data available this cycle — skipping")
+            return
 
         if not engine.check_new_candle(df_1h):
             return  # no new H1 candle since last tick — nothing to do yet
 
         print(f"\n[HourlyEngine] New H1 candle detected — evaluating confluence...")
 
-        df_5m = yf.download("GC=F", period="2d", interval="5m", auto_adjust=True, progress=False)
-        if isinstance(df_5m.columns, pd.MultiIndex):
-            df_5m.columns = df_5m.columns.get_level_values(0)
-        df_5m = df_5m.dropna()
+        df_5m = fetch_5m_data()
 
         df_4h = yf.download("GC=F", period="60d", interval="4h", auto_adjust=True, progress=False)
         if isinstance(df_4h.columns, pd.MultiIndex):
@@ -2564,16 +2564,28 @@ def run_seasonality_bias(regime):
     if has_pos() or db_has_pos():
         return
     try:
-        df = get_daily()
-        if df.empty or len(df) < 400:
+        # A real seasonal edge needs the SAME calendar month across MANY
+        # years, not one year's worth of daily bars (which is only a
+        # single sample of "this month" and proves nothing statistically).
+        # get_daily() (used elsewhere in this file) only fetches 1y —
+        # this previously made this strategy's len(df) < 400 check
+        # impossible to ever pass (1y is ~252 daily bars), so it silently
+        # returned every single cycle with no signal and no log line.
+        # Fetches its own multi-year history instead of reusing get_daily().
+        df = yf.download("GC=F", period="8y", interval="1d", auto_adjust=True, progress=False)
+        if isinstance(df.columns, pd.MultiIndex):
+            df.columns = df.columns.get_level_values(0)
+        df = df.dropna()
+        if df.empty or len(df) < 500:
+            print(f"  [{name}] Not enough multi-year history yet ({len(df)} bars) — skipping")
             return
 
         months = pd.Series(df.index.month, index=df.index)
         rets = df["Close"].pct_change()
         current_month = datetime.now(timezone.utc).month
         month_rets = rets[months == current_month].dropna()
-        if len(month_rets) < 20:
-            print(f"  [{name}] Not enough historical samples for month {current_month} ({len(month_rets)})")
+        if len(month_rets) < 40:
+            print(f"  [{name}] Not enough historical samples for month {current_month} ({len(month_rets)}, need 40+)")
             return
 
         win_rate = float((month_rets > 0).mean())
@@ -2638,6 +2650,7 @@ def run_session_overlap_breakout(regime):
         return
     now_hour = datetime.now(timezone.utc).hour
     if not (LONDON_NY_OVERLAP_START_UTC <= now_hour < LONDON_NY_OVERLAP_END_UTC):
+        print(f"  [{name}] Outside London/NY overlap (12:00-16:00 UTC) — skipping")
         return
     if has_pos() or db_has_pos():
         return

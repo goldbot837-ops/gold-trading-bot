@@ -41,8 +41,19 @@ class COTAgent:
                 "$order": "report_date_as_yyyy_mm_dd DESC",
                 "$limit": 1,
             }
-            resp = requests.get(COT_URL, params=params, timeout=10)
-            data = resp.json()
+            resp = requests.get(COT_URL, params=params, timeout=15,
+                                 headers={"Accept": "application/json"})
+            if resp.status_code != 200:
+                result["reason"] = f"CFTC API returned HTTP {resp.status_code} — not blocking, will retry next cycle"
+                return result
+            if not resp.text.strip():
+                result["reason"] = "CFTC API returned an empty response — not blocking, will retry next cycle"
+                return result
+            try:
+                data = resp.json()
+            except ValueError as je:
+                result["reason"] = f"CFTC API returned non-JSON response ({je}) — not blocking, will retry next cycle"
+                return result
             if not data:
                 result["reason"] = "No COT data returned — not blocking"
                 return result
