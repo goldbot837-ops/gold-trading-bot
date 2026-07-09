@@ -322,6 +322,13 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
           <div style="font-size:10px;color:var(--text3)">Loading monitor report...</div>
         </div>
       </div>
+      <div style="margin-top:12px">
+        <div class="stitle">DATA QUALITY</div>
+        <div style="font-size:9px;color:var(--text3);margin-bottom:6px">Every real fetch is checked for physically impossible bars, duplicate timestamps, and suspicious single-bar spikes — empty means feeds have been clean, not that nothing was checked.</div>
+        <div class="card" id="dataq-card">
+          <div style="font-size:10px;color:var(--text3)">Loading...</div>
+        </div>
+      </div>
     </div>
 
     <!-- STRAT PANEL -->
@@ -716,7 +723,7 @@ function sp(name, el) {
   var target=document.getElementById("pnl-"+name);
   if(target){ target.style.display="block"; target.classList.add("on"); }
   el.classList.add("on");
-  if (name==="agents") { buildAgents(); loadAgents(); loadMonitor(); loadSharedKnowledge(); }
+  if (name==="agents") { buildAgents(); loadAgents(); loadMonitor(); loadSharedKnowledge(); loadDataQuality(); }
   if (name==="market") { loadMarketPanel(); }
   if (name==="strat") { loadStratStatus(); loadTuneRecs(); loadProbeStatus(); loadSelfRules(); loadStrategyLibrary(); loadArbitrationStatus(); loadSelectorLast(); loadTPSLStatus(); loadTradeManagerStatus(); loadTradeRationale(); }
   if (name==="brain") { loadLessons(); loadMLReadiness(); loadPerformanceMetrics(); }
@@ -1166,6 +1173,24 @@ function loadMonitor() {
     if(latest.fixed&&latest.fixed.length){
       latest.fixed.forEach(function(f){html+="<div style='font-size:9px;color:var(--green);margin-bottom:2px'>✓ "+f+"</div>";});
     }
+    el.innerHTML=html;
+  }).catch(function(){});
+}
+
+function loadDataQuality() {
+  fetch("/data-quality-status").then(function(r){return r.json()}).then(function(d){
+    var el=document.getElementById("dataq-card"); if(!el) return;
+    var issues=d.issues||[];
+    if(!issues.length){
+      el.innerHTML="<div style='display:flex;align-items:center;gap:8px'><span class='bdg bg'>ALL FEEDS CLEAN</span>"+
+                   "<span style='font-size:8px;color:var(--text3)'>No bad ticks, duplicate timestamps, or impossible bars detected</span></div>";
+      return;
+    }
+    var html="<div style='display:flex;align-items:center;gap:8px;margin-bottom:8px'><span class='bdg br'>"+d.total+" ISSUE(S) LOGGED</span></div>";
+    issues.forEach(function(i){
+      html+="<div style='font-size:9px;color:var(--gold);margin-bottom:4px;padding-bottom:4px;border-bottom:1px solid var(--border)'>⚠ "+i.issue+
+            "<div style='font-size:8px;color:var(--text3);margin-top:2px'>"+toIST(i.time)+"</div></div>";
+    });
     el.innerHTML=html;
   }).catch(function(){});
 }

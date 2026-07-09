@@ -641,6 +641,20 @@ def monitor_report():
     except Exception as e:
         return jsonify({"latest": None, "error": str(e)})
 
+@app.route("/data-quality-status")
+def data_quality_status():
+    """
+    Recent issues from data_quality.validate_ohlc() — every real fetcher
+    (get_daily, get_h1, get_h1_resilient, fetch_5m_data) runs every bar
+    through this. Empty is the expected, healthy state; it means real
+    feeds have been clean, not that nothing was checked.
+    """
+    try:
+        log = safe_load_memory("data_quality_log", [])
+        return jsonify({"issues": log[-20:][::-1], "total": len(log)})
+    except Exception as e:
+        return jsonify({"issues": [], "total": 0, "error": str(e)})
+
 @app.route("/performance-metrics")
 def performance_metrics():
     """

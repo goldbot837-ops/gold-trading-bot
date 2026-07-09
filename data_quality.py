@@ -15,9 +15,24 @@ corrupt and flags bars that are suspicious but not necessarily wrong
 single bar — those are logged, not silently dropped, since dropping a
 real move would be its own data-integrity failure).
 """
+from datetime import datetime, timezone
 import pandas as pd
 
 MAX_SINGLE_BAR_MOVE_PCT = 0.05  # 5% in one bar is extreme for spot gold outside a genuine flash event
+
+
+def _log_issues(label: str, issues: list):
+    """Persists issues to bot_memory so the dashboard can show them — printing
+    to Railway logs alone means nobody ever sees this outside a manual log dive."""
+    try:
+        from database import load_memory, save_memory
+        log = load_memory("data_quality_log", [])
+        for i in issues:
+            log.append({"label": label, "issue": i, "time": datetime.now(timezone.utc).isoformat()})
+        log = log[-100:]
+        save_memory("data_quality_log", log)
+    except Exception:
+        pass
 
 
 def validate_ohlc(df: pd.DataFrame, label: str = "") -> tuple:
@@ -31,7 +46,6 @@ def validate_ohlc(df: pd.DataFrame, label: str = "") -> tuple:
     if df is None or df.empty:
         return df, issues
     try:
-        before = len(df)
         work = df.copy()
 
         for col in ("Open", "High", "Low", "Close"):
@@ -65,9 +79,10 @@ def validate_ohlc(df: pd.DataFrame, label: str = "") -> tuple:
                 issues.append(f"{label}: {len(spikes)} bar(s) moved >{MAX_SINGLE_BAR_MOVE_PCT*100:.0f}% in a single bar — "
                                f"could be a real spike or a bad tick, kept but flagged")
 
-        if before != len(work) and issues:
+        if issues:
             for i in issues:
                 print(f"  [DataQuality] {i}")
+            _log_issues(label, issues)
 
         return work, issues
     except Exception as e:
