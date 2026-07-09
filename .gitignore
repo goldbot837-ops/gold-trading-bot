@@ -1,0 +1,12 @@
+# Local paper-broker fallback state — this must never be committed. It's
+# only used when the Postgres connection is unavailable, and a stale
+# committed copy makes a broken DB connection silently produce plausible-
+# looking fake numbers instead of an obvious, honest failure.
+data/paper_trades.json
+
+# Python
+__pycache__/
+*.pyc
+
+# Secrets
+.env
