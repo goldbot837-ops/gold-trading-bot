@@ -43,8 +43,8 @@ class MonitorAgent:
 
         # Check 3: All strategies paused simultaneously
         paused = load_memory("paused_strategies", {})
-        all_strategies = ["POC", "POC_5M", "POC_SINGLE", "SMC_AGENT", "LONDON_KILLZONE",
-                           "HOURLY_ENGINE", "EMA50_TREND", "SEASONALITY", "SESSION_OVERLAP_BREAKOUT"]
+        all_strategies = ["POC", "POC_5M", "POC_SINGLE", "SMC_AGENT", "LONDON_ASIAN_SWEEP",
+                           "HOURLY_CONFLUENCE", "EMA50_TREND", "SEASONALITY", "SESSION_OVERLAP_BREAKOUT"]
         all_paused = all(s in paused for s in all_strategies)
         if all_paused:
             issues.append("ALL strategies are paused simultaneously — bot is completely idle")

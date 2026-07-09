@@ -60,7 +60,7 @@ TUNABLE_PARAMS = {
         "sl_atr_mult": {"default": 1.5, "min": 1.0, "max": 2.5, "test_step": 0.2},
         "tp_atr_mult": {"default": 2.5, "min": 1.5, "max": 4.0, "test_step": 0.3},
     },
-    "LONDON_KILLZONE": {
+    "LONDON_ASIAN_SWEEP": {
         "sl_atr_mult": {"default": 1.5, "min": 1.0, "max": 2.5, "test_step": 0.2},
         "tp_atr_mult": {"default": 2.5, "min": 1.5, "max": 4.0, "test_step": 0.3},
     },
@@ -810,12 +810,24 @@ def _check_and_save_stops_impl():
         try:
             from agents.strategy_selector_agent import StrategySelectorAgent
             entry_ctx = get_entry_context_for_trade(c.id)
-            sel_regime  = entry_ctx.get("regime", "UNKNOWN")
-            sel_session = entry_ctx.get("session", "UNKNOWN")
-            sel_strategy = get_strategy_for_trade(c.id)
-            selector = StrategySelectorAgent()
-            selector.record_outcome(sel_strategy, sel_regime, sel_session,
-                                   "WIN" if (c.pnl or 0) > 0 else "LOSS")
+            # Only record into strategy_selector_evolution for trades that
+            # actually went through StrategySelectorAgent.select() (i.e.
+            # opened via run_smc_agent/Orchestrator) — this used to record
+            # EVERY closed trade's strategy name unconditionally, which is
+            # what let the per-cycle LONDON_KILLZONE/HOURLY_ENGINE strategies
+            # (since renamed to avoid the collision) pollute the exact same
+            # memory keys as strategy_library.py's same-named classes,
+            # blending two different strategies' win rates together. Gating
+            # on this marker means it's now impossible for that particular
+            # class of bug to recur even if a future strategy name happens
+            # to match a library strategy name again.
+            if entry_ctx.get("via_strategy_selector"):
+                sel_regime  = entry_ctx.get("regime", "UNKNOWN")
+                sel_session = entry_ctx.get("session", "UNKNOWN")
+                sel_strategy = get_strategy_for_trade(c.id)
+                selector = StrategySelectorAgent()
+                selector.record_outcome(sel_strategy, sel_regime, sel_session,
+                                       "WIN" if (c.pnl or 0) > 0 else "LOSS")
         except Exception as sse:
             print(f"  [StrategySelector] Outcome hook error: {sse}")
         try:
@@ -827,7 +839,7 @@ def _check_and_save_stops_impl():
             print(f"  [TradeManager] Outcome hook error: {tme}")
 
         try:
-            if get_strategy_for_trade(c.id) == "HOURLY_ENGINE":
+            if get_strategy_for_trade(c.id) == "HOURLY_CONFLUENCE":
                 from agents.hourly_engine import HourlyEngine
                 entry_ctx = get_entry_context_for_trade(c.id)
                 confluence_count = entry_ctx.get("confluence_count")
@@ -1660,7 +1672,7 @@ def circuit_breaker_safe(price: float) -> tuple:
 def _execute_trade(candidate: dict):
     """
     The single place broker.open_position() is called for every per-cycle
-    strategy (POC, LONDON, POC_5M, POC_SINGLE, HOURLY_ENGINE, EMA50_TREND).
+    strategy (POC, LONDON, POC_5M, POC_SINGLE, HOURLY_CONFLUENCE, EMA50_TREND).
     Each strategy function only builds a candidate dict describing what it
     *would* trade -- this is what actually opens the position, once the
     arbitrator has picked the single best candidate for the cycle.
@@ -1824,8 +1836,8 @@ def run_poc(regime):
 
 
 def run_london(regime):
-    if is_strategy_paused("LONDON_KILLZONE"):
-        print(f"  [LONDON_KILLZONE] \u23f8\ufe0f PAUSED - skipping (auto-paused for low win rate)")
+    if is_strategy_paused("LONDON_ASIAN_SWEEP"):
+        print(f"  [LONDON_ASIAN_SWEEP] \u23f8\ufe0f PAUSED - skipping (auto-paused for low win rate)")
         return
     """London Killzone: one high-quality trade per day."""
     print(f"\n[LONDON] {ist_str('%H:%M IST')} — Killzone check")
@@ -1876,7 +1888,7 @@ def run_london(regime):
         # Live-tuned SL/TP override for this regime, if one has been promoted
         try:
             tuned_by_regime = load_memory("tuned_parameters_by_regime", {})
-            regime_key = f"LONDON_KILLZONE:{regime}"
+            regime_key = f"LONDON_ASIAN_SWEEP:{regime}"
             regime_tuned = tuned_by_regime.get(regime_key, {})
             if "sl_atr_mult" in regime_tuned or "tp_atr_mult" in regime_tuned:
                 _sl_mult = regime_tuned.get("sl_atr_mult", 1.5)
@@ -1891,34 +1903,34 @@ def run_london(regime):
         # SL/TP multiplier and record the outcome so the bot can learn
         # whether it should be promoted to the live default.
         try:
-            _tune_sl_mult, _tune_sl_is_test = maybe_get_test_variant_for_regime("LONDON_KILLZONE", "sl_atr_mult", regime)
-            _tune_tp_mult, _tune_tp_is_test = maybe_get_test_variant_for_regime("LONDON_KILLZONE", "tp_atr_mult", regime)
+            _tune_sl_mult, _tune_sl_is_test = maybe_get_test_variant_for_regime("LONDON_ASIAN_SWEEP", "sl_atr_mult", regime)
+            _tune_tp_mult, _tune_tp_is_test = maybe_get_test_variant_for_regime("LONDON_ASIAN_SWEEP", "tp_atr_mult", regime)
             if _tune_sl_is_test or _tune_tp_is_test:
                 wf_result = walk_forward_validate_variant(london, df, _tune_sl_mult, _tune_tp_mult)
                 if not wf_result.get("viable", True):
                     print(f"  [WalkForward] Candidate SL={_tune_sl_mult} TP={_tune_tp_mult} failed pre-validation — using default")
-                    _tune_sl_mult, _tune_sl_is_test = get_tuned_param_for_regime("LONDON_KILLZONE", "sl_atr_mult", regime), False
-                    _tune_tp_mult, _tune_tp_is_test = get_tuned_param_for_regime("LONDON_KILLZONE", "tp_atr_mult", regime), False
+                    _tune_sl_mult, _tune_sl_is_test = get_tuned_param_for_regime("LONDON_ASIAN_SWEEP", "sl_atr_mult", regime), False
+                    _tune_tp_mult, _tune_tp_is_test = get_tuned_param_for_regime("LONDON_ASIAN_SWEEP", "tp_atr_mult", regime), False
         except Exception as _te:
             _tune_sl_mult, _tune_sl_is_test = None, False
             _tune_tp_mult, _tune_tp_is_test = None, False
 
         if latest == 1:
             return {
-                "strategy": "LONDON_KILLZONE", "side": "LONG", "price": price,
+                "strategy": "LONDON_ASIAN_SWEEP", "side": "LONG", "price": price,
                 "sl_pct": sl_pct, "tp_pct": tp_pct,
-                "lot": get_streak_adjusted_lot_size("LONDON_KILLZONE", atr=atr, avg_atr=avg_atr),
-                "market_conditions": {"regime": regime, "strategy": "LONDON_KILLZONE",
+                "lot": get_streak_adjusted_lot_size("LONDON_ASIAN_SWEEP", atr=atr, avg_atr=avg_atr),
+                "market_conditions": {"regime": regime, "strategy": "LONDON_ASIAN_SWEEP",
                                        "tune_sl_mult": _tune_sl_mult, "tune_sl_is_test": _tune_sl_is_test,
                                        "tune_tp_mult": _tune_tp_mult, "tune_tp_is_test": _tune_tp_is_test},
             }
 
         elif latest == -1:
             return {
-                "strategy": "LONDON_KILLZONE", "side": "SHORT", "price": price,
+                "strategy": "LONDON_ASIAN_SWEEP", "side": "SHORT", "price": price,
                 "sl_pct": sl_pct, "tp_pct": tp_pct,
-                "lot": get_streak_adjusted_lot_size("LONDON_KILLZONE", atr=atr, avg_atr=avg_atr),
-                "market_conditions": {"regime": regime, "strategy": "LONDON_KILLZONE",
+                "lot": get_streak_adjusted_lot_size("LONDON_ASIAN_SWEEP", atr=atr, avg_atr=avg_atr),
+                "market_conditions": {"regime": regime, "strategy": "LONDON_ASIAN_SWEEP",
                                        "tune_sl_mult": _tune_sl_mult, "tune_sl_is_test": _tune_sl_is_test,
                                        "tune_tp_mult": _tune_tp_mult, "tune_tp_is_test": _tune_tp_is_test},
             }
@@ -2000,6 +2012,7 @@ def run_smc_agent(regime):
                 "fees": pos.open_fill.fee_amt, "open_time": pos.open_time,
                 "market_conditions": build_entry_context(df_5m, entry, regime, {
                     "strategy": strategy_name,
+                    "via_strategy_selector": True,  # marks this as an Orchestrator/library-selected trade
                     "confluence": decision.get("confluence", []),
                     "rr": decision.get("rr"),
                     "dxy_change":    _da.get("correlation", {}).get("dxy_change"),
@@ -2422,7 +2435,7 @@ def run_hourly_engine(regime):
     candle. Called every 5-minute loop tick; check_new_candle() is what
     actually gates it down to an hourly cadence.
     """
-    if is_strategy_paused("HOURLY_ENGINE"):
+    if is_strategy_paused("HOURLY_CONFLUENCE"):
         print(f"  [HourlyEngine] ⏸️ PAUSED - skipping (auto-paused for low win rate)")
         return
     try:
@@ -2476,12 +2489,12 @@ def run_hourly_engine(regime):
         tp_pct = abs(price - signal["tp"]) / price
 
         return {
-            "strategy": "HOURLY_ENGINE", "side": side, "price": price,
+            "strategy": "HOURLY_CONFLUENCE", "side": side, "price": price,
             "sl_pct": sl_pct, "tp_pct": tp_pct,
-            "lot": get_streak_adjusted_lot_size("HOURLY_ENGINE"),
+            "lot": get_streak_adjusted_lot_size("HOURLY_CONFLUENCE"),
             "confluence_bonus": (signal.get("confluence_count") or 0) / 10.0,
             "market_conditions": build_entry_context(df_5m, price, regime, {
-                "strategy": "HOURLY_ENGINE",
+                "strategy": "HOURLY_CONFLUENCE",
                 "confluence_count": signal.get("confluence_count"),
                 "agreeing_factors": signal.get("agreeing_factors"),
             }),
@@ -2640,7 +2653,7 @@ def run_session_overlap_breakout(regime):
     Trades a breakout of the pre-overlap consolidation range during the
     London/NY overlap (12:00-16:00 UTC) — historically gold's highest
     liquidity window. Distinct from EMA50_TREND (broad trend-following
-    across any session) and LONDON_KILLZONE (Asian-range sweep specifically
+    across any session) and LONDON_ASIAN_SWEEP (Asian-range sweep specifically
     at the London open): this looks at the tighter 2-hour range that forms
     right before NY joins London, and trades a genuine breakout of it.
     """
@@ -2841,7 +2854,7 @@ def log_cycle_diagnostics(poc_counter: int, regime: str):
         in_overlap = LONDON_NY_OVERLAP_START_UTC <= overlap_hour < LONDON_NY_OVERLAP_END_UTC
         print(f"  Strategies evaluated this cycle (only the single best-scoring signal is traded): "
               f"POC={'yes' if regime in ('RANGING','CHOPPY') else 'no (regime)'}, "
-              f"LONDON=yes, POC_5M=yes, POC_SINGLE=yes, HOURLY_ENGINE=yes, "
+              f"LONDON=yes, POC_5M=yes, POC_SINGLE=yes, HOURLY_CONFLUENCE=yes, "
               f"EMA50_TREND={'yes' if _in_london_or_ny_session() else 'no (session)'}, "
               f"SEASONALITY=yes, SESSION_OVERLAP_BREAKOUT={'yes' if in_overlap else 'no (session)'}, "
               f"SMC_AGENT=every 4h (run_once, independent 9/12-consensus path)")
@@ -2946,11 +2959,11 @@ def loop():
 if __name__ == "__main__":
     print("\n" + "="*55)
     print("  GOLD AUTO-TRADER v5.0 — QUALITY ARBITRATION + SELF-TUNING")
-    print("  Every cycle: POC, LONDON, POC_5M, POC_SINGLE, HOURLY_ENGINE,")
+    print("  Every cycle: POC, LONDON, POC_5M, POC_SINGLE, HOURLY_CONFLUENCE,")
     print("  EMA50_TREND all evaluated in parallel - only the single")
     print("  highest reward:risk candidate is actually traded.")
-    print("  SMC_AGENT (27-strategy library, 8/11 consensus) runs every ~4h.")
-    print("  LONDON_KILLZONE, EMA50_TREND, POC_SINGLE, POC_5M self-tune")
+    print("  SMC_AGENT (37-strategy library, 9/12 consensus) runs every ~4h.")
+    print("  LONDON_ASIAN_SWEEP, EMA50_TREND, POC_SINGLE, POC_5M self-tune")
     print("  their own SL/TP live once a variant proves itself.")
     print("  All trades saved to PostgreSQL")
     print("  Stops checked every 1 second (tick monitor) + every 5 minutes (main loop)")
