@@ -13,6 +13,7 @@ import pandas as pd
 import numpy as np
 from datetime import datetime
 from abc import ABC, abstractmethod
+from data_quality import validate_ohlc
 
 LOOKBACK      = 20
 POSITION_SIZE = 0.02
@@ -48,6 +49,7 @@ def fetch_5m_data() -> pd.DataFrame:
                 df["volume"] = 0.0
                 df.columns = [c.capitalize() for c in df.columns]
                 df = df.dropna()
+                df, _ = validate_ohlc(df, "5m (Twelve Data)")
                 print(f"  [POC_5M] Live data: {len(df)} bars from Twelve Data")
                 return df
         except Exception as e:
@@ -60,6 +62,7 @@ def fetch_5m_data() -> pd.DataFrame:
     if isinstance(df.columns, pd.MultiIndex):
         df.columns = df.columns.get_level_values(0)
     df = df.dropna()
+    df, _ = validate_ohlc(df, "5m (yfinance fallback)")
     print(f"  [POC_5M] Fallback data: {len(df)} bars from yfinance")
     return df
 

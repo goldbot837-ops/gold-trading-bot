@@ -15,6 +15,7 @@ from circuit_breaker import CircuitBreaker
 from news_guard import safe_to_trade, get_upcoming_high_impact
 from brain import BotBrain
 from database import init_db, get_all_trades, save_memory, load_memory
+from data_quality import validate_ohlc
 import yfinance as yf
 import pandas as pd
 from datetime import datetime, timezone, timedelta
@@ -712,6 +713,7 @@ def get_daily():
     df = yf.download("GC=F", period="1y", auto_adjust=True, progress=False)
     if isinstance(df.columns, pd.MultiIndex):
         df.columns = df.columns.get_level_values(0)
+    df, _ = validate_ohlc(df, "daily")
     return df
 
 
@@ -720,6 +722,7 @@ def get_h1():
                      auto_adjust=True, progress=False)
     if isinstance(df.columns, pd.MultiIndex):
         df.columns = df.columns.get_level_values(0)
+    df, _ = validate_ohlc(df, "1h")
     return df
 
 
@@ -728,6 +731,7 @@ def get_15m():
                      auto_adjust=True, progress=False)
     if isinstance(df.columns, pd.MultiIndex):
         df.columns = df.columns.get_level_values(0)
+    df, _ = validate_ohlc(df, "15m")
     return df
 
 
@@ -2571,6 +2575,7 @@ def get_h1_resilient() -> pd.DataFrame:
             df[col] = pd.to_numeric(df[col])
         df.columns = [c.capitalize() for c in df.columns]
         df = df.dropna()
+        df, _ = validate_ohlc(df, "1h (Twelve Data)")
         print(f"  [EMA50] Twelve Data fallback: {len(df)} H1 bars")
         return df
     except Exception as e:
