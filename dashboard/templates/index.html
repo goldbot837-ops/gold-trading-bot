@@ -534,6 +534,11 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
           <div style="font-size:10px;color:var(--purple);white-space:nowrap" id="ml-ready-count">--/-- trades</div>
         </div>
       </div>
+      <div class="card" style="margin-bottom:10px">
+        <div class="ct">Risk-Adjusted Performance</div>
+        <div style="font-size:9px;color:var(--text3);margin-bottom:6px">Win rate and raw P&amp;L alone can't say whether a change actually helped — these are computed from real closed-trade history.</div>
+        <div id="perf-metrics-grid">Loading...</div>
+      </div>
       <div class="tabs">
         <button class="ni2 on" onclick="sb('lessons',this)">LESSONS</button>
         <button class="ni2" onclick="sb('patterns',this)">PATTERNS</button>
@@ -715,7 +720,7 @@ function sp(name, el) {
   el.classList.add("on");
   if (name==="agents") { buildAgents(); loadAgents(); loadMonitor(); loadSharedKnowledge(); }
   if (name==="strat") { loadStratStatus(); loadTuneRecs(); loadProbeStatus(); loadSelfRules(); loadStrategyLibrary(); loadArbitrationStatus(); loadSelectorLast(); loadTPSLStatus(); loadTradeManagerStatus(); }
-  if (name==="brain") { loadLessons(); loadMLReadiness(); }
+  if (name==="brain") { loadLessons(); loadMLReadiness(); loadPerformanceMetrics(); }
   if (name==="log") { loadTrades(); loadMonitorLog(); }
   if (name==="ctrl") { loadPaused(); loadKSStatus(); }
 }
@@ -1347,6 +1352,26 @@ function loadMLReadiness() {
     var count=document.getElementById("ml-ready-count");
     if(bar) bar.style.width=(d.pct_ready||0)+"%";
     if(count) count.textContent=(d.feature_complete_trades||0)+"/"+(d.target_minimum||200)+" trades ("+(d.pct_ready||0)+"%)";
+  }).catch(function(){});
+}
+
+function loadPerformanceMetrics() {
+  fetch("/performance-metrics").then(function(r){return r.json()}).then(function(d){
+    var el=document.getElementById("perf-metrics-grid"); if(!el) return;
+    if(!d.trades){el.innerHTML="<div style='font-size:9px;color:var(--text3)'>"+(d.note||"No closed trades yet")+"</div>";return;}
+    function stat(val,label){return "<div class='tstat'><div class='mv tv gld' style='font-size:13px'>"+val+"</div><div class='tl'>"+label+"</div></div>";}
+    var html="<div class='g4' style='flex-shrink:0'>";
+    html+=stat(d.sharpe_per_trade!=null?d.sharpe_per_trade:"--","Sharpe/trade");
+    html+=stat(d.sortino_per_trade!=null?d.sortino_per_trade:"--","Sortino/trade");
+    html+=stat(d.profit_factor!=null?d.profit_factor:"--","Profit factor");
+    html+=stat("$"+d.expectancy,"Expectancy");
+    html+="</div><div class='g4' style='flex-shrink:0;margin-top:8px'>";
+    html+=stat(d.max_drawdown_pct+"%","Max drawdown");
+    html+=stat(d.recovery_factor!=null?d.recovery_factor:"--","Recovery factor");
+    html+=stat("$"+d.avg_win,"Avg win");
+    html+=stat("$"+d.avg_loss,"Avg loss");
+    html+="</div>";
+    el.innerHTML=html;
   }).catch(function(){});
 }
 

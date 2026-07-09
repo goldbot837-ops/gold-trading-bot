@@ -641,6 +641,20 @@ def monitor_report():
     except Exception as e:
         return jsonify({"latest": None, "error": str(e)})
 
+@app.route("/performance-metrics")
+def performance_metrics():
+    """
+    Standard risk-adjusted metrics (Sharpe/Sortino per-trade, profit
+    factor, expectancy, recovery factor) computed from real closed-trade
+    history — win rate and raw P&L alone can't say whether a change
+    actually helped.
+    """
+    try:
+        from performance_metrics import compute_metrics
+        return jsonify(compute_metrics())
+    except Exception as e:
+        return jsonify({"trades": 0, "error": str(e)})
+
 @app.route("/agent-performance")
 def agent_performance():
     """
