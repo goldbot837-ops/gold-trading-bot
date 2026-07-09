@@ -1637,24 +1637,43 @@ def execute_best_candidate(candidates: list):
     scratch, so a fresh high-quality setup can be taken right away.
     """
     candidates = [c for c in candidates if c is not None]
+    now = datetime.now(timezone.utc).isoformat()
+
     if not candidates:
         print("  [Arbitrator] No candidate signals this cycle.")
-        return None
-
-    if has_pos() or db_has_pos():
-        print(f"  [Arbitrator] Position already open -- not opening a new one "
-              f"despite {len(candidates)} candidate(s) this cycle.")
+        try:
+            save_memory("last_arbitration", {"time": now, "candidates": [], "winner": None, "reason": "No candidate signals this cycle"})
+        except Exception:
+            pass
         return None
 
     for c in candidates:
         c["score"] = score_candidate(c)
     candidates.sort(key=lambda c: c["score"], reverse=True)
-    best = candidates[0]
+    ranked = [{"strategy": c["strategy"], "side": c["side"], "score": round(c["score"], 3)} for c in candidates]
 
+    if has_pos() or db_has_pos():
+        print(f"  [Arbitrator] Position already open -- not opening a new one "
+              f"despite {len(candidates)} candidate(s) this cycle.")
+        try:
+            save_memory("last_arbitration", {"time": now, "candidates": ranked, "winner": None,
+                                              "reason": "Position already open — one trade at a time"})
+        except Exception:
+            pass
+        return None
+
+    best = candidates[0]
     others = ", ".join(f"{c['strategy']}({c['side']}, score={c['score']:.2f})" for c in candidates[1:])
     print(f"  [Arbitrator] {len(candidates)} candidate(s) this cycle -- "
           f"WINNER: {best['strategy']} {best['side']} (score={best['score']:.2f})"
           + (f" | passed over: {others}" if others else ""))
+
+    try:
+        save_memory("last_arbitration", {"time": now, "candidates": ranked,
+                                          "winner": {"strategy": best["strategy"], "side": best["side"], "score": round(best["score"], 3)},
+                                          "reason": f"Highest reward:risk score ({best['score']:.2f}) among {len(candidates)} candidate(s)"})
+    except Exception:
+        pass
 
     return _execute_trade(best)
 

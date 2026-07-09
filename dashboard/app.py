@@ -795,6 +795,31 @@ def strategy_performance():
     except Exception as e:
         return jsonify({"strategies": [], "error": str(e)})
 
+@app.route("/arbitration-status")
+def arbitration_status():
+    """
+    Real per-cycle decision from the cross-strategy quality arbitrator:
+    every candidate signal considered this cycle (POC, LONDON, POC_5M,
+    POC_SINGLE, HOURLY_ENGINE, EMA50_TREND), its reward:risk score, and
+    which one (if any) was actually traded and why.
+    """
+    try:
+        data = safe_load_memory("last_arbitration", {})
+        return jsonify(data if data else {"candidates": [], "winner": None, "reason": "No cycle has run yet"})
+    except Exception as e:
+        return jsonify({"candidates": [], "winner": None, "error": str(e)})
+
+@app.route("/selector-last-decision")
+def selector_last_decision():
+    """Most recent pick made by the SMC library's internal StrategySelectorAgent (27-strategy institutional path, runs every ~4h)."""
+    try:
+        history = safe_load_memory("strategy_selector_history", [])
+        if not history:
+            return jsonify({"decision": None})
+        return jsonify({"decision": history[-1]})
+    except Exception as e:
+        return jsonify({"decision": None, "error": str(e)})
+
 @app.route("/strategy-library-status")
 def strategy_library_status():
     """

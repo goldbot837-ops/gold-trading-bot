@@ -350,10 +350,15 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
     <!-- STRAT PANEL -->
     <div class="pnl" id="pnl-strat">
       <div class="stitle">STRATEGY INTELLIGENCE</div>
+      <div class="card" style="margin-bottom:10px">
+        <div class="ct">Trade Arbitrator · Last Cycle Decision</div>
+        <div style="font-size:9px;color:var(--text3);margin-bottom:6px">Every strategy is evaluated every cycle — only the single highest reward:risk candidate is traded.</div>
+        <div id="arb-status" style="font-size:10px;color:var(--text3)">Loading...</div>
+      </div>
       <div class="g2">
         <div>
           <div class="card" style="margin-bottom:10px">
-            <div class="ct">Strategy Selector · Last Decision</div>
+            <div class="ct">Strategy Selector · Last Decision <span style="font-size:8px;color:var(--text3)">(SMC library, every ~4h)</span></div>
             <div id="selector-last" style="font-size:10px;color:var(--text3)">Loading...</div>
           </div>
           <div class="card" style="margin-bottom:10px">
@@ -709,7 +714,7 @@ function sp(name, el) {
   if(target){ target.style.display="block"; target.classList.add("on"); }
   el.classList.add("on");
   if (name==="agents") { buildAgents(); loadAgents(); loadMonitor(); loadSharedKnowledge(); }
-  if (name==="strat") { loadStratStatus(); loadTuneRecs(); loadProbeStatus(); loadSelfRules(); loadStrategyLibrary(); }
+  if (name==="strat") { loadStratStatus(); loadTuneRecs(); loadProbeStatus(); loadSelfRules(); loadStrategyLibrary(); loadArbitrationStatus(); loadSelectorLast(); }
   if (name==="brain") { loadLessons(); }
   if (name==="log") { loadTrades(); loadMonitorLog(); }
   if (name==="ctrl") { loadPaused(); loadKSStatus(); }
@@ -909,6 +914,39 @@ function loadMonitor() {
 
 function loadSharedKnowledge() {
   fetch("/strategy-findings").then(function(r){return r.json()}).then(function(d){
+  }).catch(function(){});
+}
+
+function loadArbitrationStatus() {
+  fetch("/arbitration-status").then(function(r){return r.json()}).then(function(d){
+    var el=document.getElementById("arb-status"); if(!el) return;
+    var candidates=d.candidates||[];
+    if(!candidates.length){
+      el.innerHTML="<div style='color:var(--text3)'>"+(d.reason||"No candidate signals yet this cycle")+"</div>";
+      return;
+    }
+    var html="";
+    candidates.forEach(function(c){
+      var isWinner=d.winner && c.strategy===d.winner.strategy && c.side===d.winner.side;
+      html+="<div style='display:flex;justify-content:space-between;align-items:center;padding:4px 0;border-bottom:1px solid var(--border)'>"+
+            "<span>"+(isWinner?"<span class='bdg bg' style='margin-right:6px'>TRADED</span>":"")+
+            "<b>"+c.strategy+"</b> <span style='color:var(--text3)'>"+c.side+"</span></span>"+
+            "<span class='"+(isWinner?"pos":"")+"' style='font-family:Orbitron,monospace'>score "+c.score+"</span></div>";
+    });
+    html+="<div style='margin-top:6px;font-size:9px;color:var(--text3)'>"+(d.reason||"")+
+          (d.time?" · "+toIST(d.time):"")+"</div>";
+    el.innerHTML=html;
+  }).catch(function(){});
+}
+
+function loadSelectorLast() {
+  fetch("/selector-last-decision").then(function(r){return r.json()}).then(function(d){
+    var el=document.getElementById("selector-last"); if(!el) return;
+    var dec=d.decision;
+    if(!dec){el.innerHTML="No decision recorded yet";return;}
+    el.innerHTML="<b>"+dec.strategy+"</b> · "+dec.regime+"/"+dec.session+" · score "+dec.score+"/100"+
+                 (dec.outcome?" · <span class='"+(dec.outcome==="WIN"?"pos":"neg")+"'>"+dec.outcome+"</span>":" · pending")+
+                 (dec.time?"<div style='margin-top:4px;font-size:9px;color:var(--text3)'>"+toIST(dec.time)+"</div>":"");
   }).catch(function(){});
 }
 
@@ -1204,8 +1242,17 @@ function toggleTuneMode() {
 function saveLot() {
   var v=document.getElementById("lot-input");
   if(!v) return;
-  fetch("/update-settings",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({lot_size:parseFloat(v.value)})})
-  .catch(function(){});
+  fetch("/settings/lot-size",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({lot_size:parseFloat(v.value)})})
+  .then(function(r){return r.json()}).then(function(d){
+    if(d.error) alert("Lot size not saved: "+d.error);
+  }).catch(function(){});
+}
+
+function loadLotSize() {
+  fetch("/settings/lot-size").then(function(r){return r.json()}).then(function(d){
+    var v=document.getElementById("lot-input");
+    if(v && d.lot_size) v.value=d.lot_size;
+  }).catch(function(){});
 }
 
 function resumeStrategy(name) {
@@ -1238,9 +1285,11 @@ function loadAll() {
   loadProtection();
   loadTuneMode();
   loadKSStatus();
+  loadArbitrationStatus();
 }
 
 loadAll();
+loadLotSize();
 setInterval(loadAll,15000);
 drawEquity([10000,9998,9996,9997,9995,9993,9991,9990,9991,9990,9988,9987,9986,9985,9986,9987,9986,9999.53]);
 </script>
