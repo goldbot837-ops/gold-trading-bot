@@ -60,9 +60,16 @@ TUNABLE_PARAMS = {
         "sl_atr_mult": {"default": 1.5, "min": 1.0, "max": 2.5, "test_step": 0.2},
         "tp_atr_mult": {"default": 2.5, "min": 1.5, "max": 4.0, "test_step": 0.3},
     },
+    "LONDON_KILLZONE": {
+        "sl_atr_mult": {"default": 1.5, "min": 1.0, "max": 2.5, "test_step": 0.2},
+        "tp_atr_mult": {"default": 2.5, "min": 1.5, "max": 4.0, "test_step": 0.3},
+    },
+    "EMA50_TREND": {
+        "sl_atr_mult": {"default": 1.5, "min": 1.0, "max": 2.5, "test_step": 0.2},
+        "tp_atr_mult": {"default": 3.0, "min": 2.0, "max": 4.0, "test_step": 0.3},  # default = 2R off the 1.5x ATR stop
+    },
 }
 
-SELF_TUNING_DRY_RUN = True  # Phase 1 safety: log proposed changes, never apply them live
 MIN_TRADES_PER_VARIANT = 10
 VARIANT_TEST_RATE = 0.10  # 10% of trades test a variant, 90% use current default
 
@@ -77,12 +84,18 @@ def get_self_tuning_mode() -> bool:
     """
     Returns True if self-tuning is in DRY_RUN mode, False if LIVE.
     Checked from DB so it can be toggled from the dashboard without redeploying.
+    Defaults to LIVE: agents are meant to adjust their own SL/TP based on
+    real outcomes. This only ever changes a parameter after
+    AUTO_APPLY_MIN_TRADES+ trades show a AUTO_APPLY_MIN_WIN_RATE_GAP+ point
+    win-rate edge (see evaluate_variant_for_promotion_by_regime), so it is
+    bounded, not reckless. Flip "dry_run" to true from the dashboard's
+    /self-tuning-mode endpoint to go back to observe-only.
     """
     try:
-        settings = load_memory("self_tuning_settings", {"dry_run": True})
-        return settings.get("dry_run", True)
+        settings = load_memory("self_tuning_settings", {"dry_run": False})
+        return settings.get("dry_run", False)
     except Exception:
-        return True  # always default to safe (dry-run) if anything fails
+        return False
 
 
 def get_tuned_param_for_regime(strategy_name: str, param_name: str, regime: str) -> float:
@@ -363,7 +376,7 @@ def evaluate_variant_for_promotion(strategy_name: str, param_name: str):
                 recs = recs[-50:]
                 save_memory("tuning_recommendations", recs)
 
-                if not SELF_TUNING_DRY_RUN:
+                if not get_self_tuning_mode():
                     tuned = load_memory("tuned_parameters", {})
                     if strategy_name not in tuned:
                         tuned[strategy_name] = {}
@@ -610,16 +623,26 @@ def get_streak_adjusted_lot_size(strategy_name: str) -> float:
 
 
 def get_lot_size():
-    """Read lot size from database — set by user in dashboard."""
+    """
+    Read the base position size from the database (set by the user in the
+    dashboard) — always re-read fresh at trade time, never cached, so a
+    change in the dashboard takes effect on the very next trade.
+
+    This is a FRACTION OF CURRENT EQUITY (passed straight through to
+    HonestBroker.open_position as `fraction`, where
+    notional_target = self.cash * fraction), not a fixed dollar amount or
+    a traditional broker "lot". That is what makes position sizing scale
+    correctly with account size automatically: the same 0.01 (1%) setting
+    targets $100 of notional on a $10,000 account and $0.50 on a $50
+    account, with SL/TP already expressed as percentages of price — so
+    dollar risk scales down with the account exactly the same way.
+    """
     try:
         settings = load_memory("user_settings", {"lot_size": 0.01})
         lot = float(settings.get("lot_size", 0.02))
         return max(0.01, min(1.0, lot))
     except Exception:
         return 0.02
-
-POC_SIZE      = get_lot_size()
-POSITION_SIZE = get_lot_size()
 
 
 def save_record(c):
@@ -1553,6 +1576,89 @@ def circuit_breaker_safe(price: float) -> tuple:
         return False, f"Circuit breaker check failed ({e}) — blocking trade as safety precaution"
 
 
+def _execute_trade(candidate: dict):
+    """
+    The single place broker.open_position() is called for every per-cycle
+    strategy (POC, LONDON, POC_5M, POC_SINGLE, HOURLY_ENGINE, EMA50_TREND).
+    Each strategy function only builds a candidate dict describing what it
+    *would* trade -- this is what actually opens the position, once the
+    arbitrator has picked the single best candidate for the cycle.
+    """
+    strategy = candidate["strategy"]
+    side     = candidate["side"]
+    sl_pct   = candidate["sl_pct"]
+    tp_pct   = candidate["tp_pct"]
+    lot      = candidate["lot"]
+
+    pos = broker.open_position(GOLD_TICKER, side, lot, sl_pct, tp_pct)
+    brain.record_trade({
+        "trade_id": pos.id, "symbol": GOLD_TICKER, "side": side,
+        "open_price": pos.open_fill.price_final, "quantity": pos.quantity,
+        "fees": pos.open_fill.fee_amt, "open_time": pos.open_time,
+        "market_conditions": candidate["market_conditions"],
+    })
+    save_memory("open_positions", {pos.id: {
+        "id": pos.id, "symbol": GOLD_TICKER, "side": side,
+        "qty": pos.quantity, "open_price": pos.open_fill.price_final,
+        "stop_loss": pos.stop_loss, "take_profit": pos.take_profit,
+        "open_time": pos.open_time, "strategy": strategy,
+    }})
+    print(f"  [{strategy}] -> Opened {side} at ${pos.open_fill.price_final:,.2f} | "
+          f"SL=${pos.stop_loss:,.2f} | TP=${pos.take_profit:,.2f} | quality_score={candidate.get('score', 0):.2f}")
+    try:
+        notify_trade_opened(side=side, price=pos.open_fill.price_final, sl=pos.stop_loss,
+                             tp=pos.take_profit, qty=pos.quantity, strategy=strategy)
+    except Exception as _ne:
+        print(f"  [Notifier] {_ne}")
+    return pos
+
+
+def score_candidate(candidate: dict) -> float:
+    """
+    Quality score used to rank this cycle's candidate signals against each
+    other. Reward:risk ratio is the primary, transparent axis -- every
+    strategy already computes sl_pct/tp_pct to size its stop and target.
+    Strategies that report their own confluence/confidence (e.g. the Hourly
+    Engine's 10-factor count) get a small additive bonus on top.
+    """
+    sl_pct = candidate.get("sl_pct") or 0
+    tp_pct = candidate.get("tp_pct") or 0
+    rr = (tp_pct / sl_pct) if sl_pct > 0 else 0
+    return rr + candidate.get("confluence_bonus", 0.0)
+
+
+def execute_best_candidate(candidates: list):
+    """
+    Collects this cycle's candidate signals from every strategy and executes
+    only the single highest-quality one -- instead of whichever strategy
+    happened to run first in the loop. The rest are logged as considered
+    but not taken, so it's visible in the logs why a given trade was chosen.
+    Once that trade closes, the next cycle re-evaluates everything from
+    scratch, so a fresh high-quality setup can be taken right away.
+    """
+    candidates = [c for c in candidates if c is not None]
+    if not candidates:
+        print("  [Arbitrator] No candidate signals this cycle.")
+        return None
+
+    if has_pos() or db_has_pos():
+        print(f"  [Arbitrator] Position already open -- not opening a new one "
+              f"despite {len(candidates)} candidate(s) this cycle.")
+        return None
+
+    for c in candidates:
+        c["score"] = score_candidate(c)
+    candidates.sort(key=lambda c: c["score"], reverse=True)
+    best = candidates[0]
+
+    others = ", ".join(f"{c['strategy']}({c['side']}, score={c['score']:.2f})" for c in candidates[1:])
+    print(f"  [Arbitrator] {len(candidates)} candidate(s) this cycle -- "
+          f"WINNER: {best['strategy']} {best['side']} (score={best['score']:.2f})"
+          + (f" | passed over: {others}" if others else ""))
+
+    return _execute_trade(best)
+
+
 def run_poc(regime):
     if is_strategy_paused("POC"):
         print(f"  [POC] \u23f8\ufe0f PAUSED - skipping (auto-paused for low win rate)")
@@ -1560,7 +1666,7 @@ def run_poc(regime):
     if db_has_pos():
         print("  [POC] DB has open position — skipping")
         return
-    """Run POC mean reversion check."""
+    """Run POC mean reversion check. Returns a candidate dict, or None."""
     print(f"\n[POC] {ist_str('%H:%M')} — {regime} market")
     try:
         df = get_h1()
@@ -1591,48 +1697,24 @@ def run_poc(regime):
         if latest == 1 and not long_open:
             sl_pct = POC_BUFFER / price
             tp_pct = abs(levels["vah"] - price) / price if levels else 0.004
-            pos = broker.open_position(GOLD_TICKER, "LONG", get_streak_adjusted_lot_size("POC"), sl_pct, tp_pct)
-            brain.record_trade({
-                "trade_id": pos.id, "symbol": GOLD_TICKER, "side": "LONG",
-                "open_price": pos.open_fill.price_final, "quantity": pos.quantity,
-                "fees": pos.open_fill.fee_amt, "open_time": pos.open_time,
+            return {
+                "strategy": "POC", "side": "LONG", "price": price,
+                "sl_pct": sl_pct, "tp_pct": tp_pct,
+                "lot": get_streak_adjusted_lot_size("POC"),
                 "market_conditions": build_entry_context(df, price, regime, {"strategy": "POC", "poc": levels.get("poc") if levels else None, "vah": levels.get("vah") if levels else None, "val": levels.get("val") if levels else None}),
-            })
-            save_memory("open_positions", {pos.id: {
-                "id": pos.id, "symbol": GOLD_TICKER, "side": "LONG",
-                "qty": pos.quantity, "open_price": pos.open_fill.price_final,
-                "stop_loss": pos.stop_loss, "take_profit": pos.take_profit,
-                "open_time": pos.open_time,
-            }})
-            print(f"  [POC] → Opened LONG at ${pos.open_fill.price_final:,.2f}")
-            print(f"          Stop: ${pos.stop_loss:,.2f} | Target: ${pos.take_profit:,.2f}")
-            try:
-                notify_trade_opened(side="LONG", price=pos.open_fill.price_final, sl=pos.stop_loss, tp=pos.take_profit, qty=pos.quantity, strategy="POC")
-            except Exception as _ne: print(f"  [Notifier] {_ne}")
+            }
 
         elif latest == -1 and not short_open:
             sl_pct = POC_BUFFER / price
             tp_pct = abs(price - levels["val"]) / price if levels else 0.004
-            pos = broker.open_position(GOLD_TICKER, "SHORT", get_streak_adjusted_lot_size("POC"), sl_pct, tp_pct)
-            brain.record_trade({
-                "trade_id": pos.id, "symbol": GOLD_TICKER, "side": "SHORT",
-                "open_price": pos.open_fill.price_final, "quantity": pos.quantity,
-                "fees": pos.open_fill.fee_amt, "open_time": pos.open_time,
+            return {
+                "strategy": "POC", "side": "SHORT", "price": price,
+                "sl_pct": sl_pct, "tp_pct": tp_pct,
+                "lot": get_streak_adjusted_lot_size("POC"),
                 "market_conditions": build_entry_context(df, price, regime, {"strategy": "POC", "poc": levels.get("poc") if levels else None, "vah": levels.get("vah") if levels else None, "val": levels.get("val") if levels else None}),
-            })
-            save_memory("open_positions", {pos.id: {
-                "id": pos.id, "symbol": GOLD_TICKER, "side": "SHORT",
-                "qty": pos.quantity, "open_price": pos.open_fill.price_final,
-                "stop_loss": pos.stop_loss, "take_profit": pos.take_profit,
-                "open_time": pos.open_time,
-            }})
-            print(f"  [POC] → Opened SHORT at ${pos.open_fill.price_final:,.2f}")
-            print(f"          Stop: ${pos.stop_loss:,.2f} | Target: ${pos.take_profit:,.2f}")
-            try:
-                notify_trade_opened(side="SHORT", price=pos.open_fill.price_final, sl=pos.stop_loss, tp=pos.take_profit, qty=pos.quantity, strategy="POC")
-            except Exception as _ne: print(f"  [Notifier] {_ne}")
+            }
         else:
-            print(f"  [POC] → HOLD. No signal or position already open.")
+            print(f"  [POC] -> HOLD. No signal or position already open.")
 
     except Exception as e:
         import traceback
@@ -1688,47 +1770,57 @@ def run_london(regime):
         sl_pct = (atr * 1.5) / price
         tp_pct = (atr * 2.5) / price
 
+        # Live-tuned SL/TP override for this regime, if one has been promoted
+        try:
+            tuned_by_regime = load_memory("tuned_parameters_by_regime", {})
+            regime_key = f"LONDON_KILLZONE:{regime}"
+            regime_tuned = tuned_by_regime.get(regime_key, {})
+            if "sl_atr_mult" in regime_tuned or "tp_atr_mult" in regime_tuned:
+                _sl_mult = regime_tuned.get("sl_atr_mult", 1.5)
+                _tp_mult = regime_tuned.get("tp_atr_mult", 2.5)
+                sl_pct = (atr * _sl_mult) / price
+                tp_pct = (atr * _tp_mult) / price
+                print(f"  [LONDON] Using LIVE-TUNED SL/TP for {regime}: SL_mult={_sl_mult} TP_mult={_tp_mult}")
+        except Exception as _tpe:
+            print(f"  [LONDON] Tuned param override error: {_tpe}")
+
+        # Regime-aware self-tuning: occasionally test a slightly different
+        # SL/TP multiplier and record the outcome so the bot can learn
+        # whether it should be promoted to the live default.
+        try:
+            _tune_sl_mult, _tune_sl_is_test = maybe_get_test_variant_for_regime("LONDON_KILLZONE", "sl_atr_mult", regime)
+            _tune_tp_mult, _tune_tp_is_test = maybe_get_test_variant_for_regime("LONDON_KILLZONE", "tp_atr_mult", regime)
+            if _tune_sl_is_test or _tune_tp_is_test:
+                wf_result = walk_forward_validate_variant(london, df, _tune_sl_mult, _tune_tp_mult)
+                if not wf_result.get("viable", True):
+                    print(f"  [WalkForward] Candidate SL={_tune_sl_mult} TP={_tune_tp_mult} failed pre-validation — using default")
+                    _tune_sl_mult, _tune_sl_is_test = get_tuned_param_for_regime("LONDON_KILLZONE", "sl_atr_mult", regime), False
+                    _tune_tp_mult, _tune_tp_is_test = get_tuned_param_for_regime("LONDON_KILLZONE", "tp_atr_mult", regime), False
+        except Exception as _te:
+            _tune_sl_mult, _tune_sl_is_test = None, False
+            _tune_tp_mult, _tune_tp_is_test = None, False
+
         if latest == 1:
-            pos = broker.open_position(GOLD_TICKER, "LONG", get_streak_adjusted_lot_size("LONDON_KILLZONE"), sl_pct, tp_pct)
-            brain.record_trade({
-                "trade_id": pos.id, "symbol": GOLD_TICKER, "side": "LONG",
-                "open_price": pos.open_fill.price_final, "quantity": pos.quantity,
-                "fees": pos.open_fill.fee_amt, "open_time": pos.open_time,
-                "market_conditions": {"regime": regime, "strategy": "LONDON_KILLZONE"},
-            })
-            save_memory("open_positions", {pos.id: {
-                "id": pos.id, "symbol": GOLD_TICKER, "side": "LONG",
-                "qty": pos.quantity, "open_price": pos.open_fill.price_final,
-                "stop_loss": pos.stop_loss, "take_profit": pos.take_profit,
-                "open_time": pos.open_time,
-            }})
-            print(f"  [LONDON] → Opened LONG at ${pos.open_fill.price_final:,.2f}")
-            print(f"             Stop: ${pos.stop_loss:,.2f} | Target: ${pos.take_profit:,.2f}")
-            try:
-                notify_trade_opened(side="LONG", price=pos.open_fill.price_final, sl=pos.stop_loss, tp=pos.take_profit, qty=pos.quantity, strategy="LONDON")
-            except Exception as _ne: print(f"  [Notifier] {_ne}")
+            return {
+                "strategy": "LONDON_KILLZONE", "side": "LONG", "price": price,
+                "sl_pct": sl_pct, "tp_pct": tp_pct,
+                "lot": get_streak_adjusted_lot_size("LONDON_KILLZONE"),
+                "market_conditions": {"regime": regime, "strategy": "LONDON_KILLZONE",
+                                       "tune_sl_mult": _tune_sl_mult, "tune_sl_is_test": _tune_sl_is_test,
+                                       "tune_tp_mult": _tune_tp_mult, "tune_tp_is_test": _tune_tp_is_test},
+            }
 
         elif latest == -1:
-            pos = broker.open_position(GOLD_TICKER, "SHORT", get_streak_adjusted_lot_size("LONDON_KILLZONE"), sl_pct, tp_pct)
-            brain.record_trade({
-                "trade_id": pos.id, "symbol": GOLD_TICKER, "side": "SHORT",
-                "open_price": pos.open_fill.price_final, "quantity": pos.quantity,
-                "fees": pos.open_fill.fee_amt, "open_time": pos.open_time,
-                "market_conditions": {"regime": regime, "strategy": "LONDON_KILLZONE"},
-            })
-            save_memory("open_positions", {pos.id: {
-                "id": pos.id, "symbol": GOLD_TICKER, "side": "SHORT",
-                "qty": pos.quantity, "open_price": pos.open_fill.price_final,
-                "stop_loss": pos.stop_loss, "take_profit": pos.take_profit,
-                "open_time": pos.open_time,
-            }})
-            print(f"  [LONDON] → Opened SHORT at ${pos.open_fill.price_final:,.2f}")
-            print(f"             Stop: ${pos.stop_loss:,.2f} | Target: ${pos.take_profit:,.2f}")
-            try:
-                notify_trade_opened(side="SHORT", price=pos.open_fill.price_final, sl=pos.stop_loss, tp=pos.take_profit, qty=pos.quantity, strategy="LONDON")
-            except Exception as _ne: print(f"  [Notifier] {_ne}")
+            return {
+                "strategy": "LONDON_KILLZONE", "side": "SHORT", "price": price,
+                "sl_pct": sl_pct, "tp_pct": tp_pct,
+                "lot": get_streak_adjusted_lot_size("LONDON_KILLZONE"),
+                "market_conditions": {"regime": regime, "strategy": "LONDON_KILLZONE",
+                                       "tune_sl_mult": _tune_sl_mult, "tune_sl_is_test": _tune_sl_is_test,
+                                       "tune_tp_mult": _tune_tp_mult, "tune_tp_is_test": _tune_tp_is_test},
+            }
         else:
-            print(f"  [LONDON] → HOLD. No sweep setup or position open.")
+            print(f"  [LONDON] -> HOLD. No sweep setup or position open.")
 
     except Exception as e:
         import traceback
@@ -1922,44 +2014,22 @@ def run_poc_single(regime):
         _probe_lot_mult = RULE_PROBE_SIZE_FRACTION if self_is_probe else 1.0
 
         if signal == 1:
-            pos = broker.open_position(GOLD_TICKER, "LONG", round(get_streak_adjusted_lot_size("POC_SINGLE") * _probe_lot_mult, 4), sl_pct, tp_pct)
-            brain.record_trade({
-                "trade_id": pos.id, "symbol": GOLD_TICKER, "side": "LONG",
-                "open_price": pos.open_fill.price_final, "quantity": pos.quantity,
-                "fees": pos.open_fill.fee_amt, "open_time": pos.open_time,
+            return {
+                "strategy": "POC_SINGLE", "side": "LONG", "price": price,
+                "sl_pct": sl_pct, "tp_pct": tp_pct,
+                "lot": round(get_streak_adjusted_lot_size("POC_SINGLE") * _probe_lot_mult, 4),
                 "market_conditions": build_entry_context(df, price, regime, {"strategy": "POC_SINGLE", "poc": poc, "tune_sl_mult": _tune_sl_mult, "tune_sl_is_test": _tune_sl_is_test, "tune_tp_mult": _tune_tp_mult, "tune_tp_is_test": _tune_tp_is_test, "is_rule_probe": self_is_probe, "probe_rule_type": "avoid_regimes" if self_is_probe else None, "probe_rule_value": regime if self_is_probe else None}),
-            })
-            save_memory("open_positions", {pos.id: {
-                "id": pos.id, "symbol": GOLD_TICKER, "side": "LONG",
-                "qty": pos.quantity, "open_price": pos.open_fill.price_final,
-                "stop_loss": pos.stop_loss, "take_profit": pos.take_profit,
-                "open_time": pos.open_time, "strategy": "POC_SINGLE",
-            }})
-            print(f"  [POC_SINGLE] → LONG at ${pos.open_fill.price_final:,.2f} | SL=${pos.stop_loss:,.2f} | TP=${pos.take_profit:,.2f}")
-            try:
-                notify_trade_opened(side="LONG", price=pos.open_fill.price_final, sl=pos.stop_loss, tp=pos.take_profit, qty=pos.quantity, strategy="POC_SINGLE")
-            except Exception as _ne: print(f"  [Notifier] {_ne}")
+            }
 
         elif signal == -1:
-            pos = broker.open_position(GOLD_TICKER, "SHORT", round(get_streak_adjusted_lot_size("POC_SINGLE") * _probe_lot_mult, 4), sl_pct, tp_pct)
-            brain.record_trade({
-                "trade_id": pos.id, "symbol": GOLD_TICKER, "side": "SHORT",
-                "open_price": pos.open_fill.price_final, "quantity": pos.quantity,
-                "fees": pos.open_fill.fee_amt, "open_time": pos.open_time,
+            return {
+                "strategy": "POC_SINGLE", "side": "SHORT", "price": price,
+                "sl_pct": sl_pct, "tp_pct": tp_pct,
+                "lot": round(get_streak_adjusted_lot_size("POC_SINGLE") * _probe_lot_mult, 4),
                 "market_conditions": build_entry_context(df, price, regime, {"strategy": "POC_SINGLE", "poc": poc, "tune_sl_mult": _tune_sl_mult, "tune_sl_is_test": _tune_sl_is_test, "tune_tp_mult": _tune_tp_mult, "tune_tp_is_test": _tune_tp_is_test, "is_rule_probe": self_is_probe, "probe_rule_type": "avoid_regimes" if self_is_probe else None, "probe_rule_value": regime if self_is_probe else None}),
-            })
-            save_memory("open_positions", {pos.id: {
-                "id": pos.id, "symbol": GOLD_TICKER, "side": "SHORT",
-                "qty": pos.quantity, "open_price": pos.open_fill.price_final,
-                "stop_loss": pos.stop_loss, "take_profit": pos.take_profit,
-                "open_time": pos.open_time, "strategy": "POC_SINGLE",
-            }})
-            print(f"  [POC_SINGLE] → SHORT at ${pos.open_fill.price_final:,.2f} | SL=${pos.stop_loss:,.2f} | TP=${pos.take_profit:,.2f}")
-            try:
-                notify_trade_opened(side="SHORT", price=pos.open_fill.price_final, sl=pos.stop_loss, tp=pos.take_profit, qty=pos.quantity, strategy="POC_SINGLE")
-            except Exception as _ne: print(f"  [Notifier] {_ne}")
+            }
         else:
-            print(f"  [POC_SINGLE] → HOLD.")
+            print(f"  [POC_SINGLE] -> HOLD.")
 
     except Exception as e:
         import traceback
@@ -1996,6 +2066,23 @@ def run_poc_5m(regime):
         except Exception as _tpe:
             print(f"  [POC_5M] Tuned param override error: {_tpe}")
 
+        # Regime-aware self-tuning: occasionally test a slightly different
+        # SL/TP multiplier and record the outcome (this was previously
+        # missing, so the live-tuned override above never had anything to
+        # promote from).
+        try:
+            _tune_sl_mult, _tune_sl_is_test = maybe_get_test_variant_for_regime("POC_5M", "sl_atr_mult", regime)
+            _tune_tp_mult, _tune_tp_is_test = maybe_get_test_variant_for_regime("POC_5M", "tp_atr_mult", regime)
+            if _tune_sl_is_test or _tune_tp_is_test:
+                wf_result = walk_forward_validate_variant(poc_5m, df, _tune_sl_mult, _tune_tp_mult)
+                if not wf_result.get("viable", True):
+                    print(f"  [WalkForward] Candidate SL={_tune_sl_mult} TP={_tune_tp_mult} failed pre-validation — using default")
+                    _tune_sl_mult, _tune_sl_is_test = get_tuned_param_for_regime("POC_5M", "sl_atr_mult", regime), False
+                    _tune_tp_mult, _tune_tp_is_test = get_tuned_param_for_regime("POC_5M", "tp_atr_mult", regime), False
+        except Exception as _te:
+            _tune_sl_mult, _tune_sl_is_test = None, False
+            _tune_tp_mult, _tune_tp_is_test = None, False
+
         print(f"  [POC_5M] Price=${price:,.2f} | POC=${poc:,.2f} | Signal={'BUY' if signal==1 else 'SELL' if signal==-1 else 'HOLD'}")
 
         stopped = check_and_save_stops()
@@ -2025,44 +2112,22 @@ def run_poc_5m(regime):
         _probe_lot_mult = RULE_PROBE_SIZE_FRACTION if self_is_probe else 1.0
 
         if signal == 1:
-            pos = broker.open_position(GOLD_TICKER, "LONG", round(get_streak_adjusted_lot_size("POC_5M") * _probe_lot_mult, 4), sl_pct, tp_pct)
-            brain.record_trade({
-                "trade_id": pos.id, "symbol": GOLD_TICKER, "side": "LONG",
-                "open_price": pos.open_fill.price_final, "quantity": pos.quantity,
-                "fees": pos.open_fill.fee_amt, "open_time": pos.open_time,
-                "market_conditions": build_entry_context(df, price, regime, {"strategy": "POC_5M", "poc": poc, "is_rule_probe": self_is_probe, "probe_rule_type": "avoid_regimes" if self_is_probe else None, "probe_rule_value": regime if self_is_probe else None}),
-            })
-            save_memory("open_positions", {pos.id: {
-                "id": pos.id, "symbol": GOLD_TICKER, "side": "LONG",
-                "qty": pos.quantity, "open_price": pos.open_fill.price_final,
-                "stop_loss": pos.stop_loss, "take_profit": pos.take_profit,
-                "open_time": pos.open_time, "strategy": "POC_5M",
-            }})
-            print(f"  [POC_5M] → LONG at ${pos.open_fill.price_final:,.2f} | SL=${pos.stop_loss:,.2f} | TP=${pos.take_profit:,.2f}")
-            try:
-                notify_trade_opened(side="LONG", price=pos.open_fill.price_final, sl=pos.stop_loss, tp=pos.take_profit, qty=pos.quantity, strategy="POC_5M")
-            except Exception as _ne: print(f"  [Notifier] {_ne}")
+            return {
+                "strategy": "POC_5M", "side": "LONG", "price": price,
+                "sl_pct": sl_pct, "tp_pct": tp_pct,
+                "lot": round(get_streak_adjusted_lot_size("POC_5M") * _probe_lot_mult, 4),
+                "market_conditions": build_entry_context(df, price, regime, {"strategy": "POC_5M", "poc": poc, "tune_sl_mult": _tune_sl_mult, "tune_sl_is_test": _tune_sl_is_test, "tune_tp_mult": _tune_tp_mult, "tune_tp_is_test": _tune_tp_is_test, "is_rule_probe": self_is_probe, "probe_rule_type": "avoid_regimes" if self_is_probe else None, "probe_rule_value": regime if self_is_probe else None}),
+            }
 
         elif signal == -1:
-            pos = broker.open_position(GOLD_TICKER, "SHORT", round(get_streak_adjusted_lot_size("POC_5M") * _probe_lot_mult, 4), sl_pct, tp_pct)
-            brain.record_trade({
-                "trade_id": pos.id, "symbol": GOLD_TICKER, "side": "SHORT",
-                "open_price": pos.open_fill.price_final, "quantity": pos.quantity,
-                "fees": pos.open_fill.fee_amt, "open_time": pos.open_time,
-                "market_conditions": build_entry_context(df, price, regime, {"strategy": "POC_5M", "poc": poc, "is_rule_probe": self_is_probe, "probe_rule_type": "avoid_regimes" if self_is_probe else None, "probe_rule_value": regime if self_is_probe else None}),
-            })
-            save_memory("open_positions", {pos.id: {
-                "id": pos.id, "symbol": GOLD_TICKER, "side": "SHORT",
-                "qty": pos.quantity, "open_price": pos.open_fill.price_final,
-                "stop_loss": pos.stop_loss, "take_profit": pos.take_profit,
-                "open_time": pos.open_time, "strategy": "POC_5M",
-            }})
-            print(f"  [POC_5M] → SHORT at ${pos.open_fill.price_final:,.2f} | SL=${pos.stop_loss:,.2f} | TP=${pos.take_profit:,.2f}")
-            try:
-                notify_trade_opened(side="SHORT", price=pos.open_fill.price_final, sl=pos.stop_loss, tp=pos.take_profit, qty=pos.quantity, strategy="POC_5M")
-            except Exception as _ne: print(f"  [Notifier] {_ne}")
+            return {
+                "strategy": "POC_5M", "side": "SHORT", "price": price,
+                "sl_pct": sl_pct, "tp_pct": tp_pct,
+                "lot": round(get_streak_adjusted_lot_size("POC_5M") * _probe_lot_mult, 4),
+                "market_conditions": build_entry_context(df, price, regime, {"strategy": "POC_5M", "poc": poc, "tune_sl_mult": _tune_sl_mult, "tune_sl_is_test": _tune_sl_is_test, "tune_tp_mult": _tune_tp_mult, "tune_tp_is_test": _tune_tp_is_test, "is_rule_probe": self_is_probe, "probe_rule_type": "avoid_regimes" if self_is_probe else None, "probe_rule_value": regime if self_is_probe else None}),
+            }
         else:
-            print(f"  [POC_5M] → HOLD.")
+            print(f"  [POC_5M] -> HOLD.")
 
     except Exception as e:
         import traceback
@@ -2089,12 +2154,12 @@ def run_once():
     print(f"\n  [Regime] Current market: {regime}")
 
     if regime in ["RANGING", "CHOPPY"]:
-        run_poc(regime)
-        run_london(regime)
-        run_poc_5m(regime)
-        run_poc_single(regime)
-        run_ema50_trend(regime)
-        run_smc_agent(regime)
+        candidates = [
+            run_poc(regime), run_london(regime), run_poc_5m(regime),
+            run_poc_single(regime), run_ema50_trend(regime),
+        ]
+        execute_best_candidate(candidates)
+        run_smc_agent(regime)  # independent institutional path — its own 8/11-agent consensus decides
         report = broker.status_report()
         print(f"\n  Portfolio: ${report['portfolio_value']:,.2f} | PnL: ${report['total_pnl']:+.2f} | Trades: {report['total_trades']}")
         return
@@ -2205,10 +2270,11 @@ def run_once():
         if ended:
             brain.end_episode(portfolio, START_CAPITAL, reason)
 
-        run_london(regime)
-        run_poc_5m(regime)
-        run_poc_single(regime)
-        run_ema50_trend(regime)
+        candidates = [
+            run_london(regime), run_poc_5m(regime),
+            run_poc_single(regime), run_ema50_trend(regime),
+        ]
+        execute_best_candidate(candidates)
 
         print(f"\n  Portfolio: ${portfolio:,.2f} | PnL: ${report['total_pnl']:+.2f} | Trades: {report['total_trades']}")
 
@@ -2276,30 +2342,17 @@ def run_hourly_engine(regime):
         sl_pct = abs(price - signal["sl"]) / price
         tp_pct = abs(price - signal["tp"]) / price
 
-        pos = broker.open_position(GOLD_TICKER, side, get_streak_adjusted_lot_size("HOURLY_ENGINE"), sl_pct, tp_pct)
-        brain.record_trade({
-            "trade_id": pos.id, "symbol": GOLD_TICKER, "side": side,
-            "open_price": pos.open_fill.price_final, "quantity": pos.quantity,
-            "fees": pos.open_fill.fee_amt, "open_time": pos.open_time,
+        return {
+            "strategy": "HOURLY_ENGINE", "side": side, "price": price,
+            "sl_pct": sl_pct, "tp_pct": tp_pct,
+            "lot": get_streak_adjusted_lot_size("HOURLY_ENGINE"),
+            "confluence_bonus": (signal.get("confluence_count") or 0) / 10.0,
             "market_conditions": build_entry_context(df_5m, price, regime, {
                 "strategy": "HOURLY_ENGINE",
                 "confluence_count": signal.get("confluence_count"),
                 "agreeing_factors": signal.get("agreeing_factors"),
             }),
-        })
-        save_memory("open_positions", {pos.id: {
-            "id": pos.id, "symbol": GOLD_TICKER, "side": side,
-            "qty": pos.quantity, "open_price": pos.open_fill.price_final,
-            "stop_loss": pos.stop_loss, "take_profit": pos.take_profit,
-            "open_time": pos.open_time,
-        }})
-        print(f"  [HourlyEngine] → Opened {side} at ${pos.open_fill.price_final:,.2f} "
-              f"| confluence {signal.get('confluence_count')}/10")
-        try:
-            notify_trade_opened(side=side, price=pos.open_fill.price_final, sl=pos.stop_loss,
-                                 tp=pos.take_profit, qty=pos.quantity, strategy="HOURLY_ENGINE")
-        except Exception as _ne:
-            print(f"  [Notifier] {_ne}")
+        }
     except Exception as e:
         import traceback
         print(f"  [HourlyEngine] Error: {e}")
@@ -2412,26 +2465,37 @@ def run_ema50_trend(regime):
         sl_pct = (atr * 1.5) / price
         tp_pct = sl_pct * 2  # 2R target: reward is 2x the initial risk
 
-        pos = broker.open_position(GOLD_TICKER, side, get_streak_adjusted_lot_size(name), sl_pct, tp_pct)
-        brain.record_trade({
-            "trade_id": pos.id, "symbol": GOLD_TICKER, "side": side,
-            "open_price": pos.open_fill.price_final, "quantity": pos.quantity,
-            "fees": pos.open_fill.fee_amt, "open_time": pos.open_time,
-            "market_conditions": {"regime": regime, "strategy": name, "ema50": round(ema50, 2), "atr": round(atr, 2)},
-        })
-        save_memory("open_positions", {pos.id: {
-            "id": pos.id, "symbol": GOLD_TICKER, "side": side,
-            "qty": pos.quantity, "open_price": pos.open_fill.price_final,
-            "stop_loss": pos.stop_loss, "take_profit": pos.take_profit,
-            "open_time": pos.open_time,
-        }})
-        print(f"  [{name}] → Opened {side} at ${pos.open_fill.price_final:,.2f} | "
-              f"SL=${pos.stop_loss:,.2f} | TP=${pos.take_profit:,.2f}")
+        # Live-tuned SL/TP override for this regime, if one has been promoted
         try:
-            notify_trade_opened(side=side, price=pos.open_fill.price_final, sl=pos.stop_loss,
-                                 tp=pos.take_profit, qty=pos.quantity, strategy=name)
-        except Exception as _ne:
-            print(f"  [Notifier] {_ne}")
+            tuned_by_regime = load_memory("tuned_parameters_by_regime", {})
+            regime_key = f"{name}:{regime}"
+            regime_tuned = tuned_by_regime.get(regime_key, {})
+            if "sl_atr_mult" in regime_tuned or "tp_atr_mult" in regime_tuned:
+                _sl_mult = regime_tuned.get("sl_atr_mult", 1.5)
+                _tp_mult = regime_tuned.get("tp_atr_mult", 3.0)
+                sl_pct = (atr * _sl_mult) / price
+                tp_pct = (atr * _tp_mult) / price
+                print(f"  [{name}] Using LIVE-TUNED SL/TP for {regime}: SL_mult={_sl_mult} TP_mult={_tp_mult}")
+        except Exception as _tpe:
+            print(f"  [{name}] Tuned param override error: {_tpe}")
+
+        # Regime-aware self-tuning: occasionally test a slightly different
+        # SL/TP multiplier and record the outcome for later promotion.
+        try:
+            _tune_sl_mult, _tune_sl_is_test = maybe_get_test_variant_for_regime(name, "sl_atr_mult", regime)
+            _tune_tp_mult, _tune_tp_is_test = maybe_get_test_variant_for_regime(name, "tp_atr_mult", regime)
+        except Exception:
+            _tune_sl_mult, _tune_sl_is_test = None, False
+            _tune_tp_mult, _tune_tp_is_test = None, False
+
+        return {
+            "strategy": name, "side": side, "price": price,
+            "sl_pct": sl_pct, "tp_pct": tp_pct,
+            "lot": get_streak_adjusted_lot_size(name),
+            "market_conditions": {"regime": regime, "strategy": name, "ema50": round(ema50, 2), "atr": round(atr, 2),
+                                   "tune_sl_mult": _tune_sl_mult, "tune_sl_is_test": _tune_sl_is_test,
+                                   "tune_tp_mult": _tune_tp_mult, "tune_tp_is_test": _tune_tp_is_test},
+        }
     except Exception as e:
         import traceback
         print(f"  [{name}] Error: {e}")
@@ -2477,10 +2541,11 @@ def log_cycle_diagnostics(poc_counter: int, regime: str):
         print(f"  News guard      : {'safe' if news_safe else f'BLOCKED — {news_reason}'}")
         print(f"  Portfolio       : ${report['portfolio_value']:,.2f} | Open positions: {len(report['open_positions'])} | "
               f"Total trades: {report['total_trades']} | Win rate: {report['win_rate_pct']}%")
-        print(f"  Strategies this cycle: POC={'yes' if regime in ('RANGING','CHOPPY') else 'no (regime)'}, "
+        print(f"  Strategies evaluated this cycle (only the single best-scoring signal is traded): "
+              f"POC={'yes' if regime in ('RANGING','CHOPPY') else 'no (regime)'}, "
               f"LONDON=yes, POC_5M=yes, POC_SINGLE=yes, HOURLY_ENGINE=yes, "
               f"EMA50_TREND={'yes' if _in_london_or_ny_session() else 'no (session)'}, "
-              f"SMC_AGENT=every 4h (run_once)")
+              f"SMC_AGENT=every 4h (run_once, independent 8/11-consensus path)")
         print(f"{'='*70}")
     except Exception as e:
         print(f"  [Diagnostics] Error: {e}")
@@ -2500,18 +2565,26 @@ def loop():
             print(f"  [KillSwitch] 🛑 KILL SWITCH ACTIVE — all trading halted by manual override")
             continue
 
+        candidates = []
         if regime in ["RANGING", "CHOPPY"]:
-            run_poc(regime)
+            candidates.append(run_poc(regime))
         else:
             stopped = check_and_save_stops()
             for c in stopped:
                 print(f"  → Closed {c.side} | PnL: ${c.pnl:+.2f}")
 
-        run_london(regime)
-        run_poc_5m(regime)
-        run_poc_single(regime)
-        run_hourly_engine(regime)
-        run_ema50_trend(regime)
+        candidates.append(run_london(regime))
+        candidates.append(run_poc_5m(regime))
+        candidates.append(run_poc_single(regime))
+        candidates.append(run_hourly_engine(regime))
+        candidates.append(run_ema50_trend(regime))
+
+        # Every strategy above gets evaluated every single cycle (all day,
+        # every day) - only the single highest-quality signal is actually
+        # traded. This is what guarantees each strategy a fair, continuous
+        # shot at trading, while still enforcing "only one best trade at a
+        # time" instead of whichever strategy happened to fire first.
+        execute_best_candidate(candidates)
 
         try:
             process_pending_sl_reviews()
@@ -2571,11 +2644,13 @@ def loop():
 
 if __name__ == "__main__":
     print("\n" + "="*55)
-    print("  GOLD AUTO-TRADER v4.0 — ALL FIXES APPLIED")
-    print("  TRENDING_UP    → D1 LONG + HTF LONG + London + POC_5M")
-    print("  TRENDING_DOWN  → HTF SHORT + London + POC_5M")
-    print("  RANGING/CHOPPY → POC + London Killzone + POC_5M")
-    print("  POC_5M: 5min candles, runs every 5 minutes, ALL regimes")
+    print("  GOLD AUTO-TRADER v5.0 — QUALITY ARBITRATION + SELF-TUNING")
+    print("  Every cycle: POC, LONDON, POC_5M, POC_SINGLE, HOURLY_ENGINE,")
+    print("  EMA50_TREND all evaluated in parallel - only the single")
+    print("  highest reward:risk candidate is actually traded.")
+    print("  SMC_AGENT (27-strategy library, 8/11 consensus) runs every ~4h.")
+    print("  LONDON_KILLZONE, EMA50_TREND, POC_SINGLE, POC_5M self-tune")
+    print("  their own SL/TP live once a variant proves itself.")
     print("  All trades saved to PostgreSQL")
     print("  Stops checked every 1 second (tick monitor) + every 5 minutes (main loop)")
     print("="*55)

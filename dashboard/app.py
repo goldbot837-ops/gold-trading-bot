@@ -391,7 +391,8 @@ def strategy_status():
         cb_triggered_week = cb_state.get("triggered_week", False)
         cb_paused_until = cb_state.get("paused_until")
 
-        strategies = ["SMA9_EMA30", "TREND_FILTER", "HTF", "LONDON_KILLZONE", "POC", "POC_5M", "POC_SINGLE"]
+        strategies = ["SMA9_EMA30", "TREND_FILTER", "HTF", "LONDON_KILLZONE", "POC", "POC_5M", "POC_SINGLE",
+                      "HOURLY_ENGINE", "EMA50_TREND", "SMC_AGENT"]
         statuses = []
 
         for strat in strategies:
@@ -473,10 +474,10 @@ def get_self_tuning_mode_status():
         cur.execute("SELECT value FROM bot_memory WHERE key='self_tuning_settings'")
         row = cur.fetchone()
         cur.close(); conn.close()
-        settings = row[0] if row and row[0] else {"dry_run": True}
-        return jsonify({"dry_run": settings.get("dry_run", True)})
+        settings = row[0] if row and row[0] else {"dry_run": False}
+        return jsonify({"dry_run": settings.get("dry_run", False)})
     except Exception as e:
-        return jsonify({"dry_run": True, "error": str(e)})
+        return jsonify({"dry_run": False, "error": str(e)})
 
 @app.route("/self-tuning-mode", methods=["POST"])
 def set_self_tuning_mode():
