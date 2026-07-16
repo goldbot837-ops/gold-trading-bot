@@ -19,7 +19,7 @@ these three are real but weaker/more situational:
   cash, so it's reported, not enforced.
 """
 import pandas as pd
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from database import load_memory, save_memory
 
 
@@ -113,6 +113,116 @@ class CorrelationAgent:
                 result["vix_bias"] = "RISK_OFF" if vix_change > 5 else ("RISK_ON" if vix_change < -5 else "NEUTRAL")
         except Exception:
             pass
+
+    # ── Humanoid Layer 4: real-time inter-market reasoning ──────────
+    # A genuinely different signal than the DXY hard-gate above: that
+    # gate uses a ~5-hour window and a self-evolved threshold tuned from
+    # trade outcomes. This is a strict, literal 1-HOUR (2 consecutive
+    # 1h-interval bars) reading across four assets, combined into a
+    # single conviction multiplier — cached 5 minutes since re-fetching
+    # four tickers every orchestrator cycle (every 5 min anyway) would
+    # be redundant network calls for data that can't have changed.
+    INTER_MARKET_CACHE_MINUTES = 5
+    DXY_1H_THRESHOLD = 0.5      # % — rising this much in 1h reduces LONG conviction 40%
+    US10Y_1H_THRESHOLD = 0.3    # % — rising this much in 1h reduces LONG conviction 30%
+    SILVER_DIVERGENCE_THRESHOLD = 0.5   # % — gold/silver diverging by this flags a fake move
+    SPX_CRASH_1H_THRESHOLD = 1.0        # % — S&P crashing this much in 1h boosts gold safe-haven score 50%
+
+    def get_inter_market_score(self, signal_direction: str, gold_price_change_pct: float = 0.0) -> dict:
+        """
+        Real multi-asset read: DXY, US10Y yields (^TNX), Silver (SI=F),
+        S&P500 (^GSPC) — each a genuine, independently fetched Yahoo
+        Finance series, no fabricated correlations. Combines all four
+        into a single inter-market conviction multiplier that scales
+        position size / entry threshold, per spec:
+          - DXY up > 0.5%/1h  -> LONG conviction x0.6 (-40%)
+          - US10Y up > 0.3%/1h -> LONG conviction x0.7 (-30%)
+          - Silver diverging > 0.5% from gold -> flags fake_move, x0.85
+          - S&P500 down > 1%/1h -> safe-haven boost, LONG conviction x1.5
+        SHORT trades get the mirrored treatment (a falling DXY/yields
+        hurts SHORT conviction the same way a rising one hurts LONG).
+        """
+        try:
+            cached = load_memory("inter_market_score", {})
+            cached_time = cached.get("time")
+            if cached_time:
+                try:
+                    if datetime.now(timezone.utc) - datetime.fromisoformat(cached_time) < timedelta(minutes=self.INTER_MARKET_CACHE_MINUTES):
+                        return self._apply_direction(cached, signal_direction)
+                except Exception:
+                    pass
+
+            import yfinance as yf
+
+            def change_1h(ticker):
+                df = yf.download(ticker, period="5d", interval="1h", auto_adjust=True, progress=False)
+                if isinstance(df.columns, pd.MultiIndex):
+                    df.columns = df.columns.get_level_values(0)
+                df = df.dropna()
+                if len(df) < 2:
+                    return None
+                close = df["Close"].values
+                return round(float((close[-1] - close[-2]) / close[-2] * 100), 3)
+
+            dxy_1h = change_1h("DX-Y.NYB")
+            us10y_1h = change_1h("^TNX")
+            silver_1h = change_1h("SI=F")
+            spx_1h = change_1h("^GSPC")
+
+            silver_divergence = False
+            if silver_1h is not None:
+                # Divergence: gold and silver moved opposite directions by
+                # more than the threshold — a real SMT-style warning flag.
+                if abs(silver_1h - gold_price_change_pct) > self.SILVER_DIVERGENCE_THRESHOLD and \
+                   (silver_1h > 0) != (gold_price_change_pct > 0):
+                    silver_divergence = True
+
+            result = {
+                "dxy_1h_change": dxy_1h, "us10y_1h_change": us10y_1h,
+                "silver_1h_change": silver_1h, "spx_1h_change": spx_1h,
+                "silver_divergence": silver_divergence,
+                "time": datetime.now(timezone.utc).isoformat(),
+            }
+            save_memory("inter_market_score", result)
+            return self._apply_direction(result, signal_direction)
+        except Exception as e:
+            return {"dxy_1h_change": None, "us10y_1h_change": None, "silver_1h_change": None,
+                    "spx_1h_change": None, "silver_divergence": False,
+                    "conviction_multiplier": 1.0, "score": 50,
+                    "reason": f"Inter-market check error: {e} — neutral", "flags": []}
+
+    def _apply_direction(self, base: dict, signal_direction: str) -> dict:
+        """Turns the raw asset readings into a directional conviction
+        multiplier for the specific trade direction being evaluated."""
+        mult = 1.0
+        flags = []
+        sign = 1 if signal_direction == "LONG" else -1
+
+        dxy = base.get("dxy_1h_change")
+        if dxy is not None and dxy * sign > self.DXY_1H_THRESHOLD:
+            mult *= 0.6
+            flags.append(f"DXY {'rising' if sign > 0 else 'falling'} {abs(dxy):.2f}%/1h against {signal_direction} (-40%)")
+
+        us10y = base.get("us10y_1h_change")
+        if us10y is not None and us10y * sign > self.US10Y_1H_THRESHOLD:
+            mult *= 0.7
+            flags.append(f"US10Y yields {'rising' if sign > 0 else 'falling'} {abs(us10y):.2f}%/1h against {signal_direction} (-30%)")
+
+        if base.get("silver_divergence"):
+            mult *= 0.85
+            flags.append("Gold/Silver diverging >0.5% — potential fake move (-15%)")
+
+        spx = base.get("spx_1h_change")
+        if spx is not None and spx <= -self.SPX_CRASH_1H_THRESHOLD and signal_direction == "LONG":
+            mult *= 1.5
+            flags.append(f"S&P500 down {abs(spx):.2f}%/1h — safe-haven flows favor gold LONG (+50%)")
+
+        result = dict(base)
+        result["conviction_multiplier"] = round(mult, 3)
+        result["score"] = round(min(100, max(0, 50 * mult)))
+        result["flags"] = flags
+        result["reason"] = "; ".join(flags) if flags else "No significant inter-market signal"
+        return result
 
     def _get_evolved_threshold(self) -> float:
         try:

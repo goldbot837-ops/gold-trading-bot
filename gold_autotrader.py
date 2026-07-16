@@ -1090,6 +1090,39 @@ def _check_and_save_stops_impl():
                 if evo_ctx.get("cot_net_change") is not None:
                     from agents.cot_agent import COTAgent
                     COTAgent().evolve(evo_ctx["cot_net_change"], evo_ctx.get("cot_bias", "NEUTRAL"), outcome)
+
+                # Humanoid intelligence layers — same pattern: only the
+                # layers that actually have an evolve() method (some,
+                # like EmotionalDiscipline and SelfReflection, are
+                # recomputed live from trade history instead of needing
+                # per-trade feedback).
+                if evo_ctx.get("risk_personality_mode") is not None:
+                    from agents.risk_personality import RiskPersonalityAgent
+                    RiskPersonalityAgent().evolve(evo_ctx["risk_personality_mode"], outcome)
+
+                if evo_ctx.get("market_memory_bias") is not None:
+                    from agents.market_memory import MarketMemoryAgent
+                    MarketMemoryAgent().evolve(evo_ctx["market_memory_bias"], outcome)
+
+                if evo_ctx.get("conviction_breakdown") is not None:
+                    from agents.conviction_scorer import ConvictionScorerAgent
+                    ConvictionScorerAgent().evolve(evo_ctx["conviction_breakdown"], outcome)
+
+                if evo_ctx.get("real_session") is not None:
+                    from agents.session_personality import SessionPersonalityAgent
+                    SessionPersonalityAgent().evolve(evo_ctx["real_session"], strategy_name_for_cluster, outcome)
+
+                from agents.trade_narrator import TradeNarratorAgent
+                TradeNarratorAgent().record_outcome(outcome, c.pnl or 0)
+
+                from agents.false_signal_detector import FalseSignalDetectorAgent
+                FalseSignalDetectorAgent().evolve(outcome, c.open_time)
+
+                if evo_ctx.get("intuition_momentum") is not None:
+                    from agents.market_intuition import MarketIntuitionAgent
+                    MarketIntuitionAgent().evolve(evo_ctx.get("intuition_momentum", 0),
+                                                   evo_ctx.get("intuition_pre_session", 0),
+                                                   evo_ctx.get("intuition_microstructure", 0), outcome)
             except Exception as aee:
                 print(f"  [AgentEvolve] Hook error: {aee}")
 
@@ -2285,6 +2318,20 @@ def run_smc_agent(regime):
                     "vol_filter_minutes": _da.get("vol_filter", {}).get("minutes_into_session"),
                     "cot_net_change": _da.get("cot", {}).get("net_change"),
                     "cot_bias":       _da.get("cot", {}).get("bias"),
+                    # Humanoid intelligence layers — persisted so each
+                    # layer's evolve() can learn from the exact values
+                    # that led to THIS trade once it closes.
+                    "emotional_state":       _da.get("emotional", {}).get("state"),
+                    "risk_personality_mode": _da.get("risk_personality", {}).get("mode"),
+                    "market_memory_bias":    _da.get("market_memory", {}).get("bias"),
+                    "real_session":          _da.get("real_session"),
+                    "conviction_score":      _da.get("conviction", {}).get("score"),
+                    "conviction_breakdown":  _da.get("conviction", {}).get("breakdown"),
+                    "narrative_pattern_key": _da.get("narrative", {}).get("pattern_key"),
+                    "false_signal_score":    _da.get("false_signal", {}).get("false_signal_score"),
+                    "intuition_momentum":    _da.get("intuition", {}).get("momentum", {}).get("score"),
+                    "intuition_pre_session": _da.get("intuition", {}).get("pre_session", {}).get("score"),
+                    "intuition_microstructure": _da.get("intuition", {}).get("microstructure", {}).get("score"),
                 }),
             })
             try:

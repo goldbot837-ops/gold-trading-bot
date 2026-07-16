@@ -27,6 +27,18 @@ from agents.strategy_selector_agent import StrategySelectorAgent
 from agents.cot_agent import COTAgent
 from agents.tpsl_agent import TPSLAgent
 
+# Humanoid intelligence layers (10) — advisory/gating layers that run
+# after the core agent consensus already approved a candidate signal.
+from agents.emotional_discipline import EmotionalDisciplineAgent
+from agents.risk_personality import RiskPersonalityAgent
+from agents.market_memory import MarketMemoryAgent
+from agents.self_reflection import SelfReflectionAgent
+from agents.conviction_scorer import ConvictionScorerAgent
+from agents.session_personality import SessionPersonalityAgent
+from agents.trade_narrator import TradeNarratorAgent
+from agents.false_signal_detector import FalseSignalDetectorAgent
+from agents.market_intuition import MarketIntuitionAgent
+
 
 class Orchestrator:
     name = "ORCHESTRATOR"
@@ -46,6 +58,17 @@ class Orchestrator:
         self.strategy_selector    = StrategySelectorAgent()
         self.cot_agent            = COTAgent()
         self.tpsl_agent           = TPSLAgent()
+
+        # Humanoid intelligence layers
+        self.emotional_discipline = EmotionalDisciplineAgent()
+        self.risk_personality     = RiskPersonalityAgent()
+        self.market_memory        = MarketMemoryAgent()
+        self.self_reflection      = SelfReflectionAgent()
+        self.conviction_scorer    = ConvictionScorerAgent()
+        self.session_personality  = SessionPersonalityAgent()
+        self.trade_narrator       = TradeNarratorAgent()
+        self.false_signal_detector = FalseSignalDetectorAgent()
+        self.market_intuition     = MarketIntuitionAgent()
 
     def _safe_result(self, future, default, label):
         try:
@@ -362,6 +385,102 @@ class Orchestrator:
         final_lot = max(0.01, final_lot)
         print(f"  [Orchestrator] Learned confidence multiplier applied: {learned_mult:.2f}x (news={news_multiplier:.2f}x, smc={smc_multiplier:.2f}x)")
 
+        # ── Humanoid Intelligence Layers ─────────────────────────────
+        # Ten advisory/gating layers on top of the consensus that already
+        # approved this candidate — the difference between "technically a
+        # valid setup" and "a setup an experienced trader would actually
+        # size up and take right now." Run concurrently via
+        # ThreadPoolExecutor: most of these do real network/DB I/O
+        # (inter-market fetch, trade-history reads for self-reflection/
+        # market-memory/conviction), which is a genuine wall-clock win
+        # under the GIL even though the handful of pure-computation
+        # layers (momentum acceleration, microstructure) don't themselves
+        # get faster from threading.
+        from strategies.strategy_library import get_session as _get_real_session
+        real_session = _get_real_session()
+        direction = signal["signal"]
+        try:
+            atr_5m = get_atr(df_5m)
+        except Exception:
+            atr_5m = 0.0
+        gold_1h_change_pct = 0.0
+        try:
+            if len(df_5m) > 12:
+                base = float(df_5m["Close"].iloc[-12])
+                gold_1h_change_pct = (current_px - base) / base * 100 if base else 0.0
+        except Exception:
+            pass
+
+        with ThreadPoolExecutor(max_workers=8) as hpool:
+            h_emotional  = hpool.submit(self.emotional_discipline.analyze, portfolio_value)
+            h_risk_pers  = hpool.submit(self.risk_personality.analyze, df_1h)
+            h_mem        = hpool.submit(self.market_memory.analyze, current_px)
+            h_inter      = hpool.submit(self.correlation_agent.get_inter_market_score, direction, gold_1h_change_pct)
+            h_session    = hpool.submit(self.session_personality.analyze, df_5m)
+            h_false_sig  = hpool.submit(self.false_signal_detector.analyze, signal["entry"], df_5m, atr_5m)
+            h_intuition  = hpool.submit(self.market_intuition.analyze, df_5m, direction)
+            h_reflection = hpool.submit(self.self_reflection.maybe_generate)
+
+            emotional   = self._safe_result(h_emotional, {"state": "NORMAL", "size_multiplier": 1.0, "min_consensus_required": 9, "trade_allowed": True, "reason": "error default"}, "EmotionalDiscipline")
+            risk_pers   = self._safe_result(h_risk_pers, {"mode": "NORMAL", "size_multiplier": 1.0, "trade_allowed": True, "reason": "error default"}, "RiskPersonality")
+            mkt_memory  = self._safe_result(h_mem, {"bias": "NEUTRAL", "weight": 0.0, "reason": "error default"}, "MarketMemory")
+            inter_market = self._safe_result(h_inter, {"conviction_multiplier": 1.0, "score": 50, "flags": [], "reason": "error default"}, "InterMarket")
+            session_pers = self._safe_result(h_session, {"session": real_session, "size_multiplier": 1.0, "reason": "error default"}, "SessionPersonality")
+            false_signal = self._safe_result(h_false_sig, {"false_signal_score": 0, "action": "CLEAR", "size_multiplier": 1.0, "reason": "error default"}, "FalseSignalDetector")
+            intuition   = self._safe_result(h_intuition, {"composite_score": 0, "reason": "error default"}, "MarketIntuition")
+            reflection  = self._safe_result(h_reflection, {"generated": False}, "SelfReflection")
+
+        print(f"  [EmotionalDiscipline] State={emotional['state']} | Size={emotional['size_multiplier']}x | {emotional['reason']}")
+        print(f"  [RiskPersonality]     Mode={risk_pers['mode']} | {risk_pers['reason']}")
+        print(f"  [MarketMemory]        Bias={mkt_memory['bias']} | Weight={mkt_memory['weight']} | {mkt_memory['reason']}")
+        print(f"  [InterMarket]         Score={inter_market['score']}/100 | Multiplier={inter_market['conviction_multiplier']}x | {inter_market['reason']}")
+        print(f"  [SessionPersonality]  {session_pers['session']} | {session_pers['reason']}")
+        print(f"  [FalseSignalDetector] Score={false_signal['false_signal_score']}% | Action={false_signal['action']} | {false_signal['reason']}")
+        print(f"  [MarketIntuition]     Composite={intuition['composite_score']:+d} | {intuition['reason']}")
+        if reflection.get("generated"):
+            print(f"  [SelfReflection]      Daily report generated for {reflection['report']['date']} — {reflection['report']['win_rate']}% WR, ${reflection['report']['total_pnl']:+.2f}")
+
+        # Conviction scorer combines consensus + quality + historical win
+        # rate + inter-market alignment into a single 1-10 score. Only
+        # 7+ proceeds.
+        conviction = self.conviction_scorer.score(consensus, quality, chosen_name, regime, real_session, inter_market)
+        print(f"  [ConvictionScorer]    {conviction['reason']}")
+        if not conviction["proceed"]:
+            return {"action": "SKIP", "reason": f"ConvictionScorer: {conviction['reason']}",
+                    "agents": {"news": news, "market": market, "signal": signal, "conviction": conviction}}
+
+        # Emotional discipline / risk personality hard gates
+        if not emotional["trade_allowed"]:
+            return {"action": "SKIP", "reason": f"EmotionalDiscipline: {emotional['reason']}",
+                    "agents": {"emotional": emotional}}
+        if consensus["agree"] < emotional.get("min_consensus_required", 9):
+            return {"action": "SKIP",
+                    "reason": f"EmotionalDiscipline requires {emotional['min_consensus_required']}/{consensus['total']} consensus (only {consensus['agree']} agreed)",
+                    "agents": {"emotional": emotional, "consensus": consensus}}
+        if not risk_pers.get("trade_allowed", True):
+            return {"action": "SKIP", "reason": f"RiskPersonality: {risk_pers['reason']}",
+                    "agents": {"risk_personality": risk_pers}}
+        if false_signal["false_signal_score"] >= 90:
+            return {"action": "SKIP", "reason": f"FalseSignalDetector: {false_signal['reason']}",
+                    "agents": {"false_signal": false_signal}}
+
+        # Combine every humanoid-layer size multiplier with the existing
+        # quality/confidence-adjusted lot size from above.
+        combined_size_mult = (conviction["size_multiplier"] * emotional["size_multiplier"] *
+                               risk_pers["size_multiplier"] * session_pers["size_multiplier"] *
+                               false_signal["size_multiplier"])
+        final_lot = round(final_lot * combined_size_mult, 4)
+        final_lot = max(0.01, final_lot)
+        print(f"  [Orchestrator] Humanoid-layer size multiplier applied: {combined_size_mult:.2f}x -> final lot {final_lot}")
+
+        # Trade narrator writes the narrative and can refuse a setup
+        # whose narrative pattern has historically lost too often.
+        narrative = self.trade_narrator.write_narrative(chosen_name, signal, consensus, conviction, regime, real_session, quality)
+        print(f"  [TradeNarrator]       {narrative['narrative']}")
+        if narrative.get("refused"):
+            return {"action": "SKIP", "reason": f"TradeNarrator: {narrative['refuse_reason']}",
+                    "agents": {"narrative": narrative}}
+
         # All agents agree — execute trade
         final_decision = {
             "action":        signal["signal"],
@@ -386,6 +505,14 @@ class Orchestrator:
                 "volume": volume, "mtf": mtf, "correlation": correlation,
                 "weekly": weekly, "vol_filter": vol_filter, "cot": cot,
                 "consensus": consensus,
+                # Humanoid intelligence layers — same reason as above:
+                # each layer's own evolve() needs the exact values that
+                # led to THIS trade once it closes.
+                "emotional": emotional, "risk_personality": risk_pers,
+                "market_memory": mkt_memory, "inter_market": inter_market,
+                "session_personality": session_pers, "false_signal": false_signal,
+                "intuition": intuition, "conviction": conviction, "narrative": narrative,
+                "real_session": real_session,
             }
         }
         try:

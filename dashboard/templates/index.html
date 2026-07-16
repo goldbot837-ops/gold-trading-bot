@@ -312,6 +312,27 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
           <div id="t-econ-detail" style="font-size:9px;color:var(--text3)">Loading upcoming events...</div>
         </div>
       </div>
+
+      <!-- ── Humanoid Intelligence Layers summary ── -->
+      <div class="stitle" style="margin-top:14px">HUMANOID INTELLIGENCE</div>
+      <div class="g4">
+        <div class="tpanel" style="min-height:130px">
+          <div class="phdr"><i class="ti ti-mood-smile"></i><b>Emotional State</b></div>
+          <div id="t-emotional-detail" style="font-size:9px;color:var(--text3)">Loading...</div>
+        </div>
+        <div class="tpanel" style="min-height:130px">
+          <div class="phdr"><i class="ti ti-gauge"></i><b>Conviction Score</b></div>
+          <div id="t-conviction-detail" style="font-size:9px;color:var(--text3)">Loading...</div>
+        </div>
+        <div class="tpanel" style="min-height:130px">
+          <div class="phdr"><i class="ti ti-clock-hour-4"></i><b>Session Personality</b></div>
+          <div id="t-session-pers-detail" style="font-size:9px;color:var(--text3)">Loading...</div>
+        </div>
+        <div class="tpanel" style="min-height:130px">
+          <div class="phdr"><i class="ti ti-bulb"></i><b>Market Intuition</b></div>
+          <div id="t-intuition-summary" style="font-size:9px;color:var(--text3)">Loading...</div>
+        </div>
+      </div>
     </div>
 
     <!-- CHART PANEL -->
@@ -599,6 +620,10 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
         <button class="ni2" onclick="sb('sl',this)">SL REVIEW</button>
         <button class="ni2" onclick="sb('rules',this)">SELF-RULES</button>
         <button class="ni2" onclick="sb('cluster',this)">CLUSTERING</button>
+        <button class="ni2" onclick="sb('reflection',this)">REFLECTION</button>
+        <button class="ni2" onclick="sb('journal',this)">JOURNAL</button>
+        <button class="ni2" onclick="sb('intuition',this)">INTUITION</button>
+        <button class="ni2" onclick="sb('personality',this)">PERSONALITY</button>
       </div>
       <div id="brain-lessons">
         <div id="lessons-list"><div style="font-size:9px;color:var(--text3)">Loading...</div></div>
@@ -614,6 +639,18 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
       </div>
       <div id="brain-cluster" style="display:none">
         <div class="card"><div style="font-size:9px;color:var(--text3)">Overtrading cluster detection active — fires when 4+ losses in 2 hours. No clusters detected recently.</div></div>
+      </div>
+      <div id="brain-reflection" style="display:none">
+        <div id="reflection-list"><div style="font-size:9px;color:var(--text3)">Loading...</div></div>
+      </div>
+      <div id="brain-journal" style="display:none">
+        <div id="journal-list"><div style="font-size:9px;color:var(--text3)">Loading...</div></div>
+      </div>
+      <div id="brain-intuition" style="display:none">
+        <div id="intuition-detail"><div style="font-size:9px;color:var(--text3)">Loading...</div></div>
+      </div>
+      <div id="brain-personality" style="display:none">
+        <div id="personality-detail"><div style="font-size:9px;color:var(--text3)">Loading...</div></div>
       </div>
     </div>
 
@@ -784,7 +821,7 @@ function sp(name, el) {
 function sb(s, btn) {
   document.querySelectorAll("#pnl-brain .ni2").forEach(function(b){b.classList.remove("on")});
   btn.classList.add("on");
-  ["lessons","patterns","sl","rules","cluster"].forEach(function(x){
+  ["lessons","patterns","sl","rules","cluster","reflection","journal","intuition","personality"].forEach(function(x){
     var el=document.getElementById("brain-"+x);
     if(el) el.style.display=(x===s?"block":"none");
   });
@@ -792,6 +829,90 @@ function sb(s, btn) {
   if (s==="patterns") loadPatterns();
   if (s==="sl") loadSLReviews();
   if (s==="rules") loadSelfRulesBrain();
+  if (s==="reflection") loadReflection();
+  if (s==="journal") loadJournal();
+  if (s==="intuition") loadIntuition();
+  if (s==="personality") loadPersonalityTab();
+}
+
+function loadReflection() {
+  fetch("/reflection-status").then(function(r){return r.json()}).then(function(d){
+    var el=document.getElementById("reflection-list"); if(!el) return;
+    var reports=d.reports||[];
+    if(!reports.length){ el.innerHTML="<div style='font-size:9px;color:var(--text3)'>No daily reflection reports yet — generated automatically after 22:00 UTC each day</div>"; return; }
+    el.innerHTML=reports.map(function(r){
+      var pnlCls=r.total_pnl>=0?"pos":"neg";
+      var html="<div class='card' style='margin-bottom:8px'>";
+      html+="<div style='display:flex;justify-content:space-between;align-items:center;margin-bottom:6px'><b style='font-size:10px;color:var(--cyan)'>"+r.date+"</b>"+
+            "<span class='"+pnlCls+"'>$"+r.total_pnl.toFixed(2)+" · "+r.win_rate+"% WR · "+r.total_trades+" trades</span></div>";
+      (r.insights||[]).forEach(function(i){ html+="<div style='font-size:9px;color:var(--text2);margin-bottom:3px'>&middot; "+i+"</div>"; });
+      html+="<div style='margin-top:6px;font-size:8px;color:var(--text3);letter-spacing:1px'>NEXT SESSION PLAN</div>";
+      (r.trading_plan||[]).forEach(function(p){ html+="<div class='lesson'><div class='lx'>"+p+"</div></div>"; });
+      html+="</div>";
+      return html;
+    }).join("");
+  }).catch(function(){});
+}
+
+function loadJournal() {
+  fetch("/trade-narratives").then(function(r){return r.json()}).then(function(d){
+    var el=document.getElementById("journal-list"); if(!el) return;
+    var items=d.narratives||[];
+    if(!items.length){ el.innerHTML="<div style='font-size:9px;color:var(--text3)'>No trade narratives written yet</div>"; return; }
+    el.innerHTML=items.map(function(n){
+      var badge = n.outcome==null ? "<span class='bdg bc'>PENDING</span>" : (n.outcome==="WIN" ? "<span class='bdg bg'>WIN</span>" : "<span class='bdg br'>LOSS</span>");
+      var refused = n.refused ? "<span class='bdg bo' style='margin-left:4px'>REFUSED</span>" : "";
+      return "<div class='card' style='margin-bottom:8px'>"+
+        "<div style='display:flex;justify-content:space-between;align-items:center;margin-bottom:4px'>"+
+        "<b style='font-size:9px;color:var(--cyan)'>"+(n.strategy||"?")+"</b>"+badge+refused+"</div>"+
+        "<div style='font-size:9px;color:var(--text2);line-height:1.5'>"+n.narrative+"</div>"+
+        (n.refuse_reason?"<div style='margin-top:4px;font-size:8px;color:var(--gold)'>"+n.refuse_reason+"</div>":"")+
+        "<div style='margin-top:4px;font-size:8px;color:var(--text3)'>"+toIST(n.time)+"</div></div>";
+    }).join("");
+  }).catch(function(){});
+}
+
+function loadIntuition() {
+  fetch("/market-intuition-status").then(function(r){return r.json()}).then(function(d){
+    var el=document.getElementById("intuition-detail"); if(!el) return;
+    if(d.composite_score==null){ el.innerHTML="<div class='card'><div style='font-size:9px;color:var(--text3)'>No intuition cycle has run yet</div></div>"; return; }
+    var col = d.composite_score>0?"var(--green)":d.composite_score<0?"var(--red)":"var(--cyan)";
+    var html="<div class='card' style='margin-bottom:8px'><div class='ct'>Composite Intuition Score</div>"+
+      "<div class='mv' style='font-size:26px;color:"+col+"'>"+(d.composite_score>0?"+":"")+d.composite_score+"</div>"+
+      "<div style='font-size:9px;color:var(--text3);margin-top:4px'>"+d.reason+"</div></div>";
+    ["momentum","pre_session","microstructure"].forEach(function(k){
+      var c=d[k]||{}; var s=c.score||0;
+      var ccol = s>0?"var(--green)":s<0?"var(--red)":"var(--text3)";
+      var label = k==="momentum"?"Momentum Acceleration":k==="pre_session"?"Pre-Session Bias":"Microstructure (Expansion/Contraction)";
+      html+="<div class='card' style='margin-bottom:6px'><div style='display:flex;justify-content:space-between'>"+
+        "<span style='font-size:9px;color:var(--text3)'>"+label+"</span><span style='color:"+ccol+";font-family:Orbitron,monospace'>"+(s>0?"+":"")+s+"</span></div>"+
+        "<div style='font-size:8px;color:var(--text3);margin-top:3px'>"+(c.reason||"")+"</div></div>";
+    });
+    el.innerHTML=html;
+  }).catch(function(){});
+}
+
+function loadPersonalityTab() {
+  fetch("/personality-status").then(function(r){return r.json()}).then(function(d){
+    var el=document.getElementById("personality-detail"); if(!el) return;
+    var sp=d.session_personality||{}, ed=d.emotional_discipline||{}, rp=d.risk_personality||{};
+    var edCol = ed.state==="CONFIDENT"?"var(--green)":ed.state==="PROTECTED"||ed.state==="COOLING_DOWN"?"var(--red)":ed.state==="CAUTIOUS"?"var(--gold)":"var(--cyan)";
+    var html="<div class='g2' style='margin-bottom:8px'>"+
+      "<div class='card'><div class='ct'>Session Personality</div>"+
+      "<div class='mv' style='font-size:16px;color:var(--cyan)'>"+(sp.session||"--")+"</div>"+
+      "<div style='font-size:9px;color:var(--text3);margin-top:4px'>"+(sp.reason||"")+"</div>"+
+      (sp.asian_range_high?"<div style='margin-top:6px;font-size:9px'>Asian Range: $"+sp.asian_range_low+" - $"+sp.asian_range_high+"</div>":"")+
+      "</div>"+
+      "<div class='card'><div class='ct'>Emotional State</div>"+
+      "<div class='mv' style='font-size:16px;color:"+edCol+"'>"+(ed.state||"--")+"</div>"+
+      "<div style='font-size:9px;color:var(--text3);margin-top:4px'>"+(ed.reason||"")+"</div>"+
+      "<div style='margin-top:6px;font-size:9px'>Size: "+(ed.size_multiplier!=null?ed.size_multiplier+"x":"--")+" · Min consensus: "+(ed.min_consensus_required||"--")+"</div>"+
+      "</div></div>"+
+      "<div class='card'><div class='ct'>Risk Personality</div>"+
+      "<div class='mv' style='font-size:16px'>"+(rp.mode||"--")+"</div>"+
+      "<div style='font-size:9px;color:var(--text3);margin-top:4px'>"+(rp.reason||"")+"</div></div>";
+    el.innerHTML=html;
+  }).catch(function(){});
 }
 
 function sl2(s, btn) {
@@ -1131,6 +1252,55 @@ function loadTerminalDash() {
   loadTermTradeJournal();
   loadTermAlertsFeed();
   loadTermEconCalendar();
+  loadTermHumanoidSummary();
+}
+
+function loadTermHumanoidSummary() {
+  Promise.all([
+    fetch("/personality-status").then(function(r){return r.json()}).catch(function(){return {};}),
+    fetch("/conviction-status").then(function(r){return r.json()}).catch(function(){return {};}),
+    fetch("/market-intuition-status").then(function(r){return r.json()}).catch(function(){return {};}),
+  ]).then(function(results){
+    var personality=results[0]||{}, conviction=results[1]||{}, intuition=results[2]||{};
+    var ed=personality.emotional_discipline||{}, sp=personality.session_personality||{};
+
+    var edEl=document.getElementById("t-emotional-detail");
+    if(edEl){
+      var edCol = ed.state==="CONFIDENT"?"var(--green)":ed.state==="PROTECTED"||ed.state==="COOLING_DOWN"?"var(--red)":ed.state==="CAUTIOUS"?"var(--gold)":"var(--cyan)";
+      edEl.innerHTML="<div class='mv' style='font-size:16px;color:"+edCol+"'>"+(ed.state||"--")+"</div>"+
+        "<div style='margin-top:4px'>Size: "+(ed.size_multiplier!=null?ed.size_multiplier+"x":"--")+"</div>"+
+        "<div style='margin-top:2px;color:var(--text3)'>"+(ed.reason||"")+"</div>";
+    }
+
+    var cvEl=document.getElementById("t-conviction-detail");
+    if(cvEl){
+      var last=conviction.last||{};
+      var score=last.score;
+      var cvCol = score>=8?"var(--green)":score>=7?"var(--cyan)":"var(--red)";
+      cvEl.innerHTML = score!=null ?
+        ("<div class='mv' style='font-size:20px;color:"+cvCol+"'>"+score+"/10</div>"+
+         "<div style='margin-top:4px'>"+(last.proceed?"<span class='bdg bg'>TRADE</span>":"<span class='bdg br'>SKIP</span>")+"</div>"+
+         "<div style='margin-top:4px;color:var(--text3)'>"+(last.reason||"")+"</div>")
+        : "<div style='color:var(--text3)'>No conviction score computed yet</div>";
+    }
+
+    var spEl=document.getElementById("t-session-pers-detail");
+    if(spEl){
+      spEl.innerHTML="<div class='mv' style='font-size:16px;color:var(--cyan)'>"+(sp.session||"--")+"</div>"+
+        "<div style='margin-top:4px'>Mode: "+(sp.mode||"--")+"</div>"+
+        "<div style='margin-top:2px;color:var(--text3)'>"+(sp.reason||"")+"</div>";
+    }
+
+    var inEl=document.getElementById("t-intuition-summary");
+    if(inEl){
+      var iscore=intuition.composite_score;
+      var iCol = iscore>0?"var(--green)":iscore<0?"var(--red)":"var(--cyan)";
+      inEl.innerHTML = iscore!=null ?
+        ("<div class='mv' style='font-size:20px;color:"+iCol+"'>"+(iscore>0?"+":"")+iscore+"</div>"+
+         "<div style='margin-top:4px;color:var(--text3)'>"+(intuition.reason||"")+"</div>")
+        : "<div style='color:var(--text3)'>No intuition cycle yet</div>";
+    }
+  }).catch(function(){});
 }
 
 function loadTermMTFDetail() {
