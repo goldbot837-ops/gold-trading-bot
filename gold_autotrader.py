@@ -772,6 +772,116 @@ def check_and_save_stops():
         return _check_and_save_stops_impl()
 
 
+def _check_reentry_market_strength(direction: str) -> bool:
+    """
+    Real-time strength gate for the 1.5R conditional re-entry below —
+    reuses the same regime detector and MTFAgent every other part of this
+    bot already relies on rather than inventing a new indicator just for
+    this one check. Fails closed (no re-entry) on any error, since a
+    missed profitable re-entry costs nothing but a wrong one risks real
+    capital on bad data.
+    """
+    try:
+        regime = get_regime()
+        if direction == "LONG" and regime == "TRENDING_DOWN":
+            return False
+        if direction == "SHORT" and regime == "TRENDING_UP":
+            return False
+
+        df_daily = get_daily()
+        df_1h = get_h1_resilient()
+        df_5m = fetch_5m_data()
+        df_4h = None
+        if not df_1h.empty:
+            try:
+                df_4h = df_1h.resample("4h").agg({
+                    "Open": "first", "High": "max", "Low": "min", "Close": "last",
+                }).dropna()
+            except Exception:
+                df_4h = None
+
+        from agents.mtf_agent import MTFAgent
+        mtf = MTFAgent().analyze(df_daily, df_4h, df_1h, df_5m)
+        expected_bias = "BULLISH" if direction == "LONG" else "BEARISH"
+        return mtf.get("bias") == expected_bias and bool(mtf.get("allow"))
+    except Exception as e:
+        print(f"  [1.5R Policy] Strength check error: {e} — defaulting to no re-entry")
+        return False
+
+
+def check_1_5R_target_and_reentry():
+    """
+    Global risk:reward policy applied to every strategy this bot trades,
+    per explicit instruction: target 1:2 risk:reward, take the FULL
+    position off at 1.5R (not a partial) rather than whatever take-profit
+    the originating strategy set, then — only if a real-time market-
+    strength check still supports the same direction — open one fresh,
+    smaller follow-up trade for the remaining 0.5R leg (reaching the
+    original 2R target from the original entry if it also wins), sized
+    with half the original risk since much less reward is left to
+    capture on this second leg.
+
+    Works off each open position's own entry/stop_loss distance — "R" is
+    just abs(entry - stop_loss), which every strategy already sets when
+    it opens a trade — so this applies uniformly regardless of which
+    strategy opened the position, with no per-strategy code to touch.
+    Deliberately supersedes whatever original take-profit a strategy
+    computed; that TP is effectively replaced by this policy everywhere.
+    """
+    closed = []
+    try:
+        db_open = load_memory("open_positions", {})
+        for pid, meta in list(db_open.items()):
+            if pid not in broker.positions:
+                continue
+            strategy_name = meta.get("strategy", "unknown")
+            if strategy_name.endswith("_REENTRY"):
+                continue  # a follow-up leg doesn't get a further re-entry chain
+
+            pos = broker.positions[pid]
+            entry = pos.open_fill.price_final
+            sl = pos.stop_loss
+            risk = abs(entry - sl)
+            if risk <= 0:
+                continue
+            sign = 1 if pos.side == "LONG" else -1
+            level_1_5r = entry + 1.5 * risk * sign
+
+            tick = feed.get_price(pos.symbol)
+            price = tick["price"]
+            reached = (price >= level_1_5r) if pos.side == "LONG" else (price <= level_1_5r)
+            if not reached:
+                continue
+
+            print(f"  [1.5R Policy] {pos.side} {pid} ({strategy_name}) reached 1.5R (${level_1_5r:.2f}) — closing full position")
+            closed_pos = broker.close_position(pid, reason="target_1_5R")
+            closed.append(closed_pos)
+
+            if _check_reentry_market_strength(pos.side):
+                print(f"  [1.5R Policy] Market still strong for {pos.side} — opening follow-up trade for the remaining 0.5R")
+                try:
+                    new_risk = 0.5 * risk
+                    new_tp_price = entry + 2.0 * risk * sign
+                    new_sl_pct = new_risk / price
+                    new_tp_pct = abs(new_tp_price - price) / price
+                    new_pos = broker.open_position(pos.symbol, pos.side, closed_pos.quantity, new_sl_pct, new_tp_pct)
+                    save_memory("open_positions", {new_pos.id: {
+                        "id": new_pos.id, "symbol": pos.symbol, "side": pos.side,
+                        "qty": new_pos.quantity, "open_price": new_pos.open_fill.price_final,
+                        "stop_loss": new_pos.stop_loss, "take_profit": new_pos.take_profit,
+                        "open_time": new_pos.open_time, "strategy": f"{strategy_name}_REENTRY",
+                    }})
+                    print(f"  [1.5R Policy] Re-entry opened: {pos.side} at ${new_pos.open_fill.price_final:.2f} "
+                          f"SL=${new_pos.stop_loss:.2f} TP=${new_pos.take_profit:.2f} (half risk)")
+                except Exception as re:
+                    print(f"  [1.5R Policy] Re-entry error: {re}")
+            else:
+                print(f"  [1.5R Policy] Market not strong enough for {pos.side} — no re-entry, captured 1.5R only")
+    except Exception as e:
+        print(f"  [1.5R Policy] Error: {e}")
+    return closed
+
+
 def check_ema_retest_exits():
     """
     EMA_20_50_RETEST's own exit rule ("exit when price closes through the 50
@@ -810,7 +920,7 @@ def check_ema_retest_exits():
 
 
 def _check_and_save_stops_impl():
-    stopped = broker.check_stops() + check_ema_retest_exits()
+    stopped = check_1_5R_target_and_reentry() + broker.check_stops() + check_ema_retest_exits()
     for c in stopped:
         tag = "PROFIT" if c.pnl > 0 else "LOSS"
         print(f"  → Stop/Target hit | {c.side} | PnL: ${c.pnl:+.2f} ({tag})")
