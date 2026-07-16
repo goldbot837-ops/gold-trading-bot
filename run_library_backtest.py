@@ -1,10 +1,10 @@
 """
 CLI entrypoint for the walk-forward backtester against the live
-39-strategy library (strategies/strategy_library.py).
+2-strategy library (strategies/strategy_library.py).
 
 Usage:
-  python run_library_backtest.py                  # all 37 strategies
-  python run_library_backtest.py LONDON_KILLZONE HTF_SWEEP   # just these
+  python run_library_backtest.py                  # both strategies
+  python run_library_backtest.py EMA_20_50_RETEST  # just this one
 
 This replays real historical GC=F data through each strategy's actual
 get_signal() function bar-by-bar (no lookahead), using the same fee and

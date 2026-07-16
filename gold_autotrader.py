@@ -3021,7 +3021,7 @@ if __name__ == "__main__":
     print("  Every cycle: POC, LONDON, POC_5M, POC_SINGLE, HOURLY_CONFLUENCE,")
     print("  EMA50_TREND all evaluated in parallel - only the single")
     print("  highest reward:risk candidate is actually traded.")
-    print("  SMC_AGENT (39-strategy library, 9/12 consensus) runs every cycle,")
+    print("  SMC_AGENT (2-strategy library, 9/12 consensus) runs every cycle,")
     print("  trying ranked strategies until one has a live signal.")
     print("  TPSLAgent self-evolves SL/TP per strategy+regime for every")
     print("  library trade; LONDON_ASIAN_SWEEP, EMA50_TREND, POC_SINGLE,")
