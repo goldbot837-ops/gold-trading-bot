@@ -1253,7 +1253,8 @@ function loadSelectorLast() {
   }).catch(function(){});
 }
 
-var _botChart = null, _botCandleSeries = null, _botEmaSeries = null, _botMarkers = null, _botChartRefreshTimer = null;
+var _botChart = null, _botCandleSeries = null, _botEma20Series = null, _botEma50Series = null, _botMarkers = null, _botChartRefreshTimer = null;
+var _botPdhLine = null, _botPdlLine = null;
 
 function toggleChartMode() {
   var botView = document.getElementById("bot-chart-view");
@@ -1287,8 +1288,12 @@ function loadBotChart() {
       upColor: "#00e696", downColor: "#ff5c5c", borderVisible: false,
       wickUpColor: "#00e696", wickDownColor: "#ff5c5c",
     });
-    _botEmaSeries = _botChart.addSeries(LightweightCharts.LineSeries, {
-      color: "#ffd700", lineWidth: 1,
+    // EMA20/EMA50 — exactly what EMA_20_50_RETEST watches for its cross+retest setup
+    _botEma20Series = _botChart.addSeries(LightweightCharts.LineSeries, {
+      color: "#00bfff", lineWidth: 1, title: "EMA20",
+    });
+    _botEma50Series = _botChart.addSeries(LightweightCharts.LineSeries, {
+      color: "#ffd700", lineWidth: 1, title: "EMA50",
     });
     _botMarkers = LightweightCharts.createSeriesMarkers(_botCandleSeries, []);
     window.addEventListener("resize", function () {
@@ -1299,8 +1304,28 @@ function loadBotChart() {
   fetch("/chart-data").then(function (r) { return r.json(); }).then(function (d) {
     if (d.error || !d.candles || !d.candles.length) return;
     _botCandleSeries.setData(d.candles);
-    _botEmaSeries.setData(d.ema50);
+    _botEma20Series.setData(d.ema20 || []);
+    _botEma50Series.setData(d.ema50 || []);
     _botMarkers.setMarkers(d.markers || []);
+
+    // PDH/PDL — exactly what PDH_PDL_LIQUIDITY_RECLAIM sweeps and reclaims.
+    // Price lines don't have a setData() to refresh in place, so remove and
+    // re-add each refresh rather than stacking duplicates.
+    if (_botPdhLine) { _botCandleSeries.removePriceLine(_botPdhLine); _botPdhLine = null; }
+    if (_botPdlLine) { _botCandleSeries.removePriceLine(_botPdlLine); _botPdlLine = null; }
+    if (d.pdh != null) {
+      _botPdhLine = _botCandleSeries.createPriceLine({
+        price: d.pdh, color: "#ff5c5c", lineWidth: 1, lineStyle: LightweightCharts.LineStyle.Dashed,
+        axisLabelVisible: true, title: "PDH " + d.pdh,
+      });
+    }
+    if (d.pdl != null) {
+      _botPdlLine = _botCandleSeries.createPriceLine({
+        price: d.pdl, color: "#00e696", lineWidth: 1, lineStyle: LightweightCharts.LineStyle.Dashed,
+        axisLabelVisible: true, title: "PDL " + d.pdl,
+      });
+    }
+
     _botChart.timeScale().fitContent();
   }).catch(function () {});
 

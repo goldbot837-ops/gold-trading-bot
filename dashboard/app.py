@@ -1131,30 +1131,48 @@ def chart_data():
     """
     Real price candles + the bot's own actual analysis and trades, for the
     dashboard's custom chart (TradingView's free Lightweight Charts library,
-    not a generic price-only embed) — candlesticks, an EMA50 overlay (the
-    same one EMA50_TREND and the MTF bias check actually use), and markers
-    at real trade entry/exit points pulled from the trades table.
+    not a generic price-only embed) — candlesticks, an EMA20/EMA50 overlay
+    (the exact indicators EMA_20_50_RETEST watches for its cross+retest
+    setup), the previous day's high/low (the exact levels
+    PDH_PDL_LIQUIDITY_RECLAIM sweeps and reclaims), and markers at real
+    trade entry/exit points pulled from the trades table.
     """
     try:
         from strategies.poc_5m_candle_strategy import fetch_5m_data
         from database import get_all_trades
+        import yfinance as yf
         import pandas as pd
 
         df = fetch_5m_data()
         if df is None or df.empty:
-            return jsonify({"candles": [], "ema50": [], "markers": [], "error": "No price data available"})
+            return jsonify({"candles": [], "ema20": [], "ema50": [], "pdh": None, "pdl": None, "markers": [], "error": "No price data available"})
 
         df = df.tail(250)
+        ema20 = df["Close"].ewm(span=20, adjust=False).mean()
         ema50 = df["Close"].ewm(span=50, adjust=False).mean()
 
         candles = []
-        ema_points = []
+        ema20_points = []
+        ema50_points = []
         for ts, row in df.iterrows():
             t = int(pd.Timestamp(ts).timestamp())
             candles.append({"time": t, "open": round(float(row["Open"]), 2),
                              "high": round(float(row["High"]), 2), "low": round(float(row["Low"]), 2),
                              "close": round(float(row["Close"]), 2)})
-            ema_points.append({"time": t, "value": round(float(ema50.loc[ts]), 2)})
+            ema20_points.append({"time": t, "value": round(float(ema20.loc[ts]), 2)})
+            ema50_points.append({"time": t, "value": round(float(ema50.loc[ts]), 2)})
+
+        pdh = pdl = None
+        try:
+            df_daily = yf.download("GC=F", period="5d", interval="1d", auto_adjust=True, progress=False)
+            if isinstance(df_daily.columns, pd.MultiIndex):
+                df_daily.columns = df_daily.columns.get_level_values(0)
+            df_daily = df_daily.dropna()
+            if len(df_daily) >= 2:
+                pdh = round(float(df_daily["High"].iloc[-2]), 2)
+                pdl = round(float(df_daily["Low"].iloc[-2]), 2)
+        except Exception:
+            pass
 
         window_start = df.index[0]
         window_end = df.index[-1]
@@ -1197,9 +1215,10 @@ def chart_data():
                 continue
         markers.sort(key=lambda m: m["time"])
 
-        return jsonify({"candles": candles, "ema50": ema_points, "markers": markers})
+        return jsonify({"candles": candles, "ema20": ema20_points, "ema50": ema50_points,
+                        "pdh": pdh, "pdl": pdl, "markers": markers})
     except Exception as e:
-        return jsonify({"candles": [], "ema50": [], "markers": [], "error": str(e)})
+        return jsonify({"candles": [], "ema20": [], "ema50": [], "pdh": None, "pdl": None, "markers": [], "error": str(e)})
 
 @app.route("/live-pnl")
 def live_pnl():
