@@ -284,7 +284,7 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
           </div>
         </div>
         <div id="bot-chart-view" style="width:100%;height:calc(100% - 42px)">
-          <div style="font-size:9px;color:var(--text3);padding:4px 8px">Green ▲ = LONG entry · Red ▼ = SHORT entry · ● = exit (green win / red loss) · cyan = EMA20 · gold = EMA50 · dashed lines = prev day high/low</div>
+          <div style="font-size:9px;color:var(--text3);padding:4px 8px">Green ▲ = LONG entry · Red ▼ = SHORT entry · ● = exit (green win / red loss) · cyan = EMA20 · gold = EMA50 · dashed = prev day high/low · solid red/green = live SL/TP for the open position</div>
           <div id="bot-chart-container" style="width:100%;height:calc(100% - 20px)"></div>
         </div>
         <iframe id="tv-plain-iframe" src="https://s.tradingview.com/widgetembed/?frameElementId=tv&symbol=OANDA%3AXAUUSD&interval=5&hidesidetoolbar=0&hidetoptoolbar=0&symboledit=1&saveimage=1&toolbarbg=050d1a&theme=dark&style=1&timezone=exchange&withdateranges=1&hideideas=1&locale=en" style="width:100%;height:calc(100% - 42px);border:none;display:none" allowtransparency allowfullscreen></iframe>
@@ -1255,6 +1255,7 @@ function loadSelectorLast() {
 
 var _botChart = null, _botCandleSeries = null, _botEma20Series = null, _botEma50Series = null, _botMarkers = null, _botChartRefreshTimer = null;
 var _botPdhLine = null, _botPdlLine = null;
+var _botSlSeries = null, _botTpSeries = null, _botEntrySeries = null;
 
 function toggleChartMode() {
   var botView = document.getElementById("bot-chart-view");
@@ -1296,6 +1297,21 @@ function loadBotChart() {
       color: "#ffd700", lineWidth: 1, title: "EMA50",
     });
     _botMarkers = LightweightCharts.createSeriesMarkers(_botCandleSeries, []);
+    // SL/TP "box" for whatever position is actually open right now — two
+    // bounded flat segments (not a filled rectangle; Lightweight Charts'
+    // free tier has no built-in rectangle primitive, and hand-writing a
+    // custom canvas primitive isn't worth the risk for this), each running
+    // from the real entry time to the current bar so the risk/reward range
+    // is visible for exactly as long as the trade has actually been open.
+    _botSlSeries = _botChart.addSeries(LightweightCharts.LineSeries, {
+      color: "#ff5c5c", lineWidth: 2, lineStyle: LightweightCharts.LineStyle.Solid, title: "SL",
+    });
+    _botTpSeries = _botChart.addSeries(LightweightCharts.LineSeries, {
+      color: "#00e696", lineWidth: 2, lineStyle: LightweightCharts.LineStyle.Solid, title: "TP",
+    });
+    _botEntrySeries = _botChart.addSeries(LightweightCharts.LineSeries, {
+      color: "#8a99a8", lineWidth: 1, lineStyle: LightweightCharts.LineStyle.Dotted, title: "Entry",
+    });
     window.addEventListener("resize", function () {
       if (_botChart && container.clientWidth) _botChart.applyOptions({ width: container.clientWidth, height: container.clientHeight });
     });
@@ -1335,6 +1351,21 @@ function loadBotChart() {
         price: d.pdl, color: "#00e696", lineWidth: 1, lineStyle: LightweightCharts.LineStyle.Dashed,
         axisLabelVisible: true, title: "PDL " + d.pdl,
       });
+    }
+
+    // Live SL/TP box for the currently open position, if any — clamp the
+    // start to the visible candle range so a trade opened before this
+    // window doesn't make fitContent() zoom out to include it.
+    var lastBarTime = d.candles[d.candles.length - 1].time;
+    if (d.open_box) {
+      var startTime = Math.max(d.open_box.open_time, d.candles[0].time);
+      _botSlSeries.setData([{ time: startTime, value: d.open_box.sl }, { time: lastBarTime, value: d.open_box.sl }]);
+      _botTpSeries.setData([{ time: startTime, value: d.open_box.tp }, { time: lastBarTime, value: d.open_box.tp }]);
+      _botEntrySeries.setData([{ time: startTime, value: d.open_box.entry }, { time: lastBarTime, value: d.open_box.entry }]);
+    } else {
+      _botSlSeries.setData([]);
+      _botTpSeries.setData([]);
+      _botEntrySeries.setData([]);
     }
 
     _botChart.timeScale().fitContent();

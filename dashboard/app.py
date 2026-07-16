@@ -1215,10 +1215,34 @@ def chart_data():
                 continue
         markers.sort(key=lambda m: m["time"])
 
+        # Live SL/TP box for whatever position is actually open right now —
+        # real entry/stop_loss/take_profit straight from open_positions, not
+        # reconstructed from strategy defaults, since the trades table
+        # doesn't store SL/TP for closed trades (only historical entry/exit
+        # markers above cover those).
+        open_box = None
+        try:
+            db_open = safe_load_memory("open_positions", {})
+            if db_open:
+                p = next(iter(db_open.values()))
+                open_time = pd.Timestamp(p["open_time"])
+                if open_time.tzinfo is None:
+                    open_time = open_time.tz_localize("UTC")
+                open_box = {
+                    "side": p["side"],
+                    "entry": round(float(p["open_price"]), 2),
+                    "sl": round(float(p["stop_loss"]), 2),
+                    "tp": round(float(p["take_profit"]), 2),
+                    "open_time": int(open_time.timestamp()),
+                    "strategy": p.get("strategy", "unknown"),
+                }
+        except Exception:
+            open_box = None
+
         return jsonify({"candles": candles, "ema20": ema20_points, "ema50": ema50_points,
-                        "pdh": pdh, "pdl": pdl, "markers": markers})
+                        "pdh": pdh, "pdl": pdl, "markers": markers, "open_box": open_box})
     except Exception as e:
-        return jsonify({"candles": [], "ema20": [], "ema50": [], "pdh": None, "pdl": None, "markers": [], "error": str(e)})
+        return jsonify({"candles": [], "ema20": [], "ema50": [], "pdh": None, "pdl": None, "markers": [], "open_box": None, "error": str(e)})
 
 @app.route("/live-pnl")
 def live_pnl():
