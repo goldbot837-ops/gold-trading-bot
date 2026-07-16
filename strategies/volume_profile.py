@@ -8,6 +8,7 @@ entry decision (location + structure + confirmation) lives in the
 strategy class itself, per the user's spec.
 """
 import pandas as pd
+from datetime import timedelta
 
 
 def find_impulse_anchor(df: pd.DataFrame, atr: float, swing_window: int = 3,
@@ -55,6 +56,33 @@ def find_impulse_anchor(df: pd.DataFrame, atr: float, swing_window: int = 3,
             if all(closes[k] <= price for k in range(j, n)):
                 return window_df.index[j]
     return None
+
+
+def find_chart_anchor(df: pd.DataFrame, atr: float, swing_window: int = 3,
+                       min_impulse_atr_mult: float = 3.0, lookback: int = 200,
+                       max_age_hours: float = 36, fallback_bars: int = 100):
+    """
+    Display-only wrapper around find_impulse_anchor() — the strategy
+    itself always calls find_impulse_anchor() directly and keeps its
+    strict "real impulsive move" definition unchanged.
+
+    An anchored volume profile is, by definition, supposed to stay
+    pinned to a structural event rather than roll every candle — that's
+    correct and intentional for trading logic. But on the chart, a
+    quiet/choppy market can leave the same anchor in place for a very
+    long time, which reads as "frozen" rather than "correctly anchored."
+    If find_impulse_anchor() can't find a qualifying pivot at all, or
+    the one it finds is older than max_age_hours, this falls back to
+    anchoring from `fallback_bars` back instead, purely so the chart
+    always shows a reasonably current profile.
+    """
+    anchor = find_impulse_anchor(df, atr, swing_window=swing_window,
+                                  min_impulse_atr_mult=min_impulse_atr_mult, lookback=lookback)
+    if anchor is not None and df.index[-1] - anchor <= timedelta(hours=max_age_hours):
+        return anchor
+    if len(df) > fallback_bars:
+        return df.index[-fallback_bars]
+    return df.index[0] if len(df) else None
 
 
 def build_volume_profile(df: pd.DataFrame, anchor, num_bins: int = 40, value_area_pct: float = 0.70):

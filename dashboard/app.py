@@ -1272,7 +1272,7 @@ def chart_data():
     """
     try:
         from strategies.poc_5m_candle_strategy import fetch_5m_data
-        from strategies.volume_profile import find_impulse_anchor, build_volume_profile
+        from strategies.volume_profile import find_chart_anchor, build_volume_profile
         from strategies.strategy_library import get_atr
         from database import get_all_trades
         import yfinance as yf
@@ -1318,7 +1318,12 @@ def chart_data():
             df_1h = df_1h.dropna()
             if len(df_1h) >= 60:
                 atr_1h = get_atr(df_1h)
-                anchor = find_impulse_anchor(df_1h, atr_1h)
+                # Chart-display fallback only — falls back to a rolling
+                # recent-bars anchor if no fresh impulsive move qualifies,
+                # so the chart doesn't look frozen in quiet markets. The
+                # strategy's own get_signal() still uses the strict
+                # find_impulse_anchor() directly and is unaffected.
+                anchor = find_chart_anchor(df_1h, atr_1h)
                 if anchor is not None:
                     profile = build_volume_profile(df_1h, anchor)
                     if profile is not None:
