@@ -2265,17 +2265,23 @@ def run_smc_agent(regime):
         orch = Orchestrator()
         decision = orch.run(df_1h, df_5m, portfolio_val)
 
-        # Apply Psychology Agent size multiplier
+        # Enforce Psychology Agent's min R:R floor — NOT its size multiplier.
+        # Audit finding: PsychologyAgent's size_multiplier and the newer
+        # EmotionalDiscipline humanoid layer (agents/emotional_discipline.py)
+        # both compute a "how cautious right now" judgment from the same
+        # underlying loss/drawdown history, and EmotionalDiscipline's
+        # multiplier is already baked into decision["lot_size"] inside
+        # Orchestrator.run(). Re-multiplying by PsychologyAgent's size
+        # multiplier here as well double-suppressed every library trade's
+        # size (e.g. 0.5x x 0.25x = 0.125x during a loss streak, on top of
+        # every other humanoid-layer multiplier) — the min R:R floor is
+        # the one part of PsychologyAgent that ISN'T duplicated elsewhere,
+        # so only that check is kept here.
         try:
             from agents.psychology_agent import PsychologyAgent
             psych = PsychologyAgent()
             psych_state = psych.analyze(portfolio_val)
             if decision.get("action") in ("LONG", "SHORT"):
-                original_lot = decision.get("lot_size", 0.01)
-                decision["lot_size"] = round(original_lot * psych_state["size_multiplier"], 4)
-                decision["lot_size"] = max(0.01, decision["lot_size"])
-                print(f"  [PsychologyAgent] State={psych_state['state']} | Size adjusted: {original_lot} → {decision['lot_size']}")
-                # Also enforce min R:R from psychology state
                 if decision.get("rr", 0) < psych_state["min_rr"]:
                     print(f"  [PsychologyAgent] R:R {decision['rr']} below state minimum {psych_state['min_rr']} — skipping")
                     decision["action"] = "SKIP"
@@ -2590,6 +2596,24 @@ def run_once():
     print(f"\n{'='*55}")
     print(f"[{now}] Gold Auto-Trader v5.0")
     print(f"  Gen: {brain.params['generation']} | Episode: {brain.params['episode']}")
+
+    # Audit finding: SelfReflectionAgent was only invoked from inside
+    # Orchestrator.run(), which run_smc_agent() skips entirely whenever a
+    # position is already open (db_has_pos() early-return) — meaning the
+    # once-daily 22:00 UTC report could get starved on a day where a
+    # position happens to still be open at that exact cycle. Called here
+    # instead, unconditionally, since run_once() always executes every
+    # cycle regardless of position state. maybe_generate() is idempotent
+    # (checks its own "already generated today" flag), so this and the
+    # orchestrator-embedded call can't double-generate a report.
+    try:
+        from agents.self_reflection import SelfReflectionAgent
+        reflection = SelfReflectionAgent().maybe_generate()
+        if reflection.get("generated"):
+            r = reflection["report"]
+            print(f"  [SelfReflection] Daily report generated for {r['date']} — {r['win_rate']}% WR, ${r['total_pnl']:+.2f}")
+    except Exception as _re:
+        print(f"  [SelfReflection] Hook error: {_re}")
 
     safe, reason = safe_to_trade()
     if not safe:

@@ -1,6 +1,6 @@
 """
 Agent 17 — TP/SL Agent
-Every one of the 37 strategies in strategies/strategy_library.py computed
+Every strategy in strategies/strategy_library.py computed
 its own stop-loss/take-profit as a fixed ATR multiplier (or fixed R:R)
 baked directly into get_signal() — entry/direction logic and risk-sizing
 logic were fused together, so no strategy's stop or target distance ever
