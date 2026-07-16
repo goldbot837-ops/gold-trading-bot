@@ -1329,16 +1329,26 @@ def chart_data():
 
         df = fetch_5m_data()
         if df is None or df.empty:
-            return jsonify({"candles": [], "ema20": [], "ema50": [], "pdh": None, "pdl": None,
+            return jsonify({"candles": [], "ema20": [], "ema50": [], "ema200": [], "vwap": [], "pdh": None, "pdl": None,
                             "avp_poc": None, "avp_vah": None, "avp_val": None, "markers": [], "error": "No price data available"})
 
         df = df.tail(250)
         ema20 = df["Close"].ewm(span=20, adjust=False).mean()
         ema50 = df["Close"].ewm(span=50, adjust=False).mean()
+        ema200 = df["Close"].ewm(span=200, adjust=False).mean()
+        # VWAP over the displayed window — real formula (cumulative
+        # typical-price*volume / cumulative volume), not a fabricated line.
+        # Not session-reset (that would need a full day of 5m bars kept
+        # separately); this is a genuine rolling VWAP over what's shown.
+        typical = (df["High"] + df["Low"] + df["Close"]) / 3
+        vol = df["Volume"] if "Volume" in df.columns else None
+        if vol is not None and float(vol.sum()) > 0:
+            vwap = (typical * vol).cumsum() / vol.cumsum().replace(0, float("nan"))
+        else:
+            vwap = None
 
         candles = []
-        ema20_points = []
-        ema50_points = []
+        ema20_points, ema50_points, ema200_points, vwap_points = [], [], [], []
         for ts, row in df.iterrows():
             t = int(pd.Timestamp(ts).timestamp())
             candles.append({"time": t, "open": round(float(row["Open"]), 2),
@@ -1346,6 +1356,9 @@ def chart_data():
                              "close": round(float(row["Close"]), 2)})
             ema20_points.append({"time": t, "value": round(float(ema20.loc[ts]), 2)})
             ema50_points.append({"time": t, "value": round(float(ema50.loc[ts]), 2)})
+            ema200_points.append({"time": t, "value": round(float(ema200.loc[ts]), 2)})
+            if vwap is not None and not pd.isna(vwap.loc[ts]):
+                vwap_points.append({"time": t, "value": round(float(vwap.loc[ts]), 2)})
 
         pdh = pdl = None
         try:
@@ -1448,10 +1461,11 @@ def chart_data():
             open_box = None
 
         return jsonify({"candles": candles, "ema20": ema20_points, "ema50": ema50_points,
+                        "ema200": ema200_points, "vwap": vwap_points,
                         "pdh": pdh, "pdl": pdl, "avp_poc": avp_poc, "avp_vah": avp_vah, "avp_val": avp_val,
                         "markers": markers, "open_box": open_box})
     except Exception as e:
-        return jsonify({"candles": [], "ema20": [], "ema50": [], "pdh": None, "pdl": None,
+        return jsonify({"candles": [], "ema20": [], "ema50": [], "ema200": [], "vwap": [], "pdh": None, "pdl": None,
                         "avp_poc": None, "avp_vah": None, "avp_val": None, "markers": [], "open_box": None, "error": str(e)})
 
 @app.route("/live-pnl")

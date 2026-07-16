@@ -98,6 +98,12 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
 .cbtn.gr{border-color:var(--green)}.cbtn.gr:hover{background:var(--grdim);color:var(--green)}
 .ifield{background:var(--bg3);border:1px solid var(--border2);color:var(--text);padding:6px 10px;border-radius:5px;font-size:10px;font-family:"Inter",sans-serif;width:100%;outline:none}
 .ifield:focus{border-color:var(--cyan)}
+.dashgrid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;align-items:start}
+.dashgrid .tpanel{min-height:190px}
+.gauge-wrap{display:flex;flex-direction:column;align-items:center;margin:4px 0 8px}
+.gauge-val{font-family:"Orbitron",monospace;font-size:20px;font-weight:700;margin-top:-28px}
+.gauge-lbl{font-size:9px;letter-spacing:2px;margin-top:2px}
+.mini-chart{height:100px;flex-shrink:0}
 .epcard{background:linear-gradient(135deg,var(--bg2),var(--bg3));border:1px solid var(--gold);border-radius:8px;padding:12px}
 .evocard{background:var(--bg3);border:1px solid var(--purple);border-radius:8px;padding:12px}
 .newsitem{padding:8px;border-left:2px solid var(--cyan);background:var(--bg3);border-radius:0 6px 6px 0;margin-bottom:6px}
@@ -200,135 +206,156 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
     <!-- DASH PANEL -->
     <div class="pnl on" id="pnl-dash">
       <div class="stitle">ADVANCED GOLD TRADING TERMINAL</div>
-      <div class="tgrid">
+      <div class="dashgrid">
 
-        <!-- LEFT COLUMN -->
-        <div class="tcol">
-          <div class="tpanel" style="flex:0.95">
-            <div class="phdr"><i class="ti ti-news"></i><b>Agent 1 &middot; Macro Sentiment</b></div>
-            <div id="t-news-items" style="font-size:9px;color:var(--text3);flex-shrink:0;max-height:120px;overflow:auto">Loading news...</div>
-            <div class="g2" style="margin-top:8px;flex-shrink:0">
-              <div>
-                <div style="font-size:8px;color:var(--text3);letter-spacing:1px">SENTIMENT</div>
-                <div class="mv" id="t-news-bias" style="font-size:15px">--</div>
-                <div class="ms" id="t-news-conf" style="font-size:8px">confidence --%</div>
-              </div>
-              <div>
-                <div style="font-size:8px;color:var(--text3);letter-spacing:1px">WEEKLY BIAS</div>
-                <div class="mv" id="t-wb-bias" style="font-size:15px">--</div>
-                <div class="ms" id="t-wb-conf" style="font-size:8px">confidence --%</div>
-              </div>
-            </div>
-            <div style="margin-top:6px;font-size:8px;color:var(--text3);flex-shrink:0">DXY: <span id="t-dxy" class="neu">--</span> &middot; News guard: <span id="t-newsguard">--</span></div>
-            <div style="margin-top:4px;font-size:8px;color:var(--text3);flex-shrink:0">COT (institutional): <span id="t-cot" class="neu">--</span></div>
+        <!-- Market Sentiment -->
+        <div class="tpanel">
+          <div class="phdr"><i class="ti ti-news"></i><b>Market Sentiment</b></div>
+          <div class="gauge-wrap">
+            <svg viewBox="0 0 200 110" style="width:130px;height:72px">
+              <defs><linearGradient id="gaugeGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+                <stop offset="0%" stop-color="#ff2d55"/><stop offset="50%" stop-color="#ffd700"/><stop offset="100%" stop-color="#00ff88"/>
+              </linearGradient></defs>
+              <path d="M10,100 A90,90 0 0,1 190,100" fill="none" stroke="url(#gaugeGrad)" stroke-width="14" stroke-linecap="round"/>
+              <line id="gauge-needle" x1="100" y1="100" x2="100" y2="22" stroke="#e8f4fd" stroke-width="3"/>
+              <circle cx="100" cy="100" r="6" fill="#e8f4fd"/>
+            </svg>
+            <div class="gauge-val" id="t-gauge-val" style="color:var(--cyan)">--</div>
+            <div class="gauge-lbl" id="t-gauge-lbl" style="color:var(--text3)">SENTIMENT</div>
           </div>
-          <div class="tpanel" style="flex:1.05">
-            <div class="phdr"><i class="ti ti-chart-candlestick"></i><b>Agent 2 &middot; Technical Analysis</b></div>
-            <div style="display:flex;justify-content:space-between;align-items:baseline;flex-shrink:0">
-              <div class="mv gld" id="t-price" style="font-size:20px">$----.--</div>
-              <div class="bdg bc" id="t-regime">REGIME</div>
+          <div class="g2" style="flex-shrink:0">
+            <div>
+              <div style="font-size:8px;color:var(--text3);letter-spacing:1px">SENTIMENT</div>
+              <div class="mv" id="t-news-bias" style="font-size:15px">--</div>
+              <div class="ms" id="t-news-conf" style="font-size:8px">confidence --%</div>
             </div>
-            <div id="t-mtf-rows" style="margin-top:8px;flex-shrink:0"></div>
-            <div style="margin-top:8px;font-size:9px;color:var(--text2)" id="t-market-structure">Loading market structure...</div>
+            <div>
+              <div style="font-size:8px;color:var(--text3);letter-spacing:1px">WEEKLY BIAS</div>
+              <div class="mv" id="t-wb-bias" style="font-size:15px">--</div>
+              <div class="ms" id="t-wb-conf" style="font-size:8px">confidence --%</div>
+            </div>
           </div>
-        </div>
-
-        <!-- CENTER COLUMN -->
-        <div class="tcol">
-          <div class="tpanel" style="flex:1.5">
-            <div class="phdr"><i class="ti ti-hierarchy-3"></i><b>Core Strategy Coordinator</b><span class="phsub">18 agents</span></div>
-            <div class="netwrap" id="t-netgraph">
-              <div class="netcenter">
-                <div class="ncbrand1">GOLDBOT</div>
-                <div class="ncbrand2">NEURAL CORE</div>
-                <b id="t-net-regime">--</b><span id="t-net-kill">--</span>
-              </div>
-            </div>
-            <div class="netlegend">
-              <span><i style="background:var(--cyan)"></i>Core / Strategy</span>
-              <span><i style="background:var(--gold)"></i>Market / Data</span>
-              <span><i style="background:var(--purple)"></i>Risk Gating</span>
-              <span><i style="background:var(--green)"></i>Trade Execution</span>
-            </div>
-            <div style="font-size:8.5px;color:var(--text3);margin-top:6px;flex-shrink:0" id="t-coord-status">Loading last decision...</div>
-          </div>
-          <div class="tpanel" style="flex:1">
-            <div class="phdr"><i class="ti ti-shield-check"></i><b>Agent 5 &middot; Portfolio &amp; Risk</b></div>
-            <div class="g4" style="flex-shrink:0">
-              <div class="tstat"><div class="mv tv neu" id="t-port">$---</div><div class="tl">Portfolio</div></div>
-              <div class="tstat"><div class="mv tv" id="t-pnl">$---</div><div class="tl">Total P&amp;L</div></div>
-              <div class="tstat"><div class="mv tv gld" id="t-wr">--%</div><div class="tl">Win Rate</div></div>
-              <div class="tstat"><div class="mv tv" id="t-dd" style="color:var(--red)">-.--%</div><div class="tl">Drawdown</div></div>
-            </div>
-            <canvas id="eq-canvas" style="width:100%;height:70px;margin-top:8px;flex-shrink:0"></canvas>
-            <div style="margin-top:8px;font-size:9px" id="t-risk-limits">Loading risk limits...</div>
-          </div>
+          <div style="margin-top:6px;font-size:8px;color:var(--text3);flex-shrink:0">DXY: <span id="t-dxy" class="neu">--</span> &middot; News guard: <span id="t-newsguard">--</span></div>
+          <div style="margin-top:4px;font-size:8px;color:var(--text3);flex-shrink:0">COT (institutional): <span id="t-cot" class="neu">--</span></div>
         </div>
 
-        <!-- RIGHT COLUMN -->
-        <div class="tcol">
-          <div class="tpanel" style="flex:0.85">
-            <div class="phdr"><i class="ti ti-droplet"></i><b>Agent 3 &middot; Liquidity &amp; Volatility</b></div>
-            <div id="t-liquidity" style="font-size:9px;color:var(--text2)">Loading...</div>
+        <!-- Core Strategy Coordinator -->
+        <div class="tpanel" style="min-height:400px">
+          <div class="phdr"><i class="ti ti-hierarchy-3"></i><b>Core Strategy Coordinator</b><span class="phsub">18 agents</span></div>
+          <div class="netwrap" id="t-netgraph">
+            <div class="netcenter">
+              <div class="ncbrand1">GOLDBOT</div>
+              <div class="ncbrand2">NEURAL CORE</div>
+              <b id="t-net-regime">--</b><span id="t-net-kill">--</span>
+            </div>
           </div>
-          <div class="tpanel" style="flex:0.85">
-            <div class="phdr"><i class="ti ti-bolt"></i><b>Agent 4 &middot; Execution</b><span class="phsub" id="t-trade-status">--</span></div>
-            <div id="t-open-pos" style="font-size:9px;color:var(--text3);flex-shrink:0">No open position</div>
-            <div style="margin-top:6px;font-size:8px;color:var(--text3);letter-spacing:1px;flex-shrink:0">RECENTLY EXECUTED</div>
-            <div id="t-recent-trades" style="font-size:9px;overflow:auto"></div>
+          <div class="netlegend">
+            <span><i style="background:var(--cyan)"></i>Core / Strategy</span>
+            <span><i style="background:var(--gold)"></i>Market / Data</span>
+            <span><i style="background:var(--purple)"></i>Risk Gating</span>
+            <span><i style="background:var(--green)"></i>Trade Execution</span>
           </div>
-          <div class="tpanel" style="flex:0.75">
-            <div class="phdr"><i class="ti ti-gavel"></i><b>Agent 6 &middot; Compliance</b></div>
-            <div id="t-compliance-badges" style="display:flex;gap:6px;flex-wrap:wrap;flex-shrink:0;margin-bottom:6px"></div>
-            <div id="t-compliance-log" style="overflow:auto;font-size:8.5px">Loading audit log...</div>
-          </div>
+          <div style="font-size:8.5px;color:var(--text3);margin-top:6px;flex-shrink:0" id="t-coord-status">Loading last decision...</div>
         </div>
 
-      </div>
+        <!-- Agent 3 Liquidity & Volatility -->
+        <div class="tpanel">
+          <div class="phdr"><i class="ti ti-droplet"></i><b>Agent 3 &middot; Liquidity &amp; Volatility</b></div>
+          <div id="t-liquidity" style="font-size:9px;color:var(--text2)">Loading...</div>
+        </div>
 
-      <!-- ── Additional Intelligence (added below existing grid; nothing above touched) ── -->
-      <div class="stitle" style="margin-top:14px">ADDITIONAL INTELLIGENCE</div>
-      <div class="g2" style="margin-bottom:10px">
-        <div class="tpanel" style="min-height:200px">
-          <div class="phdr"><i class="ti ti-timeline"></i><b>Multi-Timeframe Analysis</b></div>
-          <div id="t-mtf-detail" style="font-size:9px;color:var(--text3)">Loading MTF alignment...</div>
+        <!-- Live News Feed -->
+        <div class="tpanel">
+          <div class="phdr"><i class="ti ti-broadcast"></i><b>Live News Feed</b></div>
+          <div id="t-news-items" style="font-size:9px;color:var(--text3);flex-shrink:0;overflow:auto">Loading news...</div>
         </div>
-        <div class="tpanel" style="min-height:200px">
-          <div class="phdr"><i class="ti ti-target-arrow"></i><b>Smart Money Concepts</b><span class="phsub" id="t-smc-status">--</span></div>
-          <div id="t-smc-detail" style="font-size:9px;color:var(--text3)">Loading SMC detection state...</div>
+
+        <!-- Agent 2 Technical Analysis -->
+        <div class="tpanel">
+          <div class="phdr"><i class="ti ti-chart-candlestick"></i><b>Agent 2 &middot; Technical Analysis</b></div>
+          <div style="display:flex;justify-content:space-between;align-items:baseline;flex-shrink:0">
+            <div class="mv gld" id="t-price" style="font-size:20px">$----.--</div>
+            <div class="bdg bc" id="t-regime">REGIME</div>
+          </div>
+          <div id="mini-chart-container" class="mini-chart"></div>
+          <div id="t-mtf-rows" style="margin-top:8px;flex-shrink:0"></div>
+          <div style="margin-top:8px;font-size:9px;color:var(--text2)" id="t-market-structure">Loading market structure...</div>
         </div>
-      </div>
-      <div class="g3">
-        <div class="tpanel" style="min-height:200px">
-          <div class="phdr"><i class="ti ti-notebook"></i><b>Trade Journal AI</b></div>
-          <div id="t-journal-detail" style="font-size:9px;color:var(--text3)">Loading journal stats...</div>
+
+        <!-- Agent 5 Portfolio & Risk -->
+        <div class="tpanel">
+          <div class="phdr"><i class="ti ti-shield-check"></i><b>Agent 5 &middot; Portfolio &amp; Risk</b></div>
+          <div class="g4" style="flex-shrink:0">
+            <div class="tstat"><div class="mv tv neu" id="t-port">$---</div><div class="tl">Portfolio</div></div>
+            <div class="tstat"><div class="mv tv" id="t-pnl">$---</div><div class="tl">Total P&amp;L</div></div>
+            <div class="tstat"><div class="mv tv gld" id="t-wr">--%</div><div class="tl">Win Rate</div></div>
+            <div class="tstat"><div class="mv tv" id="t-dd" style="color:var(--red)">-.--%</div><div class="tl">Drawdown</div></div>
+          </div>
+          <canvas id="eq-canvas" style="width:100%;height:70px;margin-top:8px;flex-shrink:0"></canvas>
+          <div style="margin-top:8px;font-size:9px" id="t-risk-limits">Loading risk limits...</div>
         </div>
-        <div class="tpanel" style="min-height:200px">
-          <div class="phdr"><i class="ti ti-bell"></i><b>Alerts &amp; Notifications</b></div>
-          <div id="t-alerts-detail" style="font-size:9px;color:var(--text3);overflow:auto;max-height:220px">Loading alerts...</div>
+
+        <!-- Agent 4 Execution -->
+        <div class="tpanel">
+          <div class="phdr"><i class="ti ti-bolt"></i><b>Agent 4 &middot; Execution</b><span class="phsub" id="t-trade-status">--</span></div>
+          <div id="t-open-pos" style="font-size:9px;color:var(--text3);flex-shrink:0">No open position</div>
+          <div style="margin-top:6px;font-size:8px;color:var(--text3);letter-spacing:1px;flex-shrink:0">RECENTLY EXECUTED</div>
+          <div id="t-recent-trades" style="font-size:9px;overflow:auto"></div>
         </div>
-        <div class="tpanel" style="min-height:200px">
+
+        <!-- Economic Calendar -->
+        <div class="tpanel">
           <div class="phdr"><i class="ti ti-calendar-event"></i><b>Economic Calendar</b></div>
           <div id="t-econ-detail" style="font-size:9px;color:var(--text3)">Loading upcoming events...</div>
         </div>
-      </div>
 
-      <!-- ── Humanoid Intelligence Layers summary ── -->
-      <div class="stitle" style="margin-top:14px">HUMANOID INTELLIGENCE</div>
-      <div class="g4">
-        <div class="tpanel" style="min-height:130px">
+        <!-- Agent 6 Compliance (real feature — this bot has no multi-asset
+             heatmap data, so this slot honestly carries a real panel
+             instead of a fabricated one) -->
+        <div class="tpanel">
+          <div class="phdr"><i class="ti ti-gavel"></i><b>Agent 6 &middot; Compliance</b></div>
+          <div id="t-compliance-badges" style="display:flex;gap:6px;flex-wrap:wrap;flex-shrink:0;margin-bottom:6px"></div>
+          <div id="t-compliance-log" style="overflow:auto;font-size:8.5px">Loading audit log...</div>
+        </div>
+
+        <!-- Multi-Timeframe Analysis -->
+        <div class="tpanel">
+          <div class="phdr"><i class="ti ti-timeline"></i><b>Multi-Timeframe Analysis</b></div>
+          <div id="t-mtf-detail" style="font-size:9px;color:var(--text3)">Loading MTF alignment...</div>
+        </div>
+
+        <!-- Smart Money Concepts -->
+        <div class="tpanel">
+          <div class="phdr"><i class="ti ti-target-arrow"></i><b>Smart Money Concepts</b><span class="phsub" id="t-smc-status">--</span></div>
+          <div id="t-smc-detail" style="font-size:9px;color:var(--text3)">Loading SMC detection state...</div>
+        </div>
+
+        <!-- Trade Journal AI -->
+        <div class="tpanel">
+          <div class="phdr"><i class="ti ti-notebook"></i><b>Trade Journal AI</b></div>
+          <div id="t-journal-detail" style="font-size:9px;color:var(--text3)">Loading journal stats...</div>
+        </div>
+
+        <!-- Alerts & Notifications -->
+        <div class="tpanel">
+          <div class="phdr"><i class="ti ti-bell"></i><b>Alerts &amp; Notifications</b></div>
+          <div id="t-alerts-detail" style="font-size:9px;color:var(--text3);overflow:auto;max-height:220px">Loading alerts...</div>
+        </div>
+
+        <!-- Humanoid Intelligence Layers -->
+        <div class="tpanel">
           <div class="phdr"><i class="ti ti-mood-smile"></i><b>Emotional State</b></div>
           <div id="t-emotional-detail" style="font-size:9px;color:var(--text3)">Loading...</div>
         </div>
-        <div class="tpanel" style="min-height:130px">
+        <div class="tpanel">
           <div class="phdr"><i class="ti ti-gauge"></i><b>Conviction Score</b></div>
           <div id="t-conviction-detail" style="font-size:9px;color:var(--text3)">Loading...</div>
         </div>
-        <div class="tpanel" style="min-height:130px">
+        <div class="tpanel">
           <div class="phdr"><i class="ti ti-clock-hour-4"></i><b>Session Personality</b></div>
           <div id="t-session-pers-detail" style="font-size:9px;color:var(--text3)">Loading...</div>
         </div>
-        <div class="tpanel" style="min-height:130px">
+        <div class="tpanel">
           <div class="phdr"><i class="ti ti-bulb"></i><b>Market Intuition</b></div>
           <div id="t-intuition-summary" style="font-size:9px;color:var(--text3)">Loading...</div>
         </div>
@@ -1037,7 +1064,23 @@ function loadTermNews() {
     var confEl=document.getElementById("t-news-conf"); if(confEl) confEl.textContent=(news.reason||"confidence "+(news.confidence||0)+"%");
     var nge=document.getElementById("t-newsguard");
     if(nge){ nge.textContent=d.blackout?"BLOCKED":"clear"; nge.className=d.blackout?"neg":"pos"; }
+    updateSentimentGauge(bias, news.confidence||0);
   }).catch(function(){});
+}
+
+function updateSentimentGauge(bias, confidence) {
+  var needle=document.getElementById("gauge-needle");
+  var valEl=document.getElementById("t-gauge-val");
+  var lblEl=document.getElementById("t-gauge-lbl");
+  if(!needle||!valEl||!lblEl) return;
+  var col = bias==="BULLISH"?"var(--green)":bias==="BEARISH"?"var(--red)":"var(--cyan)";
+  var sign = bias==="BEARISH"?-1:1;
+  var angle = sign * (confidence/100) * 90;
+  needle.setAttribute("transform","rotate("+angle+" 100 100)");
+  valEl.textContent = confidence+"%";
+  valEl.style.color = col;
+  lblEl.textContent = bias;
+  lblEl.style.color = col;
 }
 
 function loadTermAgentSnapshot() {
@@ -1253,6 +1296,46 @@ function loadTerminalDash() {
   loadTermAlertsFeed();
   loadTermEconCalendar();
   loadTermHumanoidSummary();
+  loadMiniChart();
+}
+
+var _miniChart=null, _miniCandleSeries=null, _miniEma20=null, _miniEma50=null, _miniEma200=null, _miniVwap=null;
+
+function loadMiniChart() {
+  var container=document.getElementById("mini-chart-container");
+  if(!container || typeof LightweightCharts==="undefined") return;
+
+  if(!_miniChart){
+    _miniChart=LightweightCharts.createChart(container, {
+      layout:{background:{color:"transparent"},textColor:"#8a99a8",fontSize:9},
+      grid:{vertLines:{color:"rgba(255,255,255,.04)"},horzLines:{color:"rgba(255,255,255,.04)"}},
+      rightPriceScale:{visible:false}, timeScale:{visible:false},
+      handleScroll:false, handleScale:false,
+      width:container.clientWidth, height:container.clientHeight,
+    });
+    _miniCandleSeries=_miniChart.addSeries(LightweightCharts.CandlestickSeries,{
+      upColor:"#00e696",downColor:"#ff5c5c",borderVisible:false,wickUpColor:"#00e696",wickDownColor:"#ff5c5c",
+    });
+    _miniEma20=_miniChart.addSeries(LightweightCharts.LineSeries,{color:"#00bfff",lineWidth:1,priceLineVisible:false,lastValueVisible:false});
+    _miniEma50=_miniChart.addSeries(LightweightCharts.LineSeries,{color:"#ffd700",lineWidth:1,priceLineVisible:false,lastValueVisible:false});
+    _miniEma200=_miniChart.addSeries(LightweightCharts.LineSeries,{color:"#b44dff",lineWidth:1,priceLineVisible:false,lastValueVisible:false});
+    _miniVwap=_miniChart.addSeries(LightweightCharts.LineSeries,{color:"#8a99a8",lineWidth:1,lineStyle:LightweightCharts.LineStyle.Dotted,priceLineVisible:false,lastValueVisible:false});
+    window.addEventListener("resize", function(){
+      if(_miniChart && container.clientWidth) _miniChart.applyOptions({width:container.clientWidth,height:container.clientHeight});
+    });
+  }
+
+  fetch("/chart-data").then(function(r){return r.json()}).then(function(d){
+    if(d.error || !d.candles || !d.candles.length) return;
+    var recent=d.candles.slice(-80);
+    var recentTimes={}; recent.forEach(function(c){recentTimes[c.time]=true;});
+    _miniCandleSeries.setData(recent);
+    _miniEma20.setData((d.ema20||[]).filter(function(p){return recentTimes[p.time];}));
+    _miniEma50.setData((d.ema50||[]).filter(function(p){return recentTimes[p.time];}));
+    _miniEma200.setData((d.ema200||[]).filter(function(p){return recentTimes[p.time];}));
+    _miniVwap.setData((d.vwap||[]).filter(function(p){return recentTimes[p.time];}));
+    _miniChart.timeScale().fitContent();
+  }).catch(function(){});
 }
 
 function loadTermHumanoidSummary() {
