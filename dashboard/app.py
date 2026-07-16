@@ -905,7 +905,7 @@ def arbitration_status():
     """
     Real per-cycle decision from the cross-strategy quality arbitrator:
     every candidate signal considered this cycle (POC, LONDON, POC_5M,
-    POC_SINGLE, HOURLY_ENGINE, EMA50_TREND), its reward:risk score, and
+    POC_SINGLE, HOURLY_CONFLUENCE, EMA50_TREND), its reward:risk score, and
     which one (if any) was actually traded and why.
     """
     try:
