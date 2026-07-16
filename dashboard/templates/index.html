@@ -122,17 +122,23 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
 .tstat .tv{font-family:"Orbitron",monospace;font-size:14px;font-weight:700}
 .tstat .tl{font-size:7px;color:var(--text3);letter-spacing:1px;text-transform:uppercase;margin-top:2px}
 .netwrap{position:relative;flex:1;min-height:220px;display:flex;align-items:center;justify-content:center}
-.netcenter{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:74px;height:74px;border-radius:50%;background:radial-gradient(circle,var(--cdim),var(--bg3));border:1px solid var(--cyan);display:flex;flex-direction:column;align-items:center;justify-content:center;z-index:2;text-align:center;box-shadow:0 0 20px var(--cdim)}
-.netcenter b{font-family:"Orbitron",monospace;font-size:8px;color:var(--cyan);letter-spacing:1px}
-.netcenter span{font-size:7px;color:var(--text3);margin-top:2px}
+.netcenter{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:84px;height:84px;border-radius:50%;background:radial-gradient(circle,var(--cdim),var(--bg3));border:1px solid var(--cyan);display:flex;flex-direction:column;align-items:center;justify-content:center;z-index:2;text-align:center;box-shadow:0 0 28px var(--cdim),0 0 6px var(--cyan) inset}
+.netcenter .ncbrand1{font-family:"Orbitron",monospace;font-size:8.5px;font-weight:900;color:var(--gold);letter-spacing:1.5px}
+.netcenter .ncbrand2{font-family:"Orbitron",monospace;font-size:6px;color:var(--cyan);letter-spacing:1.5px;margin-top:1px}
+.netcenter b{font-family:"Orbitron",monospace;font-size:8px;color:var(--cyan);letter-spacing:1px;margin-top:3px}
+.netcenter span{font-size:7px;color:var(--text3);margin-top:1px}
 .netnode{position:absolute;transform:translate(-50%,-50%);background:var(--bg3);border:1px solid var(--border2);border-radius:5px;padding:3px 6px;font-size:7px;color:var(--text2);white-space:nowrap;z-index:2;letter-spacing:0.5px}
-.netnode.core{border-color:var(--cyan);color:var(--cyan)}
-.netnode.market{border-color:var(--gold);color:var(--gold)}
-.netnode.risk{border-color:var(--purple);color:var(--purple)}
+.netnode.core{border-color:var(--cyan);color:var(--cyan);box-shadow:0 0 8px var(--cdim)}
+.netnode.market{border-color:var(--gold);color:var(--gold);box-shadow:0 0 8px var(--gdim)}
+.netnode.risk{border-color:var(--purple);color:var(--purple);box-shadow:0 0 8px var(--pdim)}
+.netnode.exec{border-color:var(--green);color:var(--green);box-shadow:0 0 8px var(--grdim)}
 .netnode{transition:box-shadow 0.3s,transform 0.3s}
-.netnode:hover{box-shadow:0 0 12px currentColor;transform:translate(-50%,-50%) scale(1.08);z-index:3}
+.netnode:hover{box-shadow:0 0 14px currentColor;transform:translate(-50%,-50%) scale(1.1);z-index:3}
 .netsvg{position:absolute;top:0;left:0;width:100%;height:100%;z-index:1;pointer-events:none;overflow:visible}
-.netline{stroke-width:0.3;fill:none;stroke-linecap:round;opacity:0.55;stroke-dasharray:1.2 2.4;animation:netflow 1.6s linear infinite}
+.netline{stroke-width:0.35;fill:none;stroke-linecap:round;opacity:0.6;stroke-dasharray:1.2 2.4;animation:netflow 1.6s linear infinite}
+.netlegend{display:flex;flex-wrap:wrap;gap:10px;justify-content:center;font-size:7px;color:var(--text3);letter-spacing:0.5px;margin-top:6px;flex-shrink:0}
+.netlegend span{display:inline-flex;align-items:center;gap:4px}
+.netlegend i{width:7px;height:7px;border-radius:50%;display:inline-block}
 @keyframes netflow{to{stroke-dashoffset:-3.6}}
 .execrow{display:flex;justify-content:space-between;align-items:center;padding:4px 0;border-bottom:1px solid var(--border);font-size:9px}
 .complog{font-size:8.5px;color:var(--text2);padding:3px 0;border-bottom:1px solid var(--border);display:flex;gap:6px}
@@ -232,7 +238,17 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
           <div class="tpanel" style="flex:1.5">
             <div class="phdr"><i class="ti ti-hierarchy-3"></i><b>Core Strategy Coordinator</b><span class="phsub">18 agents</span></div>
             <div class="netwrap" id="t-netgraph">
-              <div class="netcenter"><b id="t-net-regime">--</b><span id="t-net-kill">--</span></div>
+              <div class="netcenter">
+                <div class="ncbrand1">GOLDBOT</div>
+                <div class="ncbrand2">NEURAL CORE</div>
+                <b id="t-net-regime">--</b><span id="t-net-kill">--</span>
+              </div>
+            </div>
+            <div class="netlegend">
+              <span><i style="background:var(--cyan)"></i>Core / Strategy</span>
+              <span><i style="background:var(--gold)"></i>Market / Data</span>
+              <span><i style="background:var(--purple)"></i>Risk Gating</span>
+              <span><i style="background:var(--green)"></i>Trade Execution</span>
             </div>
             <div style="font-size:8.5px;color:var(--text3);margin-top:6px;flex-shrink:0" id="t-coord-status">Loading last decision...</div>
           </div>
@@ -713,16 +729,16 @@ var AGENTS_DATA = [
   {n:"MONITOR_AGENT",r:"System health",t:"core",stats:[["Issues","0"],["Fixes","0"],["Status","OK"]]},
   {n:"VOLUME_AGENT",r:"Volume confirmation",t:"market",stats:[["Ratio","--x"],["Threshold","1.5x"],["Status","--"]]},
   {n:"MTF_AGENT",r:"Multi-timeframe bias",t:"market",stats:[["Bias","--"],["Score","--"],["Allow","--"]]},
-  {n:"TRADE_MANAGER",r:"Breakeven + trailing",t:"risk",stats:[["BE level","1.0R"],["Trail","2.0R"],["Actions","0"]]},
+  {n:"TRADE_MANAGER",r:"Breakeven + trailing",t:"exec",stats:[["BE level","1.0R"],["Trail","2.0R"],["Actions","0"]]},
   {n:"CORRELATION",r:"DXY dollar check",t:"market",stats:[["DXY","--"],["Impact","--"],["Thresh","0.3%"]]},
   {n:"WEEKLY_BIAS",r:"Smart money weekly",t:"market",stats:[["Bias","--"],["Confidence","--"],["Target","--"]]},
   {n:"VOL_FILTER",r:"Open trap zone",t:"risk",stats:[["Status","CLEAR"],["Wait","15min"],["Evolved","YES"]]},
   {n:"PSYCHOLOGY",r:"Drawdown + state",t:"risk",stats:[["State","CONFIDENT"],["Size","1.0x"],["Min RR","1.5"]]},
   {n:"MKT_CONDITIONS",r:"Spread + void + session",t:"market",stats:[["Spread","NORMAL"],["Void","CLEAR"],["Session","--"]]},
-  {n:"POSITION_SCALE",r:"50%+50% scale-in",t:"risk",stats:[["Confirm R","0.5R"],["Pending","NONE"],["Evolved","YES"]]},
+  {n:"POSITION_SCALE",r:"50%+50% scale-in",t:"exec",stats:[["Confirm R","0.5R"],["Pending","NONE"],["Evolved","YES"]]},
   {n:"COT_AGENT",r:"CFTC institutional positioning",t:"market",stats:[["Bias","--"],["Net change","--"],["Updated","weekly"]]},
-  {n:"STRATEGY_SELECTOR",r:"Ranks &amp; tries all 37 library strategies",t:"core",stats:[["Chosen","--"],["Score","--/100"],["Tried","0"]]},
-  {n:"TPSL_AGENT",r:"Self-evolving stop/target sizing",t:"risk",stats:[["SL mult","--"],["TP mult","--"],["R:R","--"]]},
+  {n:"STRATEGY_SELECTOR",r:"Ranks &amp; tries both library strategies",t:"core",stats:[["Chosen","--"],["Score","--/100"],["Tried","0"]]},
+  {n:"TPSL_AGENT",r:"Self-evolving stop/target sizing",t:"exec",stats:[["SL mult","--"],["TP mult","--"],["R:R","--"]]},
 ];
 
 function buildAgents() {
@@ -950,7 +966,7 @@ function loadTermAgentSnapshot() {
 }
 
 // ── Terminal dashboard: Core Strategy Coordinator (Agent 0) ────────
-var NET_COLORS={core:"#00d4ff",market:"#ffd700",risk:"#b44dff"};
+var NET_COLORS={core:"#00d4ff",market:"#ffd700",risk:"#b44dff",exec:"#00ff88"};
 
 function buildNetGraph() {
   var wrap=document.getElementById("t-netgraph"); if(!wrap) return;
