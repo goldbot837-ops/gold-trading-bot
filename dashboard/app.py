@@ -1128,18 +1128,78 @@ def daily_summary():
 
 @app.route("/chart-data")
 def chart_data():
+    """
+    Real price candles + the bot's own actual analysis and trades, for the
+    dashboard's custom chart (TradingView's free Lightweight Charts library,
+    not a generic price-only embed) — candlesticks, an EMA50 overlay (the
+    same one EMA50_TREND and the MTF bias check actually use), and markers
+    at real trade entry/exit points pulled from the trades table.
+    """
     try:
-        import requests, os
-        interval = request.args.get("interval", "5min")
-        api_key  = os.environ.get("TWELVE_DATA_API_KEY", "")
-        resp = requests.get(
-            "https://api.twelvedata.com/time_series",
-            params={"symbol":"XAU/USD","interval":interval,"outputsize":100,"apikey":api_key,"format":"JSON"},
-            timeout=10
-        )
-        return jsonify(resp.json())
+        from strategies.poc_5m_candle_strategy import fetch_5m_data
+        from database import get_all_trades
+        import pandas as pd
+
+        df = fetch_5m_data()
+        if df is None or df.empty:
+            return jsonify({"candles": [], "ema50": [], "markers": [], "error": "No price data available"})
+
+        df = df.tail(250)
+        ema50 = df["Close"].ewm(span=50, adjust=False).mean()
+
+        candles = []
+        ema_points = []
+        for ts, row in df.iterrows():
+            t = int(pd.Timestamp(ts).timestamp())
+            candles.append({"time": t, "open": round(float(row["Open"]), 2),
+                             "high": round(float(row["High"]), 2), "low": round(float(row["Low"]), 2),
+                             "close": round(float(row["Close"]), 2)})
+            ema_points.append({"time": t, "value": round(float(ema50.loc[ts]), 2)})
+
+        window_start = df.index[0]
+        window_end = df.index[-1]
+        if window_start.tzinfo is None:
+            window_start = window_start.tz_localize("UTC")
+            window_end = window_end.tz_localize("UTC")
+
+        trades = get_all_trades()
+        markers = []
+        for t in trades:
+            try:
+                open_time = pd.Timestamp(t["open_time"])
+                if open_time.tzinfo is None:
+                    open_time = open_time.tz_localize("UTC")
+                if not (window_start <= open_time <= window_end):
+                    continue
+                strategy = (t.get("market_conditions") or {}).get("strategy", "unknown")
+                side = t["side"]
+                markers.append({
+                    "time": int(open_time.timestamp()),
+                    "position": "belowBar" if side == "LONG" else "aboveBar",
+                    "color": "#00e696" if side == "LONG" else "#ff5c5c",
+                    "shape": "arrowUp" if side == "LONG" else "arrowDown",
+                    "text": f"{side} {strategy}",
+                })
+                if t.get("close_time") and t.get("pnl") is not None:
+                    close_time = pd.Timestamp(t["close_time"])
+                    if close_time.tzinfo is None:
+                        close_time = close_time.tz_localize("UTC")
+                    if window_start <= close_time <= window_end:
+                        won = (t["pnl"] or 0) > 0
+                        markers.append({
+                            "time": int(close_time.timestamp()),
+                            "position": "aboveBar" if side == "LONG" else "belowBar",
+                            "color": "#00e696" if won else "#ff5c5c",
+                            "shape": "circle",
+                            "text": f"{'WIN' if won else 'LOSS'} ${t['pnl']:+.2f}",
+                        })
+            except Exception:
+                continue
+        markers.sort(key=lambda m: m["time"])
+
+        return jsonify({"candles": candles, "ema50": ema_points, "markers": markers})
     except Exception as e:
-        return jsonify({"error": str(e)})
+        return jsonify({"candles": [], "ema50": [], "markers": [], "error": str(e)})
 
 @app.route("/live-pnl")
 def live_pnl():

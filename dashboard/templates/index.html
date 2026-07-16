@@ -6,6 +6,7 @@
 <title>GoldBot v3.0 · Neural Trading Terminal</title>
 <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Inter:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="https://unpkg.com/@tabler/icons-webfont@2.47.0/dist/tabler-icons.min.css">
+<script src="https://unpkg.com/lightweight-charts@5/dist/lightweight-charts.standalone.production.js"></script>
 <style>
 *{margin:0;padding:0;box-sizing:border-box}
 :root{
@@ -275,13 +276,18 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
       <div class="stitle">LIVE MARKET TERMINAL · XAUUSD</div>
       <div class="chart-wrap">
         <div class="chart-hdr">
-          <div class="chart-title">XAUUSD · GOLD SPOT</div>
-          <div style="display:flex;gap:6px">
+          <div class="chart-title" id="chart-mode-title">XAUUSD · BOT ANALYSIS &amp; TRADES</div>
+          <div style="display:flex;gap:6px;align-items:center">
             <span class="bdg bc">REAL PRICES</span>
             <span class="bdg bg">LIVE</span>
+            <button class="cbtn" style="padding:3px 8px;font-size:9px" onclick="toggleChartMode()">SWITCH VIEW</button>
           </div>
         </div>
-        <iframe src="https://s.tradingview.com/widgetembed/?frameElementId=tv&symbol=OANDA%3AXAUUSD&interval=5&hidesidetoolbar=0&hidetoptoolbar=0&symboledit=1&saveimage=1&toolbarbg=050d1a&theme=dark&style=1&timezone=exchange&withdateranges=1&hideideas=1&locale=en" style="width:100%;height:calc(100% - 42px);border:none" allowtransparency allowfullscreen></iframe>
+        <div id="bot-chart-view" style="width:100%;height:calc(100% - 42px)">
+          <div style="font-size:9px;color:var(--text3);padding:4px 8px">Green ▲ = LONG entry · Red ▼ = SHORT entry · ● = exit (green win / red loss) · line = EMA50</div>
+          <div id="bot-chart-container" style="width:100%;height:calc(100% - 20px)"></div>
+        </div>
+        <iframe id="tv-plain-iframe" src="https://s.tradingview.com/widgetembed/?frameElementId=tv&symbol=OANDA%3AXAUUSD&interval=5&hidesidetoolbar=0&hidetoptoolbar=0&symboledit=1&saveimage=1&toolbarbg=050d1a&theme=dark&style=1&timezone=exchange&withdateranges=1&hideideas=1&locale=en" style="width:100%;height:calc(100% - 42px);border:none;display:none" allowtransparency allowfullscreen></iframe>
       </div>
     </div>
 
@@ -725,6 +731,7 @@ function sp(name, el) {
   el.classList.add("on");
   if (name==="agents") { buildAgents(); loadAgents(); loadMonitor(); loadSharedKnowledge(); loadDataQuality(); }
   if (name==="market") { loadMarketPanel(); }
+  if (name==="chart") { loadBotChart(); }
   if (name==="strat") { loadStratStatus(); loadTuneRecs(); loadProbeStatus(); loadSelfRules(); loadStrategyLibrary(); loadArbitrationStatus(); loadSelectorLast(); loadTPSLStatus(); loadTradeManagerStatus(); loadTradeRationale(); }
   if (name==="brain") { loadLessons(); loadMLReadiness(); loadPerformanceMetrics(); }
   if (name==="log") { loadTrades(); loadMonitorLog(); }
@@ -1244,6 +1251,65 @@ function loadSelectorLast() {
     }
     el.innerHTML=html;
   }).catch(function(){});
+}
+
+var _botChart = null, _botCandleSeries = null, _botEmaSeries = null, _botMarkers = null, _botChartRefreshTimer = null;
+
+function toggleChartMode() {
+  var botView = document.getElementById("bot-chart-view");
+  var iframe = document.getElementById("tv-plain-iframe");
+  var title = document.getElementById("chart-mode-title");
+  var showingBot = botView.style.display !== "none";
+  if (showingBot) {
+    botView.style.display = "none";
+    iframe.style.display = "block";
+    title.textContent = "XAUUSD · GOLD SPOT";
+  } else {
+    botView.style.display = "block";
+    iframe.style.display = "none";
+    title.textContent = "XAUUSD · BOT ANALYSIS & TRADES";
+    loadBotChart();
+  }
+}
+
+function loadBotChart() {
+  var container = document.getElementById("bot-chart-container");
+  if (!container || typeof LightweightCharts === "undefined") return;
+
+  if (!_botChart) {
+    _botChart = LightweightCharts.createChart(container, {
+      layout: { background: { color: "transparent" }, textColor: "#8a99a8" },
+      grid: { vertLines: { color: "rgba(255,255,255,.04)" }, horzLines: { color: "rgba(255,255,255,.04)" } },
+      timeScale: { timeVisible: true, secondsVisible: false },
+      width: container.clientWidth, height: container.clientHeight,
+    });
+    _botCandleSeries = _botChart.addSeries(LightweightCharts.CandlestickSeries, {
+      upColor: "#00e696", downColor: "#ff5c5c", borderVisible: false,
+      wickUpColor: "#00e696", wickDownColor: "#ff5c5c",
+    });
+    _botEmaSeries = _botChart.addSeries(LightweightCharts.LineSeries, {
+      color: "#ffd700", lineWidth: 1,
+    });
+    _botMarkers = LightweightCharts.createSeriesMarkers(_botCandleSeries, []);
+    window.addEventListener("resize", function () {
+      if (_botChart && container.clientWidth) _botChart.applyOptions({ width: container.clientWidth, height: container.clientHeight });
+    });
+  }
+
+  fetch("/chart-data").then(function (r) { return r.json(); }).then(function (d) {
+    if (d.error || !d.candles || !d.candles.length) return;
+    _botCandleSeries.setData(d.candles);
+    _botEmaSeries.setData(d.ema50);
+    _botMarkers.setMarkers(d.markers || []);
+    _botChart.timeScale().fitContent();
+  }).catch(function () {});
+
+  if (!_botChartRefreshTimer) {
+    _botChartRefreshTimer = setInterval(function () {
+      var botView = document.getElementById("bot-chart-view");
+      if (botView && botView.style.display !== "none") loadBotChart();
+    }, 30000);
+  }
 }
 
 function loadMarketPanel() {
