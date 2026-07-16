@@ -772,8 +772,45 @@ def check_and_save_stops():
         return _check_and_save_stops_impl()
 
 
+def check_ema_retest_exits():
+    """
+    EMA_20_50_RETEST's own exit rule ("exit when price closes through the 50
+    EMA") isn't a fixed SL/TP level broker.check_stops() can evaluate — it's
+    a trend-invalidation condition that has to be checked against fresh H1
+    data every cycle, the same way TradeManagerAgent's breakeven/trailing
+    logic already runs against every open position regardless of which
+    cycle opened it.
+    """
+    closed = []
+    try:
+        db_open = load_memory("open_positions", {})
+        ema_positions = [pid for pid, p in db_open.items() if p.get("strategy") == "EMA_20_50_RETEST"]
+        if not ema_positions:
+            return closed
+
+        df_1h = get_h1_resilient()
+        if df_1h.empty or len(df_1h) < 60:
+            return closed
+        ema50 = df_1h["Close"].ewm(span=50, adjust=False).mean()
+        last_close = float(df_1h["Close"].iloc[-1])
+        last_ema50 = float(ema50.iloc[-1])
+
+        for pid in ema_positions:
+            if pid not in broker.positions:
+                continue
+            pos = broker.positions[pid]
+            breached = (pos.side == "LONG" and last_close < last_ema50) or \
+                       (pos.side == "SHORT" and last_close > last_ema50)
+            if breached:
+                print(f"  [EMA_20_50_RETEST] Price closed through the 50 EMA against {pos.side} {pid} — exiting")
+                closed.append(broker.close_position(pid, reason="ema50_close_exit"))
+    except Exception as e:
+        print(f"  [EMA_20_50_RETEST] Exit check error: {e}")
+    return closed
+
+
 def _check_and_save_stops_impl():
-    stopped = broker.check_stops()
+    stopped = broker.check_stops() + check_ema_retest_exits()
     for c in stopped:
         tag = "PROFIT" if c.pnl > 0 else "LOSS"
         print(f"  → Stop/Target hit | {c.side} | PnL: ${c.pnl:+.2f} ({tag})")
@@ -2984,7 +3021,7 @@ if __name__ == "__main__":
     print("  Every cycle: POC, LONDON, POC_5M, POC_SINGLE, HOURLY_CONFLUENCE,")
     print("  EMA50_TREND all evaluated in parallel - only the single")
     print("  highest reward:risk candidate is actually traded.")
-    print("  SMC_AGENT (37-strategy library, 9/12 consensus) runs every cycle,")
+    print("  SMC_AGENT (38-strategy library, 9/12 consensus) runs every cycle,")
     print("  trying ranked strategies until one has a live signal.")
     print("  TPSLAgent self-evolves SL/TP per strategy+regime for every")
     print("  library trade; LONDON_ASIAN_SWEEP, EMA50_TREND, POC_SINGLE,")

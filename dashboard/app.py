@@ -932,7 +932,7 @@ def trade_rationale():
 def selector_last_decision():
     """
     Most recent pick made by the SMC library's internal StrategySelectorAgent
-    (37-strategy institutional path, runs every cycle alongside the per-cycle
+    (38-strategy institutional path, runs every cycle alongside the per-cycle
     strategies) plus the full ranked fallback attempt: the selector tries
     candidates in ranked order until one actually has a live signal, so
     `attempt.tried` shows every strategy that was asked and what it said,

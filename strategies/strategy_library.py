@@ -2640,6 +2640,109 @@ class H1CandlePatternTrend:
             return {"error": str(e)}
 
 
+# ── Strategy 38: EMA 20/50 Cross + Asymmetric Retest ────────────
+class EMA2050RetestStrategy:
+    """
+    User-specified rule set:
+    1. Wait for the 20 EMA to cross the 50 EMA.
+    2. Do not enter on the cross itself.
+    3. Wait for price to retest the EMA zone.
+    4. Buys require the 3rd retest; sells require only the 1st.
+    5. SL ~20 pips beyond the 50 EMA (gold: 1 pip taken as $0.10, a
+       common retail-broker convention for XAUUSD — 20 pips = $2.00).
+    6. Exit is a genuine trend-invalidation exit (a close through the 50
+       EMA), not a fixed take-profit — handled separately in
+       gold_autotrader.py's per-cycle stop-check loop, since that needs
+       to run against every open position regardless of which cycle
+       opened it, the same way breakeven/trailing management already
+       does. get_signal() below sets a generous fallback TP purely so
+       this strategy satisfies the same RiskAgent/consensus machinery
+       every other strategy goes through; in practice the EMA-close
+       exit should trigger first almost every time.
+
+    Stateless by design: re-derives the most recent cross and every
+    retest since it directly from the available H1 history each call,
+    rather than persisting retest-count state that could desync from
+    reality after a restart or a data gap.
+    """
+    name = "EMA_20_50_RETEST"
+    ideal_conditions = {
+        "regime":  ["TRENDING_UP", "TRENDING_DOWN"],
+        "session": ["LONDON", "NEW_YORK"],
+        "min_adx": 15,
+    }
+
+    SL_BUFFER_USD = 2.0
+    ZONE_TOLERANCE_ATR_MULT = 0.15
+    REQUIRED_RETESTS = {"BULLISH": 3, "BEARISH": 1}
+
+    def get_signal(self, df_1h, df_5m, df_4h=None, df_daily=None):
+        try:
+            if not is_session("LONDON", "NEW_YORK"):
+                return {"signal": "NONE", "reason": "Outside London/NY session"}
+            if df_1h is None or len(df_1h) < 60:
+                return {"signal": "NONE", "reason": "Insufficient H1 data"}
+
+            closes = df_1h["Close"]
+            ema20 = closes.ewm(span=20, adjust=False).mean()
+            ema50 = closes.ewm(span=50, adjust=False).mean()
+            atr = get_atr(df_1h)
+            tol = atr * self.ZONE_TOLERANCE_ATR_MULT
+
+            diff = (ema20 - ema50).values
+            sign = [1 if d > 0 else (-1 if d < 0 else 0) for d in diff]
+
+            cross_i = None
+            for i in range(len(sign) - 2, 0, -1):
+                if sign[i] != 0 and sign[i] != sign[i - 1] and sign[i - 1] != 0:
+                    cross_i = i
+                    break
+            if cross_i is None or cross_i >= len(sign) - 1:
+                return {"signal": "NONE", "reason": "No recent EMA20/50 cross found"}
+
+            direction = "BULLISH" if sign[cross_i] > 0 else "BEARISH"
+            required = self.REQUIRED_RETESTS[direction]
+
+            was_away = False
+            retest_count = 0
+            retest_bar_idx = None
+            for i in range(cross_i, len(closes)):
+                lo = min(ema20.iloc[i], ema50.iloc[i]) - tol
+                hi = max(ema20.iloc[i], ema50.iloc[i]) + tol
+                px = closes.iloc[i]
+                in_zone = lo <= px <= hi
+                if not in_zone:
+                    was_away = True
+                elif in_zone and was_away:
+                    retest_count += 1
+                    retest_bar_idx = i
+                    was_away = False
+
+            # Exact match, not >= : firing on every retest past the Nth would
+            # mean a "sell on the 1st retest" rule kept re-firing on the 2nd,
+            # 3rd, etc. of the same ongoing trend instead of only the first.
+            if retest_count != required:
+                return {"signal": "NONE", "reason": f"{direction} cross — {retest_count}/{required} retests so far"}
+            if retest_bar_idx != len(closes) - 1:
+                return {"signal": "NONE", "reason": f"{direction} cross — {required}th retest already completed earlier, waiting for a new cross"}
+
+            side = "LONG" if direction == "BULLISH" else "SHORT"
+            price = float(closes.iloc[-1])
+            ema50_now = float(ema50.iloc[-1])
+            sl = ema50_now - self.SL_BUFFER_USD if side == "LONG" else ema50_now + self.SL_BUFFER_USD
+            risk = abs(price - sl)
+            if risk <= 0:
+                return {"signal": "NONE", "reason": "Degenerate SL distance"}
+            tp = price + risk * 6 if side == "LONG" else price - risk * 6
+
+            return {
+                "signal": side, "entry": price, "sl": sl, "tp": tp, "rr": 6.0,
+                "reason": f"{direction} EMA20/50 cross, {required}th retest confirmed — will exit on 50 EMA close-through",
+            }
+        except Exception as e:
+            return {"signal": "NONE", "reason": f"EMA retest error: {e}"}
+
+
 # ── Strategy Registry ────────────────────────────────────────────
 ALL_STRATEGIES = [
     SMCICTStrategy(),
@@ -2679,6 +2782,7 @@ ALL_STRATEGIES = [
     H1InitialBalance(),
     H1MomentumIgnition(),
     H1CandlePatternTrend(),
+    EMA2050RetestStrategy(),
 ]
 
 STRATEGY_MAP = {s.name: s for s in ALL_STRATEGIES}

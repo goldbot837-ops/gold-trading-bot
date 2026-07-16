@@ -1,5 +1,5 @@
 """
-Walk-forward backtester for the live 37-strategy institutional library
+Walk-forward backtester for the live 38-strategy institutional library
 (strategies/strategy_library.py).
 
 Unlike backtest/backtester.py (an old crypto/gold prototype tester that
