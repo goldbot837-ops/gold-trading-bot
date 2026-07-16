@@ -655,6 +655,137 @@ def data_quality_status():
     except Exception as e:
         return jsonify({"issues": [], "total": 0, "error": str(e)})
 
+@app.route("/smc-status")
+def smc_status():
+    """
+    Real-time, read-only peek into PDH_PDL_LIQUIDITY_RECLAIM's actual
+    detection state — calls the same private detection methods the live
+    strategy uses, against the same live data, without opening a trade.
+    Only reports what this bot's remaining strategies actually track
+    (liquidity sweep, reclaim, MSS/CHOCH) — no Order Block/FVG/Imbalance
+    rows, since neither EMA_20_50_RETEST nor PDH_PDL_LIQUIDITY_RECLAIM
+    detects those concepts, and fabricating status for concepts this bot
+    doesn't compute would be dishonest.
+    """
+    try:
+        from strategies.poc_5m_candle_strategy import fetch_5m_data
+        from strategies.strategy_library import PreviousDayLiquidityReclaimStrategy
+        import yfinance as yf
+        import pandas as pd
+
+        strat = PreviousDayLiquidityReclaimStrategy()
+        df_daily = yf.download("GC=F", period="5d", interval="1d", auto_adjust=True, progress=False)
+        if isinstance(df_daily.columns, pd.MultiIndex):
+            df_daily.columns = df_daily.columns.get_level_values(0)
+        df_daily = df_daily.dropna()
+        levels = strat._get_previous_day_levels(df_daily)
+        if levels is None:
+            return jsonify({"error": "Insufficient daily data"})
+        pdh, pdl = levels
+
+        df_5m = fetch_5m_data()
+        today = strat._todays_bars(df_5m)
+        if today is None or len(today) < 5:
+            return jsonify({"pdh": pdh, "pdl": pdl, "sweep": None, "reclaim": None, "confirmation": None,
+                            "reason": "Not enough of today's bars yet"})
+
+        result = {"pdh": round(pdh, 2), "pdl": round(pdl, 2), "sweep": None, "reclaim": None, "confirmation": None}
+        sweep = strat._detect_liquidity_sweep(today, pdh, pdl)
+        if sweep is None:
+            result["reason"] = "No liquidity sweep of PDH/PDL yet today"
+            return jsonify(result)
+        direction, sweep_price, sweep_idx = sweep
+        result["sweep"] = {"direction": direction, "price": round(sweep_price, 2)}
+
+        reclaim_idx = strat._detect_reclaim(today, direction, pdh, pdl, sweep_idx)
+        if reclaim_idx is None:
+            result["reason"] = f"{direction} sweep detected — waiting for reclaim"
+            return jsonify(result)
+        result["reclaim"] = {"confirmed": True, "direction": direction}
+
+        confirm_idx, confirm_label = strat._detect_confirmation(today, direction, reclaim_idx)
+        if confirm_idx is None:
+            result["reason"] = f"{direction} reclaim confirmed — waiting for market structure confirmation"
+            return jsonify(result)
+        result["confirmation"] = {"type": confirm_label, "direction": direction}
+        result["reason"] = f"Full setup confirmed ({confirm_label})"
+        return jsonify(result)
+    except Exception as e:
+        return jsonify({"pdh": None, "pdl": None, "sweep": None, "reclaim": None, "confirmation": None, "error": str(e)})
+
+@app.route("/trade-journal")
+def trade_journal():
+    """Real today's-trading stats + genuinely computed (not fabricated) insights from actual trade history."""
+    try:
+        from database import get_all_trades
+        trades = get_all_trades()
+        closed = [t for t in trades if t.get("pnl") is not None]
+
+        today_str = now_ist().strftime("%Y-%m-%d")
+        today_trades = [t for t in closed if (t.get("close_time") or "").startswith(today_str) or
+                        (t.get("open_time") or "")[:10] == today_str]
+
+        wins = [t for t in today_trades if t["pnl"] > 0]
+        best = max(closed, key=lambda t: t["pnl"], default=None)
+        worst = min(closed, key=lambda t: t["pnl"], default=None)
+
+        insights = []
+        if len(closed) >= 10:
+            win_rate = sum(1 for t in closed if t["pnl"] > 0) / len(closed)
+            avg_win = sum(t["pnl"] for t in closed if t["pnl"] > 0) / max(1, sum(1 for t in closed if t["pnl"] > 0))
+            avg_loss = abs(sum(t["pnl"] for t in closed if t["pnl"] <= 0)) / max(1, sum(1 for t in closed if t["pnl"] <= 0))
+            insights.append(f"Win rate {win_rate*100:.0f}% over {len(closed)} real trades")
+            if avg_loss > 0:
+                insights.append(f"Avg win ${avg_win:.2f} vs avg loss ${avg_loss:.2f} (ratio {avg_win/avg_loss:.2f})")
+            strat_counts = {}
+            for t in closed:
+                s = (t.get("market_conditions") or {}).get("strategy", "unknown")
+                strat_counts[s] = strat_counts.get(s, 0) + 1
+            if strat_counts:
+                top_strat = max(strat_counts.items(), key=lambda x: x[1])
+                insights.append(f"Most active strategy: {top_strat[0]} ({top_strat[1]} trades)")
+        else:
+            insights.append(f"Only {len(closed)} real trades so far — too few for reliable pattern insights")
+
+        return jsonify({
+            "today_trades": len(today_trades),
+            "today_win_rate": round(len(wins) / len(today_trades) * 100, 1) if today_trades else 0,
+            "best_trade": round(best["pnl"], 2) if best else None,
+            "worst_trade": round(worst["pnl"], 2) if worst else None,
+            "insights": insights,
+        })
+    except Exception as e:
+        return jsonify({"today_trades": 0, "today_win_rate": 0, "best_trade": None, "worst_trade": None, "insights": [], "error": str(e)})
+
+@app.route("/alerts-feed")
+def alerts_feed():
+    """Unified real recent-event timeline: monitor findings + trade opens/closes, most recent first."""
+    try:
+        from database import get_all_trades
+        events = []
+
+        reports = safe_load_memory("monitor_reports", [])
+        for r in reports[-10:]:
+            for issue in r.get("issues", []):
+                events.append({"time": r.get("time"), "level": "warn", "text": issue})
+            for fixed in r.get("fixed", []):
+                events.append({"time": r.get("time"), "level": "ok", "text": f"Auto-fixed: {fixed}"})
+
+        trades = get_all_trades()
+        for t in trades[:10]:
+            strategy = (t.get("market_conditions") or {}).get("strategy", "unknown")
+            events.append({"time": t.get("open_time"), "level": "info", "text": f"{t['side']} opened ({strategy})"})
+            if t.get("close_time") and t.get("pnl") is not None:
+                won = t["pnl"] > 0
+                events.append({"time": t.get("close_time"), "level": "ok" if won else "warn",
+                               "text": f"{t['side']} closed {'WIN' if won else 'LOSS'} ${t['pnl']:+.2f} ({strategy})"})
+
+        events = [e for e in events if e.get("time")]
+        events.sort(key=lambda e: e["time"], reverse=True)
+        return jsonify({"events": events[:15]})
+    except Exception as e:
+        return jsonify({"events": [], "error": str(e)})
+
 @app.route("/performance-metrics")
 def performance_metrics():
     """

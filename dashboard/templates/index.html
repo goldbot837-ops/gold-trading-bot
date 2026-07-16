@@ -269,6 +269,33 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
         </div>
 
       </div>
+
+      <!-- ── Additional Intelligence (added below existing grid; nothing above touched) ── -->
+      <div class="stitle" style="margin-top:14px">ADDITIONAL INTELLIGENCE</div>
+      <div class="g2" style="margin-bottom:10px">
+        <div class="tpanel" style="min-height:200px">
+          <div class="phdr"><i class="ti ti-timeline"></i><b>Multi-Timeframe Analysis</b></div>
+          <div id="t-mtf-detail" style="font-size:9px;color:var(--text3)">Loading MTF alignment...</div>
+        </div>
+        <div class="tpanel" style="min-height:200px">
+          <div class="phdr"><i class="ti ti-target-arrow"></i><b>Smart Money Concepts</b><span class="phsub" id="t-smc-status">--</span></div>
+          <div id="t-smc-detail" style="font-size:9px;color:var(--text3)">Loading SMC detection state...</div>
+        </div>
+      </div>
+      <div class="g3">
+        <div class="tpanel" style="min-height:200px">
+          <div class="phdr"><i class="ti ti-notebook"></i><b>Trade Journal AI</b></div>
+          <div id="t-journal-detail" style="font-size:9px;color:var(--text3)">Loading journal stats...</div>
+        </div>
+        <div class="tpanel" style="min-height:200px">
+          <div class="phdr"><i class="ti ti-bell"></i><b>Alerts &amp; Notifications</b></div>
+          <div id="t-alerts-detail" style="font-size:9px;color:var(--text3);overflow:auto;max-height:220px">Loading alerts...</div>
+        </div>
+        <div class="tpanel" style="min-height:200px">
+          <div class="phdr"><i class="ti ti-calendar-event"></i><b>Economic Calendar</b></div>
+          <div id="t-econ-detail" style="font-size:9px;color:var(--text3)">Loading upcoming events...</div>
+        </div>
+      </div>
     </div>
 
     <!-- CHART PANEL -->
@@ -1083,6 +1110,102 @@ function loadTerminalDash() {
   loadTermCoordinator();
   loadTermExecution();
   loadTermCompliance();
+  loadTermMTFDetail();
+  loadTermSMCStatus();
+  loadTermTradeJournal();
+  loadTermAlertsFeed();
+  loadTermEconCalendar();
+}
+
+function loadTermMTFDetail() {
+  fetch("/agent-snapshot").then(function(r){return r.json()}).then(function(d){
+    var el=document.getElementById("t-mtf-detail"); if(!el) return;
+    if(!d || !d.time){ el.textContent="No SMC_AGENT cycle has run yet (runs every ~4h)"; return; }
+    var mtf=d.mtf||{};
+    var aligns=mtf.alignments||[];
+    var bias=mtf.bias||"NEUTRAL";
+    var col=bias==="BULLISH"?"var(--green)":bias==="BEARISH"?"var(--red)":"var(--cyan)";
+    var html="<div style='display:flex;justify-content:space-between;align-items:center;margin-bottom:8px'>"+
+      "<span class='bdg "+(mtf.allow?"bg":"br")+"'>"+(mtf.allow?"TRADE ALLOWED":"BLOCKED")+"</span>"+
+      "<span style='color:"+col+";font-family:Orbitron,monospace;font-size:11px'>"+bias+" · "+(mtf.score||0)+"%</span></div>";
+    if(!aligns.length){
+      html+="<div style='color:var(--text3)'>No timeframe data in last snapshot</div>";
+    } else {
+      aligns.forEach(function(a){
+        var parts=a.split(": ");
+        var tf=parts[0], b=parts[1]||"NEUTRAL";
+        var c=b==="BULLISH"?"var(--green)":b==="BEARISH"?"var(--red)":"var(--text3)";
+        html+="<div class='mtf-row'><span class='mtf-tf'>"+tf+"</span><div class='mtf-bar'><div class='mtf-fill' style='width:"+(b==="NEUTRAL"?50:100)+"%;background:"+c+"'></div></div><span style='width:60px;text-align:right;color:"+c+"'>"+b+"</span></div>";
+      });
+    }
+    html+="<div style='margin-top:8px;color:var(--text3)'>"+(mtf.reason||"")+"</div>";
+    el.innerHTML=html;
+  }).catch(function(){});
+}
+
+function loadTermSMCStatus() {
+  fetch("/smc-status").then(function(r){return r.json()}).then(function(d){
+    var el=document.getElementById("t-smc-detail"); if(!el) return;
+    var badge=document.getElementById("t-smc-status");
+    if(d.error){ el.textContent="Unavailable: "+d.error; if(badge)badge.textContent="--"; return; }
+    var html="<div class='g2' style='margin-bottom:8px'>"+
+      "<div><span style='color:var(--text3)'>PDH</span> <b class='neu'>"+(d.pdh!=null?"$"+d.pdh:"--")+"</b></div>"+
+      "<div><span style='color:var(--text3)'>PDL</span> <b class='neu'>"+(d.pdl!=null?"$"+d.pdl:"--")+"</b></div></div>";
+    var steps=[
+      ["Liquidity Sweep", d.sweep, d.sweep?(d.sweep.direction+" @ $"+d.sweep.price):null],
+      ["Reclaim", d.reclaim, d.reclaim?(d.reclaim.direction+" confirmed"):null],
+      ["MSS/CHOCH Confirmation", d.confirmation, d.confirmation?(d.confirmation.type+" ("+d.confirmation.direction+")"):null],
+    ];
+    steps.forEach(function(s){
+      html+="<div style='display:flex;justify-content:space-between;padding:3px 0;border-bottom:1px solid var(--border)'>"+
+        "<span style='color:var(--text3)'>"+s[0]+"</span>"+
+        (s[1]?"<span class='bdg bg'>"+s[2]+"</span>":"<span class='bdg bc'>WAITING</span>")+"</div>";
+    });
+    html+="<div style='margin-top:6px;color:var(--text3)'>"+(d.reason||"")+"</div>";
+    el.innerHTML=html;
+    if(badge) badge.textContent=d.confirmation?"SETUP READY":d.reclaim?"RECLAIMING":d.sweep?"SWEPT":"SCANNING";
+  }).catch(function(){});
+}
+
+function loadTermTradeJournal() {
+  fetch("/trade-journal").then(function(r){return r.json()}).then(function(d){
+    var el=document.getElementById("t-journal-detail"); if(!el) return;
+    var html="<div class='g2' style='margin-bottom:8px'>"+
+      "<div><span style='color:var(--text3)'>Today's Trades</span><div class='mv' style='font-size:15px'>"+(d.today_trades||0)+"</div></div>"+
+      "<div><span style='color:var(--text3)'>Today Win Rate</span><div class='mv' style='font-size:15px'>"+(d.today_win_rate||0)+"%</div></div></div>"+
+      "<div class='g2' style='margin-bottom:8px'>"+
+      "<div><span style='color:var(--text3)'>Best Trade</span><div class='"+(d.best_trade>=0?"pos":"neg")+"'>"+(d.best_trade!=null?"$"+d.best_trade.toFixed(2):"--")+"</div></div>"+
+      "<div><span style='color:var(--text3)'>Worst Trade</span><div class='"+(d.worst_trade>=0?"pos":"neg")+"'>"+(d.worst_trade!=null?"$"+d.worst_trade.toFixed(2):"--")+"</div></div></div>";
+    (d.insights||[]).forEach(function(i){
+      html+="<div class='lesson'><div class='lx'>"+i+"</div></div>";
+    });
+    el.innerHTML=html;
+  }).catch(function(){});
+}
+
+function loadTermAlertsFeed() {
+  fetch("/alerts-feed").then(function(r){return r.json()}).then(function(d){
+    var el=document.getElementById("t-alerts-detail"); if(!el) return;
+    var events=d.events||[];
+    if(!events.length){ el.innerHTML="<div style='color:var(--text3)'>No recent events</div>"; return; }
+    var cls={ok:"bg",warn:"bo",info:"bc"};
+    el.innerHTML=events.map(function(e){
+      return "<div style='display:flex;justify-content:space-between;align-items:center;padding:4px 0;border-bottom:1px solid var(--border)'>"+
+        "<span><span class='bdg "+(cls[e.level]||"bc")+"' style='margin-right:6px'>"+(e.level||"info").toUpperCase()+"</span>"+e.text+"</span>"+
+        "<span style='color:var(--text3);font-size:8px;white-space:nowrap;margin-left:8px'>"+toIST(e.time)+"</span></div>";
+    }).join("");
+  }).catch(function(){});
+}
+
+function loadTermEconCalendar() {
+  fetch("/news-status").then(function(r){return r.json()}).then(function(d){
+    var el=document.getElementById("t-econ-detail"); if(!el) return;
+    var events=d.upcoming_events||[];
+    if(!events.length){ el.innerHTML="<div style='color:var(--text3)'>No high-impact USD events in the next 48h</div>"; return; }
+    el.innerHTML=events.map(function(e){
+      return "<div class='newsitem'><span class='bdg br' style='margin-right:5px'>HIGH</span>"+e.title+"<div style='margin-top:2px;color:var(--text3)'>"+e.time+"</div></div>";
+    }).join("");
+  }).catch(function(){});
 }
 
 function loadStratPerf() {
