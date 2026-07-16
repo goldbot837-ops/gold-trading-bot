@@ -1,6 +1,6 @@
 """
 CLI entrypoint for the walk-forward backtester against the live
-38-strategy library (strategies/strategy_library.py).
+39-strategy library (strategies/strategy_library.py).
 
 Usage:
   python run_library_backtest.py                  # all 37 strategies
