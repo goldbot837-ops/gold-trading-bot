@@ -1,8 +1,8 @@
 """
-Strategy Library — 2 XAUUSD Strategies
+Strategy Library — 3 XAUUSD Strategies
 Strategies 1-37 (the original SMC/ICT institutional set) were removed
-at the user's explicit request, keeping only the two most recently
-built and verified strategies. Still recoverable from git history.
+at the user's explicit request, keeping only the most recently built
+and verified strategies. Still recoverable from git history.
 Each strategy has:
 - get_signal(df_1h, df_5m, df_4h, df_daily) → signal dict
 - ideal_conditions → what market conditions suit this strategy
@@ -11,6 +11,8 @@ Each strategy has:
 
 import pandas as pd
 from datetime import datetime, timezone
+
+from strategies.volume_profile import find_impulse_anchor, build_volume_profile
 
 
 def get_atr(df, period=14):
@@ -492,14 +494,238 @@ class PreviousDayLiquidityReclaimStrategy:
             return p_c > p_o and c_c < c_o and c_o >= p_c and c_c <= p_o
 
 
+# ── Strategy 40: Anchored Volume Profile Mean Reversion ─────────
+class AnchoredVolumeProfileMeanReversionStrategy:
+    """
+    User-specified rule set: the Anchored Volume Profile (volume_profile.py)
+    is market context, not a signal generator. A trade only fires when
+    three independent conditions align on the same setup:
+      1. Location    — price has moved away from the AVP's value area
+                        (anchored from the swing pivot that began the
+                        most recent still-intact impulsive move).
+      2. Structure    — price is reacting AT a genuine recent swing
+                        high/low, not just anywhere outside the value
+                        area — location alone isn't enough.
+      3. Confirmation — the last closed 5m candle shows the opposing
+                        side losing control: shrinking opposite-color
+                        candles, a long rejection wick, a strong
+                        impulse candle, an engulfing candle, or a
+                        displacement candle back in the trade direction.
+
+    Take-profit targets fair value itself — POC first, then the nearest
+    High Volume Node in the trade's direction, then the value area edge
+    — NOT a fixed risk:reward ratio, which is a deliberately different
+    exit contract than every other strategy in this file. See
+    gold_autotrader.py's STRATEGY_CUSTOM_EXIT_STRATEGIES /
+    get_strategy_exit_mode(): this strategy's own TP governs the exit by
+    default (the universal bot-wide 1:2 R:R / 1.5R-then-reentry policy is
+    skipped for it), but it auto-demotes to that universal policy if it
+    starts losing repeatedly (same rapid-loss-streak criteria as
+    check_rapid_loss_streak) — per explicit instruction.
+
+    Symmetric both directions: the spec describes the bullish/buy case
+    only ("price below value, reacting at support, bullish confirmation
+    → buy"). The identical logic mirrored downward (price above value,
+    reacting at resistance, bearish confirmation → sell) is the same
+    strategy applied to shorts, consistent with every other strategy in
+    this file trading both directions rather than being long-only.
+
+    Stateless by design, like the other two strategies in this file: the
+    anchor, profile, structure level, and confirmation are all re-derived
+    from the available H1/5m history on every call.
+    """
+    name = "AVP_MEAN_REVERSION"
+    ideal_conditions = {
+        "regime":  ["RANGING", "TRENDING_UP", "TRENDING_DOWN"],
+        "session": ["LONDON", "NEW_YORK"],
+        "min_adx": 0,
+    }
+
+    NUM_BINS = 40
+    VALUE_AREA_PCT = 0.70
+    MIN_IMPULSE_ATR_MULT = 3.0
+    STRUCTURE_TOLERANCE_ATR_MULT = 0.5
+    SWING_WINDOW = 3
+    SL_BUFFER_ATR_MULT = 0.25
+    MIN_RISK_ATR_MULT = 0.5     # a stop closer than this to entry isn't a real, tradeable risk distance
+    MIN_TARGET_ATR_MULT = 0.5   # a TP candidate closer than this to entry isn't worth trading
+    REJECTION_WICK_PCT = 0.60
+    IMPULSE_BODY_PCT = 0.60
+
+    def get_signal(self, df_1h, df_5m, df_4h=None, df_daily=None):
+        try:
+            if not is_session("LONDON", "NEW_YORK"):
+                return {"signal": "NONE", "reason": "Outside London/NY session"}
+            if df_1h is None or len(df_1h) < 60:
+                return {"signal": "NONE", "reason": "Insufficient H1 data for volume profile"}
+            if df_5m is None or len(df_5m) < 10:
+                return {"signal": "NONE", "reason": "Insufficient 5m data"}
+
+            atr = get_atr(df_1h)
+            anchor = find_impulse_anchor(df_1h, atr, swing_window=self.SWING_WINDOW,
+                                          min_impulse_atr_mult=self.MIN_IMPULSE_ATR_MULT)
+            if anchor is None:
+                return {"signal": "NONE", "reason": "No clear impulsive move to anchor the volume profile from"}
+
+            profile = build_volume_profile(df_1h, anchor, num_bins=self.NUM_BINS,
+                                            value_area_pct=self.VALUE_AREA_PCT)
+            if profile is None:
+                return {"signal": "NONE", "reason": "Could not build a valid volume profile"}
+
+            # Last CLOSED candle only (index -2), same convention as
+            # has_confirmation_candle — never trade off the still-forming
+            # bar, and keep entry/confirmation/structure all anchored to
+            # the exact same bar rather than mixing forming vs. closed
+            # prices (a real bug that once let SL degenerate to near-zero).
+            price = float(df_5m["Close"].iloc[-2])
+            vah, val = profile["value_area_high"], profile["value_area_low"]
+
+            if price < val:
+                direction = "LONG"
+            elif price > vah:
+                direction = "SHORT"
+            else:
+                return {"signal": "NONE", "reason": f"Price ${price:.2f} is inside the value area (${val:.2f}-${vah:.2f}) — no edge"}
+
+            swing_level = self._find_reacting_swing_level(df_1h, direction, atr)
+            if swing_level is None:
+                return {"signal": "NONE", "reason": f"{direction} setup — price outside value area but not reacting at a significant structure level yet"}
+
+            confirmed, confirm_label, conf_low, conf_high = self._detect_confirmation(df_5m, direction)
+            if not confirmed:
+                side_word = "bullish" if direction == "LONG" else "bearish"
+                return {"signal": "NONE", "reason": f"{direction} setup at structure level ${swing_level:.2f} — waiting for {side_word} confirmation"}
+
+            entry = price
+            if direction == "LONG":
+                sl = min(swing_level, conf_low) - atr * self.SL_BUFFER_ATR_MULT
+            else:
+                sl = max(swing_level, conf_high) + atr * self.SL_BUFFER_ATR_MULT
+            risk = abs(entry - sl)
+
+            # Structure/confirmation wicks can sit almost exactly at entry
+            # in quiet markets, degenerating risk toward zero — which blows
+            # up position sizing everywhere risk is used as a denominator
+            # (lot sizing here, and the bot-wide 1.5R policy for any
+            # strategy not in custom exit mode). Floor it at half an ATR.
+            min_risk = atr * self.MIN_RISK_ATR_MULT
+            if risk < min_risk:
+                sl = entry - min_risk if direction == "LONG" else entry + min_risk
+                risk = min_risk
+            if risk <= 0:
+                return {"signal": "NONE", "reason": "Degenerate SL distance"}
+
+            tp = self._pick_target(profile, direction, entry, atr)
+            if tp is None:
+                return {"signal": "NONE", "reason": "No valid fair-value target far enough from entry to be worth trading"}
+
+            rr = round(abs(tp - entry) / risk, 2)
+            return {
+                "signal": direction, "entry": entry, "sl": sl, "tp": tp, "rr": rr,
+                "reason": f"{direction} AVP mean reversion — {confirm_label} at ${swing_level:.2f}, targeting ${tp:.2f} (POC ${profile['poc']:.2f})",
+            }
+        except Exception as e:
+            return {"signal": "NONE", "reason": f"AVP mean reversion error: {e}"}
+
+    def _find_reacting_swing_level(self, df_1h, direction, atr):
+        """Is price currently reacting at (within tolerance of) a genuine
+        recent swing low (LONG) / swing high (SHORT)? Returns that level,
+        or None if there isn't one nearby — location outside value area
+        alone isn't a setup without this."""
+        w = self.SWING_WINDOW
+        highs = df_1h["High"].values
+        lows = df_1h["Low"].values
+        price = float(df_1h["Close"].iloc[-1])
+        tol = atr * self.STRUCTURE_TOLERANCE_ATR_MULT
+        n = len(df_1h)
+        for j in range(n - w - 2, w, -1):
+            if direction == "LONG":
+                seg = lows[j - w:j + w + 1]
+                if lows[j] == min(seg) and abs(price - lows[j]) <= tol:
+                    return float(lows[j])
+            else:
+                seg = highs[j - w:j + w + 1]
+                if highs[j] == max(seg) and abs(price - highs[j]) <= tol:
+                    return float(highs[j])
+        return None
+
+    def _detect_confirmation(self, df_5m, direction):
+        """
+        Checks the last closed 5m candle (index -2, never the still-forming
+        -1 candle) for any of the spec's listed confirmation types, plus
+        the 3 candles before it for the "selling/buying exhaustion" case.
+        Returns (confirmed, label, candle_low, candle_high) so the caller
+        can use the confirmation candle's own wick for SL placement.
+        """
+        last = df_5m.iloc[-2]
+        o, h, l, c = float(last["Open"]), float(last["High"]), float(last["Low"]), float(last["Close"])
+        rng = h - l
+        if rng <= 0:
+            return False, None, None, None
+
+        if direction == "LONG":
+            lower_wick = min(o, c) - l
+            if lower_wick / rng >= self.REJECTION_WICK_PCT:
+                return True, "long rejection wick", l, h
+            if c > o and (c - o) / rng >= self.IMPULSE_BODY_PCT:
+                return True, "strong bullish impulse candle", l, h
+            three = df_5m.iloc[-4:-1]
+            bear_bodies = (three["Open"] - three["Close"]).clip(lower=0).values
+            if len(bear_bodies) == 3 and bear_bodies[0] > bear_bodies[1] > bear_bodies[2] > 0:
+                return True, "selling exhaustion (shrinking bearish candles)", l, h
+            if has_displacement_candle(df_5m, "LONG"):
+                return True, "bullish displacement candle", l, h
+            prev = df_5m.iloc[-3]
+            p_o, p_c = float(prev["Open"]), float(prev["Close"])
+            if p_c < p_o and c > o and o <= p_c and c >= p_o:
+                return True, "bullish engulfing candle", l, h
+        else:
+            upper_wick = h - max(o, c)
+            if upper_wick / rng >= self.REJECTION_WICK_PCT:
+                return True, "long rejection wick", l, h
+            if c < o and (o - c) / rng >= self.IMPULSE_BODY_PCT:
+                return True, "strong bearish impulse candle", l, h
+            three = df_5m.iloc[-4:-1]
+            bull_bodies = (three["Close"] - three["Open"]).clip(lower=0).values
+            if len(bull_bodies) == 3 and bull_bodies[0] > bull_bodies[1] > bull_bodies[2] > 0:
+                return True, "buying exhaustion (shrinking bullish candles)", l, h
+            if has_displacement_candle(df_5m, "SHORT"):
+                return True, "bearish displacement candle", l, h
+            prev = df_5m.iloc[-3]
+            p_o, p_c = float(prev["Open"]), float(prev["Close"])
+            if p_c > p_o and c < o and o >= p_c and c <= p_o:
+                return True, "bearish engulfing candle", l, h
+        return False, None, None, None
+
+    def _pick_target(self, profile, direction, entry, atr):
+        """Priority order per spec: POC, then nearest HVN in the trade's
+        direction, then the value area edge — whichever is both on the
+        profitable side of entry and far enough away to be worth trading."""
+        min_dist = atr * self.MIN_TARGET_ATR_MULT
+        if direction == "LONG":
+            candidates = [profile["poc"]] + sorted(h for h in profile["hvns"] if h > entry)
+            candidates.append(profile["value_area_low"])
+            for cand in candidates:
+                if cand > entry and (cand - entry) >= min_dist:
+                    return cand
+        else:
+            candidates = [profile["poc"]] + sorted((h for h in profile["hvns"] if h < entry), reverse=True)
+            candidates.append(profile["value_area_high"])
+            for cand in candidates:
+                if cand < entry and (entry - cand) >= min_dist:
+                    return cand
+        return None
+
+
 # ── Strategy Registry ────────────────────────────────────────────
 # Strategies 1-37 (the original SMC/ICT institutional set) were removed
-# at the user's explicit request — kept only the two newest, most
-# recently built and verified strategies. Still in git history if ever
-# needed again.
+# at the user's explicit request — kept only the newest, most recently
+# built and verified strategies. Still in git history if ever needed
+# again.
 ALL_STRATEGIES = [
     EMA2050RetestStrategy(),
     PreviousDayLiquidityReclaimStrategy(),
+    AnchoredVolumeProfileMeanReversionStrategy(),
 ]
 
 STRATEGY_MAP = {s.name: s for s in ALL_STRATEGIES}

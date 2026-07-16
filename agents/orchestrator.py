@@ -269,18 +269,36 @@ class Orchestrator:
         # with this (strategy, regime)'s self-evolved multipliers, so stop
         # and target distances actually adapt from real trade outcomes
         # instead of being fixed forever inside the strategy's own code.
+        #
+        # Exception: strategies registered in gold_autotrader's
+        # STRATEGY_CUSTOM_EXIT_STRATEGIES (currently just AVP_MEAN_REVERSION)
+        # target fair value itself (POC/HVN) rather than a fixed ATR
+        # multiple — TPSLAgent overriding that TP would silently throw away
+        # the entire point of the strategy. Skipped for those, unless the
+        # strategy has been auto-demoted back to the universal policy for
+        # rapid losses (get_strategy_exit_mode() reflects that demotion).
         tpsl_key = None
         try:
-            from strategies.strategy_library import get_atr
-            atr_5m = get_atr(df_5m)
-            tpsl = self.tpsl_agent.decide(chosen_name, regime, signal["signal"],
-                                           float(signal.get("entry", current_px)), atr_5m)
-            signal["sl"], signal["tp"], signal["rr"] = tpsl["sl"], tpsl["tp"], tpsl["rr"]
-            tpsl_key = tpsl["key"]
-            print(f"  [TPSLAgent] {tpsl_key}: SL={signal['sl']:.2f} TP={signal['tp']:.2f} "
-                  f"(sl_mult={tpsl['sl_mult']} tp_mult={tpsl['tp_mult']} rr={tpsl['rr']})")
-        except Exception as _te:
-            print(f"  [TPSLAgent] Error: {_te} — keeping strategy's own SL/TP")
+            from gold_autotrader import get_strategy_exit_mode
+            custom_exit = get_strategy_exit_mode(chosen_name) == "custom"
+        except Exception:
+            custom_exit = False
+
+        if custom_exit:
+            print(f"  [TPSLAgent] Skipped — {chosen_name} targets its own fair-value TP "
+                  f"(SL={signal['sl']:.2f} TP={signal['tp']:.2f})")
+        else:
+            try:
+                from strategies.strategy_library import get_atr
+                atr_5m = get_atr(df_5m)
+                tpsl = self.tpsl_agent.decide(chosen_name, regime, signal["signal"],
+                                               float(signal.get("entry", current_px)), atr_5m)
+                signal["sl"], signal["tp"], signal["rr"] = tpsl["sl"], tpsl["tp"], tpsl["rr"]
+                tpsl_key = tpsl["key"]
+                print(f"  [TPSLAgent] {tpsl_key}: SL={signal['sl']:.2f} TP={signal['tp']:.2f} "
+                      f"(sl_mult={tpsl['sl_mult']} tp_mult={tpsl['tp_mult']} rr={tpsl['rr']})")
+            except Exception as _te:
+                print(f"  [TPSLAgent] Error: {_te} — keeping strategy's own SL/TP")
 
         from strategies.strategy_library import get_session as _get_session
         smc_conditions = {"session": _get_session(), "regime": market.get("trend", "UNKNOWN")}

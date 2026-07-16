@@ -459,7 +459,7 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
         </div>
       </div>
       <div class="card" style="margin-top:10px">
-        <div class="ct">Strategy Library · All 2 Strategies</div>
+        <div class="ct">Strategy Library · All 3 Strategies</div>
         <table class="tbl" id="strat-lib-tbl">
           <tr><th>#</th><th>Strategy</th><th>Trades</th><th>Win%</th><th>Score</th></tr>
         </table>
@@ -737,7 +737,7 @@ var AGENTS_DATA = [
   {n:"MKT_CONDITIONS",r:"Spread + void + session",t:"market",stats:[["Spread","NORMAL"],["Void","CLEAR"],["Session","--"]]},
   {n:"POSITION_SCALE",r:"50%+50% scale-in",t:"exec",stats:[["Confirm R","0.5R"],["Pending","NONE"],["Evolved","YES"]]},
   {n:"COT_AGENT",r:"CFTC institutional positioning",t:"market",stats:[["Bias","--"],["Net change","--"],["Updated","weekly"]]},
-  {n:"STRATEGY_SELECTOR",r:"Ranks &amp; tries both library strategies",t:"core",stats:[["Chosen","--"],["Score","--/100"],["Tried","0"]]},
+  {n:"STRATEGY_SELECTOR",r:"Ranks &amp; tries every library strategy",t:"core",stats:[["Chosen","--"],["Score","--/100"],["Tried","0"]]},
   {n:"TPSL_AGENT",r:"Self-evolving stop/target sizing",t:"exec",stats:[["SL mult","--"],["TP mult","--"],["R:R","--"]]},
 ];
 
@@ -1394,6 +1394,7 @@ function loadSelectorLast() {
 
 var _botChart = null, _botCandleSeries = null, _botEma20Series = null, _botEma50Series = null, _botMarkers = null, _botChartRefreshTimer = null;
 var _botPdhLine = null, _botPdlLine = null;
+var _botPocLine = null, _botVahLine = null, _botValLine = null;
 var _botSlSeries = null, _botTpSeries = null, _botEntrySeries = null;
 
 function toggleChartMode() {
@@ -1489,6 +1490,30 @@ function loadBotChart() {
       _botPdlLine = _botCandleSeries.createPriceLine({
         price: d.pdl, color: "#00e696", lineWidth: 1, lineStyle: LightweightCharts.LineStyle.Dashed,
         axisLabelVisible: true, title: "PDL " + d.pdl,
+      });
+    }
+
+    // AVP POC/value area — exactly what AVP_MEAN_REVERSION anchors its
+    // volume profile from and targets for its take-profit.
+    if (_botPocLine) { _botCandleSeries.removePriceLine(_botPocLine); _botPocLine = null; }
+    if (_botVahLine) { _botCandleSeries.removePriceLine(_botVahLine); _botVahLine = null; }
+    if (_botValLine) { _botCandleSeries.removePriceLine(_botValLine); _botValLine = null; }
+    if (d.avp_poc != null) {
+      _botPocLine = _botCandleSeries.createPriceLine({
+        price: d.avp_poc, color: "#b44dff", lineWidth: 2, lineStyle: LightweightCharts.LineStyle.Solid,
+        axisLabelVisible: true, title: "POC " + d.avp_poc,
+      });
+    }
+    if (d.avp_vah != null) {
+      _botVahLine = _botCandleSeries.createPriceLine({
+        price: d.avp_vah, color: "#b44dff", lineWidth: 1, lineStyle: LightweightCharts.LineStyle.SparseDotted,
+        axisLabelVisible: true, title: "VAH " + d.avp_vah,
+      });
+    }
+    if (d.avp_val != null) {
+      _botValLine = _botCandleSeries.createPriceLine({
+        price: d.avp_val, color: "#b44dff", lineWidth: 1, lineStyle: LightweightCharts.LineStyle.SparseDotted,
+        axisLabelVisible: true, title: "VAL " + d.avp_val,
       });
     }
 

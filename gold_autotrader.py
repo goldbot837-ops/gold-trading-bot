@@ -837,6 +837,8 @@ def check_1_5R_target_and_reentry():
             strategy_name = meta.get("strategy", "unknown")
             if strategy_name.endswith("_REENTRY"):
                 continue  # a follow-up leg doesn't get a further re-entry chain
+            if get_strategy_exit_mode(strategy_name) == "custom":
+                continue  # this strategy's own take-profit governs — see STRATEGY_CUSTOM_EXIT_STRATEGIES
 
             pos = broker.positions[pid]
             entry = pos.open_fill.price_final
@@ -958,6 +960,7 @@ def _check_and_save_stops_impl():
             if strategy_name and strategy_name != "unknown":
                 check_rapid_loss_streak(strategy_name)
                 check_and_auto_pause_strategy(strategy_name)
+                check_and_demote_custom_exit_mode(strategy_name)
         except Exception as spe:
             print(f"  [SMCAgent] Self-pause hook error: {spe}")
 
@@ -1108,6 +1111,7 @@ def _check_and_save_stops_impl():
             strategy_name = get_strategy_for_trade(c.id)
             check_rapid_loss_streak(strategy_name)
             check_and_auto_pause_strategy(strategy_name)
+            check_and_demote_custom_exit_mode(strategy_name)
         except Exception as pe:
             print(f"  [AutoPause] Hook error: {pe}")
         try:
@@ -1576,6 +1580,100 @@ def weighted_win_rate(records_with_time: list) -> dict:
         "effective_sample_size": round(total_weight, 1),
         "raw_count": len(records_with_time),
     }
+
+
+# ── Per-strategy exit-mode registry ──────────────────────────────
+# Strategies whose own take-profit logic is NOT a fixed risk:reward
+# target (e.g. AVP_MEAN_REVERSION targets the volume profile's POC/HVN,
+# which could be 1R or 4R away) are registered here so
+# check_1_5R_target_and_reentry() skips them and lets their own TP
+# govern the exit instead. Per explicit instruction: if a custom-exit
+# strategy starts losing repeatedly, it auto-demotes to the universal
+# 1:2 R:R / 1.5R-then-reentry policy every other strategy already uses
+# — see check_and_demote_custom_exit_mode() below.
+STRATEGY_CUSTOM_EXIT_STRATEGIES = {"AVP_MEAN_REVERSION"}
+
+
+def get_strategy_exit_mode(strategy_name: str) -> str:
+    """
+    'custom'         -> this strategy's own take-profit governs; the
+                        universal 1.5R policy is skipped for it.
+    'universal_1_5r' -> the universal 1:2 R:R / 1.5R-then-reentry policy
+                        governs (every strategy not in
+                        STRATEGY_CUSTOM_EXIT_STRATEGIES has always
+                        worked this way and is unaffected by this
+                        registry).
+    """
+    if strategy_name not in STRATEGY_CUSTOM_EXIT_STRATEGIES:
+        return "universal_1_5r"
+    modes = load_memory("strategy_exit_mode", {})
+    return modes.get(strategy_name, {}).get("mode", "custom")
+
+
+def check_and_demote_custom_exit_mode(strategy_name: str):
+    """
+    A custom-exit strategy (see STRATEGY_CUSTOM_EXIT_STRATEGIES) that
+    starts losing repeatedly auto-demotes to the bot-wide universal 1:2
+    R:R policy, per explicit instruction — uses the exact same
+    loss-streak criteria as check_rapid_loss_streak (5 consecutive
+    losses, or 4+ of the last 5) for consistency with the rest of the
+    bot's self-protection logic. One-directional: once demoted, stays
+    demoted (no automatic promotion back to custom exit mode).
+    """
+    if strategy_name not in STRATEGY_CUSTOM_EXIT_STRATEGIES:
+        return
+    modes = load_memory("strategy_exit_mode", {})
+    if modes.get(strategy_name, {}).get("mode") == "universal_1_5r":
+        return  # already demoted
+    try:
+        from database import get_conn
+        conn = get_conn()
+        cur = conn.cursor()
+        cur.execute("""
+            SELECT pnl FROM trades
+            WHERE close_price IS NOT NULL AND pnl IS NOT NULL
+            AND market_conditions->>'strategy' = %s
+            ORDER BY id DESC LIMIT 5
+        """, (strategy_name,))
+        rows = cur.fetchall()
+        cur.close(); conn.close()
+
+        if len(rows) < 3:
+            return  # not enough trades to assess yet
+
+        losses = [r[0] <= 0 for r in rows]
+        consecutive_losses = 0
+        for l in losses:
+            if l:
+                consecutive_losses += 1
+            else:
+                break
+        recent_loss_count = sum(1 for l in losses if l)
+
+        should_demote = consecutive_losses >= 5 or (len(rows) >= 5 and recent_loss_count >= 4)
+        if should_demote:
+            reason = (
+                f"Rapid loss streak: {consecutive_losses} consecutive losses"
+                if consecutive_losses >= 5
+                else f"Rapid loss streak: {recent_loss_count}/5 recent trades lost"
+            )
+            modes[strategy_name] = {
+                "mode": "universal_1_5r",
+                "switched_at": datetime.now(timezone.utc).isoformat(),
+                "reason": reason,
+            }
+            save_memory("strategy_exit_mode", modes)
+            print(f"  [ExitMode] ⚠ {strategy_name} demoted from its own POC/HVN exit to the universal 1:2 R:R policy — {reason}")
+            try:
+                from notifier import send_email
+                send_email(
+                    f"⚠ Gold Bot — {strategy_name} exit mode changed",
+                    f"{strategy_name} switched from its own POC/HVN take-profit to the bot-wide universal 1.5R policy due to: {reason}"
+                )
+            except Exception:
+                pass
+    except Exception as e:
+        print(f"  [ExitMode] Demotion check error: {e}")
 
 
 def check_rapid_loss_streak(strategy_name: str):
@@ -3136,7 +3234,7 @@ if __name__ == "__main__":
     print("  Every cycle: POC, LONDON, POC_5M, POC_SINGLE, HOURLY_CONFLUENCE,")
     print("  EMA50_TREND all evaluated in parallel - only the single")
     print("  highest reward:risk candidate is actually traded.")
-    print("  SMC_AGENT (2-strategy library, 9/12 consensus) runs every cycle,")
+    print("  SMC_AGENT (3-strategy library, 9/12 consensus) runs every cycle,")
     print("  trying ranked strategies until one has a live signal.")
     print("  TPSLAgent self-evolves SL/TP per strategy+regime for every")
     print("  library trade; LONDON_ASIAN_SWEEP, EMA50_TREND, POC_SINGLE,")

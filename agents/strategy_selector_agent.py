@@ -1,7 +1,7 @@
 """
 Strategy Selector Agent
 Analyzes current XAUUSD market conditions and selects
-the single best strategy from the library of 27.
+the single best strategy from the strategy library.
 Can temporarily override paused strategies if conditions are ideal.
 Self-evolving: learns which strategy wins in which conditions.
 """
@@ -18,7 +18,7 @@ class StrategySelectorAgent:
                mtf_bias: str, dxy_bias: str, weekly_bias: str,
                volume_ratio: float) -> dict:
         """
-        Scores all 27 strategies against current conditions.
+        Scores every strategy in the library against current conditions.
         Returns the top strategy AND the full eligible ranked list.
 
         The ranked list matters: this scoring only measures how well a

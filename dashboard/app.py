@@ -1063,8 +1063,8 @@ def trade_rationale():
 def selector_last_decision():
     """
     Most recent pick made by the SMC library's internal StrategySelectorAgent
-    (2-strategy institutional path, runs every cycle alongside the per-cycle
-    strategies) plus the full ranked fallback attempt: the selector tries
+    (institutional strategy-library path, runs every cycle alongside the
+    per-cycle strategies) plus the full ranked fallback attempt: the selector tries
     candidates in ranked order until one actually has a live signal, so
     `attempt.tried` shows every strategy that was asked and what it said,
     not just the one that ended up trading.
@@ -1094,7 +1094,7 @@ def trade_manager_status():
 @app.route("/strategy-library-status")
 def strategy_library_status():
     """
-    Returns all 27 strategies in the library with a win rate and a
+    Returns every strategy in the library with a win rate and a
     confidence-adjusted score, derived entirely from the self-evolved
     strategy_selector_evolution memory key (wins/trades per
     strategy:regime:session).
@@ -1265,18 +1265,23 @@ def chart_data():
     not a generic price-only embed) — candlesticks, an EMA20/EMA50 overlay
     (the exact indicators EMA_20_50_RETEST watches for its cross+retest
     setup), the previous day's high/low (the exact levels
-    PDH_PDL_LIQUIDITY_RECLAIM sweeps and reclaims), and markers at real
-    trade entry/exit points pulled from the trades table.
+    PDH_PDL_LIQUIDITY_RECLAIM sweeps and reclaims), the anchored volume
+    profile's POC/value area (the exact levels AVP_MEAN_REVERSION targets
+    and trades from), and markers at real trade entry/exit points pulled
+    from the trades table.
     """
     try:
         from strategies.poc_5m_candle_strategy import fetch_5m_data
+        from strategies.volume_profile import find_impulse_anchor, build_volume_profile
+        from strategies.strategy_library import get_atr
         from database import get_all_trades
         import yfinance as yf
         import pandas as pd
 
         df = fetch_5m_data()
         if df is None or df.empty:
-            return jsonify({"candles": [], "ema20": [], "ema50": [], "pdh": None, "pdl": None, "markers": [], "error": "No price data available"})
+            return jsonify({"candles": [], "ema20": [], "ema50": [], "pdh": None, "pdl": None,
+                            "avp_poc": None, "avp_vah": None, "avp_val": None, "markers": [], "error": "No price data available"})
 
         df = df.tail(250)
         ema20 = df["Close"].ewm(span=20, adjust=False).mean()
@@ -1302,6 +1307,24 @@ def chart_data():
             if len(df_daily) >= 2:
                 pdh = round(float(df_daily["High"].iloc[-2]), 2)
                 pdl = round(float(df_daily["Low"].iloc[-2]), 2)
+        except Exception:
+            pass
+
+        avp_poc = avp_vah = avp_val = None
+        try:
+            df_1h = yf.download("GC=F", period="60d", interval="1h", auto_adjust=True, progress=False)
+            if isinstance(df_1h.columns, pd.MultiIndex):
+                df_1h.columns = df_1h.columns.get_level_values(0)
+            df_1h = df_1h.dropna()
+            if len(df_1h) >= 60:
+                atr_1h = get_atr(df_1h)
+                anchor = find_impulse_anchor(df_1h, atr_1h)
+                if anchor is not None:
+                    profile = build_volume_profile(df_1h, anchor)
+                    if profile is not None:
+                        avp_poc = profile["poc"]
+                        avp_vah = profile["value_area_high"]
+                        avp_val = profile["value_area_low"]
         except Exception:
             pass
 
@@ -1371,9 +1394,11 @@ def chart_data():
             open_box = None
 
         return jsonify({"candles": candles, "ema20": ema20_points, "ema50": ema50_points,
-                        "pdh": pdh, "pdl": pdl, "markers": markers, "open_box": open_box})
+                        "pdh": pdh, "pdl": pdl, "avp_poc": avp_poc, "avp_vah": avp_vah, "avp_val": avp_val,
+                        "markers": markers, "open_box": open_box})
     except Exception as e:
-        return jsonify({"candles": [], "ema20": [], "ema50": [], "pdh": None, "pdl": None, "markers": [], "open_box": None, "error": str(e)})
+        return jsonify({"candles": [], "ema20": [], "ema50": [], "pdh": None, "pdl": None,
+                        "avp_poc": None, "avp_vah": None, "avp_val": None, "markers": [], "open_box": None, "error": str(e)})
 
 @app.route("/live-pnl")
 def live_pnl():
