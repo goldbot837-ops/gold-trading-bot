@@ -47,6 +47,22 @@ class HonestBroker:
         self.closed_trades = []
         self._load_state()
 
+    def _is_valid_tick(self, tick: dict) -> bool:
+        """
+        A single bad tick (the feed's own failure fallback returns
+        price=0.0, is_live=False) fed straight into a stop-loss check or a
+        PnL calculation is catastrophic, not a minor glitch: a LONG stop
+        check is `price <= stop_loss`, and 0.0 satisfies that trivially,
+        immediately closing the position at a fabricated $0 exit price. A
+        real trade lost $121.65 this way — 83% of this bot's entire
+        realized loss — when gold-api.com had a transient failure and
+        nothing downstream ever checked the price was real before using
+        it. Every method here that turns a feed tick into money now goes
+        through this check first.
+        """
+        price = tick.get("price")
+        return price is not None and price > 0 and tick.get("is_live", True) is not False
+
     def _apply_fill(self, raw_price, direction, quantity, source, fetched_at):
         if direction == "BUY":
             price_slipped = raw_price * (1 + SLIPPAGE_PCT)
@@ -69,6 +85,8 @@ class HonestBroker:
 
     def open_position(self, symbol, side, fraction, stop_loss_pct, take_profit_pct):
         tick   = self.feed.get_price(symbol)
+        if not self._is_valid_tick(tick):
+            raise ValueError(f"Refusing to open a position on an invalid price feed tick: {tick}")
         raw_px = tick["price"]
 
         if side == "LONG":
@@ -119,6 +137,8 @@ class HonestBroker:
     def close_position(self, pos_id, reason="manual"):
         pos    = self.positions[pos_id]
         tick   = self.feed.get_price(pos.symbol)
+        if not self._is_valid_tick(tick):
+            raise ValueError(f"Refusing to close {pos_id} on an invalid price feed tick: {tick}")
         raw_px = tick["price"]
 
         if pos.side == "LONG":
@@ -180,6 +200,8 @@ class HonestBroker:
             raise ValueError(f"fraction must be between 0 and 1 (exclusive), got {fraction}")
 
         tick   = self.feed.get_price(pos.symbol)
+        if not self._is_valid_tick(tick):
+            raise ValueError(f"Refusing to partially close {pos_id} on an invalid price feed tick: {tick}")
         raw_px = tick["price"]
         partial_qty = pos.quantity * fraction
 
@@ -232,6 +254,9 @@ class HonestBroker:
         for pos_id in list(self.positions.keys()):
             pos  = self.positions[pos_id]
             tick = self.feed.get_price(pos.symbol)
+            if not self._is_valid_tick(tick):
+                print(f"[Broker] Skipping stop-check for {pos_id} this cycle — invalid/failed price feed tick ({tick}), will retry next cycle")
+                continue
             px   = tick["price"]
             if pos.side == "LONG":
                 if px <= pos.stop_loss:
@@ -250,7 +275,8 @@ class HonestBroker:
         open_positions = []
         for pos in self.positions.values():
             try:
-                px = self.feed.get_price(pos.symbol)["price"]
+                tick = self.feed.get_price(pos.symbol)
+                px = tick["price"] if self._is_valid_tick(tick) else pos.open_fill.price_final
             except Exception:
                 px = pos.open_fill.price_final
             if pos.side == "LONG":

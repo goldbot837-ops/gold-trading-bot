@@ -848,6 +848,9 @@ def check_1_5R_target_and_reentry():
             level_1_5r = entry + 1.5 * risk * sign
 
             tick = feed.get_price(pos.symbol)
+            if not tick.get("price") or tick["price"] <= 0 or tick.get("is_live", True) is False:
+                print(f"  [1.5R Policy] Skipping {pid} this cycle — invalid/failed price feed tick ({tick})")
+                continue
             price = tick["price"]
             reached = (price >= level_1_5r) if pos.side == "LONG" else (price <= level_1_5r)
             if not reached:
@@ -3092,6 +3095,8 @@ def loop():
             pending_scale = load_memory("pending_scale_in", {})
             if pending_scale and pending_scale.get("confirm_level"):
                 tick = feed.get_price(GOLD_TICKER)
+                if not tick.get("price") or tick["price"] <= 0 or tick.get("is_live", True) is False:
+                    raise ValueError(f"Invalid/failed price feed tick, skipping scale-in check this cycle: {tick}")
                 px = tick["price"]
                 side = pending_scale["side"]
                 confirm = pending_scale["confirm_level"]
