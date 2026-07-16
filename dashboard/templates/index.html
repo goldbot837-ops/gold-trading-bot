@@ -284,7 +284,7 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
           </div>
         </div>
         <div id="bot-chart-view" style="width:100%;height:calc(100% - 42px)">
-          <div style="font-size:9px;color:var(--text3);padding:4px 8px">Green ▲ = LONG entry · Red ▼ = SHORT entry · ● = exit (green win / red loss) · line = EMA50</div>
+          <div style="font-size:9px;color:var(--text3);padding:4px 8px">Green ▲ = LONG entry · Red ▼ = SHORT entry · ● = exit (green win / red loss) · cyan = EMA20 · gold = EMA50 · dashed lines = prev day high/low</div>
           <div id="bot-chart-container" style="width:100%;height:calc(100% - 20px)"></div>
         </div>
         <iframe id="tv-plain-iframe" src="https://s.tradingview.com/widgetembed/?frameElementId=tv&symbol=OANDA%3AXAUUSD&interval=5&hidesidetoolbar=0&hidetoptoolbar=0&symboledit=1&saveimage=1&toolbarbg=050d1a&theme=dark&style=1&timezone=exchange&withdateranges=1&hideideas=1&locale=en" style="width:100%;height:calc(100% - 42px);border:none;display:none" allowtransparency allowfullscreen></iframe>
@@ -1299,6 +1299,17 @@ function loadBotChart() {
     window.addEventListener("resize", function () {
       if (_botChart && container.clientWidth) _botChart.applyOptions({ width: container.clientWidth, height: container.clientHeight });
     });
+    // The panel this container lives in was just switched to display:block
+    // moments before this function ran — most browsers force a synchronous
+    // layout when clientWidth/clientHeight are read, but that's not a
+    // 100%-everywhere guarantee, and a chart created at 0x0 stays broken
+    // until the next manual resize. Re-apply the real dimensions a beat
+    // later as a safety net, since it's harmless if they were already right.
+    setTimeout(function () {
+      if (_botChart && container.clientWidth && container.clientHeight) {
+        _botChart.applyOptions({ width: container.clientWidth, height: container.clientHeight });
+      }
+    }, 50);
   }
 
   fetch("/chart-data").then(function (r) { return r.json(); }).then(function (d) {
