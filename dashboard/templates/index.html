@@ -736,6 +736,13 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
             <tr><th>Strategy</th><th>Signal</th><th>Detail</th></tr>
           </table>
         </div>
+        <div class="tpanel">
+          <div class="phdr"><i class="ti ti-webhook"></i><b>TradingView Alerts</b></div>
+          <div style="font-size:8px;color:var(--text3);margin-bottom:6px">
+            Advisory only — external alerts received via webhook, does not place trades.
+          </div>
+          <div id="ts-tv-alerts" style="font-size:9px;color:var(--text3);overflow:auto;max-height:220px">Loading...</div>
+        </div>
       </div>
     </div>
 
@@ -2193,6 +2200,22 @@ function loadTradeSignal() {
       });
       tbl.innerHTML=html;
     }
+  }).catch(function(){});
+
+  fetch("/tradingview-alerts").then(function(r){return r.json()}).then(function(d){
+    var el=document.getElementById("ts-tv-alerts");
+    if(!el) return;
+    var alerts=d.alerts||[];
+    if(!alerts.length){
+      el.innerHTML="<div style='color:var(--text3)'>No TradingView alerts received yet</div>";
+      return;
+    }
+    el.innerHTML=alerts.map(function(a){
+      var t=new Date(a.time).toLocaleString();
+      return "<div style='padding:4px 0;border-bottom:1px solid var(--border)'>"+
+        "<div style='color:var(--text2)'>"+t+"</div>"+
+        "<div style='color:var(--text3)'>"+JSON.stringify(a.payload)+"</div></div>";
+    }).join("");
   }).catch(function(){});
 }
 
