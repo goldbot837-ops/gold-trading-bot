@@ -60,13 +60,18 @@ class MTFAgent:
                 result["reason"] = f"Full MTF alignment BEARISH ({total}/{total} timeframes)"
             elif bullish > bearish:
                 result["bias"] = "BULLISH"
-                result["score"] = int(bullish / total * 100)
+                # round(), not int() truncation — with 3 timeframes, a genuine
+                # 2/3 supermajority is 66.67%, which int() truncates to 66,
+                # permanently failing a 67% threshold that was clearly set
+                # assuming 2/3 WOULD round up to qualify. Confirmed live: this
+                # blocked real 2/3-agreement cycles every single time.
+                result["score"] = round(bullish / total * 100)
                 min_score = self._get_evolved_min_score()
                 result["allow"] = result["score"] >= min_score
                 result["reason"] = f"Partial BULLISH alignment {bullish}/{total} (need {min_score}%+)"
             elif bearish > bullish:
                 result["bias"] = "BEARISH"
-                result["score"] = int(bearish / total * 100)
+                result["score"] = round(bearish / total * 100)
                 min_score = self._get_evolved_min_score()
                 result["allow"] = result["score"] >= min_score
                 result["reason"] = f"Partial BEARISH alignment {bearish}/{total} (need {min_score}%+)"

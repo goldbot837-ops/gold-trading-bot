@@ -217,10 +217,15 @@ class Orchestrator:
         if not vol_filter["allow"]:
             return {"action": "SKIP", "reason": f"VolFilter: {vol_filter['reason']}", "agents": {}}
 
-        # Agent 7: Volume confirmation
+        # Agent 7: Volume confirmation (advisory - one vote in the 9/12
+        # consensus gate below + a quality-score input, never a hard block).
+        # Audit finding: as a hard pre-selector gate this blocked 12 of 14
+        # real cycles in one live window (real GC=F volume was genuinely
+        # thin), stopping ALL 5 strategies from even being tried — and it
+        # can never self-calibrate its threshold since it prevents the very
+        # trades it would need to learn from. Downgraded to advisory, same
+        # as COT/DXY below, per explicit instruction.
         print(f"  [VolumeAgent]  Confirmed={volume['confirmed']} | Ratio={volume['volume_ratio']}x | {volume['reason']}")
-        if not volume["confirmed"]:
-            return {"action": "SKIP", "reason": f"VolumeAgent rejected: {volume['reason']}", "agents": {"news": news, "volume": volume}}
 
         # Agent 8: MTF confluence (uses pre-downloaded data)
         print(f"  [MTFAgent]     Bias={mtf['bias']} | Score={mtf['score']} | Allow={mtf['allow']} | {mtf['reason']}")
