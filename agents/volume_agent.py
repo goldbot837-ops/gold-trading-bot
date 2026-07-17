@@ -56,10 +56,10 @@ class VolumeAgent:
     def _get_evolved_threshold(self) -> float:
         """Returns the self-evolved volume threshold based on past outcomes."""
         try:
-            memory = load_memory("volume_agent_evolution", {"threshold": 1.5, "samples": []})
-            return float(memory.get("threshold", 1.5))
+            memory = load_memory("volume_agent_evolution", {"threshold": 1.2, "samples": []})
+            return float(memory.get("threshold", 1.2))
         except Exception:
-            return 1.5
+            return 1.2
 
     def evolve(self, volume_ratio: float, outcome: str):
         """
@@ -69,7 +69,7 @@ class VolumeAgent:
         If high volume trades still lose → raise threshold
         """
         try:
-            memory = load_memory("volume_agent_evolution", {"threshold": 1.5, "samples": []})
+            memory = load_memory("volume_agent_evolution", {"threshold": 1.2, "samples": []})
             samples = memory.get("samples", [])
             samples.append({"volume_ratio": volume_ratio, "outcome": outcome, "time": datetime.now(timezone.utc).isoformat()})
             samples = samples[-100:]
