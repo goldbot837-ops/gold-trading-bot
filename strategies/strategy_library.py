@@ -537,7 +537,12 @@ class AnchoredVolumeProfileMeanReversionStrategy:
     name = "AVP_MEAN_REVERSION"
     ideal_conditions = {
         "regime":  ["RANGING", "TRENDING_UP", "TRENDING_DOWN"],
-        "session": ["LONDON", "NEW_YORK"],
+        # Per explicit instruction: unlike EMA_20_50_RETEST and
+        # PDH_PDL_LIQUIDITY_RECLAIM (still London/NY-only), this strategy
+        # now evaluates in every session, including Asian — mean
+        # reversion toward fair value is arguably MORE relevant in a
+        # quieter, more range-bound session, not less.
+        "session": ["ASIAN", "LONDON", "NEW_YORK"],
         "min_adx": 0,
     }
 
@@ -554,8 +559,8 @@ class AnchoredVolumeProfileMeanReversionStrategy:
 
     def get_signal(self, df_1h, df_5m, df_4h=None, df_daily=None):
         try:
-            if not is_session("LONDON", "NEW_YORK"):
-                return {"signal": "NONE", "reason": "Outside London/NY session"}
+            # No session gate here (deliberately, unlike the other two
+            # strategies) — see ideal_conditions comment above.
             if df_1h is None or len(df_1h) < 60:
                 return {"signal": "NONE", "reason": "Insufficient H1 data for volume profile"}
             if df_5m is None or len(df_5m) < 10:
