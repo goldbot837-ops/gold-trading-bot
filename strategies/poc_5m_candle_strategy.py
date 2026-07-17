@@ -11,9 +11,10 @@ import os
 import requests
 import pandas as pd
 import numpy as np
-from datetime import datetime
+from datetime import datetime, timezone
 from abc import ABC, abstractmethod
 from data_quality import validate_ohlc
+from database import load_memory, save_memory
 
 LOOKBACK      = 20
 POSITION_SIZE = 0.02
@@ -21,12 +22,73 @@ ATR_SL_MULT   = 1.5
 ATR_TP_MULT   = 2.5
 GOLD_TICKER   = "GOLD"
 
+# 5m bars only change every 5 minutes, but this function used to hit
+# Twelve Data on EVERY single call with zero caching — and it's called
+# from 8 different sites (every worker cycle, every dashboard endpoint
+# that needs 5m data, every 30s dashboard auto-refresh). Audit found this
+# was burning through the free-tier 800-credits/day quota by mid-morning
+# (1536+ credits used against an 800 limit), silently degrading every
+# strategy to delayed yfinance/GC=F futures data for the rest of the day
+# even though the account has real, live XAU/USD spot access. A shared
+# cache (bot_memory, so both Railway services share one budget) keeps
+# the bot on live Twelve Data for the entire trading day instead.
+CACHE_SECONDS = 150
+RETRY_COOLDOWN_SECONDS = 60
+
+
+def _parse_iso(s):
+    if not s:
+        return None
+    try:
+        return datetime.fromisoformat(s)
+    except Exception:
+        return None
+
+
+def _df_to_records(df):
+    records = []
+    for ts, row in df.iterrows():
+        rec = {"timestamp": pd.Timestamp(ts).isoformat()}
+        for col in df.columns:
+            rec[col] = float(row[col])
+        records.append(rec)
+    return records
+
+
+def _records_to_df(records):
+    if not records:
+        return pd.DataFrame()
+    df = pd.DataFrame(records)
+    df["timestamp"] = pd.to_datetime(df["timestamp"])
+    df = df.set_index("timestamp").sort_index()
+    return df
+
 
 def fetch_5m_data() -> pd.DataFrame:
-    """Fetch real-time 5min candles from Twelve Data."""
-    api_key = os.environ.get("TWELVE_DATA_API_KEY", "")
+    """Fetch real-time 5min XAUUSD candles — Twelve Data (true spot pair)
+    primary, yfinance (GC=F futures) fallback. Cached in bot_memory for
+    CACHE_SECONDS and shared across both Railway services; a failed
+    Twelve Data attempt is also remembered so nothing retries it again
+    for RETRY_COOLDOWN_SECONDS (same backoff pattern used for the
+    ForexFactory calendar fetch, for the same reason: don't hammer an
+    already-rate-limited/exhausted free-tier endpoint)."""
+    now = datetime.now(timezone.utc)
+    try:
+        cached = load_memory("td_5m_cache", {})
+    except Exception:
+        cached = {}
 
-    if api_key:
+    cached_at = _parse_iso(cached.get("cached_at"))
+    if cached_at and (now - cached_at).total_seconds() < CACHE_SECONDS:
+        df = _records_to_df(cached.get("records", []))
+        if not df.empty:
+            return df
+
+    last_td_attempt = _parse_iso(cached.get("last_td_attempt"))
+    can_try_td = not (last_td_attempt and (now - last_td_attempt).total_seconds() < RETRY_COOLDOWN_SECONDS)
+
+    api_key = os.environ.get("TWELVE_DATA_API_KEY", "")
+    if api_key and can_try_td:
         try:
             url = "https://api.twelvedata.com/time_series"
             params = {
@@ -51,9 +113,21 @@ def fetch_5m_data() -> pd.DataFrame:
                 df = df.dropna()
                 df, _ = validate_ohlc(df, "5m (Twelve Data)")
                 print(f"  [POC_5M] Live data: {len(df)} bars from Twelve Data")
+                try:
+                    save_memory("td_5m_cache", {
+                        "cached_at": now.isoformat(), "records": _df_to_records(df),
+                        "source": "twelvedata", "last_td_attempt": now.isoformat(),
+                    })
+                except Exception:
+                    pass
                 return df
+            print(f"  [POC_5M] Twelve Data error: {data.get('message', data)} — falling back to yfinance")
         except Exception as e:
             print(f"  [POC_5M] Twelve Data error: {e} — falling back to yfinance")
+        try:
+            save_memory("td_5m_cache", {**cached, "last_td_attempt": now.isoformat()})
+        except Exception:
+            pass
 
     # Fallback to yfinance
     import yfinance as yf
@@ -64,6 +138,19 @@ def fetch_5m_data() -> pd.DataFrame:
     df = df.dropna()
     df, _ = validate_ohlc(df, "5m (yfinance fallback)")
     print(f"  [POC_5M] Fallback data: {len(df)} bars from yfinance")
+    if not df.empty:
+        # Preserve the real last-attempt time so the retry cooldown above
+        # keeps counting from the actual failed Twelve Data call, not from
+        # this fallback fetch (which never touched Twelve Data if we were
+        # already inside the cooldown window).
+        last_attempt = now.isoformat() if can_try_td else cached.get("last_td_attempt")
+        try:
+            save_memory("td_5m_cache", {
+                "cached_at": now.isoformat(), "records": _df_to_records(df),
+                "source": "yfinance", "last_td_attempt": last_attempt,
+            })
+        except Exception:
+            pass
     return df
 
 
