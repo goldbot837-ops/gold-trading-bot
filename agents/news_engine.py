@@ -394,6 +394,114 @@ class NewsEngineAgent:
 
         return {"action": "TRADE_NORMALLY", "reason": "No elevated risk detected across calendar, volatility, fear, or geopolitical checks"}
 
+    # ── Composite market-direction prediction ─────────────────────────
+    def predict_market_direction(self, usd: dict, bonds: dict, geo: dict,
+                                   sent: dict, fear: dict, gold: dict) -> dict:
+        """
+        Combines every module already computed above into one real,
+        honest directional read for gold — not a new data source, just a
+        weighted synthesis of the genuine signals this engine already
+        has. Each factor below is a real, documented gold relationship:
+          - Strong USD / rising real yields -> bearish gold (opportunity
+            cost of holding a non-yielding asset rises)
+          - Elevated geopolitical risk / elevated VIX -> bullish gold
+            (safe-haven demand)
+          - Real headline sentiment (MarketAux) tagged GOLD_BULLISH/
+            GOLD_BEARISH, RISK_ON/RISK_OFF
+          - COT large-speculator positioning bias (real CFTC data)
+
+        Price levels referenced are real numbers this bot already
+        computes elsewhere (WeeklyBiasAgent's actual BSL/SSL target from
+        last_agent_snapshot) — never invented here.
+        """
+        score = 0
+        factors = []
+
+        momentum = usd.get("momentum")
+        if momentum == "STRONG_USD":
+            score -= 25
+            factors.append("USD strengthening — bearish for gold")
+        elif momentum == "WEAK_USD":
+            score += 25
+            factors.append("USD weakening — bullish for gold")
+
+        if bonds.get("real_yields_rising") is True:
+            score -= 15
+            factors.append("Real (10Y) yields rising — bearish for gold")
+        elif bonds.get("real_yields_rising") is False:
+            score += 10
+            factors.append("Real (10Y) yields falling — mildly bullish for gold")
+
+        risk_level = geo.get("risk_level")
+        if risk_level == "HIGH":
+            score += 30
+            factors.append("High geopolitical risk — strong safe-haven demand")
+        elif risk_level == "ELEVATED":
+            score += 15
+            factors.append("Elevated geopolitical risk — some safe-haven demand")
+
+        fear_regime = fear.get("regime")
+        if fear_regime == "ELEVATED":
+            score += 15
+            factors.append(f"VIX elevated ({fear.get('vix')}) — safe-haven demand")
+        elif fear_regime == "CALM":
+            score -= 5
+            factors.append("VIX calm — reduced safe-haven demand")
+
+        classifications = (sent or {}).get("classifications", [])
+        bull_tags = sum(1 for c in classifications if "GOLD_BULLISH" in c.get("tags", []))
+        bear_tags = sum(1 for c in classifications if "GOLD_BEARISH" in c.get("tags", []))
+        risk_off_tags = sum(1 for c in classifications if "RISK_OFF" in c.get("tags", []))
+        risk_on_tags = sum(1 for c in classifications if "RISK_ON" in c.get("tags", []))
+        if bull_tags > bear_tags:
+            score += 10 * (bull_tags - bear_tags)
+            factors.append(f"Real news sentiment skews gold-bullish ({bull_tags} vs {bear_tags} headlines)")
+        elif bear_tags > bull_tags:
+            score -= 10 * (bear_tags - bull_tags)
+            factors.append(f"Real news sentiment skews gold-bearish ({bear_tags} vs {bull_tags} headlines)")
+        if risk_off_tags > risk_on_tags:
+            score += 5
+            factors.append("Risk-off tone in recent headlines")
+
+        cot_bias = (gold.get("comex_positioning") or {}).get("bias")
+        if cot_bias == "BULLISH":
+            score += 15
+            factors.append("Large speculators net-long and adding (real CFTC COT data)")
+        elif cot_bias == "BEARISH":
+            score -= 15
+            factors.append("Large speculators net-short and adding (real CFTC COT data)")
+
+        score = max(-100, min(100, score))
+        if score >= 20:
+            direction = "BULLISH"
+        elif score <= -20:
+            direction = "BEARISH"
+        else:
+            direction = "NEUTRAL"
+
+        # Real price level this bot already computes — WeeklyBiasAgent's
+        # actual BSL/SSL target, not invented here.
+        target_price = None
+        target_reason = None
+        try:
+            snapshot = load_memory("last_agent_snapshot", {})
+            weekly = snapshot.get("weekly_bias", {})
+            if weekly.get("target"):
+                target_price = weekly["target"]
+                target_reason = weekly.get("reason")
+        except Exception:
+            pass
+
+        return {
+            "direction": direction,
+            "score": score,
+            "confidence": min(100, abs(score)),
+            "factors": factors,
+            "target_price": target_price,
+            "target_reason": target_reason,
+            "time": datetime.now(timezone.utc).isoformat(),
+        }
+
     # ── Master aggregator ──────────────────────────────────────────────
     def full_report(self, df_1h=None, df_5m=None) -> dict:
         calendar = self.economic_calendar()
@@ -411,6 +519,7 @@ class NewsEngineAgent:
         breaking = self.breaking_news()
 
         decision = self.decide_action(calendar, geo, vol, fear)
+        prediction = self.predict_market_direction(usd, bonds, geo, sent, fear, gold)
 
         report = {
             "economic_calendar": calendar, "central_banks": central_banks,
@@ -418,7 +527,7 @@ class NewsEngineAgent:
             "equities": equities, "market_fear": fear, "gold_market": gold,
             "liquidity": liquidity_data, "volatility": vol,
             "geopolitical_risk": geo, "sentiment": sent, "breaking_news": breaking,
-            "trading_decision": decision,
+            "trading_decision": decision, "market_direction_prediction": prediction,
             "time": datetime.now(timezone.utc).isoformat(),
         }
         try:
