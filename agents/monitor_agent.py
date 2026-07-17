@@ -74,8 +74,8 @@ class MonitorAgent:
         # Check 5: News guard never successfully fetched (fails open now, not
         # closed — this is a heads-up that the filter is inactive, not that
         # trades are being blocked)
-        from news_guard import _calendar_fetched_at
-        if _calendar_fetched_at is None:
+        from news_guard import _calendar_ever_succeeded
+        if not _calendar_ever_succeeded():
             issues.append("NewsGuard has never successfully fetched the calendar — news blackout filter is inactive (trading continues normally, just without news-event filtering)")
             warnings.append("Check internet connectivity or ForexFactory (nfs.faireconomy.media) availability")
 
