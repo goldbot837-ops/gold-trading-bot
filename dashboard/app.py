@@ -391,8 +391,18 @@ def strategy_status():
         cb_triggered_week = cb_state.get("triggered_week", False)
         cb_paused_until = cb_state.get("paused_until")
 
-        strategies = ["SMA9_EMA30", "TREND_FILTER", "HTF", "LONDON_ASIAN_SWEEP", "POC", "POC_5M", "POC_SINGLE",
-                      "HOURLY_CONFLUENCE", "EMA50_TREND", "SMC_AGENT", "SEASONALITY", "SESSION_OVERLAP_BREAKOUT"]
+        # Audit finding: this was a hardcoded list of legacy per-cycle
+        # strategies (SMA9_EMA30, TREND_FILTER, HTF, LONDON_ASIAN_SWEEP,
+        # POC, POC_5M, POC_SINGLE, HOURLY_CONFLUENCE, EMA50_TREND,
+        # SEASONALITY, SESSION_OVERLAP_BREAKOUT) that were destroyed from
+        # gold_autotrader.py per explicit instruction, plus SMC_AGENT
+        # (the orchestrator itself, not a strategy). It kept showing all
+        # of them as "ACTIVE — Scanning for signals normally" regardless
+        # of whether any code backing that name still existed. Pulling
+        # the real list from strategies/strategy_library.py instead so
+        # this can never drift from what's actually running again.
+        from strategies.strategy_library import ALL_STRATEGIES
+        strategies = [s.name for s in ALL_STRATEGIES]
         statuses = []
 
         for strat in strategies:
@@ -1104,10 +1114,14 @@ def news_engine_status():
 @app.route("/arbitration-status")
 def arbitration_status():
     """
-    Real per-cycle decision from the cross-strategy quality arbitrator:
-    every candidate signal considered this cycle (POC, LONDON, POC_5M,
-    POC_SINGLE, HOURLY_CONFLUENCE, EMA50_TREND), its reward:risk score, and
-    which one (if any) was actually traded and why.
+    Historical only: this fed the cross-strategy quality arbitrator that
+    picked between the legacy per-cycle strategies (POC, LONDON, POC_5M,
+    POC_SINGLE, HOURLY_CONFLUENCE, EMA50_TREND), all of which have been
+    removed per explicit instruction along with the arbitrator itself —
+    last_arbitration in bot_memory is frozen at whatever it last held and
+    will never update again. Kept only so this endpoint doesn't 404 for
+    any caller still hitting it; see /selector-last-decision for the
+    real, still-live equivalent for the 3-strategy library.
     """
     try:
         data = safe_load_memory("last_arbitration", {})
@@ -1133,8 +1147,8 @@ def trade_rationale():
 def selector_last_decision():
     """
     Most recent pick made by the SMC library's internal StrategySelectorAgent
-    (institutional strategy-library path, runs every cycle alongside the
-    per-cycle strategies) plus the full ranked fallback attempt: the selector tries
+    (the only strategy path left — every legacy per-cycle strategy has been
+    removed) plus the full ranked fallback attempt: the selector tries
     candidates in ranked order until one actually has a live signal, so
     `attempt.tried` shows every strategy that was asked and what it said,
     not just the one that ended up trading.

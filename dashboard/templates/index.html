@@ -1237,20 +1237,26 @@ function buildNetGraph() {
 }
 
 function loadTermCoordinator() {
+  // Uses /selector-last-decision (StrategySelectorAgent's real, still-live
+  // pick from the 3-strategy library) rather than the old /arbitration-status
+  // — that fed the cross-strategy arbitrator between legacy per-cycle
+  // strategies, all of which have been removed, so it would otherwise show
+  // permanently frozen data.
   Promise.all([
-    fetch("/arbitration-status").then(function(r){return r.json()}).catch(function(){return {};}),
+    fetch("/selector-last-decision").then(function(r){return r.json()}).catch(function(){return {};}),
     fetch("/kill-switch").then(function(r){return r.json()}).catch(function(){return {};}),
   ]).then(function(results){
-    var arb=results[0]||{}, ks=results[1]||{};
+    var sel=results[0]||{}, ks=results[1]||{};
+    var dec=sel.decision;
     var killEl=document.getElementById("t-net-kill");
     if(killEl){killEl.textContent=ks.kill_switch_active?"HALTED":"LIVE";killEl.style.color=ks.kill_switch_active?"var(--red)":"var(--green)";}
     var statusEl=document.getElementById("t-coord-status");
     if(statusEl){
-      if(arb.winner){
-        statusEl.innerHTML="<span class='bdg bg'>TRADED</span> "+arb.winner.strategy+" "+arb.winner.side+" · score "+arb.winner.score+
-          (arb.time?" · "+toIST(arb.time):"");
+      if(dec){
+        statusEl.innerHTML="<span class='bdg "+(dec.outcome==="WIN"?"bg":dec.outcome==="LOSS"?"br":"bc")+"'>"+(dec.outcome||"PENDING")+"</span> "+dec.strategy+" "+dec.regime+" · score "+dec.score+"/100"+
+          (dec.time?" · "+toIST(dec.time):"");
       } else {
-        statusEl.textContent=(arb.reason||"No decision yet")+(arb.time?" · "+toIST(arb.time):"");
+        statusEl.textContent="No decision yet";
       }
     }
   }).catch(function(){});
