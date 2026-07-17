@@ -1,6 +1,7 @@
 import urllib.request
 import json
 from datetime import datetime, timedelta, timezone
+from database import load_memory, save_memory
 
 BLOCK_BEFORE_HRS = 2
 BLOCK_AFTER_HRS  = 1
@@ -11,26 +12,71 @@ HIGH_IMPACT_KEYWORDS = [
     "powell", "warsh", "federal reserve", "rate decision"
 ]
 
-_calendar_cache = []
-_calendar_fetched_at = None
 CACHE_MINUTES = 60
+RETRY_COOLDOWN_MINUTES = 5   # don't hammer a rate-limited endpoint on every call
+
+def _parse_iso(s):
+    if not s:
+        return None
+    try:
+        return datetime.fromisoformat(s)
+    except Exception:
+        return None
 
 def _fetch_ff_calendar():
-    global _calendar_cache, _calendar_fetched_at
+    """
+    Shared across BOTH the web and worker Railway services via bot_memory
+    (Postgres) instead of an in-process global. Audit finding: the old
+    in-memory-only cache meant each service independently hit
+    ForexFactory's endpoint on its own schedule (doubling real request
+    volume), and a failed fetch never set any "last tried" marker — so a
+    single 429 caused every subsequent call, from either service, to
+    retry immediately with zero backoff, keeping the endpoint
+    rate-limited indefinitely (confirmed live: 46 consecutive 429s, 0
+    successes, in one log window). Now a successful fetch is cached for
+    CACHE_MINUTES and shared by both services; a failed attempt is also
+    remembered, so nothing retries again for RETRY_COOLDOWN_MINUTES.
+    """
     now = datetime.now(timezone.utc)
-    if _calendar_fetched_at and (now - _calendar_fetched_at).seconds < CACHE_MINUTES * 60:
-        return _calendar_cache
+    try:
+        cached = load_memory("ff_calendar_cache", {})
+    except Exception:
+        cached = {}
+    events          = cached.get("events", [])
+    fetched_at      = _parse_iso(cached.get("fetched_at"))
+    last_attempt_at = _parse_iso(cached.get("last_attempt_at"))
+
+    if fetched_at and (now - fetched_at).total_seconds() < CACHE_MINUTES * 60:
+        return events
+    if last_attempt_at and (now - last_attempt_at).total_seconds() < RETRY_COOLDOWN_MINUTES * 60:
+        return events
+
     try:
         url = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
         req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
         r   = urllib.request.urlopen(req, timeout=8)
-        _calendar_cache = json.loads(r.read())
-        _calendar_fetched_at = now
-        print(f"[NewsGuard] Calendar refreshed — {len(_calendar_cache)} events loaded")
-        return _calendar_cache
+        events = json.loads(r.read())
+        save_memory("ff_calendar_cache", {
+            "events": events, "fetched_at": now.isoformat(), "last_attempt_at": now.isoformat(),
+        })
+        print(f"[NewsGuard] Calendar refreshed — {len(events)} events loaded")
+        return events
     except Exception as e:
         print(f"[NewsGuard] Calendar fetch failed: {e}")
-        return _calendar_cache
+        try:
+            save_memory("ff_calendar_cache", {
+                "events": events, "fetched_at": cached.get("fetched_at"), "last_attempt_at": now.isoformat(),
+            })
+        except Exception:
+            pass
+        return events
+
+def _calendar_ever_succeeded():
+    try:
+        cached = load_memory("ff_calendar_cache", {})
+        return cached.get("fetched_at") is not None
+    except Exception:
+        return False
 
 def get_upcoming_high_impact():
     events  = _fetch_ff_calendar()
@@ -64,13 +110,12 @@ def is_news_blackout():
     # NOTE: previously this failed CLOSED (blocked all trading) whenever the
     # calendar feed had never successfully fetched — e.g. on a cloud host
     # where the first few outbound requests to nfs.faireconomy.media time out
-    # or get rate-limited. Because _calendar_fetched_at only flips away from
-    # None on a *successful* fetch, a single bad network blip at process
+    # or get rate-limited. Because _calendar_ever_succeeded() only becomes
+    # true after a *successful* fetch, a single bad network blip at process
     # startup could block every trade indefinitely. We now fail OPEN (allow
     # trading) when the calendar is unavailable, but log loudly so it's
     # visible in the logs that the news filter is not actually active.
-    global _calendar_fetched_at
-    if not events and _calendar_fetched_at is None:
+    if not events and not _calendar_ever_succeeded():
         print("[NewsGuard] ⚠️ calendar feed unavailable — trading normally "
               "(news blackout filter is temporarily inactive, not blocking trades)")
         return False, ""
