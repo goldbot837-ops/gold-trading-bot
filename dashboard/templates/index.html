@@ -187,6 +187,9 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
     <div class="ni" onclick="sp('news',this)" title="News">
       <i class="ti ti-news"></i><span>NEWS</span>
     </div>
+    <div class="ni" onclick="sp('signal',this)" title="Trade Signal">
+      <i class="ti ti-target-arrow"></i><span>SIGNAL</span>
+    </div>
     <div class="ni" onclick="sp('brain',this)" title="Analysis">
       <i class="ti ti-brain"></i><span>BRAIN</span>
     </div>
@@ -689,6 +692,53 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
       </div>
     </div>
 
+    <!-- TRADE SIGNAL PANEL -->
+    <div class="pnl" id="pnl-signal">
+      <div class="stitle">COMPOSITE TRADE SIGNAL · XAUUSD</div>
+      <div style="font-size:9px;color:var(--text3);margin-bottom:10px">
+        Aggregates the 4-strategy library's live signals, News Engine's Trading Decision + market direction,
+        market structure, MTF alignment, weekly bias, COT, and DXY correlation into one call. Advisory only —
+        does not place trades itself.
+      </div>
+      <div class="card" style="margin-bottom:10px;border-width:1.5px;display:flex;gap:16px;align-items:center;flex-wrap:wrap">
+        <div style="text-align:center;flex-shrink:0">
+          <span class="bdg" id="ts-signal-badge" style="font-size:16px;padding:8px 18px">--</span>
+        </div>
+        <div class="ring" style="width:90px;height:90px;flex-shrink:0">
+          <svg width="90" height="90" viewBox="0 0 100 100">
+            <circle cx="50" cy="50" r="42" fill="none" stroke="#0d2a3e" stroke-width="7"/>
+            <circle cx="50" cy="50" r="42" fill="none" stroke="var(--cyan)" stroke-width="7"
+                    stroke-dasharray="263.9" stroke-dashoffset="263.9" stroke-linecap="round" id="ts-score-arc"/>
+          </svg>
+          <div style="text-align:center">
+            <div class="rv" style="font-size:14px" id="ts-score-val">--</div>
+            <div style="font-size:8px;color:var(--text3)">score</div>
+          </div>
+        </div>
+        <div style="flex:1;min-width:200px">
+          <div style="font-size:9px;color:var(--text2)" id="ts-confidence">Confidence: --</div>
+          <div style="font-size:9px;color:var(--text3);margin-top:4px" id="ts-quality-note">Loading...</div>
+          <div style="font-size:9px;color:var(--text3);margin-top:4px" id="ts-agreeing">--</div>
+        </div>
+      </div>
+      <div class="card" style="margin-bottom:10px;display:none" id="ts-levels-card">
+        <div class="ct">Suggested Trade Levels</div>
+        <div id="ts-levels">--</div>
+      </div>
+      <div class="dashgrid">
+        <div class="tpanel">
+          <div class="phdr"><i class="ti ti-list-check"></i><b>Contributing Factors</b></div>
+          <div id="ts-factors" style="font-size:9px;color:var(--text3)">Loading...</div>
+        </div>
+        <div class="tpanel">
+          <div class="phdr"><i class="ti ti-chess-knight"></i><b>Live Strategy Signals</b></div>
+          <table class="tbl" id="ts-strategies-tbl">
+            <tr><th>Strategy</th><th>Signal</th><th>Detail</th></tr>
+          </table>
+        </div>
+      </div>
+    </div>
+
     <!-- BRAIN PANEL -->
     <div class="pnl" id="pnl-brain">
       <div class="stitle">INTELLIGENCE ANALYSIS TERMINAL</div>
@@ -903,6 +953,7 @@ function sp(name, el) {
   if (name==="agents") { buildAgents(); loadAgents(); loadMonitor(); loadSharedKnowledge(); loadDataQuality(); }
   if (name==="market") { loadMarketPanel(); }
   if (name==="news") { loadNewsEngine(); }
+  if (name==="signal") { loadTradeSignal(); }
   if (name==="chart") { loadBotChart(); }
   if (name==="strat") { loadStratStatus(); loadTuneRecs(); loadProbeStatus(); loadSelfRules(); loadStrategyLibrary(); loadArbitrationStatus(); loadSelectorLast(); loadTPSLStatus(); loadTradeManagerStatus(); loadTradeRationale(); loadStrategyTesterReport(); }
   if (name==="brain") { loadLessons(); loadMLReadiness(); loadPerformanceMetrics(); }
@@ -2075,6 +2126,73 @@ function loadNewsEngine() {
     var ngEl=document.getElementById("ne-newsguard");
     if(ngEl) ngEl.innerHTML="<span class='bdg "+(d.blackout?"br":"bg")+"'>"+(d.blackout?"BLOCKED":"CLEAR")+"</span>"+
       "<div style='margin-top:6px;color:var(--text3)'>"+(d.blackout_reason||"No active news blackout")+"</div>";
+  }).catch(function(){});
+}
+
+var SIGNAL_STYLE = {
+  STRONG_BUY: "bg", BUY: "bg", HOLD: "bc", SELL: "br", STRONG_SELL: "br",
+};
+
+function loadTradeSignal() {
+  fetch("/trade-signal").then(function(r){return r.json()}).then(function(d){
+    if (d.error) {
+      var b=document.getElementById("ts-signal-badge");
+      if(b){ b.className="bdg bc"; b.textContent="ERROR"; }
+      var qn=document.getElementById("ts-quality-note"); if(qn) qn.textContent=d.error;
+      return;
+    }
+
+    var badge=document.getElementById("ts-signal-badge");
+    if(badge){
+      badge.className="bdg "+(SIGNAL_STYLE[d.signal]||"bc");
+      badge.textContent=(d.signal||"--").replace(/_/g," ");
+    }
+
+    var score=d.score||0;
+    var arc=document.getElementById("ts-score-arc");
+    if(arc){
+      var circumference=263.9;
+      var pct=Math.min(1, Math.abs(score)/100);
+      arc.setAttribute("stroke-dashoffset", String(circumference*(1-pct)));
+      arc.style.stroke = score>0 ? "var(--green)" : (score<0 ? "var(--red)" : "var(--cyan)");
+    }
+    var sv=document.getElementById("ts-score-val"); if(sv) sv.textContent=(score>0?"+":"")+score;
+
+    var cf=document.getElementById("ts-confidence");
+    if(cf) cf.textContent="Confidence: "+(d.confidence!=null?d.confidence:"--")+"%";
+    var qn=document.getElementById("ts-quality-note");
+    if(qn) qn.textContent=d.quality_note||"";
+    var ag=document.getElementById("ts-agreeing");
+    if(ag) ag.textContent="Agreeing factors: "+d.agreeing_factors+" / "+d.min_agreeing_required+" needed";
+
+    var levelsCard=document.getElementById("ts-levels-card");
+    var levelsEl=document.getElementById("ts-levels");
+    if(d.trade_levels){
+      levelsCard.style.display="block";
+      var tl=d.trade_levels;
+      levelsEl.innerHTML="<div style='font-size:9px;color:var(--text3)'>From <b class='neu'>"+tl.source_strategy+"</b> — "+
+        "Entry $"+tl.entry+" &middot; SL $"+tl.sl+" &middot; TP $"+tl.tp+" &middot; R:R "+tl.rr+"</div>";
+    } else {
+      levelsCard.style.display="none";
+    }
+
+    var factorsEl=document.getElementById("ts-factors");
+    if(factorsEl){
+      factorsEl.innerHTML = (d.factors&&d.factors.length) ?
+        d.factors.map(function(f){ return "<div style='padding:2px 0;border-bottom:1px solid var(--border)'>&middot; "+f+"</div>"; }).join("") :
+        "<div style='color:var(--text3)'>No significant factors right now</div>";
+    }
+
+    var tbl=document.getElementById("ts-strategies-tbl");
+    if(tbl){
+      var html="<tr><th>Strategy</th><th>Signal</th><th>Detail</th></tr>";
+      (d.strategy_signals||[]).forEach(function(s){
+        var cls = s.signal==="LONG" ? "pos" : (s.signal==="SHORT" ? "neg" : "neu");
+        html+="<tr><td>"+s.strategy+"</td><td class='"+cls+"'>"+s.signal+"</td>"+
+          "<td style='color:var(--text3);font-size:9px'>"+(s.reason||"")+"</td></tr>";
+      });
+      tbl.innerHTML=html;
+    }
   }).catch(function(){});
 }
 

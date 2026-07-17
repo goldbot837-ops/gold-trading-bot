@@ -1111,6 +1111,38 @@ def news_engine_status():
     except Exception as e:
         return jsonify({"error": str(e)})
 
+@app.route("/trade-signal")
+def trade_signal():
+    """
+    Composite, human-readable XAUUSD trade signal — aggregates the
+    4-strategy library's live get_signal() output, the News Engine's
+    Trading Decision + market direction prediction, market structure,
+    multi-timeframe alignment, weekly bias, COT, and DXY correlation into
+    one BUY/SELL/HOLD-style call with real reasoning. Advisory/display
+    only — does not open, close, or size any position; see
+    agents/trade_signal_engine.py for the full quality-gate logic.
+    """
+    try:
+        from agents.trade_signal_engine import TradeSignalEngine
+        from gold_autotrader import get_h1_resilient, fetch_5m_data
+        import yfinance as yf
+        import pandas as pd
+
+        df_1h = get_h1_resilient()
+        df_5m = fetch_5m_data()
+        df_4h = yf.download("GC=F", period="60d", interval="4h", auto_adjust=True, progress=False)
+        df_daily = yf.download("GC=F", period="1y", interval="1d", auto_adjust=True, progress=False)
+        for df in [df_4h, df_daily]:
+            if isinstance(df.columns, pd.MultiIndex):
+                df.columns = df.columns.get_level_values(0)
+        df_4h = df_4h.dropna()
+        df_daily = df_daily.dropna()
+
+        result = TradeSignalEngine().generate(df_1h, df_5m, df_4h, df_daily)
+        return jsonify(result)
+    except Exception as e:
+        return jsonify({"error": str(e)})
+
 @app.route("/arbitration-status")
 def arbitration_status():
     """
