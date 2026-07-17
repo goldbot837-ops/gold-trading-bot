@@ -510,6 +510,34 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
           <tr><th>#</th><th>Strategy</th><th>Trades</th><th>Win%</th><th>Score</th></tr>
         </table>
       </div>
+
+      <!-- ── Strategy Tester (independent pre-deployment evaluation) ── -->
+      <div class="stitle" style="margin-top:14px">STRATEGY TESTER</div>
+      <div class="card" style="margin-bottom:10px">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+          <div style="font-size:9px;color:var(--text3)">Real walk-forward backtest + Monte Carlo robustness check + parameter
+            sweep, against real GC=F data — same strategy code as live, not a separate backtest engine.
+            A full run takes 1-2 minutes; <span id="st-last-run">no run yet</span>.</div>
+          <div style="display:flex;gap:6px;flex-shrink:0">
+            <button class="cbtn" onclick="runStrategyTester(true)">QUICK RUN</button>
+            <button class="cbtn gr" onclick="runStrategyTester(false)">FULL RUN</button>
+          </div>
+        </div>
+        <div id="st-status" style="margin-top:6px;font-size:9px;color:var(--text3)"></div>
+      </div>
+      <div class="card" style="margin-bottom:10px">
+        <div class="ct">Strategy Comparison</div>
+        <table class="tbl" id="st-comparison-tbl">
+          <tr><th>Strategy</th><th>Grade</th><th>Net P&amp;L</th><th>Win%</th><th>Max DD</th><th>Sharpe</th><th>Recovery</th></tr>
+        </table>
+      </div>
+      <div class="g3" id="st-detail-cards"></div>
+      <div class="card" style="margin-top:10px">
+        <div class="ct">Parameter Optimization Demo · EMA_20_50_RETEST</div>
+        <table class="tbl" id="st-optimization-tbl">
+          <tr><th>SL Buffer</th><th>Zone Tolerance</th><th>Trades</th><th>Win%</th><th>Sharpe</th><th>Return</th></tr>
+        </table>
+      </div>
     </div>
 
     <!-- MARKET PANEL -->
@@ -876,7 +904,7 @@ function sp(name, el) {
   if (name==="market") { loadMarketPanel(); }
   if (name==="news") { loadNewsEngine(); }
   if (name==="chart") { loadBotChart(); }
-  if (name==="strat") { loadStratStatus(); loadTuneRecs(); loadProbeStatus(); loadSelfRules(); loadStrategyLibrary(); loadArbitrationStatus(); loadSelectorLast(); loadTPSLStatus(); loadTradeManagerStatus(); loadTradeRationale(); }
+  if (name==="strat") { loadStratStatus(); loadTuneRecs(); loadProbeStatus(); loadSelfRules(); loadStrategyLibrary(); loadArbitrationStatus(); loadSelectorLast(); loadTPSLStatus(); loadTradeManagerStatus(); loadTradeRationale(); loadStrategyTesterReport(); }
   if (name==="brain") { loadLessons(); loadMLReadiness(); loadPerformanceMetrics(); }
   if (name==="log") { loadTrades(); loadMonitorLog(); }
   if (name==="ctrl") { loadPaused(); loadKSStatus(); }
@@ -2190,6 +2218,90 @@ function loadStrategyLibrary() {
       html+="<td class='"+cls+"'>"+s.score+"</td></tr>";
     });
     t.innerHTML=html;
+  }).catch(function(){});
+}
+
+var GRADE_BDG = {EXCELLENT:"bg", GOOD:"bg", AVERAGE:"bo", POOR:"br", REJECT:"br"};
+
+function runStrategyTester(fast) {
+  var statusEl=document.getElementById("st-status");
+  if(statusEl) statusEl.innerHTML="<span class='bdg bc'>STARTING...</span>";
+  fetch("/strategy-tester-report/run?fast="+(fast?"true":"false"), {method:"POST"}).then(function(r){return r.json()}).then(function(d){
+    if(statusEl){
+      if(d.started){
+        statusEl.innerHTML="<span class='bdg bo'>RUNNING</span> "+(fast?"Quick run (no Monte Carlo/optimization)":"Full run (1-2 min)")+" started — reload this tab shortly to see results.";
+      } else {
+        statusEl.innerHTML="<span class='bdg br'>"+(d.reason||"Could not start")+"</span>";
+      }
+    }
+  }).catch(function(){
+    if(statusEl) statusEl.innerHTML="<span class='bdg br'>Request failed</span>";
+  });
+}
+
+function loadStrategyTesterReport() {
+  fetch("/strategy-tester-report").then(function(r){return r.json()}).then(function(d){
+    var lastRunEl=document.getElementById("st-last-run");
+    if(d.error){
+      if(lastRunEl) lastRunEl.textContent=d.error;
+      return;
+    }
+    if(lastRunEl) lastRunEl.textContent="last run: "+toIST(d.time)+
+      (d.data_quality?(" · "+d.data_quality.issues_5m+" 5m / "+d.data_quality.issues_1h+" 1h data-quality issue(s)"):"");
+
+    // Comparison table
+    var compTbl=document.getElementById("st-comparison-tbl");
+    if(compTbl){
+      var html="<tr><th>Strategy</th><th>Grade</th><th>Net P&amp;L</th><th>Win%</th><th>Max DD</th><th>Sharpe</th><th>Recovery</th></tr>";
+      (d.comparison||[]).forEach(function(r){
+        var pnlCls=r.net_profit>=0?"pos":"neg";
+        html+="<tr><td class='neu'>"+r.strategy+"</td>"+
+          "<td><span class='bdg "+(GRADE_BDG[r.grade]||"bc")+"'>"+r.grade+"</span></td>"+
+          "<td class='"+pnlCls+"'>$"+r.net_profit.toFixed(2)+"</td>"+
+          "<td>"+r.win_rate_pct+"%</td>"+
+          "<td class='neg'>"+r.max_drawdown_pct+"%</td>"+
+          "<td>"+r.sharpe_ratio+"</td>"+
+          "<td>"+r.recovery_factor+"</td></tr>";
+      });
+      compTbl.innerHTML=html;
+    }
+
+    // Per-strategy detail cards
+    var detailEl=document.getElementById("st-detail-cards");
+    if(detailEl){
+      var cards="";
+      Object.keys(d.results||{}).forEach(function(name){
+        var r=d.results[name];
+        if(!r || r.error){ cards+="<div class='card'><div class='ct'>"+name+"</div><div style='font-size:9px;color:var(--text3)'>"+(r&&r.error||"No result")+"</div></div>"; return; }
+        var m=r.metrics;
+        var mc=r.monte_carlo||{};
+        var wf=r.walk_forward||{};
+        cards+="<div class='card'>"+
+          "<div class='ct'>"+name+" <span class='bdg "+(GRADE_BDG[r.score.grade]||"bc")+"' style='margin-left:4px'>"+r.score.grade+"</span></div>"+
+          "<div style='font-size:9px;color:var(--text2);line-height:1.6'>"+
+          "Trades: "+m.trade_stats.total_trades+" (streaks +"+m.trade_stats.max_consecutive_wins+"/-"+m.trade_stats.max_consecutive_losses+")<br>"+
+          "Sortino: "+m.advanced_metrics.sortino_ratio+" &middot; Calmar: "+m.advanced_metrics.calmar_ratio+" &middot; Ulcer: "+m.advanced_metrics.ulcer_index+"<br>"+
+          "Kelly: "+m.advanced_metrics.kelly_pct+"% &middot; SQN: "+m.advanced_metrics.sqn+"<br>"+
+          "Expectancy: "+m.profit_metrics.expectancy+" &middot; Avg R: "+(m.profit_metrics.avg_r_multiple!=null?m.profit_metrics.avg_r_multiple:"--")+
+          (mc.runs?("<br>Monte Carlo (n="+mc.runs+"): equity p5=$"+mc.final_equity_p5+" p95=$"+mc.final_equity_p95+", max DD p50="+mc.max_drawdown_p50_pct+"%"):"")+
+          (wf.train&&wf.validate?("<br>Walk-forward: train sharpe="+wf.train.sharpe.toFixed(2)+" ("+wf.train.trades+"t) &rarr; validate sharpe="+wf.validate.sharpe.toFixed(2)+" ("+wf.validate.trades+"t)"):"")+
+          "</div><div style='margin-top:6px;font-size:8px;color:var(--text3)'>"+r.score.reason+"</div>"+
+          "</div>";
+      });
+      detailEl.innerHTML=cards;
+    }
+
+    // Optimization demo table
+    var optTbl=document.getElementById("st-optimization-tbl");
+    if(optTbl){
+      var opt=d.optimization_demo||{};
+      var html2="<tr><th>SL Buffer</th><th>Zone Tolerance</th><th>Trades</th><th>Win%</th><th>Sharpe</th><th>Return</th></tr>";
+      (opt.ranked||[]).slice(0,8).forEach(function(row){
+        html2+="<tr><td>$"+row.sl_buffer_usd+"</td><td>"+row.zone_tolerance_atr_mult+"</td><td>"+row.trades+"</td>"+
+          "<td>"+row.win_rate_pct+"%</td><td>"+row.sharpe+"</td><td class='"+(row.total_return_pct>=0?"pos":"neg")+"'>"+row.total_return_pct+"%</td></tr>";
+      });
+      optTbl.innerHTML=html2;
+    }
   }).catch(function(){});
 }
 

@@ -1175,6 +1175,54 @@ def trade_manager_status():
     except Exception as e:
         return jsonify({"error": str(e)})
 
+_strategy_tester_running = {"active": False}
+
+@app.route("/strategy-tester-report")
+def strategy_tester_report():
+    """
+    Real results from the last run of the Strategy Tester module
+    (backtest/strategy_tester.py) — full walk-forward backtest, Monte
+    Carlo robustness check, and parameter optimization sweep, all
+    against real GC=F data. Cached in bot_memory (shared across the
+    worker and web Railway services), since a full run takes 1-2 minutes
+    and isn't something to compute synchronously per page load.
+    """
+    try:
+        report = safe_load_memory("strategy_tester_report", {})
+        return jsonify(report if report else {"error": "No test run yet — trigger one via POST /strategy-tester-report/run"})
+    except Exception as e:
+        return jsonify({"error": str(e)})
+
+@app.route("/strategy-tester-report/run", methods=["POST"])
+def strategy_tester_run():
+    """
+    Fires off a real Strategy Tester run in a background thread (a full
+    run takes 1-2 minutes — far too long for a synchronous HTTP
+    request) and returns immediately. Poll GET /strategy-tester-report
+    afterward; its "time" field changes once the new run finishes and
+    saves.
+    """
+    if _strategy_tester_running["active"]:
+        return jsonify({"started": False, "reason": "A run is already in progress"})
+
+    fast = request.args.get("fast", "false").lower() == "true"
+
+    def _run():
+        _strategy_tester_running["active"] = True
+        from database import save_memory
+        try:
+            from backtest.strategy_tester import full_report
+            report = full_report(run_monte_carlo=not fast, run_optimization=not fast)
+            save_memory("strategy_tester_report", report)
+        except Exception as e:
+            save_memory("strategy_tester_report", {"error": str(e)})
+        finally:
+            _strategy_tester_running["active"] = False
+
+    import threading
+    threading.Thread(target=_run, daemon=True, name="StrategyTester").start()
+    return jsonify({"started": True, "fast": fast})
+
 @app.route("/strategy-library-status")
 def strategy_library_status():
     """
