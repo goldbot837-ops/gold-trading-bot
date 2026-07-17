@@ -1,5 +1,5 @@
 """
-Strategy Library — 3 XAUUSD Strategies
+Strategy Library — 4 XAUUSD Strategies
 Strategies 1-37 (the original SMC/ICT institutional set) were removed
 at the user's explicit request, keeping only the most recently built
 and verified strategies. Still recoverable from git history.
@@ -722,6 +722,363 @@ class AnchoredVolumeProfileMeanReversionStrategy:
         return None
 
 
+# ── Strategy 41: Support & Resistance ───────────────────────────
+class SupportResistanceStrategy:
+    """
+    User-specified rule set: support/resistance are price ZONES the
+    market remembers, not exact lines. A trade only fires after price
+    reaches a zone AND gets confirmation of one of the two things a
+    zone can do — reject (reversal) or break (breakout) — never on
+    contact alone.
+
+    Zone detection (H1, "markets remember levels" over the higher
+    timeframe, per spec): recent swing highs/lows are clustered
+    together within ZONE_MERGE_ATR_MULT of each other into a single
+    zone (a real price AREA, not one candle's exact wick), and a zone
+    only qualifies once at least MIN_TOUCHES separate swing points
+    have printed inside it — exactly the spec's "multiple historical
+    touches" requirement. Whether a given zone currently acts as
+    support or resistance is simply whichever side of today's price
+    it sits on (a zone below price is support, above is resistance) —
+    consistent with the spec's own point that a broken level flips
+    role ("broken resistance becomes support").
+
+    Two independent setups, checked every call (stateless, like every
+    other strategy in this file):
+      1. Rejection  — price is AT a zone right now and a confirmation
+                       candle shows the opposing side losing control.
+      2. Breakout+retest — a zone was broken by a strong momentum
+                       candle with little opposing wick, price has
+                       since pulled back to retest the broken level,
+                       and a fresh confirmation candle has formed in
+                       the breakout direction.
+    Breakout+retest is checked first: if a zone has already been
+    invalidated by a real breakout, treating it as a live
+    rejection-only level would be trading a level the market has
+    already moved past.
+
+    Confirmation (shared by both setups) covers every type the spec
+    lists: rejection wick / hammer / shooting star, a strong impulse
+    candle, an engulfing candle, a 3-candle exhaustion fade, a
+    displacement candle, a market-structure-shift break of the most
+    recent swing point, or an above-average-volume candle (only
+    checked if the data actually has volume — never fabricated).
+
+    Take-profit targets the next real zone in the trade's direction
+    (spec: "Next resistance" / "Next support"), but always enforces
+    the spec's stated minimum 1:2 risk:reward — falling back to a
+    fixed 2R target if no zone sits far enough away to naturally
+    clear that minimum.
+    """
+    name = "SUPPORT_RESISTANCE"
+    ideal_conditions = {
+        "regime":  ["RANGING", "TRENDING_UP", "TRENDING_DOWN"],
+        "session": ["LONDON", "NEW_YORK"],
+        "min_adx": 0,
+    }
+
+    LOOKBACK = 150                  # H1 bars scanned for swing pivots
+    SWING_WINDOW = 3
+    ZONE_MERGE_ATR_MULT = 0.5       # swing points this close together form one zone
+    MIN_TOUCHES = 2                 # spec: "multiple historical touches"
+    ZONE_APPROACH_ATR_MULT = 0.35   # how close price must be to count as "at" a zone
+    SL_BUFFER_ATR_MULT = 0.25
+    MIN_RISK_ATR_MULT = 0.5
+    MIN_RR = 2.0                    # spec: "Minimum Risk:Reward of at least 1:2"
+    REJECTION_WICK_PCT = 0.60
+    IMPULSE_BODY_PCT = 0.60
+    BREAKOUT_BODY_PCT = 0.65        # spec: breakout needs a stronger, cleaner body than a generic impulse candle
+    BREAKOUT_LOOKBACK = 40          # 5m bars scanned for the breakout candle (~3.3h)
+    RETEST_ATR_MULT = 0.35
+
+    def get_signal(self, df_1h, df_5m, df_4h=None, df_daily=None):
+        try:
+            if not is_session("LONDON", "NEW_YORK"):
+                return {"signal": "NONE", "reason": "Outside London/NY session"}
+            if df_1h is None or len(df_1h) < 60:
+                return {"signal": "NONE", "reason": "Insufficient H1 data for support/resistance zones"}
+            if df_5m is None or len(df_5m) < self.BREAKOUT_LOOKBACK + 5:
+                return {"signal": "NONE", "reason": "Insufficient 5m data"}
+
+            atr = get_atr(df_1h)
+            zones = self._find_zones(df_1h, atr)
+            if not zones:
+                return {"signal": "NONE", "reason": "No qualifying support/resistance zones (need 2+ historical touches)"}
+
+            # Last CLOSED 5m candle only — same convention as every other
+            # strategy in this file, never trade off the still-forming bar.
+            price = float(df_5m["Close"].iloc[-2])
+
+            brk = self._check_breakout_retest(df_5m, zones, atr)
+            if brk is not None:
+                direction, zone, label, lo, hi = brk
+                trade = self._build_trade(direction, zone, zones, df_5m, atr, lo, hi, f"breakout+retest ({label})")
+                if trade is not None:
+                    return trade
+
+            rej = self._check_rejection(df_5m, zones, atr, price)
+            if rej is not None:
+                return rej
+
+            nearest = min(zones, key=lambda z: abs(price - z["level"]))
+            return {"signal": "NONE",
+                    "reason": f"Price ${price:.2f} not reacting at a zone yet "
+                              f"(nearest {nearest['kind']} ${nearest['level']:.2f}, {nearest['touches']} touches)"}
+        except Exception as e:
+            return {"signal": "NONE", "reason": f"Support/Resistance error: {e}"}
+
+    def _find_zones(self, df_1h, atr):
+        """Clusters H1 swing highs/lows into price zones. A zone is
+        'support' if it sits below today's price, 'resistance' if above —
+        the same level can flip role over time, exactly per spec."""
+        w = self.SWING_WINDOW
+        n = len(df_1h)
+        start = max(w, n - self.LOOKBACK)
+        highs = df_1h["High"].values
+        lows = df_1h["Low"].values
+
+        pivots = []
+        for j in range(start, n - w):
+            seg_h = highs[j - w:j + w + 1]
+            if highs[j] == max(seg_h):
+                pivots.append(float(highs[j]))
+            seg_l = lows[j - w:j + w + 1]
+            if lows[j] == min(seg_l):
+                pivots.append(float(lows[j]))
+        if not pivots:
+            return []
+
+        pivots.sort()
+        merge_dist = atr * self.ZONE_MERGE_ATR_MULT
+        clusters = [[pivots[0]]]
+        for p in pivots[1:]:
+            if p - clusters[-1][-1] <= merge_dist:
+                clusters[-1].append(p)
+            else:
+                clusters.append([p])
+
+        current_price = float(df_1h["Close"].iloc[-1])
+        zones = []
+        for cluster in clusters:
+            touches = len(cluster)
+            if touches < self.MIN_TOUCHES:
+                continue
+            level = sum(cluster) / touches
+            zones.append({
+                "level": level,
+                "touches": touches,
+                "kind": "support" if level < current_price else "resistance",
+            })
+        return zones
+
+    def _check_rejection(self, df_5m, zones, atr, price):
+        """Setup 1: price is at a zone right now and the opposing side
+        shows a confirmed loss of control."""
+        tol = atr * self.ZONE_APPROACH_ATR_MULT
+        supports = [z for z in zones if z["kind"] == "support" and abs(price - z["level"]) <= tol]
+        resistances = [z for z in zones if z["kind"] == "resistance" and abs(price - z["level"]) <= tol]
+
+        if supports:
+            zone = min(supports, key=lambda z: abs(price - z["level"]))
+            confirmed, label, lo, hi = self._detect_confirmation(df_5m, "LONG")
+            if confirmed:
+                return self._build_trade("LONG", zone, zones, df_5m, atr, lo, hi, f"rejection ({label})")
+        if resistances:
+            zone = min(resistances, key=lambda z: abs(price - z["level"]))
+            confirmed, label, lo, hi = self._detect_confirmation(df_5m, "SHORT")
+            if confirmed:
+                return self._build_trade("SHORT", zone, zones, df_5m, atr, lo, hi, f"rejection ({label})")
+        return None
+
+    def _check_breakout_retest(self, df_5m, zones, atr):
+        """Setup 2: a zone was broken by a strong, clean momentum candle,
+        price has since pulled back to retest the broken level, and a
+        fresh confirmation candle has formed in the breakout direction.
+        Confirmation must land on the most recent closed candle — same
+        single-transition convention as PDH_PDL_LIQUIDITY_RECLAIM — so
+        this only fires once per retest, not on every bar afterward."""
+        n = len(df_5m)
+        last_closed = n - 2
+        if last_closed < 1:
+            return None
+        lookback_start = max(0, last_closed - self.BREAKOUT_LOOKBACK)
+        opens, highs, lows, closes = (df_5m["Open"].values, df_5m["High"].values,
+                                       df_5m["Low"].values, df_5m["Close"].values)
+        tol = atr * self.RETEST_ATR_MULT
+
+        for zone in zones:
+            level = zone["level"]
+            brk_idx, brk_dir = None, None
+            for i in range(last_closed - 1, lookback_start, -1):
+                o, h, l, c = opens[i], highs[i], lows[i], closes[i]
+                rng = h - l
+                if rng <= 0:
+                    continue
+                body = abs(c - o)
+                if body / rng < self.BREAKOUT_BODY_PCT:
+                    continue
+                if c > o and o <= level <= c:
+                    if (h - c) / rng <= (1 - self.BREAKOUT_BODY_PCT):
+                        brk_idx, brk_dir = i, "LONG"
+                        break
+                elif c < o and c <= level <= o:
+                    if (c - l) / rng <= (1 - self.BREAKOUT_BODY_PCT):
+                        brk_idx, brk_dir = i, "SHORT"
+                        break
+            if brk_idx is None:
+                continue
+
+            retested = False
+            for i in range(brk_idx + 1, last_closed + 1):
+                if brk_dir == "LONG":
+                    if lows[i] <= level + tol:
+                        retested = True
+                else:
+                    if highs[i] >= level - tol:
+                        retested = True
+            if not retested:
+                continue
+
+            confirmed, label, lo, hi = self._detect_confirmation(df_5m, brk_dir)
+            if not confirmed:
+                continue
+            return brk_dir, zone, label, lo, hi
+        return None
+
+    def _detect_confirmation(self, df_5m, direction):
+        """Checks the last closed 5m candle (index -2) for any spec-listed
+        confirmation type, plus the surrounding bars for exhaustion / MSS /
+        volume. Returns (confirmed, label, candle_low, candle_high) so the
+        caller can use the confirmation candle's own wick for SL placement."""
+        last = df_5m.iloc[-2]
+        o, h, l, c = float(last["Open"]), float(last["High"]), float(last["Low"]), float(last["Close"])
+        rng = h - l
+        if rng <= 0:
+            return False, None, None, None
+
+        if direction == "LONG":
+            lower_wick = min(o, c) - l
+            if lower_wick / rng >= self.REJECTION_WICK_PCT:
+                return True, "bullish rejection wick / hammer", l, h
+            if c > o and (c - o) / rng >= self.IMPULSE_BODY_PCT:
+                return True, "strong bullish impulse candle", l, h
+            three = df_5m.iloc[-4:-1]
+            bear_bodies = (three["Open"] - three["Close"]).clip(lower=0).values
+            if len(bear_bodies) == 3 and bear_bodies[0] > bear_bodies[1] > bear_bodies[2] > 0:
+                return True, "selling exhaustion (shrinking bearish candles)", l, h
+            if has_displacement_candle(df_5m, "LONG"):
+                return True, "bullish displacement candle", l, h
+            prev = df_5m.iloc[-3]
+            p_o, p_c = float(prev["Open"]), float(prev["Close"])
+            if p_c < p_o and c > o and o <= p_c and c >= p_o:
+                return True, "bullish engulfing candle", l, h
+            if self._breaks_recent_swing(df_5m, "LONG"):
+                return True, "market structure shift (break of swing high)", l, h
+            if self._volume_confirmed(df_5m):
+                return True, "increased buying volume", l, h
+        else:
+            upper_wick = h - max(o, c)
+            if upper_wick / rng >= self.REJECTION_WICK_PCT:
+                return True, "bearish rejection wick / shooting star", l, h
+            if c < o and (o - c) / rng >= self.IMPULSE_BODY_PCT:
+                return True, "strong bearish impulse candle", l, h
+            three = df_5m.iloc[-4:-1]
+            bull_bodies = (three["Close"] - three["Open"]).clip(lower=0).values
+            if len(bull_bodies) == 3 and bull_bodies[0] > bull_bodies[1] > bull_bodies[2] > 0:
+                return True, "buying exhaustion (shrinking bullish candles)", l, h
+            if has_displacement_candle(df_5m, "SHORT"):
+                return True, "bearish displacement candle", l, h
+            prev = df_5m.iloc[-3]
+            p_o, p_c = float(prev["Open"]), float(prev["Close"])
+            if p_c > p_o and c < o and o >= p_c and c <= p_o:
+                return True, "bearish engulfing candle", l, h
+            if self._breaks_recent_swing(df_5m, "SHORT"):
+                return True, "market structure shift (break of swing low)", l, h
+            if self._volume_confirmed(df_5m):
+                return True, "increased selling volume", l, h
+        return False, None, None, None
+
+    def _breaks_recent_swing(self, df_5m, direction):
+        """MSS: does the last closed candle's close break the most recent
+        local swing high (LONG) / swing low (SHORT) printed before it?"""
+        w = self.SWING_WINDOW
+        n = len(df_5m)
+        last_closed = n - 2
+        if last_closed < w * 2 + 2:
+            return False
+        highs = df_5m["High"].values
+        lows = df_5m["Low"].values
+        close = float(df_5m["Close"].iloc[last_closed])
+        for j in range(last_closed - w - 1, w, -1):
+            if direction == "LONG":
+                seg = highs[j - w:j + w + 1]
+                if highs[j] == max(seg):
+                    return close > highs[j]
+            else:
+                seg = lows[j - w:j + w + 1]
+                if lows[j] == min(seg):
+                    return close < lows[j]
+        return False
+
+    def _volume_confirmed(self, df_5m, mult=1.3):
+        """Only ever checked if the data actually carries real volume —
+        never fabricated. Compares the last closed candle to the prior
+        20-bar average."""
+        if "Volume" not in df_5m.columns or len(df_5m) < 22:
+            return False
+        vols = df_5m["Volume"].values
+        avg = float(vols[-22:-2].mean())
+        if avg <= 0:
+            return False
+        return (float(vols[-2]) / avg) >= mult
+
+    def _build_trade(self, direction, zone, zones, df_5m, atr, wick_lo, wick_hi, label):
+        entry = float(df_5m["Close"].iloc[-2])
+        level = zone["level"]
+        if direction == "LONG":
+            sl_base = min(level, wick_lo) if wick_lo is not None else level
+            sl = sl_base - atr * self.SL_BUFFER_ATR_MULT
+        else:
+            sl_base = max(level, wick_hi) if wick_hi is not None else level
+            sl = sl_base + atr * self.SL_BUFFER_ATR_MULT
+        risk = abs(entry - sl)
+
+        # Same degenerate-risk floor used by AVP_MEAN_REVERSION — a wick
+        # or zone edge sitting almost exactly at entry can't be trusted as
+        # a real, tradeable risk distance.
+        min_risk = atr * self.MIN_RISK_ATR_MULT
+        if risk < min_risk:
+            sl = entry - min_risk if direction == "LONG" else entry + min_risk
+            risk = min_risk
+        if risk <= 0:
+            return None
+
+        tp = self._pick_next_zone_target(zones, direction, entry, risk)
+        rr = round(abs(tp - entry) / risk, 2)
+        return {
+            "signal": direction, "entry": entry, "sl": sl, "tp": tp, "rr": rr,
+            "reason": f"{direction} Support/Resistance {label} at ${level:.2f}, targeting ${tp:.2f}",
+        }
+
+    def _pick_next_zone_target(self, zones, direction, entry, risk):
+        """Spec: target the next real zone in the trade's direction, but
+        never accept less than the minimum 1:2 R:R — falls back to a
+        fixed 2R target if no zone clears that bar."""
+        min_dist = risk * self.MIN_RR
+        if direction == "LONG":
+            candidates = sorted(z["level"] for z in zones if z["level"] > entry)
+            for lvl in candidates:
+                if lvl - entry >= min_dist:
+                    return lvl
+            return entry + min_dist
+        else:
+            candidates = sorted((z["level"] for z in zones if z["level"] < entry), reverse=True)
+            for lvl in candidates:
+                if entry - lvl >= min_dist:
+                    return lvl
+            return entry - min_dist
+
+
 # ── Strategy Registry ────────────────────────────────────────────
 # Strategies 1-37 (the original SMC/ICT institutional set) were removed
 # at the user's explicit request — kept only the newest, most recently
@@ -731,6 +1088,7 @@ ALL_STRATEGIES = [
     EMA2050RetestStrategy(),
     PreviousDayLiquidityReclaimStrategy(),
     AnchoredVolumeProfileMeanReversionStrategy(),
+    SupportResistanceStrategy(),
 ]
 
 STRATEGY_MAP = {s.name: s for s in ALL_STRATEGIES}

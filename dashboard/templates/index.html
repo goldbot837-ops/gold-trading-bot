@@ -505,7 +505,7 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
         </div>
       </div>
       <div class="card" style="margin-top:10px">
-        <div class="ct">Strategy Library · All 3 Strategies</div>
+        <div class="ct">Strategy Library · All 4 Strategies</div>
         <table class="tbl" id="strat-lib-tbl">
           <tr><th>#</th><th>Strategy</th><th>Trades</th><th>Win%</th><th>Score</th></tr>
         </table>
@@ -1282,7 +1282,7 @@ function buildNetGraph() {
 
 function loadTermCoordinator() {
   // Uses /selector-last-decision (StrategySelectorAgent's real, still-live
-  // pick from the 3-strategy library) rather than the old /arbitration-status
+  // pick from the 4-strategy library) rather than the old /arbitration-status
   // — that fed the cross-strategy arbitrator between legacy per-cycle
   // strategies, all of which have been removed, so it would otherwise show
   // permanently frozen data.
@@ -1740,6 +1740,7 @@ var _botChart = null, _botCandleSeries = null, _botEma20Series = null, _botEma50
 var _botPdhLine = null, _botPdlLine = null;
 var _botPocLine = null, _botVahLine = null, _botValLine = null;
 var _botSlSeries = null, _botTpSeries = null, _botEntrySeries = null;
+var _botSrLines = [];
 
 function toggleChartMode() {
   var botView = document.getElementById("bot-chart-view");
@@ -1860,6 +1861,24 @@ function loadBotChart() {
         axisLabelVisible: true, title: "VAL " + d.avp_val,
       });
     }
+
+    // Support/Resistance zones — the exact clustered zones
+    // SUPPORT_RESISTANCE trades from. Price lines have no setData() to
+    // refresh in place, so remove and re-add every refresh rather than
+    // stacking duplicates as new zones form/dissolve.
+    _botSrLines.forEach(function (ln) { _botCandleSeries.removePriceLine(ln); });
+    _botSrLines = [];
+    (d.sr_zones || []).forEach(function (z) {
+      var isSupport = z.kind === "support";
+      _botSrLines.push(_botCandleSeries.createPriceLine({
+        price: z.level,
+        color: isSupport ? "#00e696" : "#ff5c5c",
+        lineWidth: 1,
+        lineStyle: LightweightCharts.LineStyle.Dotted,
+        axisLabelVisible: true,
+        title: (isSupport ? "S " : "R ") + z.level + " (" + z.touches + "x)",
+      }));
+    });
 
     // Live SL/TP box for the currently open position, if any — clamp the
     // start to the visible candle range so a trade opened before this

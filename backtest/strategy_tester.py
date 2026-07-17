@@ -46,7 +46,7 @@ adds the rest of the 16-component spec on top of it:
      real sweep of EMA_20_50_RETEST's own tunable constants against
      real data. Generalized to arbitrary strategies isn't built (only 3
      strategies exist, only one has meaningfully independent numeric
-     knobs) — would be premature abstraction for a 3-strategy library.
+     knobs) — would be premature abstraction for a 4-strategy library.
   11. Walk-Forward Testing     — walk_forward_split() splits the same
      real data chronologically into train/validate halves. Honest
      caveat: Yahoo's free tier caps 5-minute history at ~60 days, so
@@ -432,7 +432,7 @@ def optimize_ema_retest(df_5m, df_1h, df_4h, df_daily) -> dict:
     """
     Real sweep over EMA_20_50_RETEST's own tunable constants against the
     same real data every other test in this module uses. Not generalized
-    to arbitrary strategies/parameters — with only 3 strategies in the
+    to arbitrary strategies/parameters — with only 4 strategies in the
     library and just one of them having independent numeric knobs worth
     sweeping, a generic optimizer framework would be premature
     abstraction for what's actually here.
@@ -537,7 +537,7 @@ def full_report(strategy_names=None, run_monte_carlo: bool = True, run_optimizat
     """
     Full 16-component test. This is real compute (walk-forward backtest
     + Monte Carlo + a parameter sweep per strategy) — on the order of
-    1-2 minutes for all 3 strategies, not something to run synchronously
+    1-2 minutes for all 4 strategies, not something to run synchronously
     inside an HTTP request. Intended to be run via run_strategy_tester.py
     (matching the existing run_library_backtest.py CLI convention) and
     its result cached (bot_memory / a JSON file) for the dashboard to

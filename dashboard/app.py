@@ -1121,7 +1121,7 @@ def arbitration_status():
     last_arbitration in bot_memory is frozen at whatever it last held and
     will never update again. Kept only so this endpoint doesn't 404 for
     any caller still hitting it; see /selector-last-decision for the
-    real, still-live equivalent for the 3-strategy library.
+    real, still-live equivalent for the 4-strategy library.
     """
     try:
         data = safe_load_memory("last_arbitration", {})
@@ -1399,8 +1399,9 @@ def chart_data():
     setup), the previous day's high/low (the exact levels
     PDH_PDL_LIQUIDITY_RECLAIM sweeps and reclaims), the anchored volume
     profile's POC/value area (the exact levels AVP_MEAN_REVERSION targets
-    and trades from), and markers at real trade entry/exit points pulled
-    from the trades table.
+    and trades from), the clustered support/resistance zones
+    SUPPORT_RESISTANCE trades from, and markers at real trade entry/exit
+    points pulled from the trades table.
     """
     try:
         from strategies.poc_5m_candle_strategy import fetch_5m_data
@@ -1413,7 +1414,7 @@ def chart_data():
         df = fetch_5m_data()
         if df is None or df.empty:
             return jsonify({"candles": [], "ema20": [], "ema50": [], "ema200": [], "vwap": [], "pdh": None, "pdl": None,
-                            "avp_poc": None, "avp_vah": None, "avp_val": None, "markers": [], "error": "No price data available"})
+                            "avp_poc": None, "avp_vah": None, "avp_val": None, "sr_zones": [], "markers": [], "error": "No price data available"})
 
         df = df.tail(250)
         ema20 = df["Close"].ewm(span=20, adjust=False).mean()
@@ -1456,6 +1457,7 @@ def chart_data():
             pass
 
         avp_poc = avp_vah = avp_val = None
+        sr_zones = []
         try:
             df_1h = yf.download("GC=F", period="60d", interval="1h", auto_adjust=True, progress=False)
             if isinstance(df_1h.columns, pd.MultiIndex):
@@ -1475,6 +1477,14 @@ def chart_data():
                         avp_poc = profile["poc"]
                         avp_vah = profile["value_area_high"]
                         avp_val = profile["value_area_low"]
+
+                # Support/Resistance zones — the exact same zone-clustering
+                # SUPPORT_RESISTANCE trades from, reused here purely for
+                # display so the chart shows real zones, not fabricated ones.
+                from strategies.strategy_library import SupportResistanceStrategy
+                zones = SupportResistanceStrategy()._find_zones(df_1h, atr_1h)
+                sr_zones = [{"level": round(z["level"], 2), "kind": z["kind"], "touches": z["touches"]}
+                            for z in sorted(zones, key=lambda z: z["level"])]
         except Exception:
             pass
 
@@ -1546,10 +1556,10 @@ def chart_data():
         return jsonify({"candles": candles, "ema20": ema20_points, "ema50": ema50_points,
                         "ema200": ema200_points, "vwap": vwap_points,
                         "pdh": pdh, "pdl": pdl, "avp_poc": avp_poc, "avp_vah": avp_vah, "avp_val": avp_val,
-                        "markers": markers, "open_box": open_box})
+                        "sr_zones": sr_zones, "markers": markers, "open_box": open_box})
     except Exception as e:
         return jsonify({"candles": [], "ema20": [], "ema50": [], "ema200": [], "vwap": [], "pdh": None, "pdl": None,
-                        "avp_poc": None, "avp_vah": None, "avp_val": None, "markers": [], "open_box": None, "error": str(e)})
+                        "avp_poc": None, "avp_vah": None, "avp_val": None, "sr_zones": [], "markers": [], "open_box": None, "error": str(e)})
 
 @app.route("/live-pnl")
 def live_pnl():
