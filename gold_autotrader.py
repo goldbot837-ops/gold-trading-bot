@@ -1952,7 +1952,7 @@ def circuit_breaker_safe(price: float) -> tuple:
 
 
 def run_smc_agent(regime):
-    """Run the 15-agent orchestrator, which selects and executes the best of the 4-strategy institutional library."""
+    """Run the 15-agent orchestrator, which selects and executes the best of the 5-strategy institutional library."""
     if db_has_pos():
         print(f"  [SMC_AGENT] DB has open position — skipping")
         return
@@ -2143,7 +2143,7 @@ def run_once():
         # original SMA9/EMA30 + TrendFilter + HTF strategies) has been
         # removed per explicit instruction — destroy every strategy
         # except the 3 that remain in strategies/strategy_library.py.
-        # Only SMC_AGENT (the 4-strategy institutional library) runs now.
+        # Only SMC_AGENT (the 5-strategy institutional library) runs now.
         run_smc_agent(regime)
 
         report = broker.status_report()
@@ -2274,7 +2274,7 @@ def loop():
         # strategies (POC, LONDON_ASIAN_SWEEP, POC_5M, POC_SINGLE,
         # HOURLY_CONFLUENCE, EMA50_TREND, SEASONALITY,
         # SESSION_OVERLAP_BREAKOUT) every single cycle (every 5 minutes),
-        # while SMC_AGENT — the 4-strategy institutional library the user
+        # while SMC_AGENT — the 5-strategy institutional library the user
         # explicitly asked to keep — only ran once every 48 cycles via a
         # run_once() call that used to sit at the bottom of this loop:
         # once every 4 HOURS. The kept strategies were getting 48x fewer
@@ -2341,7 +2341,7 @@ def loop():
 
 if __name__ == "__main__":
     print("\n" + "="*55)
-    print("  GOLD AUTO-TRADER v5.0 — 4-STRATEGY INSTITUTIONAL LIBRARY")
+    print("  GOLD AUTO-TRADER v5.0 — 5-STRATEGY INSTITUTIONAL LIBRARY")
     print("  SMC_AGENT runs every cycle — 9/12-agent consensus, ranks and")
     print("  tries EMA_20_50_RETEST, PDH_PDL_LIQUIDITY_RECLAIM,")
     print("  AVP_MEAN_REVERSION, and SUPPORT_RESISTANCE until one has a live signal.")

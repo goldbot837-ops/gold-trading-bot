@@ -508,7 +508,7 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
         </div>
       </div>
       <div class="card" style="margin-top:10px">
-        <div class="ct">Strategy Library · All 4 Strategies</div>
+        <div class="ct">Strategy Library · All 5 Strategies</div>
         <table class="tbl" id="strat-lib-tbl">
           <tr><th>#</th><th>Strategy</th><th>Trades</th><th>Win%</th><th>Score</th></tr>
         </table>
@@ -696,7 +696,7 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
     <div class="pnl" id="pnl-signal">
       <div class="stitle">COMPOSITE TRADE SIGNAL · XAUUSD</div>
       <div style="font-size:9px;color:var(--text3);margin-bottom:10px">
-        Aggregates the 4-strategy library's live signals, News Engine's Trading Decision + market direction,
+        Aggregates the 5-strategy library's live signals, News Engine's Trading Decision + market direction,
         market structure, MTF alignment, weekly bias, COT, and DXY correlation into one call. Advisory only —
         does not place trades itself.
       </div>
@@ -1333,7 +1333,7 @@ function buildNetGraph() {
 
 function loadTermCoordinator() {
   // Uses /selector-last-decision (StrategySelectorAgent's real, still-live
-  // pick from the 4-strategy library) rather than the old /arbitration-status
+  // pick from the 5-strategy library) rather than the old /arbitration-status
   // — that fed the cross-strategy arbitrator between legacy per-cycle
   // strategies, all of which have been removed, so it would otherwise show
   // permanently frozen data.

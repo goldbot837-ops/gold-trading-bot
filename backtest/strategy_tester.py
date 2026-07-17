@@ -46,7 +46,7 @@ adds the rest of the 16-component spec on top of it:
      real sweep of EMA_20_50_RETEST's own tunable constants against
      real data. Generalized to arbitrary strategies isn't built (only 3
      strategies exist, only one has meaningfully independent numeric
-     knobs) — would be premature abstraction for a 4-strategy library.
+     knobs) — would be premature abstraction for a 5-strategy library.
   11. Walk-Forward Testing     — walk_forward_split() splits the same
      real data chronologically into train/validate halves. Honest
      caveat: Yahoo's free tier caps 5-minute history at ~60 days, so

@@ -1115,7 +1115,7 @@ def news_engine_status():
 def trade_signal():
     """
     Composite, human-readable XAUUSD trade signal — aggregates the
-    4-strategy library's live get_signal() output, the News Engine's
+    5-strategy library's live get_signal() output, the News Engine's
     Trading Decision + market direction prediction, market structure,
     multi-timeframe alignment, weekly bias, COT, and DXY correlation into
     one BUY/SELL/HOLD-style call with real reasoning. Advisory/display
@@ -1153,7 +1153,7 @@ def arbitration_status():
     last_arbitration in bot_memory is frozen at whatever it last held and
     will never update again. Kept only so this endpoint doesn't 404 for
     any caller still hitting it; see /selector-last-decision for the
-    real, still-live equivalent for the 4-strategy library.
+    real, still-live equivalent for the 5-strategy library.
     """
     try:
         data = safe_load_memory("last_arbitration", {})

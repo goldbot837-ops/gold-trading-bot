@@ -2,7 +2,7 @@
 Trade Signal Engine — composite, human-readable XAUUSD trade signal.
 
 Aggregates every real signal already available elsewhere in the bot: the
-4-strategy library's live get_signal() output, the News Engine's Trading
+5-strategy library's live get_signal() output, the News Engine's Trading
 Decision + market direction prediction, market structure bias, multi-
 timeframe alignment, weekly bias, COT positioning, and DXY correlation —
 into one composite score and a single BUY/SELL/HOLD-style classification

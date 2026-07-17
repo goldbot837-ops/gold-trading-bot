@@ -1,5 +1,5 @@
 """
-Strategy Library — 4 XAUUSD Strategies
+Strategy Library — 5 XAUUSD Strategies
 Strategies 1-37 (the original SMC/ICT institutional set) were removed
 at the user's explicit request, keeping only the most recently built
 and verified strategies. Still recoverable from git history.
@@ -1079,6 +1079,134 @@ class SupportResistanceStrategy:
             return entry - min_dist
 
 
+# ── Strategy 42: SMA18 Trend + Confirmed Swing (ported from Pine) ──
+class SMA18TrendSwingStrategy:
+    """
+    Ported from a Pine Script v6 TradingView strategy ("Inna Rosputnia 18
+    SMA Strategy"), explicitly designed to run on the DAILY chart:
+      1. Trend confirmation: the last TWO fully-closed daily candles both
+         close on the same side of an 18-period SMA of daily closes (two
+         consecutive confirmed closes above the SMA -> bullish; two below
+         -> bearish). This matches the Pine script's barstate.isconfirmed
+         gate exactly by treating df_daily.iloc[-2] as "today" (the most
+         recently closed day) and iloc[-3] as "yesterday" — df_daily's own
+         last row (iloc[-1]) is the still-forming day, the same convention
+         PreviousDayLiquidityReclaimStrategy._get_previous_day_levels
+         already uses elsewhere in this file.
+      2. A confirmed swing high/low (a 3-left/3-right fractal pivot, the
+         Pine script's ta.pivothigh/pivotlow(3,3)) anchors the stop-loss.
+         This is simply the MOST RECENT one as of the confirmed bar,
+         however far back it formed — mirrors the Pine script's persisted
+         `var float lastSwingHigh/Low` exactly, not a proximity/structure
+         gate like AVP_MEAN_REVERSION's swing check. A trend confirmation
+         with no confirmed pivot behind it yet produces no trade, same as
+         the original (`not na(lastSwingLow)` / `not na(lastSwingHigh)`).
+      3. Entry: LONG on bullish confirmation (needs a confirmed swing low
+         for the stop), SHORT on bearish confirmation (needs a confirmed
+         swing high). SL = that swing level exactly (no ATR buffer — the
+         original script uses the raw pivot price as the stop). TP = risk
+         * a fixed 3.0 R:R (RR_RATIO), matching the script's rrRatio input
+         default exactly.
+
+    Two deliberate adaptations from the original script, both because this
+    bot runs as a continuous live pipeline rather than a bar-by-bar
+    backtest — everything else is a faithful, unmodified translation:
+      - Pine's strategy.entry() fires a market order that fills at the
+        NEXT bar's open. Gold trades nearly 24/5 with no meaningful
+        "market open" gap, so — like every other strategy in this file —
+        entry is the last CLOSED 5m close (the closest live analog to
+        "price right after the signal was confirmed").
+      - Pine's own position sizing (100% of equity per trade, no
+        pyramiding) is a backtester setting, not a live risk policy — it's
+        superseded here by the bot's shared position-sizing/risk agents
+        (TPSLAgent, PositionScalingAgent, RiskAgent), the same as every
+        other strategy in this file. Only entry/SL/TP/R:R are returned;
+        sizing is not this strategy's concern.
+
+    Stateless by design, like every other strategy here: the SMA, the two
+    confirmed closes, and the last confirmed pivot are all re-derived from
+    the available daily history on every call — no persisted state, so a
+    restart can't leave it stuck.
+    """
+    name = "SMA18_TREND_SWING"
+    ideal_conditions = {
+        "regime":  ["TRENDING_UP", "TRENDING_DOWN", "RANGING"],
+        "session": ["ASIAN", "LONDON", "NEW_YORK"],   # daily-bar driven, not session-specific
+        "min_adx": 0,
+    }
+
+    SMA_LENGTH  = 18
+    PIVOT_LEFT  = 3
+    PIVOT_RIGHT = 3
+    RR_RATIO    = 3.0
+
+    def get_signal(self, df_1h, df_5m, df_4h=None, df_daily=None):
+        try:
+            min_daily_bars = self.SMA_LENGTH + self.PIVOT_LEFT + self.PIVOT_RIGHT + 3
+            if df_daily is None or len(df_daily) < min_daily_bars:
+                return {"signal": "NONE", "reason": "Insufficient daily data for 18 SMA + pivot confirmation"}
+            if df_5m is None or len(df_5m) < 2:
+                return {"signal": "NONE", "reason": "Insufficient 5m data"}
+
+            closes = df_daily["Close"]
+            sma18  = closes.rolling(self.SMA_LENGTH).mean()
+
+            curr_close, curr_sma = float(closes.iloc[-2]), float(sma18.iloc[-2])
+            prev_close, prev_sma = float(closes.iloc[-3]), float(sma18.iloc[-3])
+            if pd.isna(curr_sma) or pd.isna(prev_sma):
+                return {"signal": "NONE", "reason": "Not enough daily history for the 18 SMA yet"}
+
+            bullish_confirmed = (prev_close > prev_sma) and (curr_close > curr_sma)
+            bearish_confirmed = (prev_close < prev_sma) and (curr_close < curr_sma)
+            if not bullish_confirmed and not bearish_confirmed:
+                return {"signal": "NONE", "reason": f"No 2-close trend confirmation vs 18 SMA (${curr_sma:.2f})"}
+
+            ref_idx = len(df_daily) - 2   # the confirmed "today" bar
+            if bullish_confirmed:
+                swing_low = self._last_confirmed_pivot(df_daily, ref_idx, "low")
+                if swing_low is None:
+                    return {"signal": "NONE", "reason": "Bullish 18 SMA confirmation but no confirmed swing low to anchor SL yet"}
+                direction, sl_level = "LONG", swing_low
+            else:
+                swing_high = self._last_confirmed_pivot(df_daily, ref_idx, "high")
+                if swing_high is None:
+                    return {"signal": "NONE", "reason": "Bearish 18 SMA confirmation but no confirmed swing high to anchor SL yet"}
+                direction, sl_level = "SHORT", swing_high
+
+            entry = float(df_5m["Close"].iloc[-2])
+            sl    = sl_level
+            risk  = abs(entry - sl)
+            if risk <= 0:
+                return {"signal": "NONE", "reason": "Degenerate SL distance (swing level at/through current price)"}
+            tp = entry + risk * self.RR_RATIO if direction == "LONG" else entry - risk * self.RR_RATIO
+
+            return {
+                "signal": direction, "entry": entry, "sl": sl, "tp": tp, "rr": self.RR_RATIO,
+                "reason": f"{direction} 18 SMA trend confirmed (2 closes {'above' if direction == 'LONG' else 'below'} "
+                          f"${curr_sma:.2f}) + confirmed swing {'low' if direction == 'LONG' else 'high'} at ${sl_level:.2f}",
+            }
+        except Exception as e:
+            return {"signal": "NONE", "reason": f"SMA18 trend/swing error: {e}"}
+
+    def _last_confirmed_pivot(self, df_daily, ref_idx, kind):
+        """Most recent confirmed swing high/low as of ref_idx (inclusive),
+        however far back it formed — mirrors the Pine script's persisted
+        `var float lastSwingHigh/Low` rather than a proximity/recency gate."""
+        highs = df_daily["High"].values
+        lows  = df_daily["Low"].values
+        left, right = self.PIVOT_LEFT, self.PIVOT_RIGHT
+        for j in range(ref_idx - right, left - 1, -1):
+            if kind == "high":
+                seg = highs[j - left:j + right + 1]
+                if len(seg) == left + right + 1 and highs[j] == max(seg):
+                    return float(highs[j])
+            else:
+                seg = lows[j - left:j + right + 1]
+                if len(seg) == left + right + 1 and lows[j] == min(seg):
+                    return float(lows[j])
+        return None
+
+
 # ── Strategy Registry ────────────────────────────────────────────
 # Strategies 1-37 (the original SMC/ICT institutional set) were removed
 # at the user's explicit request — kept only the newest, most recently
@@ -1089,6 +1217,7 @@ ALL_STRATEGIES = [
     PreviousDayLiquidityReclaimStrategy(),
     AnchoredVolumeProfileMeanReversionStrategy(),
     SupportResistanceStrategy(),
+    SMA18TrendSwingStrategy(),
 ]
 
 STRATEGY_MAP = {s.name: s for s in ALL_STRATEGIES}
