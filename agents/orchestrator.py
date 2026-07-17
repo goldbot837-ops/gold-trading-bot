@@ -38,6 +38,7 @@ from agents.session_personality import SessionPersonalityAgent
 from agents.trade_narrator import TradeNarratorAgent
 from agents.false_signal_detector import FalseSignalDetectorAgent
 from agents.market_intuition import MarketIntuitionAgent
+from agents.news_engine import NewsEngineAgent
 
 
 class Orchestrator:
@@ -69,6 +70,7 @@ class Orchestrator:
         self.trade_narrator       = TradeNarratorAgent()
         self.false_signal_detector = FalseSignalDetectorAgent()
         self.market_intuition     = MarketIntuitionAgent()
+        self.news_engine          = NewsEngineAgent()
 
     def _safe_result(self, future, default, label):
         try:
@@ -420,6 +422,7 @@ class Orchestrator:
             h_false_sig  = hpool.submit(self.false_signal_detector.analyze, signal["entry"], df_5m, atr_5m)
             h_intuition  = hpool.submit(self.market_intuition.analyze, df_5m, direction)
             h_reflection = hpool.submit(self.self_reflection.maybe_generate)
+            h_news_engine = hpool.submit(self.news_engine.full_report, df_1h, df_5m)
 
             emotional   = self._safe_result(h_emotional, {"state": "NORMAL", "size_multiplier": 1.0, "min_consensus_required": 9, "trade_allowed": True, "reason": "error default"}, "EmotionalDiscipline")
             risk_pers   = self._safe_result(h_risk_pers, {"mode": "NORMAL", "size_multiplier": 1.0, "trade_allowed": True, "reason": "error default"}, "RiskPersonality")
@@ -429,6 +432,7 @@ class Orchestrator:
             false_signal = self._safe_result(h_false_sig, {"false_signal_score": 0, "action": "CLEAR", "size_multiplier": 1.0, "reason": "error default"}, "FalseSignalDetector")
             intuition   = self._safe_result(h_intuition, {"composite_score": 0, "reason": "error default"}, "MarketIntuition")
             reflection  = self._safe_result(h_reflection, {"generated": False}, "SelfReflection")
+            news_engine_report = self._safe_result(h_news_engine, {"trading_decision": {"action": "TRADE_NORMALLY", "reason": "error default"}}, "NewsEngine")
 
         print(f"  [EmotionalDiscipline] State={emotional['state']} | Size={emotional['size_multiplier']}x | {emotional['reason']}")
         print(f"  [RiskPersonality]     Mode={risk_pers['mode']} | {risk_pers['reason']}")
@@ -439,6 +443,8 @@ class Orchestrator:
         print(f"  [MarketIntuition]     Composite={intuition['composite_score']:+d} | {intuition['reason']}")
         if reflection.get("generated"):
             print(f"  [SelfReflection]      Daily report generated for {reflection['report']['date']} — {reflection['report']['win_rate']}% WR, ${reflection['report']['total_pnl']:+.2f}")
+        news_decision = news_engine_report.get("trading_decision", {"action": "TRADE_NORMALLY", "reason": "no report"})
+        print(f"  [NewsEngine]          {news_decision['action']} — {news_decision['reason']}")
 
         # Conviction scorer combines consensus + quality + historical win
         # rate + inter-market alignment into a single 1-10 score. Only
@@ -464,11 +470,19 @@ class Orchestrator:
             return {"action": "SKIP", "reason": f"FalseSignalDetector: {false_signal['reason']}",
                     "agents": {"false_signal": false_signal}}
 
+        # News Engine's Trading Decision Module (module 14 of the news
+        # engine spec) — real gate on top of everything else, driven by
+        # the calendar/geopolitical/volatility/fear checks that just ran.
+        if news_decision["action"] in ("EMERGENCY_STOP", "PAUSE_NEW_ENTRIES", "MANAGE_EXISTING_ONLY"):
+            return {"action": "SKIP", "reason": f"NewsEngine: {news_decision['action']} — {news_decision['reason']}",
+                    "agents": {"news_engine": news_decision}}
+        news_engine_size_mult = 0.5 if news_decision["action"] == "REDUCE_SIZE" else 1.0
+
         # Combine every humanoid-layer size multiplier with the existing
         # quality/confidence-adjusted lot size from above.
         combined_size_mult = (conviction["size_multiplier"] * emotional["size_multiplier"] *
                                risk_pers["size_multiplier"] * session_pers["size_multiplier"] *
-                               false_signal["size_multiplier"])
+                               false_signal["size_multiplier"] * news_engine_size_mult)
         final_lot = round(final_lot * combined_size_mult, 4)
         final_lot = max(0.01, final_lot)
         print(f"  [Orchestrator] Humanoid-layer size multiplier applied: {combined_size_mult:.2f}x -> final lot {final_lot}")
@@ -512,7 +526,7 @@ class Orchestrator:
                 "market_memory": mkt_memory, "inter_market": inter_market,
                 "session_personality": session_pers, "false_signal": false_signal,
                 "intuition": intuition, "conviction": conviction, "narrative": narrative,
-                "real_session": real_session,
+                "real_session": real_session, "news_engine": news_decision,
             }
         }
         try:

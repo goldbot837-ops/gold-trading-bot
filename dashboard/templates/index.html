@@ -581,44 +581,66 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
     <!-- NEWS PANEL -->
     <div class="pnl" id="pnl-news">
       <div class="stitle">NEWS INTELLIGENCE TERMINAL</div>
-      <div class="g3" style="margin-bottom:10px">
-        <div class="card">
-          <div class="ct">Overall Sentiment</div>
-          <div class="mv neg" id="news-bias">BEARISH</div>
-          <div class="ms" id="news-conf">Gold down today</div>
-        </div>
-        <div class="card">
-          <div class="ct">DXY Impact</div>
-          <div class="mv neg" id="news-change">STRONG USD</div>
-          <div class="ms" id="news-price-ctx">Dollar strengthening</div>
-        </div>
-        <div class="card">
-          <div class="ct">News Guard</div>
-          <div class="mv pos" id="news-safe">ACTIVE</div>
-          <div class="ms" id="news-safe-reason">Fail-closed mode</div>
-        </div>
+      <div class="card" style="margin-bottom:10px;border-width:1.5px" id="ne-decision-card">
+        <div class="ct">Trading Decision Engine</div>
+        <div id="ne-decision">Loading...</div>
       </div>
-      <div class="g2">
-        <div>
-          <div class="stitle" style="font-size:8px">UPCOMING HIGH-IMPACT USD EVENTS</div>
-          <div id="news-events">
-            <div class="newsitem" style="border-color:var(--red)">
-              <div class="lt">HIGH IMPACT · USD</div>
-              <div style="font-size:10px;color:var(--text);margin-top:2px">Loading upcoming events...</div>
-              <div style="font-size:9px;color:var(--text3);margin-top:2px">Fetching from ForexFactory...</div>
-            </div>
-          </div>
+      <div class="dashgrid">
+        <div class="tpanel">
+          <div class="phdr"><i class="ti ti-calendar-event"></i><b>Economic Calendar</b></div>
+          <div id="ne-calendar" style="font-size:9px;color:var(--text3);overflow:auto;max-height:220px">Loading...</div>
         </div>
-        <div>
-          <div class="stitle" style="font-size:8px">MARKET CONTEXT</div>
-          <div class="card" style="margin-bottom:8px">
-            <div style="font-size:9px;color:var(--text3);margin-bottom:4px">Gold Price Action</div>
-            <div style="font-size:9px;color:var(--text2);line-height:1.6" id="news-context">Gold is 7.8% below EMA50 with ADX at 31.6 — strong TRENDING_DOWN confirmed. DXY strengthening adds bearish pressure on gold. Weekly BSL swept — targeting SSL around $3,960.</div>
-          </div>
-          <div class="card">
-            <div style="font-size:9px;color:var(--text3);margin-bottom:4px">News Guard Status</div>
-            <div style="font-size:9px;color:var(--text2)" id="news-guard-status">Active · Fail-closed mode · 110 events loaded</div>
-          </div>
+        <div class="tpanel">
+          <div class="phdr"><i class="ti ti-building-bank"></i><b>Central Bank Module</b></div>
+          <div id="ne-central-banks" style="font-size:9px;color:var(--text3);overflow:auto;max-height:220px">Loading...</div>
+        </div>
+        <div class="tpanel">
+          <div class="phdr"><i class="ti ti-currency-dollar"></i><b>USD Strength</b></div>
+          <div id="ne-usd" style="font-size:9px;color:var(--text3)">Loading...</div>
+        </div>
+        <div class="tpanel">
+          <div class="phdr"><i class="ti ti-percentage"></i><b>Bond Market</b></div>
+          <div id="ne-bonds" style="font-size:9px;color:var(--text3)">Loading...</div>
+        </div>
+        <div class="tpanel">
+          <div class="phdr"><i class="ti ti-world"></i><b>Geopolitical Risk</b></div>
+          <div id="ne-geo" style="font-size:9px;color:var(--text3);overflow:auto;max-height:200px">Loading...</div>
+        </div>
+        <div class="tpanel">
+          <div class="phdr"><i class="ti ti-barrel"></i><b>Commodity Module</b></div>
+          <div id="ne-commodities" style="font-size:9px;color:var(--text3)">Loading...</div>
+        </div>
+        <div class="tpanel">
+          <div class="phdr"><i class="ti ti-chart-line"></i><b>Equity Market</b></div>
+          <div id="ne-equities" style="font-size:9px;color:var(--text3)">Loading...</div>
+        </div>
+        <div class="tpanel">
+          <div class="phdr"><i class="ti ti-alert-triangle"></i><b>Market Fear (VIX)</b></div>
+          <div id="ne-fear" style="font-size:9px;color:var(--text3)">Loading...</div>
+        </div>
+        <div class="tpanel">
+          <div class="phdr"><i class="ti ti-coin"></i><b>Gold Market (COT)</b></div>
+          <div id="ne-gold" style="font-size:9px;color:var(--text3)">Loading...</div>
+        </div>
+        <div class="tpanel">
+          <div class="phdr"><i class="ti ti-clock"></i><b>Liquidity Module</b></div>
+          <div id="ne-liquidity" style="font-size:9px;color:var(--text3)">Loading...</div>
+        </div>
+        <div class="tpanel">
+          <div class="phdr"><i class="ti ti-wave-square"></i><b>Volatility Module</b></div>
+          <div id="ne-volatility" style="font-size:9px;color:var(--text3)">Loading...</div>
+        </div>
+        <div class="tpanel">
+          <div class="phdr"><i class="ti ti-mood-neutral"></i><b>Sentiment Module</b></div>
+          <div id="ne-sentiment" style="font-size:9px;color:var(--text3);overflow:auto;max-height:200px">Loading...</div>
+        </div>
+        <div class="tpanel">
+          <div class="phdr"><i class="ti ti-bolt"></i><b>Breaking News</b></div>
+          <div id="ne-breaking" style="font-size:9px;color:var(--text3);overflow:auto;max-height:200px">Loading...</div>
+        </div>
+        <div class="tpanel">
+          <div class="phdr"><i class="ti ti-shield"></i><b>News Guard</b></div>
+          <div id="ne-newsguard" style="font-size:9px;color:var(--text3)">Loading...</div>
         </div>
       </div>
     </div>
@@ -836,6 +858,7 @@ function sp(name, el) {
   el.classList.add("on");
   if (name==="agents") { buildAgents(); loadAgents(); loadMonitor(); loadSharedKnowledge(); loadDataQuality(); }
   if (name==="market") { loadMarketPanel(); }
+  if (name==="news") { loadNewsEngine(); }
   if (name==="chart") { loadBotChart(); }
   if (name==="strat") { loadStratStatus(); loadTuneRecs(); loadProbeStatus(); loadSelfRules(); loadStrategyLibrary(); loadArbitrationStatus(); loadSelectorLast(); loadTPSLStatus(); loadTradeManagerStatus(); loadTradeRationale(); }
   if (name==="brain") { loadLessons(); loadMLReadiness(); loadPerformanceMetrics(); }
@@ -1043,18 +1066,23 @@ function loadSummary() {
 
 // ── Terminal dashboard: Agent 1 (Macro Sentiment) ──────────────────
 function loadTermNews() {
-  fetch("/news-status").then(function(r){return r.json()}).then(function(d){
-    var itemsEl=document.getElementById("t-news-items");
-    var events=d.upcoming_events||[];
-    if(itemsEl){
-      if(!events.length){
-        itemsEl.innerHTML="<div style='padding:4px 0;color:var(--text3)'>No high-impact USD events in the next 48h</div>";
-      } else {
-        itemsEl.innerHTML=events.map(function(e){
-          return "<div style='padding:3px 0;border-bottom:1px solid var(--border)'><span class='bdg br' style='margin-right:5px'>HIGH</span>"+e.title+" · "+e.time+"</div>";
-        }).join("");
-      }
+  fetch("/news-engine-status").then(function(r){return r.json()}).then(function(d){
+    var itemsEl=document.getElementById("t-news-items"); if(!itemsEl) return;
+    var sent=(d.sentiment||{}).classifications||[];
+    if(!sent.length){
+      itemsEl.innerHTML="<div style='padding:4px 0;color:var(--text3)'>"+
+        (d.geopolitical_risk&&d.geopolitical_risk.reason==="MARKETAUX_API_KEY not configured"?
+         "News feed not configured":"No recent real gold-market headlines in the last 48h")+"</div>";
+      return;
     }
+    itemsEl.innerHTML=sent.map(function(a){
+      var tagCol = a.tags.indexOf("GOLD_BULLISH")>=0?"bg":a.tags.indexOf("GOLD_BEARISH")>=0?"br":"bc";
+      var tagTxt = a.tags.length?a.tags[0]:"NEWS";
+      return "<div style='padding:3px 0;border-bottom:1px solid var(--border)'><span class='bdg "+tagCol+"' style='margin-right:5px'>"+tagTxt+"</span>"+a.title+"</div>";
+    }).join("");
+  }).catch(function(){});
+
+  fetch("/news-status").then(function(r){return r.json()}).then(function(d){
     var news=d.news||{};
     var bias=news.bias||"NEUTRAL";
     var biasEl=document.getElementById("t-news-bias");
@@ -1473,12 +1501,19 @@ function loadTermAlertsFeed() {
 }
 
 function loadTermEconCalendar() {
-  fetch("/news-status").then(function(r){return r.json()}).then(function(d){
+  fetch("/news-engine-status").then(function(r){return r.json()}).then(function(d){
     var el=document.getElementById("t-econ-detail"); if(!el) return;
-    var events=d.upcoming_events||[];
-    if(!events.length){ el.innerHTML="<div style='color:var(--text3)'>No high-impact USD events in the next 48h</div>"; return; }
-    el.innerHTML=events.map(function(e){
-      return "<div class='newsitem'><span class='bdg br' style='margin-right:5px'>HIGH</span>"+e.title+"<div style='margin-top:2px;color:var(--text3)'>"+e.time+"</div></div>";
+    var cal=d.economic_calendar||{};
+    var cats=cal.categories||{};
+    var all=[];
+    Object.keys(cats).forEach(function(c){ (cats[c]||[]).forEach(function(e){ e._cat=c; all.push(e); }); });
+    (cal.other||[]).forEach(function(e){ e._cat="Other"; all.push(e); });
+    all.sort(function(a,b){ return a.time<b.time?-1:1; });
+    if(!all.length){ el.innerHTML="<div style='color:var(--text3)'>No medium/high-impact USD events in the next "+(cal.window_days||7)+" days</div>"; return; }
+    el.innerHTML=all.slice(0,8).map(function(e){
+      var badge=e.impact==="High"?"br":"bo";
+      return "<div class='newsitem'><span class='bdg "+badge+"' style='margin-right:5px'>"+(e.impact||"").toUpperCase()+"</span>"+e.title+
+        "<div style='margin-top:2px;color:var(--text3)'>"+e._cat+" &middot; "+e.time+"</div></div>";
     }).join("");
   }).catch(function(){});
 }
@@ -1800,6 +1835,155 @@ function loadBotChart() {
       if (botView && botView.style.display !== "none") loadBotChart();
     }, 30000);
   }
+}
+
+var DECISION_STYLE = {
+  TRADE_NORMALLY: ["bg", "var(--green)"], REDUCE_SIZE: ["bo", "var(--gold)"],
+  PAUSE_NEW_ENTRIES: ["bo", "var(--gold)"], MANAGE_EXISTING_ONLY: ["br", "var(--red)"],
+  EMERGENCY_STOP: ["br", "var(--red)"],
+};
+
+function chgSpan(chg) {
+  if (chg == null) return "<span style='color:var(--text3)'>--</span>";
+  var cls = chg > 0 ? "pos" : chg < 0 ? "neg" : "neu";
+  return "<span class='" + cls + "'>" + (chg >= 0 ? "+" : "") + chg + "%/1h</span>";
+}
+
+function loadNewsEngine() {
+  fetch("/news-engine-status").then(function(r){return r.json()}).then(function(d){
+    if(d.error){
+      var dc=document.getElementById("ne-decision"); if(dc) dc.innerHTML="<div style='color:var(--text3)'>News engine error: "+d.error+"</div>";
+      return;
+    }
+    // Trading Decision
+    var dec=d.trading_decision||{};
+    var style=DECISION_STYLE[dec.action]||["bc","var(--cyan)"];
+    var dc=document.getElementById("ne-decision");
+    if(dc) dc.innerHTML="<span class='bdg "+style[0]+"' style='font-size:11px;padding:4px 10px'>"+(dec.action||"--").replace(/_/g," ")+"</span>"+
+      "<div style='margin-top:6px;font-size:9px;color:var(--text3)'>"+(dec.reason||"")+"</div>";
+
+    // Economic Calendar
+    var cal=d.economic_calendar||{}, cats=cal.categories||{};
+    var all=[];
+    Object.keys(cats).forEach(function(c){ (cats[c]||[]).forEach(function(e){ e._cat=c; all.push(e); }); });
+    (cal.other||[]).forEach(function(e){ e._cat="Other"; all.push(e); });
+    all.sort(function(a,b){ return a.time<b.time?-1:1; });
+    var calEl=document.getElementById("ne-calendar");
+    if(calEl) calEl.innerHTML = all.length ? all.map(function(e){
+      var badge=e.impact==="High"?"br":"bo";
+      var fc = (e.forecast||e.previous) ? ("<div style='color:var(--text3)'>Forecast: "+(e.forecast||"--")+" &middot; Previous: "+(e.previous||"--")+"</div>") : "";
+      return "<div class='newsitem'><span class='bdg "+badge+"' style='margin-right:5px'>"+(e.impact||"").toUpperCase()+"</span>"+e.title+
+        "<div style='margin-top:2px;color:var(--text3)'>"+e._cat+" &middot; "+e.time+"</div>"+fc+"</div>";
+    }).join("") : "<div style='color:var(--text3)'>No medium/high-impact USD events in the next "+(cal.window_days||7)+" days</div>";
+
+    // Central Bank Module
+    var cb=d.central_banks||{}, banks=cb.banks||{};
+    var cbEl=document.getElementById("ne-central-banks");
+    if(cbEl){
+      var bankNames=Object.keys(banks);
+      cbEl.innerHTML = bankNames.length ? bankNames.map(function(bn){
+        return "<div style='margin-bottom:6px'><b style='color:var(--cyan)'>"+bn+"</b>"+
+          banks[bn].map(function(e){ return "<div style='margin-top:2px'>"+e.title+" <span style='color:var(--text3)'>&middot; "+e.time+"</span></div>"; }).join("")+"</div>";
+      }).join("") : "<div style='color:var(--text3)'>No central bank events in the next 7 days</div>";
+    }
+
+    // USD Strength
+    var usd=d.usd_strength||{};
+    var usdEl=document.getElementById("ne-usd");
+    if(usdEl) usdEl.innerHTML="<div class='mv' style='font-size:16px'>"+(usd.price!=null?usd.price:"--")+"</div>"+
+      "<div style='margin-top:4px'>"+chgSpan(usd.change_1h_pct)+" &middot; <b>"+(usd.momentum||"--")+"</b></div>"+
+      "<div style='margin-top:4px;color:var(--text3)'>"+(usd.reason||"")+"</div>";
+
+    // Bond Market
+    var bonds=d.bond_market||{};
+    var bondsEl=document.getElementById("ne-bonds");
+    if(bondsEl) bondsEl.innerHTML=["us5y","us10y","us30y"].map(function(k){
+      var b=bonds[k]||{};
+      var lbl=k==="us5y"?"5Y":k==="us10y"?"10Y":"30Y";
+      return "<div style='display:flex;justify-content:space-between;padding:2px 0'><span style='color:var(--text3)'>"+lbl+"</span><span>"+(b.price!=null?b.price+"%":"--")+" "+chgSpan(b.change_1h_pct)+"</span></div>";
+    }).join("")+"<div style='margin-top:4px;color:var(--text3)'>"+(bonds.note||"")+"</div>";
+
+    // Geopolitical Risk
+    var geo=d.geopolitical_risk||{};
+    var geoEl=document.getElementById("ne-geo");
+    if(geoEl){
+      var riskCol=geo.risk_level==="HIGH"?"br":geo.risk_level==="ELEVATED"?"bo":"bg";
+      var html="<span class='bdg "+riskCol+"'>"+(geo.risk_level||"--")+"</span>";
+      if(geo.reason) html+="<div style='margin-top:4px;color:var(--text3)'>"+geo.reason+"</div>";
+      (geo.flagged||[]).forEach(function(f){
+        html+="<div class='newsitem' style='margin-top:6px'>"+f.title+"<div style='margin-top:2px;color:var(--gold)'>matched: "+f.matched.join(", ")+"</div></div>";
+      });
+      geoEl.innerHTML=html;
+    }
+
+    // Commodity Module
+    var com=d.commodities||{};
+    var comEl=document.getElementById("ne-commodities");
+    if(comEl) comEl.innerHTML=["wti","brent","silver","copper","platinum","palladium"].map(function(k){
+      var c=com[k]||{};
+      return "<div style='display:flex;justify-content:space-between;padding:2px 0'><span style='color:var(--text3)'>"+k.toUpperCase()+"</span><span>"+(c.price!=null?"$"+c.price:"--")+" "+chgSpan(c.change_1h_pct)+"</span></div>";
+    }).join("");
+
+    // Equity Market
+    var eq=d.equities||{};
+    var eqEl=document.getElementById("ne-equities");
+    if(eqEl) eqEl.innerHTML=["sp500","nasdaq","dow","nikkei","hangseng"].map(function(k){
+      var e=eq[k]||{};
+      return "<div style='display:flex;justify-content:space-between;padding:2px 0'><span style='color:var(--text3)'>"+k.toUpperCase()+"</span><span>"+(e.price!=null?e.price:"--")+" "+chgSpan(e.change_1h_pct)+"</span></div>";
+    }).join("");
+
+    // Market Fear
+    var fear=d.market_fear||{};
+    var fearEl=document.getElementById("ne-fear");
+    if(fearEl){
+      var fCol=fear.regime==="ELEVATED"?"var(--red)":fear.regime==="CALM"?"var(--green)":"var(--cyan)";
+      fearEl.innerHTML="<div class='mv' style='font-size:16px;color:"+fCol+"'>"+(fear.vix!=null?fear.vix:"--")+"</div>"+
+        "<div style='margin-top:4px'>"+chgSpan(fear.change_1h_pct)+" &middot; <b style='color:"+fCol+"'>"+(fear.regime||"--")+"</b></div>"+
+        "<div style='margin-top:4px;color:var(--text3)'>"+(fear.note||"")+"</div>";
+    }
+
+    // Gold Market (COT)
+    var gold=d.gold_market||{}, cot=gold.comex_positioning||{};
+    var goldEl=document.getElementById("ne-gold");
+    if(goldEl) goldEl.innerHTML="<div><b class='"+(cot.bias==="BULLISH"?"pos":cot.bias==="BEARISH"?"neg":"neu")+"'>"+(cot.bias||"--")+"</b></div>"+
+      "<div style='margin-top:4px;color:var(--text3)'>"+(cot.reason||"")+"</div>"+
+      "<div style='margin-top:6px;color:var(--text3)'>"+(gold.note||"")+"</div>";
+
+    // Liquidity
+    var liq=d.liquidity||{};
+    var liqEl=document.getElementById("ne-liquidity");
+    if(liqEl) liqEl.innerHTML="<div class='mv' style='font-size:15px;color:var(--cyan)'>"+(liq.session||"--")+"</div>"+
+      "<div style='margin-top:4px;color:var(--text3)'>"+(liq.reason||"")+"</div>"+
+      (liq.asian_range_high?"<div style='margin-top:6px'>Asian Range: $"+liq.asian_range_low+" - $"+liq.asian_range_high+"</div>":"");
+
+    // Volatility
+    var vol=d.volatility||{};
+    var volEl=document.getElementById("ne-volatility");
+    if(volEl) volEl.innerHTML="<div style='display:flex;justify-content:space-between'><span style='color:var(--text3)'>ATR</span><span>"+(vol.atr!=null?"$"+vol.atr:"--")+"</span></div>"+
+      "<div style='display:flex;justify-content:space-between;margin-top:2px'><span style='color:var(--text3)'>ADX</span><span>"+(vol.adx!=null?vol.adx:"--")+"</span></div>"+
+      "<div style='margin-top:6px'>"+(vol.atr_spike?"<span class='bdg br'>ATR SPIKE</span>":"<span class='bdg bg'>NORMAL</span>")+"</div>"+
+      "<div style='margin-top:4px;color:var(--text3)'>"+(vol.reason||"")+"</div>";
+
+    // Sentiment
+    var sent=(d.sentiment||{}).classifications||[];
+    var sentEl=document.getElementById("ne-sentiment");
+    if(sentEl) sentEl.innerHTML = sent.length ? sent.map(function(a){
+      return "<div class='newsitem'>"+a.title+"<div style='margin-top:2px'>"+(a.tags||[]).map(function(t){return "<span class='bdg bc' style='margin-right:3px'>"+t+"</span>";}).join("")+"</div></div>";
+    }).join("") : "<div style='color:var(--text3)'>"+(d.sentiment&&d.sentiment.reason||"No classified headlines")+"</div>";
+
+    // Breaking News
+    var breaking=(d.breaking_news||{}).alerts||[];
+    var brEl=document.getElementById("ne-breaking");
+    if(brEl) brEl.innerHTML = breaking.length ? breaking.map(function(a){
+      return "<div class='newsitem' style='border-color:var(--red)'>"+a.title+"<div style='margin-top:2px;color:var(--text3)'>"+a.age_hours+"h ago &middot; "+a.source+"</div></div>";
+    }).join("") : "<div style='color:var(--text3)'>"+(d.breaking_news&&d.breaking_news.reason||"No breaking news in the last 6h")+"</div>";
+  }).catch(function(){});
+
+  fetch("/news-status").then(function(r){return r.json()}).then(function(d){
+    var ngEl=document.getElementById("ne-newsguard");
+    if(ngEl) ngEl.innerHTML="<span class='bdg "+(d.blackout?"br":"bg")+"'>"+(d.blackout?"BLOCKED":"CLEAR")+"</span>"+
+      "<div style='margin-top:6px;color:var(--text3)'>"+(d.blackout_reason||"No active news blackout")+"</div>";
+  }).catch(function(){});
 }
 
 function loadMarketPanel() {

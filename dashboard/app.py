@@ -1080,6 +1080,27 @@ def news_status():
     except Exception as e:
         return jsonify({"news": {}, "upcoming_events": [], "error": str(e)})
 
+@app.route("/news-engine-status")
+def news_engine_status():
+    """
+    Real, combined market-intelligence report from NewsEngineAgent's 13
+    data modules (economic calendar, USD strength, bond market, central
+    banks, geopolitical risk, commodities, equities, market fear, gold
+    market/COT, liquidity, volatility, sentiment, breaking news) plus the
+    Trading Decision Engine's real recommendation. Cached internally by
+    the agent (10-20 min per module) — this endpoint itself does no
+    additional caching.
+    """
+    try:
+        from agents.news_engine import NewsEngineAgent
+        from gold_autotrader import get_h1_resilient, fetch_5m_data
+        df_1h = get_h1_resilient()
+        df_5m = fetch_5m_data()
+        report = NewsEngineAgent().full_report(df_1h, df_5m)
+        return jsonify(report)
+    except Exception as e:
+        return jsonify({"error": str(e)})
+
 @app.route("/arbitration-status")
 def arbitration_status():
     """
