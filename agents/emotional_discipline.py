@@ -31,8 +31,16 @@ class EmotionalDisciplineAgent:
 
     def analyze(self, portfolio_value: float) -> dict:
         try:
+            # Scoped to trades opened by the current strategy-selector
+            # pipeline only (market_conditions.via_strategy_selector=True) —
+            # otherwise a loss streak from strategies since removed from the
+            # library (found live during a full-bot audit: 10 straight
+            # legacy-strategy losses) permanently locks the brand-new
+            # library into PROTECTED state (12/12 consensus required, 0.5x
+            # size) before it has traded even once on its own merits.
             trades = get_all_trades()
-            closed = [t for t in trades if t.get("pnl") is not None and t.get("close_time")]
+            closed = [t for t in trades if t.get("pnl") is not None and t.get("close_time")
+                      and (t.get("market_conditions") or {}).get("via_strategy_selector")]
             closed.sort(key=lambda t: str(t["close_time"]), reverse=True)
 
             if not closed:

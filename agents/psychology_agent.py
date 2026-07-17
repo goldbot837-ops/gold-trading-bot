@@ -31,10 +31,19 @@ class PsychologyAgent:
             conn = get_conn()
             cur = conn.cursor()
 
-            # Get recent trade outcomes
+            # Get recent trade outcomes — scoped to trades opened by the
+            # current strategy-selector pipeline (via_strategy_selector=true
+            # in market_conditions) only. Without this filter, a streak of
+            # losses from strategies deleted from the library (e.g. the old
+            # 27-strategy SMC/ICT set) would keep the brand-new library
+            # locked in PROTECTED state (min R:R 3.0, 0.25x size) forever,
+            # even with zero trades of its own on record — real bug found
+            # during the full-bot audit: 10 "consecutive losses" were 100%
+            # legacy-strategy trades, none from the current library.
             cur.execute("""
                 SELECT pnl FROM trades
                 WHERE close_price IS NOT NULL AND pnl IS NOT NULL
+                  AND market_conditions->>'via_strategy_selector' = 'true'
                 ORDER BY id DESC LIMIT 10
             """)
             recent = [r[0] for r in cur.fetchall()]
