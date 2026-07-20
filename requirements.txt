@@ -9,3 +9,4 @@ httpx
 schedule
 python-dotenv
 metaapi-cloud-sdk
+tradingview-ta

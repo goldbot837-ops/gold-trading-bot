@@ -43,6 +43,7 @@ class TradeSignalEngine:
         volume      = snapshot.get("volume", {}) or {}
         mtf         = snapshot.get("mtf", {}) or {}
         cot         = snapshot.get("cot", {}) or {}
+        tv_ta       = snapshot.get("tradingview_ta", {}) or {}
         snapshot_time = snapshot.get("time")
 
         # Fresh per-strategy signals — the single highest-quality input,
@@ -115,6 +116,15 @@ class TradeSignalEngine:
         elif cbias == "BEARISH":
             score -= 10; votes.append(-1); factors.append("COT: large speculators net short / building shorts")
 
+        tv_bias = tv_ta.get("bias")
+        if tv_ta.get("available") and tv_bias in ("BULLISH", "BEARISH"):
+            if tv_bias == "BULLISH":
+                score += 10; votes.append(1)
+            else:
+                score -= 10; votes.append(-1)
+            factors.append(f"TradingView TA: {tv_ta.get('primary_recommendation')} "
+                            f"({tv_ta.get('agreement', '')})")
+
         dxy_bias = correlation.get("dxy_bias")
         if dxy_bias == "WEAK_USD":
             score += 10; votes.append(1); factors.append("USD weakening — supportive for gold")
@@ -181,5 +191,6 @@ class TradeSignalEngine:
             "strategy_signals": strategy_signals,
             "news_trading_decision": trading_decision,
             "market_direction_prediction": direction_pred,
+            "tradingview_ta": tv_ta,
             "agent_snapshot_time": snapshot_time,
         }

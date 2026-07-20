@@ -26,6 +26,7 @@ from agents.quality_scorer import TradeQualityScorer
 from agents.strategy_selector_agent import StrategySelectorAgent
 from agents.cot_agent import COTAgent
 from agents.tpsl_agent import TPSLAgent
+from agents.tradingview_ta_agent import TradingViewTAAgent
 
 # Humanoid intelligence layers (10) — advisory/gating layers that run
 # after the core agent consensus already approved a candidate signal.
@@ -59,6 +60,7 @@ class Orchestrator:
         self.strategy_selector    = StrategySelectorAgent()
         self.cot_agent            = COTAgent()
         self.tpsl_agent           = TPSLAgent()
+        self.tradingview_ta_agent = TradingViewTAAgent()
 
         # Humanoid intelligence layers
         self.emotional_discipline = EmotionalDisciplineAgent()
@@ -80,7 +82,7 @@ class Orchestrator:
             return default
 
     def _consensus(self, direction, news, market, mtf, correlation, weekly,
-                    volume, vol_filter, psychology, mkt_cond, risk, cot) -> dict:
+                    volume, vol_filter, psychology, mkt_cond, risk, cot, tv_ta) -> dict:
         """
         9-of-12 agent consensus gate. Counts only the agents that produce a real
         pre-trade directional or approve/block signal — Monitor, Trade Manager,
@@ -106,6 +108,11 @@ class Orchestrator:
             "MARKET_CONDITIONS_AGENT": bool(mkt_cond.get("allow", True)),
             "RISK_AGENT":              bool(risk.get("approved")),
             "COT_AGENT":               cot.get("bias", "NEUTRAL") in (expected_bias, "NEUTRAL"),
+            # Advisory, same as COT — never a hard block on its own. Fails
+            # open to NEUTRAL (an automatic "agree") if TradingView's public
+            # endpoint is unavailable, so an outage there can never stop
+            # the bot from trading.
+            "TRADINGVIEW_TA_AGENT":    tv_ta.get("bias", "NEUTRAL") in (expected_bias, "NEUTRAL"),
         }
         agree = sum(1 for v in votes.values() if v)
         detail = ", ".join(f"{k}={'Y' if v else 'N'}" for k, v in votes.items())
@@ -144,7 +151,7 @@ class Orchestrator:
         # blocking) before running the rest — a blocked cycle still pays for all
         # 9 calls, accepted in exchange for turning a multi-minute sequential
         # scan into a few seconds.
-        with ThreadPoolExecutor(max_workers=10) as pool:
+        with ThreadPoolExecutor(max_workers=11) as pool:
             f_news    = pool.submit(self.news_agent.analyze)
             f_market  = pool.submit(self.market_agent.analyze, df_1h, df_5m)
             f_psych   = pool.submit(self.psychology_agent.analyze, portfolio_value)
@@ -155,6 +162,7 @@ class Orchestrator:
             f_volume  = pool.submit(self.volume_agent.analyze, df_5m)
             f_mtf     = pool.submit(self.mtf_agent.analyze, df_daily, df_4h, df_1h, df_5m)
             f_cot     = pool.submit(self.cot_agent.analyze)
+            f_tv_ta   = pool.submit(self.tradingview_ta_agent.analyze)
 
             news        = f_news.result()
             market      = f_market.result()
@@ -166,6 +174,7 @@ class Orchestrator:
             volume      = f_volume.result()
             mtf         = f_mtf.result()
             cot         = self._safe_result(f_cot, {"bias": "NEUTRAL", "net_change": 0, "reason": "Error — defaulting to neutral"}, "COTAgent")
+            tv_ta       = self._safe_result(f_tv_ta, {"bias": "NEUTRAL", "available": False, "reason": "Error — defaulting to neutral"}, "TradingViewTAAgent")
 
         # Persist every agent's real, just-computed output — regardless of
         # where this function returns below — so the dashboard can show real
@@ -181,7 +190,7 @@ class Orchestrator:
                 "news": news, "market": market, "psychology": psychology,
                 "market_conditions": mkt_cond, "correlation": correlation,
                 "weekly_bias": weekly, "volatility_filter": vol_filter,
-                "volume": volume, "mtf": mtf, "cot": cot,
+                "volume": volume, "mtf": mtf, "cot": cot, "tradingview_ta": tv_ta,
             })
         except Exception as _se:
             print(f"  [Orchestrator] Agent snapshot save error: {_se}")
@@ -234,6 +243,9 @@ class Orchestrator:
 
         # Agent 16: Commitment of Traders (institutional positioning, advisory - one vote, never a hard block)
         print(f"  [COTAgent]     Bias={cot['bias']} | NetChange={cot.get('net_change', 0):+,} | {cot['reason']}")
+
+        # Agent 17: TradingView TA cross-check (public technical-analysis rating, advisory - one vote, never a hard block)
+        print(f"  [TradingViewTA] Bias={tv_ta.get('bias')} | Available={tv_ta.get('available')} | {tv_ta.get('reason', '')}")
 
         # Strategy Selector: pick best strategy for current conditions
         try:
@@ -357,9 +369,9 @@ class Orchestrator:
         if not risk["approved"]:
             return {"action": "SKIP", "reason": f"RiskAgent blocked: {risk['reason']}", "agents": {"news": news, "market": market, "signal": signal, "risk": risk}}
 
-        # Agent consensus gate: require at least 8 of 11 pre-trade agents to agree
+        # Agent consensus gate: require at least 9 of 13 pre-trade agents to agree
         consensus = self._consensus(signal["signal"], news, market, mtf, correlation,
-                                     weekly, volume, vol_filter, psychology, mkt_cond, risk, cot)
+                                     weekly, volume, vol_filter, psychology, mkt_cond, risk, cot, tv_ta)
         print(f"  [Consensus]   {consensus['agree']}/{consensus['total']} agree (need {consensus['required']}) | {consensus['detail']}")
         if consensus["agree"] < consensus["required"]:
             return {"action": "SKIP",
