@@ -1,5 +1,5 @@
 """
-Strategy Library — 5 XAUUSD Strategies
+Strategy Library — 6 XAUUSD Strategies
 Strategies 1-37 (the original SMC/ICT institutional set) were removed
 at the user's explicit request, keeping only the most recently built
 and verified strategies. Still recoverable from git history.
@@ -1207,6 +1207,223 @@ class SMA18TrendSwingStrategy:
         return None
 
 
+# ── Strategy 43: Pivot Point + Fibonacci Retracement Confluence ─
+class PivotFibConfluenceStrategy:
+    """
+    Combines two independent, classical technical-analysis frameworks and
+    only trades where they AGREE — a real confluence requirement, not
+    either indicator alone:
+
+      1. Classical floor-trader pivot points, computed from the previous
+         day's H/L/C (PP, R1/R2, S1/S2) — the same formula every retail
+         platform uses, not a proprietary variant.
+      2. Fibonacci retracement levels (23.6/38.2/50/61.8/78.6%) drawn
+         from the current still-intact impulsive swing, found the exact
+         same way AVP_MEAN_REVERSION anchors its volume profile
+         (find_impulse_anchor() — a real swing pivot price has moved
+         >=3xATR away from without closing back through).
+
+    A price zone only qualifies as tradeable if a pivot level and a Fib
+    level land within CONFLUENCE_ATR_MULT of ATR of each other — two
+    unrelated methods agreeing on the same price is a meaningfully
+    stronger signal than either alone, which is the entire point of
+    this strategy (per spec: "support resistance and pivot, Fibonacci
+    retracement levels"). Even then, it still requires a confirmation
+    candle before entering, the same discipline as every other strategy
+    in this file — confluence alone is a zone, not a signal.
+
+    Direction is set by the current impulse: in an intact up-move, Fib
+    retracements are potential support for a LONG continuation (buy the
+    pullback); in an intact down-move, they're potential resistance for
+    a SHORT continuation (sell the rally). TP targets the next real
+    pivot level beyond entry (R1/R2 for longs, S1/S2 for shorts),
+    falling back to a fixed 2R target if none clears the minimum
+    distance.
+
+    Stateless by design, like every other strategy here: the anchor,
+    swing range, pivot table, and confluence zones are all re-derived
+    from the available daily/H1/5m history on every call.
+    """
+    name = "PIVOT_FIB_CONFLUENCE"
+    ideal_conditions = {
+        "regime":  ["TRENDING_UP", "TRENDING_DOWN"],
+        "session": ["LONDON", "NEW_YORK"],
+        "min_adx": 0,
+    }
+
+    FIB_RATIOS = [0.236, 0.382, 0.5, 0.618, 0.786]
+    CONFLUENCE_ATR_MULT = 0.4     # how close a pivot level must be to a fib level to "agree"
+    ZONE_APPROACH_ATR_MULT = 0.35  # how close price must be to a confluence zone to react at it
+    SL_BUFFER_ATR_MULT = 0.25
+    MIN_RISK_ATR_MULT = 0.5
+    MIN_RR = 2.0
+    REJECTION_WICK_PCT = 0.60
+    IMPULSE_BODY_PCT = 0.60
+
+    def get_signal(self, df_1h, df_5m, df_4h=None, df_daily=None):
+        try:
+            if not is_session("LONDON", "NEW_YORK"):
+                return {"signal": "NONE", "reason": "Outside London/NY session"}
+            if df_daily is None or len(df_daily) < 2:
+                return {"signal": "NONE", "reason": "Insufficient daily data for pivot points"}
+            if df_1h is None or len(df_1h) < 60:
+                return {"signal": "NONE", "reason": "Insufficient H1 data for Fibonacci swing"}
+            if df_5m is None or len(df_5m) < 10:
+                return {"signal": "NONE", "reason": "Insufficient 5m data"}
+
+            # Previous day's completed candle (iloc[-1] is today's still-
+            # forming bar) — same convention as PDH_PDL_LIQUIDITY_RECLAIM.
+            pdh = float(df_daily["High"].iloc[-2])
+            pdl = float(df_daily["Low"].iloc[-2])
+            pdc = float(df_daily["Close"].iloc[-2])
+            pivots = self._pivot_points(pdh, pdl, pdc)
+
+            atr = get_atr(df_1h)
+            anchor = find_impulse_anchor(df_1h, atr, swing_window=3, min_impulse_atr_mult=3.0)
+            if anchor is None:
+                return {"signal": "NONE", "reason": "No clear impulsive move to anchor Fibonacci levels from"}
+
+            sub = df_1h.loc[anchor:]
+            swing_low = float(sub["Low"].min())
+            swing_high = float(sub["High"].max())
+            if swing_high <= swing_low:
+                return {"signal": "NONE", "reason": "Degenerate swing range"}
+            trend = "UP" if float(df_1h["Close"].iloc[-1]) >= float(df_1h.loc[anchor, "Close"]) else "DOWN"
+
+            fib_range = swing_high - swing_low
+            if trend == "UP":
+                fib_levels = {r: swing_high - fib_range * r for r in self.FIB_RATIOS}
+            else:
+                fib_levels = {r: swing_low + fib_range * r for r in self.FIB_RATIOS}
+
+            confluence_tol = atr * self.CONFLUENCE_ATR_MULT
+            zones = []
+            for ratio, fib_price in fib_levels.items():
+                for pname, pprice in pivots.items():
+                    if pname == "PP":
+                        continue
+                    if abs(fib_price - pprice) <= confluence_tol:
+                        zones.append({"level": (fib_price + pprice) / 2, "fib_ratio": ratio,
+                                      "pivot": pname, "fib_price": fib_price, "pivot_price": pprice})
+
+            if not zones:
+                return {"signal": "NONE", "reason": f"{trend} swing $" + f"{swing_low:.2f}-${swing_high:.2f} — "
+                        f"no Fibonacci level currently agrees with a pivot level"}
+
+            direction = "LONG" if trend == "UP" else "SHORT"
+            price = float(df_5m["Close"].iloc[-2])
+            zone_tol = atr * self.ZONE_APPROACH_ATR_MULT
+            nearby = [z for z in zones if abs(price - z["level"]) <= zone_tol]
+            if not nearby:
+                nearest = min(zones, key=lambda z: abs(price - z["level"]))
+                return {"signal": "NONE",
+                        "reason": f"{direction} confluence zone at ${nearest['level']:.2f} "
+                                  f"(Fib {nearest['fib_ratio']:.1%} + {nearest['pivot']}) — price ${price:.2f} not there yet"}
+
+            zone = min(nearby, key=lambda z: abs(price - z["level"]))
+            confirmed, label, lo, hi = self._detect_confirmation(df_5m, direction)
+            if not confirmed:
+                side_word = "bullish" if direction == "LONG" else "bearish"
+                return {"signal": "NONE",
+                        "reason": f"{direction} confluence at ${zone['level']:.2f} "
+                                  f"(Fib {zone['fib_ratio']:.1%} + {zone['pivot']}) — waiting for {side_word} confirmation"}
+
+            entry = price
+            if direction == "LONG":
+                sl_base = min(zone["level"], lo) if lo is not None else zone["level"]
+                sl = sl_base - atr * self.SL_BUFFER_ATR_MULT
+            else:
+                sl_base = max(zone["level"], hi) if hi is not None else zone["level"]
+                sl = sl_base + atr * self.SL_BUFFER_ATR_MULT
+            risk = abs(entry - sl)
+            min_risk = atr * self.MIN_RISK_ATR_MULT
+            if risk < min_risk:
+                sl = entry - min_risk if direction == "LONG" else entry + min_risk
+                risk = min_risk
+            if risk <= 0:
+                return {"signal": "NONE", "reason": "Degenerate SL distance"}
+
+            tp = self._pick_pivot_target(pivots, direction, entry, risk)
+            rr = round(abs(tp - entry) / risk, 2)
+            return {
+                "signal": direction, "entry": entry, "sl": sl, "tp": tp, "rr": rr,
+                "reason": f"{direction} Pivot+Fib confluence (Fib {zone['fib_ratio']:.1%} @ ${zone['fib_price']:.2f} "
+                          f"+ {zone['pivot']} @ ${zone['pivot_price']:.2f}) — {label}, targeting ${tp:.2f}",
+            }
+        except Exception as e:
+            return {"signal": "NONE", "reason": f"Pivot+Fib confluence error: {e}"}
+
+    def _pivot_points(self, pdh, pdl, pdc):
+        pp = (pdh + pdl + pdc) / 3
+        return {
+            "PP": pp,
+            "R1": 2 * pp - pdl, "S1": 2 * pp - pdh,
+            "R2": pp + (pdh - pdl), "S2": pp - (pdh - pdl),
+        }
+
+    def _pick_pivot_target(self, pivots, direction, entry, risk):
+        """TP targets the next real pivot level beyond entry in the trade
+        direction, falling back to a fixed 2R target if none clears the
+        minimum distance — same pattern as SUPPORT_RESISTANCE's zone-based TP."""
+        min_dist = risk * self.MIN_RR
+        if direction == "LONG":
+            candidates = sorted(v for k, v in pivots.items() if k in ("R1", "R2") and v > entry)
+            for lvl in candidates:
+                if lvl - entry >= min_dist:
+                    return lvl
+            return entry + min_dist
+        else:
+            candidates = sorted((v for k, v in pivots.items() if k in ("S1", "S2") and v < entry), reverse=True)
+            for lvl in candidates:
+                if entry - lvl >= min_dist:
+                    return lvl
+            return entry - min_dist
+
+    def _detect_confirmation(self, df_5m, direction):
+        """Same confirmation-candle set used by AVP_MEAN_REVERSION and
+        SUPPORT_RESISTANCE — rejection wick, impulse candle, exhaustion,
+        displacement, or engulfing on the last CLOSED 5m candle."""
+        last = df_5m.iloc[-2]
+        o, h, l, c = float(last["Open"]), float(last["High"]), float(last["Low"]), float(last["Close"])
+        rng = h - l
+        if rng <= 0:
+            return False, None, None, None
+
+        if direction == "LONG":
+            lower_wick = min(o, c) - l
+            if lower_wick / rng >= self.REJECTION_WICK_PCT:
+                return True, "bullish rejection wick", l, h
+            if c > o and (c - o) / rng >= self.IMPULSE_BODY_PCT:
+                return True, "strong bullish impulse candle", l, h
+            three = df_5m.iloc[-4:-1]
+            bear_bodies = (three["Open"] - three["Close"]).clip(lower=0).values
+            if len(bear_bodies) == 3 and bear_bodies[0] > bear_bodies[1] > bear_bodies[2] > 0:
+                return True, "selling exhaustion", l, h
+            if has_displacement_candle(df_5m, "LONG"):
+                return True, "bullish displacement candle", l, h
+            prev = df_5m.iloc[-3]
+            p_o, p_c = float(prev["Open"]), float(prev["Close"])
+            if p_c < p_o and c > o and o <= p_c and c >= p_o:
+                return True, "bullish engulfing candle", l, h
+        else:
+            upper_wick = h - max(o, c)
+            if upper_wick / rng >= self.REJECTION_WICK_PCT:
+                return True, "bearish rejection wick", l, h
+            if c < o and (o - c) / rng >= self.IMPULSE_BODY_PCT:
+                return True, "strong bearish impulse candle", l, h
+            three = df_5m.iloc[-4:-1]
+            bull_bodies = (three["Close"] - three["Open"]).clip(lower=0).values
+            if len(bull_bodies) == 3 and bull_bodies[0] > bull_bodies[1] > bull_bodies[2] > 0:
+                return True, "buying exhaustion", l, h
+            if has_displacement_candle(df_5m, "SHORT"):
+                return True, "bearish displacement candle", l, h
+            prev = df_5m.iloc[-3]
+            p_o, p_c = float(prev["Open"]), float(prev["Close"])
+            if p_c > p_o and c < o and o >= p_c and c <= p_o:
+                return True, "bearish engulfing candle", l, h
+        return False, None, None, None
+
+
 # ── Strategy Registry ────────────────────────────────────────────
 # Strategies 1-37 (the original SMC/ICT institutional set) were removed
 # at the user's explicit request — kept only the newest, most recently
@@ -1218,6 +1435,7 @@ ALL_STRATEGIES = [
     AnchoredVolumeProfileMeanReversionStrategy(),
     SupportResistanceStrategy(),
     SMA18TrendSwingStrategy(),
+    PivotFibConfluenceStrategy(),
 ]
 
 STRATEGY_MAP = {s.name: s for s in ALL_STRATEGIES}

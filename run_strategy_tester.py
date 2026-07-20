@@ -2,13 +2,13 @@
 CLI entrypoint for the Strategy Tester module (backtest/strategy_tester.py).
 
 Usage:
-  python run_strategy_tester.py                  # all 4 strategies, full suite
+  python run_strategy_tester.py                  # all 6 strategies, full suite
   python run_strategy_tester.py --fast            # skip Monte Carlo + optimization sweep
   python run_strategy_tester.py EMA_20_50_RETEST   # just this one strategy
 
 This is real compute (a full walk-forward backtest + 500-run Monte Carlo
 + a parameter sweep, per strategy) — on the order of 1-2 minutes for all
-4 strategies, which is why it's a CLI script rather than something the
+6 strategies, which is why it's a CLI script rather than something the
 dashboard runs synchronously per page load. Results are saved to
 bot_memory (Postgres, shared across the worker and web Railway services)
 under the key "strategy_tester_report", so the dashboard's
