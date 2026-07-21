@@ -1,14 +1,19 @@
 """
-Strategy Library — 6 XAUUSD Strategies
+Strategy Library — 9 XAUUSD Strategies
 Strategies 1-37 (the original SMC/ICT institutional set) were removed
 at the user's explicit request, keeping only the most recently built
 and verified strategies. Still recoverable from git history.
+Strategies 42-44 (SWEEP_MSS_FVG_*) are the interactively-designed
+"final strategy" playbook, added verbatim at the user's explicit
+request — see _SweepMSSFVGConfluenceBase's docstring for how each of
+its 5 components maps into the code.
 Each strategy has:
 - get_signal(df_1h, df_5m, df_4h, df_daily) → signal dict
 - ideal_conditions → what market conditions suit this strategy
 - self-evolving win tracking per condition
 """
 
+import numpy as np
 import pandas as pd
 from datetime import datetime, timezone
 
@@ -1424,6 +1429,483 @@ class PivotFibConfluenceStrategy:
         return False, None, None, None
 
 
+# ── Strategies 42-44: Liquidity Sweep + MSS + FVG Confluence ────
+# (the interactively-designed "final strategy", added at the user's
+# explicit request across 3 timeframe tiers)
+class _SweepMSSFVGConfluenceBase:
+    """
+    Shared engine for the "final strategy" playbook worked out
+    interactively for XAUUSD and added here verbatim, at the user's
+    explicit request, covering all 5 of its components:
+
+      1. TRIGGER SEQUENCE — liquidity sweep (a wick pierces a recent
+         swing high/low and the candle closes back inside it) ->
+         Market Structure Shift (a later close breaks the most recent
+         OPPOSITE swing point, confirming the reversal) -> Fair Value
+         Gap (a 3-candle imbalance left behind during the sweep->MSS
+         impulse leg) -> entry only once price retraces back into that
+         FVG. No trade fires unless all three happen in this order —
+         same definitions as strategies/smc_agent.py's
+         detect_sweep/detect_mss/find_fvg, generalized here to run on
+         whichever working timeframe the tier below selects instead of
+         being hardcoded to 1H liquidity / 5m execution.
+
+      2. CONFLUENCE LAYERS, stacked on top of the trigger:
+           - EMA (fast/slow, tier-dependent) sets the ONLY direction
+             the trigger is allowed to fire in — a hard gate, not a
+             suggestion.
+           - RSI(14) blocks chasing an already-extended move (>75
+             blocks a new LONG, <25 blocks a new SHORT) — the exact
+             "don't chase the live print, wait for the pullback" rule
+             used every time this setup was read live.
+           - The swept level and surrounding swing points ARE the
+             support/resistance layer (TP1's source).
+           - A classical floor pivot from the previous day's H/L/C
+             supplies TP2 (see _session_pivots' HONEST NOTE below).
+           - The anchored volume profile (volume_profile.py, the same
+             module AVP_MEAN_REVERSION uses) supplies TP3 via its
+             POC/HVNs.
+           - A simple linear-regression trendline over recent closes is
+             attached to `reason` as context — secondary color, exactly
+             as discussed, never a standalone gate.
+
+      3. TRADE CONSTRUCTION — entry at the FVG; SL beyond the swept
+         wick with a WIDER-than-usual ATR buffer than the 0.25x used
+         elsewhere in this file (see SL_BUFFER_ATR_MULT per tier) —
+         deliberate, because gold is known to run stops placed right
+         under the wick. TP1 (next opposing structure point) is
+         returned as `tp`, so it drives the bot's existing execution
+         path and universal 1.5R-partial/re-entry ladder the exact same
+         way every other strategy's single `tp` already does. TP2
+         (next pivot level) and TP3 (AVP POC/HVN) are carried alongside
+         it in the signal dict (`tp2`/`tp3`) and spelled out in
+         `reason`/`confluence` so the full ladder is visible even
+         though the shared execution path only acts on `tp` directly —
+         nothing about the 3-target ladder is silently dropped.
+         Invalidation is simply a close beyond SL, same as every other
+         strategy here; this class is stateless (see below) so a
+         swept-and-failed setup just stops producing signals rather
+         than needing an explicit invalidation flag.
+
+      4. TIMEFRAME SCALING — the exact three tiers used interactively:
+         4H swing (SweepMSSFVGSwingStrategy, df_4h + the daily pivot),
+         15m day-trade (SweepMSSFVGDayStrategy, gold_autotrader.py's
+         get_15m() — a working fetcher that already existed in this
+         codebase but wasn't wired into any live strategy until now),
+         and 5m day-trade/scalp (SweepMSSFVGScalpStrategy, df_5m, the
+         same granularity every other strategy in this file trades on).
+
+      5. STANDING CAVEATS, carried over exactly as given every time this
+         was run live:
+           (a) the pivot here is a DEVELOPING/session pivot computed
+               from the previous completed daily candle's H/L/C, not a
+               clean fixed-exchange-calendar daily pivot — gold trades
+               near-continuously and this feed has no clean session
+               boundary. Same honest note PIVOT_FIB_CONFLUENCE's
+               _pivot_points() already gives.
+           (b) macro/news safety is deliberately NOT re-implemented
+               per-strategy here: safe_to_trade()/get_upcoming_high_impact()
+               in news_guard.py already gate every strategy globally
+               from inside gold_autotrader.run_once(), before this (or
+               any) strategy is even asked for a signal. Rebuilding a
+               second copy of that gate here would risk it disagreeing
+               with the one that actually governs every other trade
+               this bot places — the same reasoning
+               PDH_PDL_LIQUIDITY_RECLAIM's docstring gives for not
+               rebuilding session/spread/daily-loss filters
+               per-strategy either.
+           (c) the anchored volume profile needs real Volume data.
+               df_4h and 15m (both yfinance GC=F futures) have it;
+               df_5m is Twelve Data spot XAU/USD first (no real volume
+               field) with a yfinance futures fallback — so TP3 can
+               legitimately come back empty on the scalp tier depending
+               on which source served that fetch. _avp_target() already
+               handles that (falls back to TP2/TP1), same honest
+               limitation flagged every time AVP was read live.
+
+    Stateless by design, like every other strategy in this file: sweep,
+    MSS, FVG, EMA, RSI, pivot, AVP anchor and trendline are all
+    re-derived from the available history on every call.
+    """
+
+    EMA_FAST = 9
+    EMA_SLOW = 20
+    RSI_PERIOD = 14
+    RSI_OVERBOUGHT = 75
+    RSI_OVERSOLD = 25
+    SWING_WINDOW = 3
+    SL_BUFFER_ATR_MULT = 0.5   # wider than the 0.25 used elsewhere in this
+                               # file — deliberate, per the standing
+                               # "gold is trappy / stop-hunty" note.
+    MIN_RISK_ATR_MULT = 0.5
+    MIN_RR = 1.5
+    FVG_TOLERANCE_ATR_MULT = 0.25
+    AVP_MIN_IMPULSE_ATR_MULT = 3.0
+    SWEEP_LOOKBACK_BARS = 30
+    ideal_conditions = {
+        "regime": ["TRENDING_UP", "TRENDING_DOWN", "RANGING"],
+        "session": ["LONDON", "NEW_YORK"],
+        "min_adx": 0,
+    }
+
+    def _get_working_df(self, df_1h, df_5m, df_4h, df_daily):
+        """Returns the dataframe this tier detects sweep/MSS/FVG/EMA/RSI
+        on. Overridden per tier subclass below."""
+        raise NotImplementedError
+
+    def get_signal(self, df_1h, df_5m, df_4h=None, df_daily=None):
+        try:
+            if not is_session("LONDON", "NEW_YORK"):
+                return {"signal": "NONE", "reason": "Outside London/NY session"}
+
+            df = self._get_working_df(df_1h, df_5m, df_4h, df_daily)
+            min_bars = max(60, self.SWING_WINDOW * 4 + self.EMA_SLOW + 5)
+            if df is None or len(df) < min_bars:
+                return {"signal": "NONE", "reason": f"Insufficient {self.name} working-timeframe data"}
+            if df_daily is None or len(df_daily) < 2:
+                return {"signal": "NONE", "reason": "Insufficient daily data for pivot points"}
+
+            atr = get_atr(df)
+            if atr <= 0:
+                return {"signal": "NONE", "reason": "Degenerate ATR"}
+
+            # ── 1. Liquidity sweep ──
+            sweep = self._detect_sweep(df)
+            if sweep is None:
+                return {"signal": "NONE", "reason": "No liquidity sweep on the working timeframe"}
+            direction, swept_level, wick_extreme, sweep_idx = sweep
+
+            # ── 1. Market Structure Shift ──
+            mss_idx = self._detect_mss(df, direction, sweep_idx)
+            if mss_idx is None:
+                return {"signal": "NONE", "reason": f"{direction} sweep at {swept_level:.2f} — no MSS confirmed yet"}
+
+            # ── 1. Fair Value Gap in the sweep -> MSS impulse leg ──
+            fvg = self._find_fvg(df, direction, sweep_idx, mss_idx)
+            if fvg is None:
+                return {"signal": "NONE", "reason": f"{direction} MSS confirmed — no FVG left behind to retrace into"}
+
+            price = float(df["Close"].iloc[-1])
+            tol = atr * self.FVG_TOLERANCE_ATR_MULT
+            in_fvg = (fvg["low"] - tol) <= price <= (fvg["high"] + tol)
+            if not in_fvg:
+                return {"signal": "NONE",
+                        "reason": f"{direction} FVG at {fvg['low']:.2f}-{fvg['high']:.2f} — "
+                                  f"price {price:.2f} hasn't retraced into it yet"}
+
+            confluence = [
+                f"Sweep: {direction} liquidity grab through {swept_level:.2f}",
+                "MSS confirmed",
+                f"FVG retrace: {fvg['low']:.2f}-{fvg['high']:.2f}",
+            ]
+
+            # ── 2a. EMA direction filter (hard gate) ──
+            ema_ok, ema_note = self._ema_bias(df, direction)
+            if not ema_ok:
+                return {"signal": "NONE",
+                        "reason": f"{direction} sweep+MSS+FVG confluence, but EMA{self.EMA_FAST}/"
+                                  f"{self.EMA_SLOW} bias disagrees ({ema_note})"}
+            confluence.append(f"EMA{self.EMA_FAST}/{self.EMA_SLOW}: {ema_note}")
+
+            # ── 2b. RSI — don't chase an already-extended move ──
+            rsi = self._rsi(df, self.RSI_PERIOD)
+            if direction == "LONG" and rsi > self.RSI_OVERBOUGHT:
+                return {"signal": "NONE",
+                        "reason": f"RSI {rsi:.1f} > {self.RSI_OVERBOUGHT} — move already extended, "
+                                  f"wait for a real pullback instead of chasing"}
+            if direction == "SHORT" and rsi < self.RSI_OVERSOLD:
+                return {"signal": "NONE",
+                        "reason": f"RSI {rsi:.1f} < {self.RSI_OVERSOLD} — move already extended, "
+                                  f"wait for a real pullback instead of chasing"}
+            confluence.append(f"RSI({self.RSI_PERIOD})={rsi:.1f}")
+
+            # ── 2c. Pivot points (developing/session pivot — see HONEST NOTE) ──
+            pivots = self._session_pivots(df_daily)
+
+            # ── 2d. Anchored volume profile (see caveat (c) above) ──
+            avp = None
+            anchor = find_impulse_anchor(df, atr, swing_window=self.SWING_WINDOW,
+                                          min_impulse_atr_mult=self.AVP_MIN_IMPULSE_ATR_MULT)
+            if anchor is not None:
+                avp = build_volume_profile(df, anchor)
+
+            # ── 2e. Trendline — context only, never a gate ──
+            trend_note = self._trendline_note(df)
+            if trend_note:
+                confluence.append(trend_note)
+
+            # ── 3. Entry / SL / TP1-TP2-TP3 construction ──
+            entry = price
+            sl = (wick_extreme - atr * self.SL_BUFFER_ATR_MULT if direction == "LONG"
+                  else wick_extreme + atr * self.SL_BUFFER_ATR_MULT)
+            risk = abs(entry - sl)
+            min_risk = atr * self.MIN_RISK_ATR_MULT
+            if risk < min_risk:
+                sl = entry - min_risk if direction == "LONG" else entry + min_risk
+                risk = abs(entry - sl)
+            if risk <= 0:
+                return {"signal": "NONE", "reason": "Degenerate SL distance"}
+
+            fallback_min = entry + risk * self.MIN_RR if direction == "LONG" else entry - risk * self.MIN_RR
+            tp1 = self._next_structure_target(df, direction, entry, risk)
+            if tp1 is None:
+                tp1 = fallback_min
+            else:
+                tp1 = max(tp1, fallback_min) if direction == "LONG" else min(tp1, fallback_min)
+
+            tp2 = self._pivot_target(pivots, direction, tp1)
+            tp3 = self._avp_target(avp, direction, tp2 if tp2 is not None else tp1)
+
+            rr = round(abs(tp1 - entry) / risk, 2)
+            if rr < self.MIN_RR:
+                return {"signal": "NONE", "reason": f"TP1 R:R {rr}R below minimum {self.MIN_RR}R — skipping"}
+
+            confluence.append(
+                f"TP1(structure)={tp1:.2f} TP2(pivot)={'%.2f' % tp2 if tp2 is not None else '-'} "
+                f"TP3(AVP)={'%.2f' % tp3 if tp3 is not None else '-'}"
+            )
+
+            return {
+                "signal": direction, "entry": round(entry, 2), "sl": round(sl, 2),
+                "tp": round(tp1, 2), "rr": rr,
+                "tp1": round(tp1, 2),
+                "tp2": round(tp2, 2) if tp2 is not None else None,
+                "tp3": round(tp3, 2) if tp3 is not None else None,
+                "confluence": confluence,
+                "reason": f"{direction} sweep+MSS+FVG ({self.name}) — " + " | ".join(confluence),
+            }
+        except Exception as e:
+            return {"signal": "NONE", "reason": f"{self.name} error: {e}"}
+
+    # ---- internals ----
+
+    def _detect_sweep(self, df):
+        """Most recent bar (scanned newest-first) where a wick pierced the
+        prior local swing high/low and the candle closed back inside it —
+        same rejection definition as smc_agent.py's detect_sweep(),
+        generalized to run on any working timeframe."""
+        w = self.SWING_WINDOW
+        highs = df["High"].values
+        lows = df["Low"].values
+        closes = df["Close"].values
+        n = len(df)
+        earliest = max(w * 2, n - self.SWEEP_LOOKBACK_BARS)
+
+        for i in range(n - 2, earliest, -1):
+            seg_h = highs[max(0, i - 10 - w):i]
+            seg_l = lows[max(0, i - 10 - w):i]
+            if len(seg_h) < w:
+                continue
+            prior_high = float(max(seg_h))
+            prior_low = float(min(seg_l))
+            if highs[i] > prior_high and closes[i] < prior_high:
+                return "SHORT", round(prior_high, 2), round(float(highs[i]), 2), i
+            if lows[i] < prior_low and closes[i] > prior_low:
+                return "LONG", round(prior_low, 2), round(float(lows[i]), 2), i
+        return None
+
+    def _detect_mss(self, df, direction, sweep_idx):
+        """First bar after the sweep whose close breaks the most recent
+        opposite swing point — standard MSS/CHOCH definition, same as
+        PDH_PDL_LIQUIDITY_RECLAIM._is_structure_shift."""
+        w = self.SWING_WINDOW
+        highs = df["High"].values
+        lows = df["Low"].values
+        closes = df["Close"].values
+        n = len(df)
+
+        for i in range(sweep_idx + 1, n):
+            seg_h = highs[max(0, i - 10 - w):i]
+            seg_l = lows[max(0, i - 10 - w):i]
+            if len(seg_h) < w:
+                continue
+            if direction == "LONG" and closes[i] > max(seg_h):
+                return i
+            if direction == "SHORT" and closes[i] < min(seg_l):
+                return i
+        return None
+
+    def _find_fvg(self, df, direction, sweep_idx, mss_idx):
+        """Most recent 3-candle imbalance inside the sweep -> MSS impulse
+        leg — same definition as smc_agent.py's find_fvg()."""
+        highs = df["High"].values
+        lows = df["Low"].values
+        start = max(0, sweep_idx - 1)
+        end = min(len(df) - 1, mss_idx + 1)
+        best = None
+        for i in range(start, max(start, end - 1)):
+            c1_high, c1_low = highs[i], lows[i]
+            c3_high, c3_low = highs[i + 2], lows[i + 2]
+            if direction == "LONG" and c1_high < c3_low:
+                best = {"low": float(c1_high), "high": float(c3_low)}
+            elif direction == "SHORT" and c1_low > c3_high:
+                best = {"low": float(c3_high), "high": float(c1_low)}
+        return best
+
+    def _ema_bias(self, df, direction):
+        closes = df["Close"]
+        fast = float(closes.ewm(span=self.EMA_FAST, adjust=False).mean().iloc[-1])
+        slow = float(closes.ewm(span=self.EMA_SLOW, adjust=False).mean().iloc[-1])
+        price = float(closes.iloc[-1])
+        if direction == "LONG":
+            ok = price > fast > slow
+            return ok, f"price {'>' if price > fast else '<='} EMA{self.EMA_FAST} " \
+                       f"{'>' if fast > slow else '<='} EMA{self.EMA_SLOW}"
+        else:
+            ok = price < fast < slow
+            return ok, f"price {'<' if price < fast else '>='} EMA{self.EMA_FAST} " \
+                       f"{'<' if fast < slow else '>='} EMA{self.EMA_SLOW}"
+
+    def _rsi(self, df, period):
+        delta = df["Close"].diff()
+        gain = delta.clip(lower=0)
+        loss = -delta.clip(upper=0)
+        avg_gain = gain.ewm(alpha=1 / period, adjust=False, min_periods=period).mean()
+        avg_loss = loss.ewm(alpha=1 / period, adjust=False, min_periods=period).mean()
+        rs = avg_gain / avg_loss.replace(0, 1e-9)
+        rsi = 100 - (100 / (1 + rs))
+        return float(rsi.iloc[-1])
+
+    def _session_pivots(self, df_daily):
+        """HONEST NOTE: computed from the previous completed daily candle's
+        H/L/C — a developing/session pivot, not a clean fixed-exchange-
+        calendar daily pivot (gold trades near-continuously and this feed
+        has no clean session boundary). Same convention and same honest
+        caveat as PIVOT_FIB_CONFLUENCE's _pivot_points()."""
+        pdh = float(df_daily["High"].iloc[-2])
+        pdl = float(df_daily["Low"].iloc[-2])
+        pdc = float(df_daily["Close"].iloc[-2])
+        pp = (pdh + pdl + pdc) / 3
+        return {
+            "PP": pp, "R1": 2 * pp - pdl, "S1": 2 * pp - pdh,
+            "R2": pp + (pdh - pdl), "S2": pp - (pdh - pdl),
+        }
+
+    def _next_structure_target(self, df, direction, entry, risk):
+        """TP1 = the next opposing swing high/low beyond entry — the
+        support/resistance confluence layer."""
+        w = self.SWING_WINDOW
+        highs = df["High"].values
+        lows = df["Low"].values
+        n = len(df)
+        min_dist = risk * self.MIN_RR
+        candidates = []
+        for j in range(n - w - 2, w, -1):
+            if direction == "LONG":
+                seg = highs[j - w:j + w + 1]
+                if highs[j] == max(seg) and highs[j] > entry:
+                    candidates.append(float(highs[j]))
+            else:
+                seg = lows[j - w:j + w + 1]
+                if lows[j] == min(seg) and lows[j] < entry:
+                    candidates.append(float(lows[j]))
+        if not candidates:
+            return None
+        if direction == "LONG":
+            candidates.sort()
+            for c in candidates:
+                if c - entry >= min_dist:
+                    return c
+            return max(candidates)
+        else:
+            candidates.sort(reverse=True)
+            for c in candidates:
+                if entry - c >= min_dist:
+                    return c
+            return min(candidates)
+
+    def _pivot_target(self, pivots, direction, min_level):
+        if direction == "LONG":
+            candidates = sorted(v for k, v in pivots.items() if k in ("R1", "R2") and v > min_level)
+        else:
+            candidates = sorted((v for k, v in pivots.items() if k in ("S1", "S2") and v < min_level), reverse=True)
+        return candidates[0] if candidates else None
+
+    def _avp_target(self, avp, direction, min_level):
+        if avp is None:
+            return None
+        candidates = [avp["poc"]] + list(avp.get("hvns", []))
+        if direction == "LONG":
+            candidates = sorted(c for c in candidates if c > min_level)
+        else:
+            candidates = sorted((c for c in candidates if c < min_level), reverse=True)
+        return candidates[0] if candidates else None
+
+    def _trendline_note(self, df, lookback=30):
+        """Simple linear-regression slope over the last `lookback`
+        closes — context only (class docstring point 2), never a gate."""
+        try:
+            closes = df["Close"].values[-lookback:]
+            if len(closes) < 5:
+                return None
+            x = np.arange(len(closes))
+            slope = float(np.polyfit(x, closes, 1)[0])
+            if slope > 0:
+                return f"Trendline: rising (~{slope:.3f}/bar)"
+            if slope < 0:
+                return f"Trendline: falling (~{slope:.3f}/bar)"
+            return "Trendline: flat"
+        except Exception:
+            return None
+
+
+class SweepMSSFVGSwingStrategy(_SweepMSSFVGConfluenceBase):
+    """4H swing tier — see _SweepMSSFVGConfluenceBase for the full
+    5-point strategy this implements. Structure/sweep/MSS/FVG/EMA/RSI
+    all detected on df_4h; TP2 from the daily pivot; TP3 from the AVP
+    anchored on df_4h (real yfinance futures volume, so AVP reliably
+    resolves on this tier)."""
+    name = "SWEEP_MSS_FVG_SWING_4H"
+    EMA_FAST, EMA_SLOW = 20, 50
+    SL_BUFFER_ATR_MULT = 0.75
+    MIN_RR = 2.0
+    ideal_conditions = {
+        "regime": ["TRENDING_UP", "TRENDING_DOWN"],
+        "session": ["ASIAN", "LONDON", "NEW_YORK"],
+        "min_adx": 0,
+    }
+
+    def _get_working_df(self, df_1h, df_5m, df_4h, df_daily):
+        return df_4h
+
+
+class SweepMSSFVGDayStrategy(_SweepMSSFVGConfluenceBase):
+    """15m day-trade tier — see _SweepMSSFVGConfluenceBase for the full
+    5-point strategy this implements. Uses gold_autotrader.get_15m()
+    (lazy import, same pattern every other cross-module fetch in this
+    file uses to avoid a circular import) — that fetcher already existed
+    in this codebase but wasn't wired into any live strategy until now."""
+    name = "SWEEP_MSS_FVG_DAY_15M"
+    EMA_FAST, EMA_SLOW = 9, 20
+    SL_BUFFER_ATR_MULT = 0.5
+    MIN_RR = 1.5
+
+    def _get_working_df(self, df_1h, df_5m, df_4h, df_daily):
+        try:
+            from gold_autotrader import get_15m
+            df = get_15m()
+            return df if df is not None and not df.empty else None
+        except Exception:
+            return None
+
+
+class SweepMSSFVGScalpStrategy(_SweepMSSFVGConfluenceBase):
+    """5m day-trade/scalp tier — see _SweepMSSFVGConfluenceBase for the
+    full 5-point strategy this implements. Structure/sweep/MSS/FVG/EMA/
+    RSI all detected on df_5m, the same granularity every other strategy
+    in this file already trades on. See caveat (c) in the base class
+    docstring: TP3 (AVP) can legitimately come back empty here depending
+    on whether df_5m was served by Twelve Data (no real volume) or the
+    yfinance futures fallback that cycle."""
+    name = "SWEEP_MSS_FVG_SCALP_5M"
+    EMA_FAST, EMA_SLOW = 9, 20
+    SL_BUFFER_ATR_MULT = 0.4
+    MIN_RR = 1.5
+
+    def _get_working_df(self, df_1h, df_5m, df_4h, df_daily):
+        return df_5m
+
+
 # ── Strategy Registry ────────────────────────────────────────────
 # Strategies 1-37 (the original SMC/ICT institutional set) were removed
 # at the user's explicit request — kept only the newest, most recently
@@ -1436,6 +1918,14 @@ ALL_STRATEGIES = [
     SupportResistanceStrategy(),
     SMA18TrendSwingStrategy(),
     PivotFibConfluenceStrategy(),
+    # Strategies 42-44 — the interactively-designed "final strategy",
+    # added at the user's explicit request. See
+    # _SweepMSSFVGConfluenceBase's docstring for how each of its 5
+    # components (trigger sequence, confluence layers, trade
+    # construction, timeframe scaling, standing caveats) maps in.
+    SweepMSSFVGSwingStrategy(),
+    SweepMSSFVGDayStrategy(),
+    SweepMSSFVGScalpStrategy(),
 ]
 
 STRATEGY_MAP = {s.name: s for s in ALL_STRATEGIES}
