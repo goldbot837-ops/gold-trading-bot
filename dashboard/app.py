@@ -1593,6 +1593,145 @@ def chart_data():
         return jsonify({"candles": [], "ema20": [], "ema50": [], "ema200": [], "vwap": [], "pdh": None, "pdl": None,
                         "avp_poc": None, "avp_vah": None, "avp_val": None, "sr_zones": [], "markers": [], "open_box": None, "error": str(e)})
 
+@app.route("/sweep-fvg-chart-data")
+def sweep_fvg_chart_data():
+    """
+    The exact sweep -> MSS -> FVG -> EMA/RSI -> pivot/AVP -> fundamental
+    read the SWEEP_MSS_FVG_* strategies (strategies/strategy_library.py)
+    use, for the dashboard's "SWEEP+MSS+FVG" chart view. ?tier=swing|day|
+    scalp selects which of the 3 timeframe tiers to show (default "day"),
+    matching 4H / 15m / 5m respectively.
+
+    Every number here comes from calling the strategy classes' own
+    internal methods directly (_detect_sweep, _detect_mss, _find_fvg,
+    _session_pivots, _rsi, _fundamental_snapshot, and get_signal() itself
+    for the authoritative entry/SL/TP decision) — not a reimplementation,
+    so this chart can never show something different from what the live
+    bot would actually trade on. Same principle /chart-data already uses
+    for PDH/PDL, AVP, and S/R (reusing SupportResistanceStrategy._find_zones
+    directly rather than re-deriving zones separately for display).
+    """
+    tier = request.args.get("tier", "day")
+    if tier not in ("swing", "day", "scalp"):
+        tier = "day"
+    try:
+        import pandas as pd
+        import yfinance as yf
+        from strategies.strategy_library import (
+            SweepMSSFVGSwingStrategy, SweepMSSFVGDayStrategy, SweepMSSFVGScalpStrategy,
+            get_atr, rsi_series, find_impulse_anchor, build_volume_profile,
+        )
+
+        strat = {"swing": SweepMSSFVGSwingStrategy(), "day": SweepMSSFVGDayStrategy(),
+                 "scalp": SweepMSSFVGScalpStrategy()}[tier]
+
+        df_daily = yf.download("GC=F", period="1y", interval="1d", auto_adjust=True, progress=False)
+        if isinstance(df_daily.columns, pd.MultiIndex):
+            df_daily.columns = df_daily.columns.get_level_values(0)
+        df_daily = df_daily.dropna()
+
+        if tier == "swing":
+            df = yf.download("GC=F", period="60d", interval="4h", auto_adjust=True, progress=False)
+            if isinstance(df.columns, pd.MultiIndex):
+                df.columns = df.columns.get_level_values(0)
+            df = df.dropna()
+        elif tier == "day":
+            from gold_autotrader import get_15m
+            df = get_15m()
+        else:
+            from strategies.poc_5m_candle_strategy import fetch_5m_data
+            df = fetch_5m_data()
+
+        empty = {"tier": tier, "strategy_name": strat.name, "candles": [], "ema_fast": [], "ema_slow": [],
+                  "rsi": [], "sweep": None, "mss": None, "fvg": None, "pivots": None, "avp": None,
+                  "signal": None, "reason": "No price data available", "fundamental": None,
+                  "ema_fast_period": strat.EMA_FAST, "ema_slow_period": strat.EMA_SLOW}
+        if df is None or df.empty or df_daily is None or len(df_daily) < 2:
+            return jsonify(empty)
+
+        df = df.tail(300)
+        ema_fast = df["Close"].ewm(span=strat.EMA_FAST, adjust=False).mean()
+        ema_slow = df["Close"].ewm(span=strat.EMA_SLOW, adjust=False).mean()
+        rsi_full = rsi_series(df["Close"], strat.RSI_PERIOD)
+
+        candles, ema_fast_pts, ema_slow_pts, rsi_pts = [], [], [], []
+        for ts, row in df.iterrows():
+            t = int(pd.Timestamp(ts).timestamp())
+            candles.append({"time": t, "open": round(float(row["Open"]), 2), "high": round(float(row["High"]), 2),
+                             "low": round(float(row["Low"]), 2), "close": round(float(row["Close"]), 2)})
+            ema_fast_pts.append({"time": t, "value": round(float(ema_fast.loc[ts]), 2)})
+            ema_slow_pts.append({"time": t, "value": round(float(ema_slow.loc[ts]), 2)})
+            if not pd.isna(rsi_full.loc[ts]):
+                rsi_pts.append({"time": t, "value": round(float(rsi_full.loc[ts]), 2)})
+
+        atr = get_atr(df)
+        last_time = int(pd.Timestamp(df.index[-1]).timestamp())
+
+        sweep_out = mss_out = fvg_out = None
+        sweep = strat._detect_sweep(df)
+        if sweep:
+            direction, swept_level, wick_extreme, sweep_idx = sweep
+            sweep_time = int(pd.Timestamp(df.index[sweep_idx]).timestamp())
+            sweep_out = {"direction": direction, "level": swept_level, "wick": wick_extreme, "time": sweep_time}
+
+            mss_idx = strat._detect_mss(df, direction, sweep_idx)
+            if mss_idx is not None:
+                mss_out = {"time": int(pd.Timestamp(df.index[mss_idx]).timestamp()), "direction": direction}
+
+                fvg = strat._find_fvg(df, direction, sweep_idx, mss_idx)
+                if fvg:
+                    fvg_out = {"low": fvg["low"], "high": fvg["high"], "direction": direction,
+                               "start_time": sweep_time, "end_time": last_time}
+
+        pivots = strat._session_pivots(df_daily)
+        pivots = {k: round(v, 2) for k, v in pivots.items()}
+
+        avp = None
+        anchor = find_impulse_anchor(df, atr, swing_window=strat.SWING_WINDOW,
+                                      min_impulse_atr_mult=strat.AVP_MIN_IMPULSE_ATR_MULT)
+        if anchor is not None:
+            avp = build_volume_profile(df, anchor)
+
+        # Authoritative decision — calls get_signal() itself (same 4-arg
+        # shape the Orchestrator uses) so the entry/SL/TP1/TP2/TP3 shown
+        # here, and the reason text, are exactly what the live bot sees —
+        # not re-derived separately from the pieces above.
+        if tier == "swing":
+            result = strat.get_signal(None, None, df, df_daily)
+        elif tier == "scalp":
+            result = strat.get_signal(None, df, None, df_daily)
+        else:  # day — SweepMSSFVGDayStrategy fetches its own 15m data internally
+            result = strat.get_signal(None, None, None, df_daily)
+
+        signal_out = None
+        fundamental = result.get("fundamental") if result else None
+        if result and result.get("signal") in ("LONG", "SHORT"):
+            signal_out = {
+                "direction": result["signal"], "entry": result["entry"], "sl": result["sl"],
+                "tp1": result.get("tp1"), "tp2": result.get("tp2"), "tp3": result.get("tp3"),
+                "rr": result.get("rr"), "start_time": sweep_time if sweep_out else last_time,
+                "end_time": last_time,
+            }
+
+        return jsonify({
+            "tier": tier, "strategy_name": strat.name,
+            "candles": candles, "ema_fast": ema_fast_pts, "ema_slow": ema_slow_pts,
+            "ema_fast_period": strat.EMA_FAST, "ema_slow_period": strat.EMA_SLOW,
+            "rsi": rsi_pts, "rsi_period": strat.RSI_PERIOD,
+            "sweep": sweep_out, "mss": mss_out, "fvg": fvg_out, "pivots": pivots,
+            "avp": {"poc": avp["poc"], "value_area_high": avp["value_area_high"],
+                    "value_area_low": avp["value_area_low"]} if avp else None,
+            "signal": signal_out,
+            "reason": result.get("reason") if result else "Strategy did not return a decision",
+            "fundamental": fundamental,
+        })
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        return jsonify({"tier": tier, "candles": [], "ema_fast": [], "ema_slow": [], "rsi": [],
+                        "sweep": None, "mss": None, "fvg": None, "pivots": None, "avp": None,
+                        "signal": None, "reason": None, "fundamental": None, "error": str(e)})
+
 @app.route("/live-pnl")
 def live_pnl():
     try:

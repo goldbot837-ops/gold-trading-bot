@@ -20,6 +20,21 @@ from datetime import datetime, timezone
 from strategies.volume_profile import find_impulse_anchor, build_volume_profile
 
 
+def rsi_series(closes: pd.Series, period: int = 14) -> pd.Series:
+    """Shared RSI implementation — used by _SweepMSSFVGConfluenceBase._rsi()
+    (which only needs the latest value for its gate) and by the dashboard's
+    /sweep-fvg-chart-data route (which needs the full series to plot an RSI
+    subplot) — one formula, so the chart can never show a different RSI
+    reading than the one the strategy actually gated on."""
+    delta = closes.diff()
+    gain = delta.clip(lower=0)
+    loss = -delta.clip(upper=0)
+    avg_gain = gain.ewm(alpha=1 / period, adjust=False, min_periods=period).mean()
+    avg_loss = loss.ewm(alpha=1 / period, adjust=False, min_periods=period).mean()
+    rs = avg_gain / avg_loss.replace(0, 1e-9)
+    return 100 - (100 / (1 + rs))
+
+
 def get_atr(df, period=14):
     high  = df["High"]
     low   = df["Low"]
@@ -1771,14 +1786,7 @@ class _SweepMSSFVGConfluenceBase:
                        f"{'<' if fast < slow else '>='} EMA{self.EMA_SLOW}"
 
     def _rsi(self, df, period):
-        delta = df["Close"].diff()
-        gain = delta.clip(lower=0)
-        loss = -delta.clip(upper=0)
-        avg_gain = gain.ewm(alpha=1 / period, adjust=False, min_periods=period).mean()
-        avg_loss = loss.ewm(alpha=1 / period, adjust=False, min_periods=period).mean()
-        rs = avg_gain / avg_loss.replace(0, 1e-9)
-        rsi = 100 - (100 / (1 + rs))
-        return float(rsi.iloc[-1])
+        return float(rsi_series(df["Close"], period).iloc[-1])
 
     def _session_pivots(self, df_daily):
         """HONEST NOTE: computed from the previous completed daily candle's

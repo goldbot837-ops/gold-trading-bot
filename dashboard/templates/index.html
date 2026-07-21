@@ -383,6 +383,7 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
             <span class="bdg bc">REAL PRICES</span>
             <span class="bdg bg">LIVE</span>
             <button class="cbtn" style="padding:3px 8px;font-size:9px" onclick="toggleChartMode()">SWITCH VIEW</button>
+            <button class="cbtn" style="padding:3px 8px;font-size:9px" onclick="showSweepView()">SWEEP+MSS+FVG</button>
           </div>
         </div>
         <div id="bot-chart-view" style="width:100%;height:calc(100% - 42px)">
@@ -390,6 +391,23 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
           <div id="bot-chart-container" style="width:100%;height:calc(100% - 20px)"></div>
         </div>
         <iframe id="tv-plain-iframe" src="https://s.tradingview.com/widgetembed/?frameElementId=tv&symbol=OANDA%3AXAUUSD&interval=5&hidesidetoolbar=0&hidetoptoolbar=0&symboledit=1&saveimage=1&toolbarbg=050d1a&theme=dark&style=1&timezone=exchange&withdateranges=1&hideideas=1&locale=en" style="width:100%;height:calc(100% - 42px);border:none;display:none" allowtransparency allowfullscreen></iframe>
+
+        <!-- SWEEP+MSS+FVG view — the 3 SWEEP_MSS_FVG_* strategies' own
+             sweep/MSS/FVG/EMA/RSI/pivot/AVP/fundamental read, straight
+             from strategies/strategy_library.py via /sweep-fvg-chart-data.
+             Hidden by default; shown by showSweepView(). -->
+        <div id="sweep-chart-view" style="width:100%;height:calc(100% - 42px);display:none">
+          <div style="display:flex;gap:4px;align-items:center;padding:4px 8px;flex-wrap:wrap">
+            <button class="ni2 on" id="sweep-tier-swing" onclick="loadSweepChart('swing',this)">4H SWING</button>
+            <button class="ni2" id="sweep-tier-day" onclick="loadSweepChart('day',this)">15m DAY-TRADE</button>
+            <button class="ni2" id="sweep-tier-scalp" onclick="loadSweepChart('scalp',this)">5m SCALP</button>
+            <span id="sweep-strategy-name" style="font-size:9px;color:var(--text3);margin-left:6px"></span>
+          </div>
+          <div style="font-size:9px;color:var(--text3);padding:0 8px 4px">cyan = EMA fast · gold = EMA slow · shaded band = fair value gap · dashed = pivot P/R/S · ○ = liquidity sweep · ✕ = MSS · solid blue/red/green = entry/SL/TP1-3 when a live signal exists</div>
+          <div id="sweep-chart-container" style="width:100%;height:180px"></div>
+          <div id="sweep-rsi-container" style="width:100%;height:70px"></div>
+          <div id="sweep-info-panel" style="font-size:10px;color:var(--text2);padding:6px 8px;line-height:1.5;overflow:auto;max-height:80px">Loading...</div>
+        </div>
       </div>
     </div>
 
@@ -1830,8 +1848,10 @@ var _botSrLines = [];
 function toggleChartMode() {
   var botView = document.getElementById("bot-chart-view");
   var iframe = document.getElementById("tv-plain-iframe");
+  var sweepView = document.getElementById("sweep-chart-view");
   var title = document.getElementById("chart-mode-title");
   var showingBot = botView.style.display !== "none";
+  if (sweepView) sweepView.style.display = "none";
   if (showingBot) {
     botView.style.display = "none";
     iframe.style.display = "block";
@@ -1987,6 +2007,193 @@ function loadBotChart() {
     _botChartRefreshTimer = setInterval(function () {
       var botView = document.getElementById("bot-chart-view");
       if (botView && botView.style.display !== "none") loadBotChart();
+    }, 30000);
+  }
+}
+
+// ── SWEEP+MSS+FVG chart — strategies/strategy_library.py's
+// SWEEP_MSS_FVG_SWING_4H / _DAY_15M / _SCALP_5M, via /sweep-fvg-chart-data.
+// Same Lightweight Charts patterns as loadBotChart() above: candlestick +
+// line-series EMAs, createSeriesMarkers() for sweep/MSS, price lines for
+// pivots, and the same "box via two flat line segments" workaround
+// loadBotChart() already uses for its SL/TP box (this library's free tier
+// has no rectangle primitive) — extended here to a FVG band and a
+// 3-target TP ladder instead of just one TP.
+var _sweepChart = null, _sweepCandleSeries = null, _sweepEmaFast = null, _sweepEmaSlow = null, _sweepMarkers = null;
+var _sweepFvgTop = null, _sweepFvgBot = null;
+var _sweepPivotLines = [];
+var _sweepEntryLine = null, _sweepSlLine = null, _sweepTp1Line = null, _sweepTp2Line = null, _sweepTp3Line = null;
+var _sweepRsiChart = null, _sweepRsiSeries = null;
+var _sweepTier = "swing";
+var _sweepRefreshTimer = null;
+
+function showSweepView() {
+  document.getElementById("bot-chart-view").style.display = "none";
+  document.getElementById("tv-plain-iframe").style.display = "none";
+  document.getElementById("sweep-chart-view").style.display = "block";
+  document.getElementById("chart-mode-title").textContent = "XAUUSD · SWEEP+MSS+FVG";
+  loadSweepChart(_sweepTier, document.getElementById("sweep-tier-" + _sweepTier));
+}
+
+function loadSweepChart(tier, btn) {
+  _sweepTier = tier;
+  if (btn) {
+    document.querySelectorAll("#sweep-chart-view .ni2").forEach(function (b) { b.classList.remove("on"); });
+    btn.classList.add("on");
+  }
+
+  var container = document.getElementById("sweep-chart-container");
+  var rsiContainer = document.getElementById("sweep-rsi-container");
+  if (!container || typeof LightweightCharts === "undefined") return;
+
+  if (!_sweepChart) {
+    _sweepChart = LightweightCharts.createChart(container, {
+      layout: { background: { color: "transparent" }, textColor: "#8a99a8" },
+      grid: { vertLines: { color: "rgba(255,255,255,.04)" }, horzLines: { color: "rgba(255,255,255,.04)" } },
+      timeScale: { timeVisible: true, secondsVisible: false },
+      width: container.clientWidth, height: container.clientHeight,
+    });
+    _sweepCandleSeries = _sweepChart.addSeries(LightweightCharts.CandlestickSeries, {
+      upColor: "#00e696", downColor: "#ff5c5c", borderVisible: false,
+      wickUpColor: "#00e696", wickDownColor: "#ff5c5c",
+    });
+    _sweepEmaFast = _sweepChart.addSeries(LightweightCharts.LineSeries, { color: "#00bfff", lineWidth: 1, priceLineVisible: false, lastValueVisible: false });
+    _sweepEmaSlow = _sweepChart.addSeries(LightweightCharts.LineSeries, { color: "#ffd700", lineWidth: 1, priceLineVisible: false, lastValueVisible: false });
+    _sweepMarkers = LightweightCharts.createSeriesMarkers(_sweepCandleSeries, []);
+
+    _sweepFvgTop = _sweepChart.addSeries(LightweightCharts.LineSeries, { color: "rgba(0,230,150,.6)", lineWidth: 1, lineStyle: LightweightCharts.LineStyle.Dashed, priceLineVisible: false, lastValueVisible: false, title: "FVG top" });
+    _sweepFvgBot = _sweepChart.addSeries(LightweightCharts.LineSeries, { color: "rgba(0,230,150,.6)", lineWidth: 1, lineStyle: LightweightCharts.LineStyle.Dashed, priceLineVisible: false, lastValueVisible: false, title: "FVG bot" });
+
+    _sweepEntryLine = _sweepChart.addSeries(LightweightCharts.LineSeries, { color: "#00bfff", lineWidth: 1, lineStyle: LightweightCharts.LineStyle.Dotted, title: "Entry" });
+    _sweepSlLine    = _sweepChart.addSeries(LightweightCharts.LineSeries, { color: "#ff5c5c", lineWidth: 2, title: "SL" });
+    _sweepTp1Line   = _sweepChart.addSeries(LightweightCharts.LineSeries, { color: "#00e696", lineWidth: 2, title: "TP1" });
+    _sweepTp2Line   = _sweepChart.addSeries(LightweightCharts.LineSeries, { color: "#00e696", lineWidth: 1, lineStyle: LightweightCharts.LineStyle.Dashed, title: "TP2" });
+    _sweepTp3Line   = _sweepChart.addSeries(LightweightCharts.LineSeries, { color: "#00e696", lineWidth: 1, lineStyle: LightweightCharts.LineStyle.SparseDotted, title: "TP3" });
+
+    window.addEventListener("resize", function () {
+      if (_sweepChart && container.clientWidth) _sweepChart.applyOptions({ width: container.clientWidth, height: container.clientHeight });
+      if (_sweepRsiChart && rsiContainer && rsiContainer.clientWidth) _sweepRsiChart.applyOptions({ width: rsiContainer.clientWidth, height: rsiContainer.clientHeight });
+    });
+    setTimeout(function () {
+      if (_sweepChart && container.clientWidth && container.clientHeight) _sweepChart.applyOptions({ width: container.clientWidth, height: container.clientHeight });
+    }, 50);
+  }
+
+  if (!_sweepRsiChart && rsiContainer) {
+    _sweepRsiChart = LightweightCharts.createChart(rsiContainer, {
+      layout: { background: { color: "transparent" }, textColor: "#8a99a8" },
+      grid: { vertLines: { color: "rgba(255,255,255,.04)" }, horzLines: { color: "rgba(255,255,255,.04)" } },
+      timeScale: { timeVisible: true, secondsVisible: false, visible: false },
+      width: rsiContainer.clientWidth, height: rsiContainer.clientHeight,
+    });
+    _sweepRsiSeries = _sweepRsiChart.addSeries(LightweightCharts.LineSeries, { color: "#b44dff", lineWidth: 1, title: "RSI" });
+    _sweepRsiSeries.createPriceLine({ price: 70, color: "#ff5c5c", lineWidth: 1, lineStyle: LightweightCharts.LineStyle.Dotted, axisLabelVisible: false });
+    _sweepRsiSeries.createPriceLine({ price: 30, color: "#00e696", lineWidth: 1, lineStyle: LightweightCharts.LineStyle.Dotted, axisLabelVisible: false });
+    setTimeout(function () {
+      if (_sweepRsiChart && rsiContainer.clientWidth && rsiContainer.clientHeight) _sweepRsiChart.applyOptions({ width: rsiContainer.clientWidth, height: rsiContainer.clientHeight });
+    }, 50);
+  }
+
+  fetch("/sweep-fvg-chart-data?tier=" + tier).then(function (r) { return r.json(); }).then(function (d) {
+    var infoPanel = document.getElementById("sweep-info-panel");
+    var nameEl = document.getElementById("sweep-strategy-name");
+    if (nameEl) nameEl.textContent = d.strategy_name || "";
+
+    if (d.error || !d.candles || !d.candles.length) {
+      if (infoPanel) infoPanel.textContent = d.error ? ("Error: " + d.error) : "No price data available.";
+      return;
+    }
+
+    _sweepCandleSeries.setData(d.candles);
+    _sweepEmaFast.setData(d.ema_fast || []);
+    _sweepEmaSlow.setData(d.ema_slow || []);
+    _sweepRsiSeries.setData(d.rsi || []);
+
+    var lastTime = d.candles[d.candles.length - 1].time;
+    var firstTime = d.candles[0].time;
+
+    var markers = [];
+    if (d.sweep) {
+      markers.push({
+        time: d.sweep.time,
+        position: d.sweep.direction === "LONG" ? "belowBar" : "aboveBar",
+        color: "#ff5c5c", shape: "circle",
+        text: "Sweep " + d.sweep.direction + " @ " + d.sweep.level,
+      });
+    }
+    if (d.mss) {
+      markers.push({
+        time: d.mss.time,
+        position: d.mss.direction === "LONG" ? "belowBar" : "aboveBar",
+        color: "#ffd700", shape: d.mss.direction === "LONG" ? "arrowUp" : "arrowDown",
+        text: "MSS",
+      });
+    }
+    _sweepMarkers.setMarkers(markers);
+
+    if (d.fvg) {
+      var fvgEnd = Math.max(d.fvg.end_time, lastTime);
+      _sweepFvgTop.setData([{ time: d.fvg.start_time, value: d.fvg.high }, { time: fvgEnd, value: d.fvg.high }]);
+      _sweepFvgBot.setData([{ time: d.fvg.start_time, value: d.fvg.low }, { time: fvgEnd, value: d.fvg.low }]);
+    } else {
+      _sweepFvgTop.setData([]); _sweepFvgBot.setData([]);
+    }
+
+    // Pivot lines have no setData() to refresh in place — remove and
+    // re-add each refresh, same as loadBotChart()'s PDH/PDL/POC/SR lines.
+    _sweepPivotLines.forEach(function (ln) { _sweepCandleSeries.removePriceLine(ln); });
+    _sweepPivotLines = [];
+    if (d.pivots) {
+      var pcolors = { PP: "#8a99a8", R1: "#ff5c5c", R2: "#ff5c5c", S1: "#00e696", S2: "#00e696" };
+      Object.keys(d.pivots).forEach(function (k) {
+        _sweepPivotLines.push(_sweepCandleSeries.createPriceLine({
+          price: d.pivots[k], color: pcolors[k] || "#8a99a8", lineWidth: 1,
+          lineStyle: LightweightCharts.LineStyle.Dashed, axisLabelVisible: true,
+          title: k + " " + d.pivots[k],
+        }));
+      });
+    }
+
+    // Entry/SL/TP1-3 — only when get_signal() actually returned a live
+    // trade (most cycles it won't, same as the live bot most cycles).
+    if (d.signal) {
+      var st = Math.max(d.signal.start_time, firstTime);
+      _sweepEntryLine.setData([{ time: st, value: d.signal.entry }, { time: lastTime, value: d.signal.entry }]);
+      _sweepSlLine.setData([{ time: st, value: d.signal.sl }, { time: lastTime, value: d.signal.sl }]);
+      _sweepTp1Line.setData(d.signal.tp1 != null ? [{ time: st, value: d.signal.tp1 }, { time: lastTime, value: d.signal.tp1 }] : []);
+      _sweepTp2Line.setData(d.signal.tp2 != null ? [{ time: st, value: d.signal.tp2 }, { time: lastTime, value: d.signal.tp2 }] : []);
+      _sweepTp3Line.setData(d.signal.tp3 != null ? [{ time: st, value: d.signal.tp3 }, { time: lastTime, value: d.signal.tp3 }] : []);
+    } else {
+      _sweepEntryLine.setData([]); _sweepSlLine.setData([]);
+      _sweepTp1Line.setData([]); _sweepTp2Line.setData([]); _sweepTp3Line.setData([]);
+    }
+
+    var lines = [];
+    if (d.signal) {
+      lines.push("<b style='color:" + (d.signal.direction === "LONG" ? "var(--green)" : "var(--red)") + "'>" +
+        d.signal.direction + "</b> entry " + d.signal.entry + " &middot; SL " + d.signal.sl +
+        " &middot; TP1 " + d.signal.tp1 + (d.signal.tp2 != null ? " &middot; TP2 " + d.signal.tp2 : "") +
+        (d.signal.tp3 != null ? " &middot; TP3 " + d.signal.tp3 : "") + " &middot; R:R " + d.signal.rr);
+    } else {
+      lines.push("<span style='color:var(--text3)'>No live signal right now &mdash; " + (d.reason || "waiting") + "</span>");
+    }
+    if (d.fundamental) {
+      var f = d.fundamental;
+      lines.push("Fundamentals: DXY=" + (f.dxy_bias || "?") + " News=" + (f.news_bias || "?") +
+        " Weekly=" + (f.weekly_bias || "?") + " COT=" + (f.cot_bias || "?"));
+    }
+    if (d.avp) {
+      lines.push("AVP: POC " + d.avp.poc + " &middot; VA " + d.avp.value_area_low + "-" + d.avp.value_area_high);
+    }
+    if (infoPanel) infoPanel.innerHTML = lines.join("<br>");
+
+    _sweepChart.timeScale().fitContent();
+  }).catch(function () {});
+
+  if (!_sweepRefreshTimer) {
+    _sweepRefreshTimer = setInterval(function () {
+      var view = document.getElementById("sweep-chart-view");
+      if (view && view.style.display !== "none") loadSweepChart(_sweepTier, null);
     }, 30000);
   }
 }
