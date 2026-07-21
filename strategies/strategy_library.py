@@ -1542,6 +1542,7 @@ class _SweepMSSFVGConfluenceBase:
     FVG_TOLERANCE_ATR_MULT = 0.25
     AVP_MIN_IMPULSE_ATR_MULT = 3.0
     SWEEP_LOOKBACK_BARS = 30
+    FUNDAMENTAL_CACHE_MINUTES = 5   # see _fundamental_snapshot()
     ideal_conditions = {
         "regime": ["TRENDING_UP", "TRENDING_DOWN", "RANGING"],
         "session": ["LONDON", "NEW_YORK"],
@@ -1665,6 +1666,18 @@ class _SweepMSSFVGConfluenceBase:
                 f"TP3(AVP)={'%.2f' % tp3 if tp3 is not None else '-'}"
             )
 
+            # ── Fundamental narration (NOT a gate — see class docstring
+            # point 5(b): the Orchestrator's CorrelationAgent/NewsAgent/
+            # news_guard already gate every trade, including this one,
+            # before it can open). This just narrates the same DXY/news/
+            # weekly-bias/COT read given every time this setup was talked
+            # through live, so the trade log reads with the fundamental
+            # context attached instead of only the technical trigger.
+            fundamental = self._fundamental_snapshot(direction, df_daily)
+            fund_note = self._fundamental_note(direction, fundamental)
+            if fund_note:
+                confluence.append(fund_note)
+
             return {
                 "signal": direction, "entry": round(entry, 2), "sl": round(sl, 2),
                 "tp": round(tp1, 2), "rr": rr,
@@ -1672,6 +1685,7 @@ class _SweepMSSFVGConfluenceBase:
                 "tp2": round(tp2, 2) if tp2 is not None else None,
                 "tp3": round(tp3, 2) if tp3 is not None else None,
                 "confluence": confluence,
+                "fundamental": fundamental,
                 "reason": f"{direction} sweep+MSS+FVG ({self.name}) — " + " | ".join(confluence),
             }
         except Exception as e:
@@ -1847,6 +1861,111 @@ class _SweepMSSFVGConfluenceBase:
             return "Trendline: flat"
         except Exception:
             return None
+
+    def _fundamental_snapshot(self, direction, df_daily):
+        """
+        Live fundamental/macro read — DXY bias, gold news sentiment, weekly
+        smart-money target, COT positioning — reusing the exact same agents
+        the Orchestrator already runs (agents/correlation_agent.py,
+        agents/news_agent.py, agents/weekly_bias_agent.py,
+        agents/cot_agent.py), so this narrates with the bot's real data
+        rather than inventing a second source of truth.
+
+        NOT a gate: this only decorates `reason`/`confluence` with the same
+        kind of fundamental context given every time this setup was talked
+        through live. The actual gating already happens independently and
+        unconditionally in the Orchestrator (CorrelationAgent's DXY hard
+        gate, news_guard's high-impact calendar block) before ANY strategy's
+        signal — including this one's — is allowed to open a trade. See the
+        class docstring's point 5(b) for why that isn't duplicated here.
+
+        Cached for FUNDAMENTAL_CACHE_MINUTES via the same load_memory/
+        save_memory TTL pattern every other agent in this file's codebase
+        uses. CorrelationAgent's DXY fetch (yfinance) and NewsAgent's price
+        check are real, uncached network calls the Orchestrator already
+        makes once per cycle on its own — without this cache, evaluating
+        this strategy would trigger a second, redundant round of the same
+        external calls every time get_signal() runs. WeeklyBiasAgent is
+        pure computation on df_daily (no network) and COTAgent already
+        caches for 24h itself, so both are cheap to call directly regardless.
+        """
+        from database import load_memory, save_memory
+        from datetime import datetime, timezone
+
+        cache_key = "sweep_fvg_fundamental_snapshot"
+        try:
+            cached = load_memory(cache_key, {})
+            cached_at = cached.get("cached_at")
+            if cached_at:
+                age_min = (datetime.now(timezone.utc) - datetime.fromisoformat(cached_at)).total_seconds() / 60
+                if age_min < self.FUNDAMENTAL_CACHE_MINUTES:
+                    return cached.get("data", {})
+        except Exception:
+            pass
+
+        snapshot = {}
+
+        try:
+            from agents.news_agent import NewsAgent
+            news = NewsAgent().analyze()
+            snapshot["news_bias"] = news.get("bias", "NEUTRAL")
+            snapshot["news_reason"] = news.get("reason", "")
+        except Exception as e:
+            snapshot["news_bias"] = "UNKNOWN"
+            snapshot["news_reason"] = f"unavailable ({e})"
+
+        try:
+            from agents.correlation_agent import CorrelationAgent
+            # "NONE" = direction-agnostic read, same convention the
+            # Orchestrator itself uses for its own pre-selection DXY check.
+            corr = CorrelationAgent().analyze("NONE")
+            snapshot["dxy_bias"] = corr.get("dxy_bias", "NEUTRAL")
+            snapshot["dxy_change"] = corr.get("dxy_change", 0)
+        except Exception as e:
+            snapshot["dxy_bias"] = "UNKNOWN"
+            snapshot["dxy_change"] = 0
+
+        try:
+            from agents.weekly_bias_agent import WeeklyBiasAgent
+            weekly = WeeklyBiasAgent().analyze(df_daily)
+            snapshot["weekly_bias"] = weekly.get("bias", "NEUTRAL")
+            snapshot["weekly_target"] = weekly.get("target")
+        except Exception:
+            snapshot["weekly_bias"] = "UNKNOWN"
+            snapshot["weekly_target"] = None
+
+        try:
+            from agents.cot_agent import COTAgent
+            cot = COTAgent().analyze()
+            snapshot["cot_bias"] = cot.get("bias", "NEUTRAL")
+        except Exception:
+            snapshot["cot_bias"] = "UNKNOWN"
+
+        try:
+            save_memory(cache_key, {"data": snapshot, "cached_at": datetime.now(timezone.utc).isoformat()})
+        except Exception:
+            pass
+
+        return snapshot
+
+    def _fundamental_note(self, direction, fundamental):
+        """Turns the snapshot into one readable confluence line, e.g.
+        'Fundamentals: DXY=WEAK_USD(agrees) News=BULLISH Weekly=BULLISH COT=NEUTRAL'.
+        Purely descriptive — never gates (see _fundamental_snapshot docstring)."""
+        if not fundamental:
+            return None
+        dxy_bias = fundamental.get("dxy_bias", "UNKNOWN")
+        if direction == "LONG":
+            dxy_agree = dxy_bias == "WEAK_USD"
+        else:
+            dxy_agree = dxy_bias == "STRONG_USD"
+        dxy_tag = "agrees" if dxy_agree else ("disagrees" if dxy_bias != "UNKNOWN" else "n/a")
+        return (
+            f"Fundamentals: DXY={dxy_bias}({dxy_tag}) "
+            f"News={fundamental.get('news_bias', 'UNKNOWN')} "
+            f"Weekly={fundamental.get('weekly_bias', 'UNKNOWN')} "
+            f"COT={fundamental.get('cot_bias', 'UNKNOWN')}"
+        )
 
 
 class SweepMSSFVGSwingStrategy(_SweepMSSFVGConfluenceBase):
