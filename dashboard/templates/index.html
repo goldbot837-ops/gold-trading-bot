@@ -16,8 +16,8 @@
 --red:#ff2d55;--rdim:#ff2d5518;
 --green:#00ff88;--grdim:#00ff8818;
 --purple:#b44dff;--pdim:#b44dff18;
---text:#e8f4fd;--text2:#7a9bb5;--text3:#3d5a72;
---border:#0d2a3e;--border2:#1a3f5c;
+--text:#e8f4fd;--text2:#7a9bb5;--text3:#6285a3;
+--border:#0d2a3e;--border2:#3a6688;
 }
 html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);font-family:"Inter",sans-serif}
 .scanline{position:fixed;top:0;left:0;right:0;height:1px;background:linear-gradient(90deg,transparent 0%,var(--cyan) 50%,transparent 100%);animation:scanmove 6s linear infinite;z-index:999;opacity:0.4;pointer-events:none}
@@ -36,6 +36,7 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
 .side{width:56px;background:var(--bg2);border-right:1px solid var(--border2);display:flex;flex-direction:column;align-items:center;padding:8px 0;gap:2px;flex-shrink:0;overflow-y:auto}
 .ni{width:40px;height:40px;border-radius:6px;display:flex;flex-direction:column;align-items:center;justify-content:center;cursor:pointer;border:1px solid transparent;transition:all 0.15s;gap:2px}
 .ni:hover{background:var(--cdim);border-color:var(--border2)}
+.ni:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
 .ni.on{background:var(--cdim);border-color:var(--cyan)}
 .ni i{font-size:18px;color:var(--text2)}
 .ni.on i{color:var(--cyan)}
@@ -82,6 +83,7 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
 .sitem{display:flex;align-items:center;justify-content:space-between;padding:5px 8px;border-radius:4px;border:1px solid var(--border);background:var(--bg3);margin-bottom:3px;font-size:9px}
 .ni2{padding:5px 6px;border-radius:4px;border-bottom:2px solid transparent;cursor:pointer;font-size:9px;color:var(--text3);transition:all 0.15s;background:transparent;font-family:"Inter",sans-serif;letter-spacing:1px}
 .ni2:hover{color:var(--text)}
+.ni2:focus-visible{outline:2px solid var(--cyan);outline-offset:1px}
 .ni2.on{color:var(--cyan);border-bottom-color:var(--cyan)}
 .tabs{display:flex;gap:2px;margin-bottom:10px;border-bottom:1px solid var(--border)}
 .pb{height:3px;background:var(--border);border-radius:2px;overflow:hidden;margin-top:4px}
@@ -94,6 +96,7 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
 .lx{font-size:9px;color:var(--text2);line-height:1.5}
 .cbtn{background:transparent;border:1px solid var(--border2);color:var(--text);padding:6px 14px;border-radius:5px;cursor:pointer;font-size:10px;font-family:"Inter",sans-serif;transition:all 0.15s;letter-spacing:1px}
 .cbtn:hover{background:var(--cdim);border-color:var(--cyan);color:var(--cyan)}
+.cbtn:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
 .cbtn.rd{border-color:var(--red)}.cbtn.rd:hover{background:var(--rdim);color:var(--red)}
 .cbtn.gr{border-color:var(--green)}.cbtn.gr:hover{background:var(--grdim);color:var(--green)}
 .ifield{background:var(--bg3);border:1px solid var(--border2);color:var(--text);padding:6px 10px;border-radius:5px;font-size:10px;font-family:"Inter",sans-serif;width:100%;outline:none}
@@ -147,6 +150,13 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
 .execrow{display:flex;justify-content:space-between;align-items:center;padding:4px 0;border-bottom:1px solid var(--border);font-size:9px}
 .complog{font-size:8.5px;color:var(--text2);padding:3px 0;border-bottom:1px solid var(--border);display:flex;gap:6px}
 .complog .ctime{color:var(--text3);flex-shrink:0;font-family:"JetBrains Mono",monospace}
+@media (prefers-reduced-motion: reduce){
+  .scanline{display:none}
+  .dot{animation:none;opacity:1}
+  .netcenter{animation:none}
+  .netcenter::before{animation:none}
+  .netline{animation:none;stroke-dasharray:none}
+}
 </style>
 </head>
 <body>
@@ -905,6 +915,23 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
 </div>
 
 <script>
+// Keyboard accessibility: .ni / .ni2 are div-based nav/tab controls (not
+// <button>), so by default they can't receive keyboard focus at all and
+// have no accessible role. Give them real tab-focusability, a button
+// role, and Enter/Space activation to match native button behavior —
+// the .ni:focus-visible / .ni2:focus-visible CSS only ever shows up
+// once these are actually focusable.
+document.querySelectorAll('.ni, .ni2').forEach(function(el){
+  if(!el.hasAttribute('tabindex')) el.setAttribute('tabindex','0');
+  if(!el.hasAttribute('role')) el.setAttribute('role','button');
+  el.addEventListener('keydown', function(e){
+    if(e.key==='Enter' || e.key===' '){
+      e.preventDefault();
+      el.click();
+    }
+  });
+});
+
 var AGENTS_DATA = [
   {n:"NEWS_AGENT",r:"Gold sentiment",t:"core",stats:[["Bias","NEUTRAL"],["Safe","YES"],["Confidence","0%"]]},
   {n:"MARKET_AGENT",r:"SMC structure",t:"market",stats:[["Trend","UNKNOWN"],["FVGs","0"],["OBs","0"]]},
@@ -1716,7 +1743,7 @@ function loadMonitor() {
     html+="<span class='bdg "+(healthy?"bg":"br")+"'>"+( healthy?"ALL SYSTEMS OK":"ISSUES FOUND")+"</span>";
     html+="<span style='font-size:8px;color:var(--text3)'>"+toIST(latest.time)+"</span></div>";
     if(latest.issues&&latest.issues.length){
-      latest.issues.forEach(function(i){html+="<div style='font-size:9px;color:var(--gold);margin-bottom:2px'>⚠ "+i+"</div>";});
+      latest.issues.forEach(function(i){html+="<div style='font-size:9px;color:var(--gold);margin-bottom:2px'><i class='ti ti-alert-triangle' style='font-size:9px;vertical-align:-1px'></i> "+i+"</div>";});
     }
     if(latest.fixed&&latest.fixed.length){
       latest.fixed.forEach(function(f){html+="<div style='font-size:9px;color:var(--green);margin-bottom:2px'>✓ "+f+"</div>";});
@@ -1736,7 +1763,7 @@ function loadDataQuality() {
     }
     var html="<div style='display:flex;align-items:center;gap:8px;margin-bottom:8px'><span class='bdg br'>"+d.total+" ISSUE(S) LOGGED</span></div>";
     issues.forEach(function(i){
-      html+="<div style='font-size:9px;color:var(--gold);margin-bottom:4px;padding-bottom:4px;border-bottom:1px solid var(--border)'>⚠ "+i.issue+
+      html+="<div style='font-size:9px;color:var(--gold);margin-bottom:4px;padding-bottom:4px;border-bottom:1px solid var(--border)'><i class='ti ti-alert-triangle' style='font-size:9px;vertical-align:-1px'></i> "+i.issue+
             "<div style='font-size:8px;color:var(--text3);margin-top:2px'>"+toIST(i.time)+"</div></div>";
     });
     el.innerHTML=html;
@@ -2273,7 +2300,7 @@ function loadMarketPanel() {
       var warnings=mc.warnings||[];
       var html="<div style='display:flex;justify-content:space-between;font-size:9px'><span style='color:var(--text3)'>Allow</span><span class='"+(mc.allow?"pos":"neg")+"'>"+(mc.allow?"CLEAR":"BLOCKED")+"</span></div>";
       html+="<div style='display:flex;justify-content:space-between;font-size:9px'><span style='color:var(--text3)'>Est. spread</span><span class='neu'>"+spread+"</span></div>";
-      if(warnings.length) warnings.forEach(function(w){html+="<div style='font-size:8.5px;color:var(--gold);margin-top:2px'>⚠ "+w+"</div>";});
+      if(warnings.length) warnings.forEach(function(w){html+="<div style='font-size:8.5px;color:var(--gold);margin-top:2px'><i class='ti ti-alert-triangle' style='font-size:9px;vertical-align:-1px'></i> "+w+"</div>";});
       mktCondEl.innerHTML=html;
     }
 
@@ -2665,7 +2692,7 @@ function loadMonitorLog() {
     html+="<span style='font-size:8px;color:var(--text3)'>"+toIST(latest.time)+" · "+d.total_reports+" total reports</span></div>";
     if(latest.issues&&latest.issues.length){
       html+="<div style='font-size:9px;color:var(--gold);margin-bottom:4px'>Issues:</div>";
-      latest.issues.forEach(function(i){html+="<div style='font-size:9px;color:var(--gold);margin-bottom:2px'>⚠ "+i+"</div>";});
+      latest.issues.forEach(function(i){html+="<div style='font-size:9px;color:var(--gold);margin-bottom:2px'><i class='ti ti-alert-triangle' style='font-size:9px;vertical-align:-1px'></i> "+i+"</div>";});
     }
     if(latest.fixed&&latest.fixed.length){
       html+="<div style='font-size:9px;color:var(--green);margin-top:4px;margin-bottom:4px'>Auto-fixed:</div>";
