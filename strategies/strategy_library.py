@@ -225,8 +225,6 @@ class EMA2050RetestStrategy:
 
     def get_signal(self, df_1h, df_5m, df_4h=None, df_daily=None):
         try:
-            if not is_session("LONDON", "NEW_YORK"):
-                return {"signal": "NONE", "reason": "Outside London/NY session"}
             if df_1h is None or len(df_1h) < 60:
                 return {"signal": "NONE", "reason": "Insufficient H1 data"}
 
@@ -353,9 +351,6 @@ class PreviousDayLiquidityReclaimStrategy:
 
     def get_signal(self, df_1h, df_5m, df_4h=None, df_daily=None):
         try:
-            if not is_session("LONDON", "NEW_YORK"):
-                return {"signal": "NONE", "reason": "Off session"}
-
             levels = self._get_previous_day_levels(df_daily)
             if levels is None:
                 return {"signal": "NONE", "reason": "Insufficient daily data for PDH/PDL"}
@@ -813,8 +808,6 @@ class SupportResistanceStrategy:
 
     def get_signal(self, df_1h, df_5m, df_4h=None, df_daily=None):
         try:
-            if not is_session("LONDON", "NEW_YORK"):
-                return {"signal": "NONE", "reason": "Outside London/NY session"}
             if df_1h is None or len(df_1h) < 60:
                 return {"signal": "NONE", "reason": "Insufficient H1 data for support/resistance zones"}
             if df_5m is None or len(df_5m) < self.BREAKOUT_LOOKBACK + 5:
@@ -1282,8 +1275,6 @@ class PivotFibConfluenceStrategy:
 
     def get_signal(self, df_1h, df_5m, df_4h=None, df_daily=None):
         try:
-            if not is_session("LONDON", "NEW_YORK"):
-                return {"signal": "NONE", "reason": "Outside London/NY session"}
             if df_daily is None or len(df_daily) < 2:
                 return {"signal": "NONE", "reason": "Insufficient daily data for pivot points"}
             if df_1h is None or len(df_1h) < 60:
@@ -1571,9 +1562,6 @@ class _SweepMSSFVGConfluenceBase:
 
     def get_signal(self, df_1h, df_5m, df_4h=None, df_daily=None):
         try:
-            if not is_session("LONDON", "NEW_YORK"):
-                return {"signal": "NONE", "reason": "Outside London/NY session"}
-
             df = self._get_working_df(df_1h, df_5m, df_4h, df_daily)
             min_bars = max(60, self.SWING_WINDOW * 4 + self.EMA_SLOW + 5)
             if df is None or len(df) < min_bars:
