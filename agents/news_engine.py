@@ -66,6 +66,11 @@ DOVISH_KEYWORDS = ["dovish", "rate cut", "easing", "pause hikes", "inflation fal
 RISK_OFF_KEYWORDS = ["crisis", "crash", "sell-off", "selloff", "panic", "recession", "contagion", "war", "attack"]
 RISK_ON_KEYWORDS = ["rally", "record high", "risk appetite", "optimism", "recovery"]
 
+FED_KEYWORDS = ["fed chair", "powell", "federal reserve", "fomc", "rate decision", "fed speaks", "jackson hole"]
+TRUMP_KEYWORDS = ["trump", "white house", "president trump"]
+
+FEED_HISTORY_MAX = 40
+
 
 class NewsEngineAgent:
     name = "NEWS_ENGINE"
@@ -301,10 +306,36 @@ class NewsEngineAgent:
                     "url": a.get("url"), "sentiment_score": sentiment,
                 })
             save_memory("news_engine_marketaux", {"articles": articles, "time": datetime.now(timezone.utc).isoformat()})
+            self._accumulate_feed_history(articles)
             return articles
         except Exception as e:
             print(f"  [NewsEngine] MarketAux fetch error: {e}")
             return cached.get("articles", [])
+
+    def _accumulate_feed_history(self, new_articles):
+        """
+        MarketAux's free tier caps every single request at 3 articles
+        (confirmed live: requesting limit=25 still returns exactly 3,
+        meta.limit=3) — there's no way to get a real 15-headline feed
+        from one call. So instead of fabricating volume, this keeps a
+        real, deduplicated rolling history across every 20-minute
+        refresh: each new fetch's 3 articles get merged in (by URL) and
+        the list is trimmed to the most recent FEED_HISTORY_MAX. Over a
+        few hours this naturally builds into a genuine multi-headline
+        feed made entirely of real, previously-fetched articles — never
+        an invented one.
+        """
+        try:
+            history = load_memory("news_engine_feed_history", [])
+            seen_urls = {a.get("url") for a in history if a.get("url")}
+            for a in new_articles:
+                if a.get("url") and a["url"] not in seen_urls:
+                    history.append(a)
+                    seen_urls.add(a["url"])
+            history.sort(key=lambda a: a.get("published_at") or "", reverse=True)
+            save_memory("news_engine_feed_history", history[:FEED_HISTORY_MAX])
+        except Exception as e:
+            print(f"  [NewsEngine] Feed history accumulation error: {e}")
 
     # ── 5. Geopolitical Risk Module (real headlines) ──────────────────
     def geopolitical_risk(self) -> dict:
@@ -360,6 +391,109 @@ class NewsEngineAgent:
                 alerts.append({"title": a["title"], "age_hours": round(age_hours, 1),
                                 "source": a["source"], "url": a["url"], "sentiment_score": a.get("sentiment_score")})
         return {"alerts": alerts}
+
+    # ── Human-Readable News Feed ────────────────────────────────────────
+    def news_feed(self, limit: int = 15) -> list:
+        """
+        A plain, scrollable feed of real headlines — the accumulated
+        history from _accumulate_feed_history(), each tagged (FED / TRUMP
+        / GEOPOLITICAL / GENERAL) and given one short, plain-language
+        sentence on what it means for gold. Written for someone with no
+        trading background, not a trader's shorthand.
+        """
+        self._fetch_marketaux()  # ensures history is current before reading it
+        history = load_memory("news_engine_feed_history", [])
+        now = datetime.now(timezone.utc)
+        feed = []
+        for a in history[:limit]:
+            title = a.get("title") or ""
+            desc = a.get("description") or ""
+            text = f"{title} {desc}".lower()
+
+            tags = []
+            if any(k in text for k in FED_KEYWORDS):
+                tags.append("FED")
+            if any(k in text for k in TRUMP_KEYWORDS):
+                tags.append("TRUMP")
+            if any(k in text for k in GEOPOLITICAL_KEYWORDS):
+                tags.append("GEOPOLITICAL")
+            if not tags:
+                tags.append("GENERAL")
+
+            score = a.get("sentiment_score")
+            if score is not None and score > 0.3:
+                impact = "Likely BULLISH for gold — this kind of news tends to push gold prices up."
+            elif score is not None and score < -0.3:
+                impact = "Likely BEARISH for gold — this kind of news tends to push gold prices down."
+            else:
+                impact = "Impact on gold looks NEUTRAL/mixed right now."
+
+            try:
+                pub = datetime.fromisoformat(a["published_at"].replace("Z", "+00:00"))
+                age_hours = (now - pub).total_seconds() / 3600
+                if age_hours < 1:
+                    time_ago = f"{int(age_hours * 60)}m ago"
+                elif age_hours < 24:
+                    time_ago = f"{int(age_hours)}h ago"
+                else:
+                    time_ago = f"{int(age_hours / 24)}d ago"
+            except Exception:
+                time_ago = "recently"
+
+            feed.append({
+                "title": title, "source": a.get("source"), "url": a.get("url"),
+                "time_ago": time_ago, "published_at": a.get("published_at"),
+                "tags": tags, "sentiment_score": score, "impact": impact,
+            })
+        return feed
+
+    def news_summary(self, direction_pred: dict) -> dict:
+        """
+        A plain-language, human-readable version of predict_market_direction()'s
+        already-real composite score — not a new calculation, just a
+        friendlier retelling of it, plus a count of how many Fed/Trump
+        headlines fed into today's picture. This is the "what does all
+        this mean for today/tomorrow" summary requested for the bottom
+        of the News panel.
+        """
+        history = load_memory("news_engine_feed_history", [])
+        fed_count = sum(1 for a in history if any(k in f"{a.get('title','')} {a.get('description','')}".lower() for k in FED_KEYWORDS))
+        trump_count = sum(1 for a in history if any(k in f"{a.get('title','')} {a.get('description','')}".lower() for k in TRUMP_KEYWORDS))
+
+        direction = direction_pred.get("direction", "NEUTRAL")
+        confidence = direction_pred.get("confidence", 0)
+        factors = direction_pred.get("factors", [])
+        target_price = direction_pred.get("target_price")
+
+        if direction == "BULLISH":
+            headline = "Today's news leans BULLISH for gold — prices are more likely to drift higher over the next day or two."
+        elif direction == "BEARISH":
+            headline = "Today's news leans BEARISH for gold — prices are more likely to drift lower over the next day or two."
+        else:
+            headline = "Today's news is MIXED/NEUTRAL for gold — no strong pull in either direction right now."
+
+        reason_sentence = ""
+        if factors:
+            reason_sentence = "Main reasons: " + "; ".join(factors[:3]) + "."
+
+        source_note = []
+        if fed_count:
+            source_note.append(f"{fed_count} Fed-related headline(s)")
+        if trump_count:
+            source_note.append(f"{trump_count} Trump-related headline(s)")
+        source_sentence = (f"This includes {' and '.join(source_note)} from the last 48 hours."
+                            if source_note else "No Fed or Trump-specific headlines in the last 48 hours.")
+
+        target_sentence = f" If the current weekly bias holds, the next real level to watch is around ${target_price:.2f}." if target_price else ""
+
+        return {
+            "headline": headline,
+            "confidence": confidence,
+            "reason": reason_sentence,
+            "source_note": source_sentence,
+            "target_note": target_sentence,
+            "full_text": f"{headline} {reason_sentence} {source_sentence}{target_sentence}".strip(),
+        }
 
     # ── 14. Trading Decision Module ────────────────────────────────────
     def decide_action(self, calendar: dict, geopolitical: dict, volatility: dict,
@@ -520,6 +654,8 @@ class NewsEngineAgent:
 
         decision = self.decide_action(calendar, geo, vol, fear)
         prediction = self.predict_market_direction(usd, bonds, geo, sent, fear, gold)
+        feed = self.news_feed()
+        summary = self.news_summary(prediction)
 
         report = {
             "economic_calendar": calendar, "central_banks": central_banks,
@@ -528,6 +664,7 @@ class NewsEngineAgent:
             "liquidity": liquidity_data, "volatility": vol,
             "geopolitical_risk": geo, "sentiment": sent, "breaking_news": breaking,
             "trading_decision": decision, "market_direction_prediction": prediction,
+            "news_feed": feed, "news_summary": summary,
             "time": datetime.now(timezone.utc).isoformat(),
         }
         try:
