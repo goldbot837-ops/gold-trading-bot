@@ -2163,9 +2163,94 @@ def modify_position():
         return jsonify({"status": "modified", "pos_id": pos_id, "sl": new_sl, "tp": new_tp})
     except Exception as e:
         return jsonify({"error": str(e)}), 500
+# ─────────────────────────────────────────────
+#  Advanced Analyzing API — thin delegated routes.
+#  Logic lives in the advanced/ package; these routes only
+#  call the pipeline/helpers and jsonify the result.
+# ─────────────────────────────────────────────
+
+@app.route("/adv/analyze", methods=["POST"])
+def adv_analyze():
+    """Run a full Advanced Analyzing cycle (market data → indicator
+    snapshot → Groq/Grok TRADE reasoning → deterministic scoring →
+    journaling). Returns the pipeline's JSON-safe result dict."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.pipeline import run_analysis
+        data = request.get_json(silent=True) or {}
+        user_note = data.get("user_note", "")
+        if not isinstance(user_note, str):
+            user_note = str(user_note)
+        with_vision = bool(data.get("with_vision", False))
+        result = run_analysis(user_note=user_note)
+        return jsonify(result)
+    except Exception as e:
+        return jsonify({"ok": False, "errors": [{"code":"unknown_error","message":str(e),"details":{}}]}), 500
+
+@app.route("/adv/vision", methods=["POST"])
+def adv_vision():
+    """Chart-screenshot analysis (Gemini vision) without forcing a full
+    TRADE cycle. Multipart upload field: `chart`."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    file = request.files.get("chart")
+    if file is None:
+        return jsonify({"ok": False, "errors": [{"code":"validation_error","message":"No chart screenshot uploaded."}]}), 400
+    try:
+        from advanced.pipeline import run_vision
+        return jsonify(run_vision(file.read()))
+    except Exception as e:
+        return jsonify({"ok": False, "errors": [{"code":"unknown_error","message":str(e),"details":{}}]}), 500
+
+@app.route("/adv/history", methods=["GET"])
+def adv_history():
+    """Recent Advanced Analyzing signals, newest first. `limit` query param
+    is clamped to 1..100 (default 20)."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from database import get_adv_signals
+        limit = request.args.get("limit", default=20, type=int)
+        limit = max(1, min(limit, 100))
+        rows = get_adv_signals(limit=limit)
+        return jsonify({"ok": True, "signals": rows})
+    except Exception as e:
+        return jsonify({"ok": False, "errors": [{"code":"unknown_error","message":str(e),"details":{}}]}), 500
+
+@app.route("/adv/resolve", methods=["POST"])
+def adv_resolve():
+    """Record what happened to a past signal (user-driven outcome entry).
+    Body: {signal_num, outcome, notes}."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.journal import resolve_signal
+        data = request.get_json(silent=True) or {}
+        signal_num = data.get("signal_num")
+        outcome = data.get("outcome", "")
+        if not isinstance(signal_num, int) or isinstance(signal_num, bool):
+            return jsonify({"ok": False, "errors": [{"code":"validation_error","message":"signal_num must be an integer.","details":{}}]}), 400
+        if not isinstance(outcome, str) or not outcome.strip():
+            return jsonify({"ok": False, "errors": [{"code":"validation_error","message":"outcome must be a non-empty string.","details":{}}]}), 400
+        notes = data.get("notes") or ""
+        saved = resolve_signal(signal_num, outcome, notes)
+        return jsonify({"ok": True, "saved": saved})
+    except Exception as e:
+        return jsonify({"ok": False, "errors": [{"code":"unknown_error","message":str(e),"details":{}}]}), 500
+
+@app.route("/adv/health", methods=["GET"])
+def adv_health():
+    """Provider configuration summary: {name: (configured_bool, model)}.
+    Never exposes key material."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.providers import provider_summary
+        return jsonify({"ok": True, "providers": provider_summary()})
+    except Exception as e:
+        return jsonify({"ok": False, "errors": [{"code":"unknown_error","message":str(e),"details":{}}]}), 500
+
 # force redeploy Mon Jun 29 17:23:26 IST 2026
 
 if __name__=="__main__":
+    from database import init_db
+    init_db()  # ensure adv_signals/adv_lessons (and all tables) exist
     port = int(os.environ.get("PORT", 5000))
     print(f"\n  Gold Trading Dashboard → http://0.0.0.0:{port}\n")
     app.run(host="0.0.0.0", port=port, debug=False)

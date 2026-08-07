@@ -1,0 +1,302 @@
+"""
+TRADE analysis engine for the advanced package.
+
+This is the "reasoning over everything" stage of the Advanced Analyzing
+pipeline. It reads a deterministic indicator snapshot (computed in
+snapshot.py), the PDF-derived knowledge context (knowledge.py), and optional
+Gemini chart-analysis findings (vision.py), then asks an LLM for ONE
+structured, professional XAU/USD signal in the exact format the spec mandates:
+
+  bias, market condition, entry zone, invalidation, SL, TP1-3, R:R,
+  technical/fundamental reasons, offering analysis, liquidity risk,
+  psychology risk, invalidation conditions, assessment, and a scoring field
+  LABELED "Setup Confidence" (never "probability"), with strategy conflicts
+  surfaced, WAIT as a legitimate outcome, and never-silent errors.
+
+LLM provider chain (see providers.py): Grok/xAI primary → OpenRouter fallback
+→ Groq final safety net, rotating on rate-limit/transient failures. Keys are
+read from Railway env at call time — never embedded, logged, or committed.
+
+API-key isolation: the LLM keys are consumed ONLY here, at the service layer,
+never shipped to the frontend.
+"""
+import json
+import logging
+
+from .errors import TradeEngineError
+from .knowledge import knowledge_context
+from .snapshot import _compact_for_prompt
+from . import providers
+
+log = logging.getLogger("advanced.trade_engine")
+
+# Input-size budget: keep the request comfortably inside each provider's
+# free-tier token ceiling. ~2.5 chars/token measured against LLMs in prod.
+_MAX_INPUT_CHARS = 26_000  # ~10,400 tokens
+_MAX_OUTPUT_TOKENS = 4000  # explicit ceiling so tool-call JSON can't truncate
+
+# Numeric signal fields that get lenient coercion before validation.
+NUMERIC_FIELDS = ("entry_low", "entry_high", "stop_loss", "invalidation",
+                  "target_1", "target_2", "target_3", "confidence")
+
+
+def _coerce_float(value):
+    """Lenient numeric coercion — the same conventions the sibling XAU bot
+    uses: strips '$', ',', '~', '≈', averages 'a-b' ranges, falls back to the
+    first number found. Raises ValueError when nothing numeric is salvageable.
+    """
+    if value is None:
+        raise ValueError("value is None")
+    if isinstance(value, (int, float)):
+        return float(value)
+    s = str(value).strip().replace("$", "").replace(",", "")
+    s = s.replace("≈", "").replace("~", "").strip()
+    m = re.match(r"^(-?\d+\.?\d*)\s*(?:-|to)\s*(-?\d+\.?\d*)$", s)
+    if m:
+        return (float(m.group(1)) + float(m.group(2))) / 2
+    m = re.search(r"-?\d+\.?\d*", s)
+    if m:
+        return float(m.group(0))
+    raise ValueError(f"cannot coerce {value!r} to a number")
+
+
+def _normalize_numbers(signal):
+    """Best-effort in-place cleanup of numeric fields so a model's loose
+    number formatting ('~4069.7', '4,070.5', '4069-4071') doesn't crash the
+    pipeline. Fields that can't be coerced are left untouched — validation
+    then rejects them with a specific reason."""
+    if not isinstance(signal, dict):
+        return signal
+    entry = signal.get("entry_zone")
+    if isinstance(entry, dict):
+        for k in ("low", "high"):
+            if k in entry:
+                try:
+                    entry[k] = _coerce_float(entry[k])
+                except (ValueError, TypeError):
+                    pass
+    for field in NUMERIC_FIELDS:
+        if field in signal:
+            try:
+                signal[field] = _coerce_float(signal[field])
+            except (ValueError, TypeError):
+                pass
+    if "setup_confidence" in signal and isinstance(signal["setup_confidence"], dict):
+        try:
+            signal["setup_confidence"]["score"] = int(
+                _coerce_float(signal["setup_confidence"].get("score")))
+        except (ValueError, TypeError):
+            pass
+    return signal
+
+
+# ── The signal schema the model is forced to fill ──────────────────────────
+_SIGNAL_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "produce_signal",
+        "description": ("Emit the professional XAU/USD analysis signal. When "
+                        "verdict is WAIT, leave entry_zone/stop_loss/targets "
+                        "null and fill wait_reason."),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "verdict": {"type": "string", "enum": ["TRADE", "WAIT"]},
+                "bias": {"type": "string", "enum": ["long", "short", "neutral"]},
+                "market_condition": {"type": "string",
+                                     "description": "Trend/ranging/choppy, which TF drives it."},
+                "entry_zone": {"type": "object",
+                               "properties": {"low": {"type": "number"},
+                                              "high": {"type": "number"}}},
+                "invalidation": {"type": "number", "description": "Level that voids the setup."},
+                "stop_loss": {"type": "number"},
+                "target_1": {"type": "number"},
+                "target_2": {"type": "number"},
+                "target_3": {"type": "number"},
+                "reward_risk": {"type": "string", "description": "e.g. '1:2.1'."},
+                "technical_reasons": {"type": "array", "items": {"type": "string"}},
+                "fundamental_reasons": {"type": "array", "items": {"type": "string"}},
+                "offering_analysis": {"type": "string",
+                                      "description": "Why this session/level is currently OFFERING the move."},
+                "liquidity_risk": {"type": "string",
+                                   "description": "Where stops/liquidity pool above/below and the sweep risk."},
+                "psychology_risk": {"type": "string",
+                                    "description": "The behavioral trap this setup tempts."},
+                "invalidation_conditions": {"type": "array", "items": {"type": "string"}},
+                "assessment": {"type": "string", "description": "Overall balanced assessment."},
+                "setup_confidence": {"type": "object",
+                                     "description": "Setup QUALITY score 0-100. Never a probability.",
+                                     "properties": {"score": {"type": "number"},
+                                                    "label": {"type": "string",
+                                                              "description": "'Very High'..'Very Low'"},
+                                                    "note": {"type": "string",
+                                                             "description": "Why this score, and a statement it is not a win probability."}}},
+                "strategy_conflicts": {"type": "array", "items": {"type": "string"},
+                                       "description": "Any conflicting signals from other strategies/timeframes and how they were handled."},
+                "wait_reason": {"type": "string",
+                                "description": "Required when verdict=WAIT — the honest reason."},
+            },
+            "required": ["verdict", "bias", "market_condition", "technical_reasons",
+                         "fundamental_reasons", "offering_analysis", "liquidity_risk",
+                         "psychology_risk", "invalidation_conditions", "assessment",
+                         "setup_confidence", "strategy_conflicts"],
+        },
+    },
+}
+
+
+def _system_prompt():
+    return f"""You are a professional XAU/USD (gold) analyst feeding a human-facing
+"Advanced Analyzing" dashboard in a gold-trading bot. You produce ONE honest signal.
+
+Knowledge base you reason over (from the project's trading PDFs):
+{knowledge_context()}
+
+Rules — code-enforced, cannot be overridden by prose:
+1. The indicator snapshot is GROUND TRUTH, computed by deterministic code from
+   live market data. Never contradict it; reason FROM it.
+2. Direction comes off the 4H structure first, 1H second.
+3. verdict must be TRADE or WAIT. WAIT is a legitimate, honest outcome when
+   confluence is missing, structure is choppy, R:R is below the floor, or
+   HTF and LTF disagree — NOT an error. Say exactly why.
+4. setup_confidence.score is a SETUP-QUALITY score (0-100) — it measures how
+   clean the setup is. It is NOT a probability of winning. Say so in note.
+5. entry_zone is a small range; stop_loss on structure (below swing low / FVG /
+   OB low for a long). R:R at least 1:1.3, pro floor 1:2. Net taker fee (0.1%)
+   + slippage (0.05%) against thin R:R before recommending.
+6. liquidity_risk names the resting buy/sell stops (sweep risk); psychology_risk
+   names the behavioral trap. Both must be specific to THIS setup, not generic.
+7. strategy_conflicts lists anything else in the snapshot that argues the other
+   way and how you handled it (e.g. "1H FVG opposite the 4H bias — reduced
+   confidence rather than flipped").
+8. Numbers must be exact XAU/USD prices. Use the tool to emit the signal."""
+
+
+def _build_user_content(snapshot_text, vision_findings, user_note):
+    parts = [f"## Indicator snapshot (deterministic ground truth)\n{snapshot_text}"]
+    if vision_findings:
+        parts.append("## Chart vision findings (Gemini, optional secondary input)\n"
+                     f"{vision_findings}")
+    if user_note:
+        parts.append(f"## Analyst note\n{user_note}")
+    parts.append("Produce the signal now via the tool.")
+    return "\n\n".join(parts)
+
+
+def _call_llm(system, user_content):
+    """Call the configured LLM provider chain and return (data, provider,
+    model). Rotation across Grok/xAI → OpenRouter → Groq is handled inside
+    providers.chat_completion."""
+    return providers.chat_completion(
+        system, user_content,
+        tools=[_SIGNAL_TOOL],
+        tool_choice={"type": "function", "function": {"name": "produce_signal"}},
+        max_tokens=_MAX_OUTPUT_TOKENS,
+    )
+
+
+def _extract_signal(data):
+    """Pull the tool-call JSON out of a Groq response. Raises TradeEngineError
+    on any unparseable shape — never silent."""
+    choices = data.get("choices") or []
+    if not choices:
+        raise TradeEngineError("Groq returned no choices — cannot reason.",
+                               details={"raw": str(data)[:300]})
+    tool_calls = (choices[0].get("message") or {}).get("tool_calls") or []
+    for call in tool_calls:
+        if (call.get("function") or {}).get("name") == "produce_signal":
+            args = (call.get("function") or {}).get("arguments")
+            try:
+                return json.loads(args)
+            except (TypeError, ValueError) as e:
+                raise TradeEngineError(
+                    f"Groq returned unparseable signal JSON: {e}",
+                    details={"raw": str(args)[:300]})
+    raise TradeEngineError("Groq did not emit a produce_signal tool call.",
+                           details={"raw": str(data)[:300]})
+
+
+def _validate_signal(sig):
+    """Structural validation of the signal. Never silent: every problem is a
+    TradeEngineError with specifics, except a fully-reasoned WAIT."""
+    if not isinstance(sig, dict):
+        raise TradeEngineError("Signal is not an object.", details={"raw": str(sig)[:300]})
+    verdict = sig.get("verdict")
+    if verdict not in ("TRADE", "WAIT"):
+        raise TradeEngineError(f"Bad verdict {verdict!r} — must be TRADE or WAIT.",
+                               details={"signal": sig})
+    if verdict == "WAIT":
+        if not (sig.get("wait_reason") or "").strip():
+            raise TradeEngineError("WAIT signal missing wait_reason.",
+                                   details={"signal": sig})
+        return sig
+
+    for field in ("entry_zone", "stop_loss", "target_1", "invalidation"):
+        if field == "entry_zone":
+            ez = sig.get("entry_zone")
+            if not isinstance(ez, dict) or not isinstance(ez.get("low"), (int, float)) \
+                    or not isinstance(ez.get("high"), (int, float)):
+                raise TradeEngineError("TRADE signal missing numeric entry_zone.",
+                                       details={"signal": sig})
+        elif not isinstance(sig.get(field), (int, float)):
+            raise TradeEngineError(f"TRADE signal missing numeric {field}.",
+                                   details={"signal": sig})
+    if not (sig.get("assessment") or "").strip():
+        raise TradeEngineError("TRADE signal missing assessment.",
+                               details={"signal": sig})
+    return sig
+
+
+def analyze_signal(snapshot_text=None, *, frames=None, quote=None, live_price=None,
+                   vision_findings=None, user_note=""):
+    """Run the full TRADE analysis and return a validated signal dict.
+
+    Parameters (at least one of snapshot_text / frames must be provided):
+      snapshot_text : str        pre-rendered snapshot (internal fast path)
+      frames, quote, live_price  market context — snapshot_text is computed
+                                 from these if not given
+      vision_findings : str      optional Gemini chart-analysis text
+      user_note : str            optional analyst note
+
+    Raises ConfigError if no LLM provider key is configured, ProviderError /
+    RateLimitError on upstream failure, TradeEngineError on unparseable or
+    invalid output. Provider rotation (Grok → OpenRouter → Groq) is handled
+    inside providers.chat_completion and reported in the returned _meta.
+    """
+    if not snapshot_text:
+        from .snapshot import build_indicator_snapshot
+        from .market import market_context
+        if frames is None or quote is None:
+            frames, quote, _warnings = market_context()
+        snap = build_indicator_snapshot(frames, quote, live_price=live_price)
+        snapshot_text = _compact_for_prompt(snap)
+
+    user_content = _build_user_content(snapshot_text, vision_findings, user_note)
+    system = _system_prompt()
+    total_chars = len(system) + len(user_content) + 5500  # tool-def overhead
+    if total_chars > _MAX_INPUT_CHARS:
+        # Trim vision findings first, then the analyst note (JSON-safe whole-field drops).
+        if vision_findings and len(vision_findings) > 600:
+            user_content = _build_user_content(snapshot_text,
+                                               vision_findings[:600] + "…", user_note)
+        total_chars = len(system) + len(user_content) + 5500
+    log.info("TRADE request: system=%d user=%d chars", len(system), len(user_content))
+
+    data, provider_name, model = _call_llm(system, user_content)
+    sig = _extract_signal(data)
+    sig = _normalize_numbers(sig)
+    sig = _validate_signal(sig)
+
+    # Always emit the explicit "not a probability" note so the UI never renders
+    # the score as a win rate.
+    sc = sig.get("setup_confidence")
+    if isinstance(sc, dict):
+        if not (sc.get("note") or "").strip():
+            sc["note"] = "Setup-quality score, not a win probability."
+
+    sig["_meta"] = {
+        "model": model,
+        "provider": provider_name,
+        "generated_at": None,  # stamped by the route (no clock inside engine)
+    }
+    return sig

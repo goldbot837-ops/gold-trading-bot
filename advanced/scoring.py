@@ -1,0 +1,216 @@
+"""
+Deterministic scoring & validation for the advanced package.
+
+The Groq engine produces the signal; this stage is the unflinching referee.
+It checks the signal against the PDF-derived rules (RISK_MODEL in
+knowledge.py) that must hold regardless of the LLM's narrative:
+
+  * R:R floor — minimum 1:1.3, professional floor 1:2
+  * SL on structure — below the swing low / FVG / OB for a long
+  * fees (0.1%) + slippage (0.05%) netted against thin R:R
+  * direction aligned with 4H structure, then 1H
+  * entry zone within a reasonable distance of price
+
+Every check is deterministic and reported individually. The final
+"setup_confidence" score blends the Groq assessment with these hard checks, so
+an LLM that says "great setup" but has R:R below the floor gets downgraded
+here, not in prose.
+
+The score is explicitly a SETUP-QUALITY score, never a win probability.
+"""
+from . import indicators as ind
+
+MIN_RR = 1.3          # knowledge: minimum 1:1.3
+PRO_RR = 2.0          # professional floor
+TAKER_FEE_PCT = 0.001  # config.py: 0.1% per side
+SLIPPAGE_PCT = 0.0005  # config.py: 0.05%
+MAX_ENTRY_SLIP_PCT = 0.005  # entry zone not more than 0.5% from price
+
+
+def _rr_of(signal):
+    """Actual reward-to-risk from the signal's own numbers. Returns (rr, note)
+    or (None, note) when not computable."""
+    ez = signal.get("entry_zone") or {}
+    entry = (ez.get("low") + ez.get("high")) / 2 if ez.get("low") and ez.get("high") \
+        else ez.get("low")
+    stop = signal.get("stop_loss")
+    t1 = signal.get("target_1")
+    if not all(isinstance(x, (int, float)) for x in (entry, stop, t1)):
+        return None, "entry/stop/target missing — R:R not computable"
+    if entry == stop:
+        return None, "entry equals stop — R:R undefined"
+    risk = abs(entry - stop)
+    reward = abs(t1 - entry)
+    return round(reward / risk, 2), None
+
+
+def _net_rr(signal):
+    """Net R:R after taker fee + slippage on BOTH entry and exit, in price
+    terms. Costs subtract from reward and add to risk (you pay them whether
+    the trade wins or loses). Returns (net_rr, gross_rr, note)."""
+    ez = signal.get("entry_zone") or {}
+    entry = (ez.get("low") + ez.get("high")) / 2 \
+        if isinstance(ez.get("low"), (int, float)) and isinstance(ez.get("high"), (int, float)) \
+        else ez.get("low")
+    stop, t1 = signal.get("stop_loss"), signal.get("target_1")
+    if not all(isinstance(x, (int, float)) for x in (entry, stop, t1)):
+        return None, None, "entry/stop/target missing"
+    if entry == stop:
+        return None, None, "entry equals stop"
+    risk = abs(entry - stop)
+    reward = abs(t1 - entry)
+    if risk <= 0:
+        return None, None, "risk is zero"
+    gross = reward / risk
+    cost = entry * (TAKER_FEE_PCT + SLIPPAGE_PCT) * 2  # both legs, price terms
+    net = (reward - cost) / (risk + cost)
+    return round(net, 2), round(gross, 2), \
+        f"gross {round(gross,2)} → net {round(net,2)} " \
+        f"(fee {TAKER_FEE_PCT*100:.1f}% + slip {SLIPPAGE_PCT*100:.2f}% per side)"
+
+
+def _sl_on_structure(signal, snapshot):
+    """Is the stop below/above a real structural level (key level, FVG, OB)?"""
+    ez = signal.get("entry_zone") or {}
+    entry = ez.get("low") or ez.get("high")
+    stop = signal.get("stop_loss")
+    bias = signal.get("bias")
+    if not isinstance(entry, (int, float)) or not isinstance(stop, (int, float)):
+        return False, "no entry/stop to test"
+    levels = [lv["price"] for lv in snapshot.get("key_levels", [])]
+    fvg = (snapshot.get("fvg") or {}).get("4h", []) + (snapshot.get("fvg") or {}).get("1h", [])
+    fvg_edges = []
+    for z in fvg:
+        fvg_edges.extend([z.get("bottom"), z.get("top")])
+    near = [lv for lv in levels + fvg_edges
+            if lv is not None and abs(lv - stop) < max(abs(entry - stop) * 0.25, 2.0)]
+    if bias == "long":
+        ok = any(lv < entry for lv in near)
+    elif bias == "short":
+        ok = any(lv > entry for lv in near)
+    else:
+        ok = bool(near)
+    return ok, (f"stop {stop} near levels {sorted(near)[:3]}" if near
+                else "no structural level near the stop")
+
+
+def _structure_alignment(signal, snapshot):
+    """Direction should agree with 4H structure first, 1H second."""
+    st4 = (snapshot.get("structure") or {}).get("4h") or {}
+    st1 = (snapshot.get("structure") or {}).get("1h") or {}
+    bias = signal.get("bias")
+    if bias == "neutral":
+        return True, "neutral bias — no conflict to test"
+    mapping = {"long": "bullish", "short": "bearish"}
+    want = mapping.get(bias)
+    if not want:
+        return True, "unknown bias — skip"
+    r4, r1 = st4.get("regime"), st1.get("regime")
+    if r4 == want:
+        return True, f"4H {r4} agrees with {bias} bias"
+    if r4 == "ranging" and r1 == want:
+        return True, f"4H ranging; 1H {r1} agrees"
+    if r4 in ("bullish", "bearish") and r4 != want:
+        return False, f"4H {r4} CONFLICTS with {bias} bias"
+    if r1 and r1 != want and r1 in ("bullish", "bearish"):
+        return False, f"1H {r1} conflicts with {bias} bias"
+    return True, "no strong conflict detected"
+
+
+def _entry_distance(signal, price):
+    ez = signal.get("entry_zone") or {}
+    low, high = ez.get("low"), ez.get("high")
+    if not isinstance(price, (int, float)):
+        return True, "no live price to compare"
+    if not isinstance(low, (int, float)):
+        return True, "no entry zone to compare"
+    mid = (low + high) / 2 if isinstance(high, (int, float)) else low
+    slip = abs(mid - price) / price
+    ok = slip <= MAX_ENTRY_SLIP_PCT
+    return ok, f"entry {mid} vs price {price} ({(slip * 100):.2f}% away)"
+
+
+def _label_for(score):
+    if score >= 80:
+        return "Very High"
+    if score >= 65:
+        return "High"
+    if score >= 50:
+        return "Moderate"
+    if score >= 35:
+        return "Low"
+    return "Very Low"
+
+
+def score_signal(signal, snapshot):
+    """Validate and score a TRADE signal against the knowledge-base rules.
+
+    Returns a dict: {"ok": bool, "checks": [...], "setup_confidence": {...},
+    "assessment": str, "score": int}. `ok` is False when a hard rule is broken
+    (R:R below floor, structure conflict, stop not on structure) — the caller
+    should downgrade the signal (or reject it) accordingly.
+
+    Never raises: every check result is captured; the output is deterministic.
+    """
+    checks = []
+    price = snapshot.get("live_price")
+    bias = signal.get("bias", "neutral")
+
+    # 1. R:R floor.
+    rr, note = _rr_of(signal)
+    checks.append({"name": "R:R floor", "passed": rr is not None and rr >= MIN_RR,
+                   "detail": f"R:R {rr}{f' ({note})' if note else ''}"})
+    if rr is not None and rr < MIN_RR:
+        checks.append({"name": "R:R below floor",
+                       "passed": False,
+                       "detail": f"{rr} < {MIN_RR} — knowledge base forbids risking "
+                                 f"more than reward"})
+
+    # 2. R:R after fees + slippage (the real, tradeable R:R).
+    net, gross, cnote = _net_rr(signal)
+    if net is not None and (rr is None or rr >= MIN_RR):
+        # Only flag when costs push a floor-compliant gross R:R below the floor.
+        passed = net >= MIN_RR
+        checks.append({"name": "costs eat R:R",
+                       "passed": passed,
+                       "detail": f"{cnote} → {'OK' if passed else 'too thin after costs'}"})
+
+    # 3. Stop on structure.
+    on_struct, snote = _sl_on_structure(signal, snapshot)
+    checks.append({"name": "SL on structure", "passed": on_struct, "detail": snote})
+
+    # 4. Direction aligned with HTF.
+    aligned, anote = _structure_alignment(signal, snapshot)
+    checks.append({"name": "HTF alignment", "passed": aligned, "detail": anote})
+
+    # 5. Entry zone near current price.
+    near, enote = _entry_distance(signal, price)
+    checks.append({"name": "entry reachable", "passed": near, "detail": enote})
+
+    # Compose score: start from the Groq confidence, penalize hard failures.
+    groq_sc = (signal.get("setup_confidence") or {}).get("score")
+    base = groq_sc if isinstance(groq_sc, (int, float)) else 50
+    base = max(0, min(100, base))
+    hard_fail = 0
+    for c in checks:
+        if not c["passed"]:
+            hard_fail += 12
+    score = int(max(0, base - hard_fail))
+    ok = not any(not c["passed"] for c in checks)
+
+    label = _label_for(score)
+    assessment = signal.get("assessment") or ""
+    return {
+        "ok": ok,
+        "checks": checks,
+        "score": score,
+        "label": label,
+        "setup_confidence": {
+            "score": score,
+            "label": label,
+            "note": ("Setup-quality score (0-100) computed by the engine's "
+                     "deterministic rule checks — NOT a probability of winning."),
+        },
+        "assessment": assessment,
+        "raw_confidence": groq_sc,
+    }

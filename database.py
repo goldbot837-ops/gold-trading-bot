@@ -70,6 +70,34 @@ def init_db():
                 started_at    TIMESTAMP DEFAULT NOW(),
                 ended_at      TIMESTAMP
             );
+            CREATE TABLE IF NOT EXISTS adv_signals (
+                id              SERIAL PRIMARY KEY,
+                signal_num      INTEGER UNIQUE,
+                verdict         TEXT,
+                bias            TEXT,
+                market_condition TEXT,
+                entry_low       FLOAT,
+                entry_high      FLOAT,
+                stop_loss       FLOAT,
+                target_1        FLOAT,
+                target_2        FLOAT,
+                target_3        FLOAT,
+                invalidation    FLOAT,
+                reward_risk     TEXT,
+                confidence_score FLOAT,
+                confidence_label TEXT,
+                assessment      TEXT,
+                payload         JSONB,
+                created_at      TIMESTAMP DEFAULT NOW()
+            );
+            CREATE TABLE IF NOT EXISTS adv_lessons (
+                id          SERIAL PRIMARY KEY,
+                signal_num  INTEGER,
+                outcome     TEXT,
+                notes       TEXT,
+                payload     JSONB,
+                created_at  TIMESTAMP DEFAULT NOW()
+            );
         """)
         conn.commit()
         cur.close()
@@ -182,4 +210,83 @@ def get_episodes():
         return rows
     except Exception as e:
         print(f"[DB] get_episodes error: {e}")
+        return []
+
+def save_adv_signal(sig: dict):
+    """Persist an Advanced Analyzing signal with a sequential signal_num.
+    Returns the assigned signal_num, or None on failure (never raises)."""
+    try:
+        conn = get_conn()
+        cur  = conn.cursor()
+        cur.execute("SELECT COALESCE(MAX(signal_num),0)+1 FROM adv_signals")
+        sig_num = cur.fetchone()[0]
+        sc  = sig.get("setup_confidence") or {}
+        cur.execute("""
+            INSERT INTO adv_signals
+            (signal_num, verdict, bias, market_condition,
+             entry_low, entry_high, stop_loss, target_1, target_2, target_3,
+             invalidation, reward_risk, confidence_score, confidence_label,
+             assessment, payload)
+            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+        """, (
+            sig_num, sig.get("verdict"), sig.get("bias"),
+            sig.get("market_condition"),
+            (sig.get("entry_zone") or {}).get("low"),
+            (sig.get("entry_zone") or {}).get("high"),
+            sig.get("stop_loss"), sig.get("target_1"), sig.get("target_2"),
+            sig.get("target_3"), sig.get("invalidation"),
+            sig.get("reward_risk"), sc.get("score"), sc.get("label"),
+            sig.get("assessment"),
+            json.dumps(sig, default=str)
+        ))
+        conn.commit()
+        cur.close()
+        conn.close()
+        return sig_num
+    except Exception as e:
+        print(f"[DB] save_adv_signal error: {e}")
+        return None
+
+def get_adv_signals(limit=20):
+    try:
+        conn = get_conn()
+        cur  = conn.cursor()
+        cur.execute("SELECT * FROM adv_signals ORDER BY signal_num DESC LIMIT %s",
+                    (limit,))
+        cols = [d[0] for d in cur.description]
+        rows = [dict(zip(cols, row)) for row in cur.fetchall()]
+        cur.close()
+        conn.close()
+        return rows
+    except Exception as e:
+        print(f"[DB] get_adv_signals error: {e}")
+        return []
+
+def save_adv_lesson(signal_num: int, outcome: str, notes: str, payload: dict):
+    try:
+        conn = get_conn()
+        cur  = conn.cursor()
+        cur.execute("""
+            INSERT INTO adv_lessons (signal_num, outcome, notes, payload)
+            VALUES (%s,%s,%s,%s)
+        """, (signal_num, outcome, notes, json.dumps(payload, default=str)))
+        conn.commit()
+        cur.close()
+        conn.close()
+    except Exception as e:
+        print(f"[DB] save_adv_lesson error: {e}")
+
+def get_adv_lessons(limit=10):
+    try:
+        conn = get_conn()
+        cur  = conn.cursor()
+        cur.execute("SELECT * FROM adv_lessons ORDER BY id DESC LIMIT %s",
+                    (limit,))
+        cols = [d[0] for d in cur.description]
+        rows = [dict(zip(cols, row)) for row in cur.fetchall()]
+        cur.close()
+        conn.close()
+        return rows
+    except Exception as e:
+        print(f"[DB] get_adv_lessons error: {e}")
         return []

@@ -1,0 +1,19 @@
+# Local tooling / working files — never shipped to Railway.
+.ruflo/
+.claude/
+.claude-flow/
+.swarm/
+.hive-mind/
+.railway-config-pull-*/
+__pycache__/
+*.pyc
+*.pyo
+
+# Local state / secrets / scratch.
+ruvector.db
+data/paper_trades.json
+data/backtest_results.json
+.env
+.env.*
+logs/
+tests/

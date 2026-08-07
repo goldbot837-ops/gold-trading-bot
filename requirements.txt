@@ -1,6 +1,7 @@
 flask
 yfinance
 requests
+Pillow
 pandas
 numpy
 psycopg2-binary

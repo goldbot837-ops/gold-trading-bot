@@ -150,6 +150,26 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
 .execrow{display:flex;justify-content:space-between;align-items:center;padding:4px 0;border-bottom:1px solid var(--border);font-size:9px}
 .complog{font-size:8.5px;color:var(--text2);padding:3px 0;border-bottom:1px solid var(--border);display:flex;gap:6px}
 .complog .ctime{color:var(--text3);flex-shrink:0;font-family:"JetBrains Mono",monospace}
+/* ── ADVANCED ANALYZING panel (pnl-adv) ─────────────── */
+.adv-controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.adv-filelab{font-size:9px;color:var(--text3);display:flex;align-items:center;gap:6px;cursor:pointer;flex-wrap:wrap}
+.adv-filelab input{width:200px;max-width:60vw}
+.adv-run{display:inline-flex;align-items:center;gap:7px}
+.adv-spin{display:inline-block;animation:advspin 0.9s linear infinite}
+@keyframes advspin{to{transform:rotate(360deg)}}
+.adv-row{display:flex;justify-content:space-between;align-items:baseline;gap:8px;padding:3px 0;border-bottom:1px solid var(--border);font-size:9px}
+.adv-row .lab{color:var(--text3);flex-shrink:0}
+.adv-row .val{text-align:right;font-family:"JetBrains Mono",monospace;color:var(--text2)}
+.adv-list{margin:0;padding-left:14px;font-size:9px;color:var(--text2);line-height:1.6}
+.adv-warn{background:var(--gdim);border:1px solid var(--gold);color:var(--gold);border-radius:6px;padding:8px 10px;font-size:9px;margin-bottom:10px;line-height:1.5}
+.adv-err{background:var(--rdim);border:1px solid var(--red);color:var(--red);border-radius:6px;padding:8px 10px;font-size:9px;margin-bottom:8px;line-height:1.5}
+.adv-provider{font-size:9px;color:var(--text3);letter-spacing:1px;line-height:1.6}
+@media (max-width:600px){
+  .adv-controls{flex-direction:column;align-items:stretch}
+  .adv-filelab{flex-direction:column;align-items:flex-start}
+  .adv-filelab input{width:100%;max-width:none}
+  .adv-run{width:100%;justify-content:center}
+}
 @media (prefers-reduced-motion: reduce){
   .scanline{display:none}
   .dot{animation:none;opacity:1}
@@ -202,6 +222,9 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
     </div>
     <div class="ni" onclick="sp('brain',this)" title="Analysis">
       <i class="ti ti-brain"></i><span>BRAIN</span>
+    </div>
+    <div class="ni" onclick="sp('adv',this)" title="Advanced Analyzing">
+      <i class="ti ti-flask"></i><span>ADV</span>
     </div>
     <div class="ndiv"></div>
     <div class="ni" onclick="sp('ctrl',this)" title="Control">
@@ -843,6 +866,61 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
       </div>
     </div>
 
+    <!-- ADVANCED ANALYZING PANEL -->
+    <div class="pnl" id="pnl-adv">
+      <div class="stitle">ADVANCED ANALYZING · LLM TRADE REASONING</div>
+      <div style="font-size:9px;color:var(--text3);margin-bottom:10px">
+        Runs the full Advanced Analyzing pipeline — live market snapshot, indicator SMC read, LLM
+        TRADE/WAIT reasoning (Grok &rarr; OpenRouter &rarr; Groq fallback), deterministic rule scoring, and
+        journaling. Advisory only — it never places trades.
+      </div>
+
+      <!-- Analyze controls -->
+      <div class="card" style="margin-bottom:10px">
+        <div class="ct">Analyze Controls</div>
+        <div class="adv-controls">
+          <label class="adv-filelab">
+            <i class="ti ti-photo"></i> Chart screenshot (optional)
+            <input type="file" class="ifield" id="adv-chart-file" accept="image/*">
+          </label>
+          <button class="cbtn adv-run" id="adv-run-btn" onclick="runAdvAnalysis()">RUN ADVANCED ANALYSIS</button>
+        </div>
+        <div style="margin-top:10px">
+          <label style="font-size:9px;color:var(--text3);display:block;margin-bottom:4px">Analyst note (optional)</label>
+          <textarea class="ifield" id="adv-user-note" rows="2" placeholder="Optional note for the model — news you just saw, a level you're watching..."></textarea>
+        </div>
+      </div>
+
+      <!-- Provider status -->
+      <div class="card" style="margin-bottom:10px">
+        <div class="ct">LLM Providers</div>
+        <div id="adv-providers" class="adv-provider">Loading...</div>
+      </div>
+
+      <!-- Errors (red) — never hidden -->
+      <div id="adv-errors" style="display:none"></div>
+
+      <!-- Warnings (orange) — never hidden -->
+      <div id="adv-warnings" style="display:none"></div>
+
+      <!-- Vision result -->
+      <div id="adv-vision" style="display:none"></div>
+
+      <!-- Signal output -->
+      <div id="adv-signal"></div>
+
+      <!-- History -->
+      <div class="card" style="margin-top:10px">
+        <div class="ct">Recent Signals</div>
+        <div style="overflow-x:auto">
+          <table class="tbl" id="adv-history-tbl" style="min-width:520px">
+            <tr><th>#</th><th>Verdict</th><th>Bias</th><th>Price</th><th>Confidence</th><th>Time</th></tr>
+          </table>
+        </div>
+        <div id="adv-history-empty" style="display:none;font-size:9px;color:var(--text3);margin-top:6px">No signals yet — run your first analysis.</div>
+      </div>
+    </div>
+
     <!-- CTRL PANEL -->
     <div class="pnl" id="pnl-ctrl">
       <div class="stitle">MISSION CONTROL</div>
@@ -1024,6 +1102,7 @@ function sp(name, el) {
   if (name==="brain") { loadLessons(); loadMLReadiness(); loadPerformanceMetrics(); }
   if (name==="log") { loadTrades(); loadMonitorLog(); }
   if (name==="ctrl") { loadPaused(); loadKSStatus(); }
+  if (name==="adv") { loadAdvHealth(); loadAdvHistory(); }
 }
 
 function sb(s, btn) {
@@ -3066,6 +3145,279 @@ function modifyPosition() {
   var tp=document.getElementById("mod-tp");
   fetch("/modify-position",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({stop_loss:parseFloat(sl?sl.value:0),take_profit:parseFloat(tp?tp.value:0)})})
   .catch(function(){});
+}
+
+// ── ADVANCED ANALYZING — /adv/analyze · /adv/vision · /adv/history · /adv/health ──
+function advEsc(s){return String(s==null?"":s).replace(/[&<>"]/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c];});}
+
+function advRow(lab,val){return "<div class='adv-row'><span class='lab'>"+lab+"</span><span class='val'>"+val+"</span></div>";}
+
+function advListCard(title,arr){
+  var items=(arr||[]).filter(Boolean);
+  var html="<div class='card' style='margin-bottom:10px'><div class='ct'>"+title+"</div>";
+  if(!items.length){ html+="<div style='font-size:9px;color:var(--text3)'>None</div>"; }
+  else { html+="<ul class='adv-list'>"; items.forEach(function(x){ html+="<li>"+advEsc(x)+"</li>"; }); html+="</ul>"; }
+  html+="</div>";
+  return html;
+}
+
+function advTextCard(title,text){
+  return "<div class='card' style='margin-bottom:10px'><div class='ct'>"+title+"</div>"+
+    "<div style='font-size:9px;color:var(--text2);line-height:1.6'>"+(text?advEsc(text):"<span style='color:var(--text3)'>—</span>")+"</div></div>";
+}
+
+function advBiasBadge(bias){
+  var b=(bias||"").toLowerCase();
+  if(b==="long")return "<span class='bdg bg'>LONG</span>";
+  if(b==="short")return "<span class='bdg br'>SHORT</span>";
+  return "<span class='bdg bc'>NEUTRAL</span>";
+}
+
+function advVerdictBadge(v){
+  if((v||"").toUpperCase()==="TRADE")return "<span class='bdg bg'>TRADE</span>";
+  if((v||"").toUpperCase()==="WAIT")return "<span class='bdg bo'>WAIT</span>";
+  return "<span class='bdg bc'>"+(v||"--").toUpperCase()+"</span>";
+}
+
+function advClearStatus(){
+  var e=document.getElementById("adv-errors"); if(e){e.innerHTML="";e.style.display="none";}
+  var w=document.getElementById("adv-warnings"); if(w){w.innerHTML="";w.style.display="none";}
+}
+
+function advShowErrors(list){
+  var el=document.getElementById("adv-errors"); if(!el) return;
+  var items=(list||[]).filter(Boolean);
+  if(!items.length) return;
+  var html="";
+  items.forEach(function(e){
+    var msg=(e&&(e.message||e.code))||"Unknown error";
+    var detail=(e&&e.details&&typeof e.details==="object")?(" — "+JSON.stringify(e.details)):"";
+    html+="<div style='margin-bottom:2px'><i class='ti ti-alert-octagon' style='font-size:9px;vertical-align:-1px'></i> "+advEsc(msg)+advEsc(detail)+"</div>";
+  });
+  el.innerHTML+="<div class='adv-err'>"+html+"</div>";
+  el.style.display="block";
+}
+
+function advShowFatal(msg){
+  var el=document.getElementById("adv-errors"); if(!el) return;
+  el.innerHTML+="<div class='adv-err'><i class='ti ti-alert-octagon' style='font-size:9px;vertical-align:-1px'></i> "+advEsc(msg)+"</div>";
+  el.style.display="block";
+}
+
+function advShowWarnings(list){
+  var el=document.getElementById("adv-warnings"); if(!el) return;
+  var items=(list||[]).filter(Boolean);
+  if(!items.length){ el.innerHTML=""; el.style.display="none"; return; }
+  var html="<div class='adv-warn'>";
+  items.forEach(function(w){
+    var txt=(w&&typeof w==="object")?(w.message||w.detail||JSON.stringify(w)):w;
+    html+="<div style='margin-bottom:2px'><i class='ti ti-alert-triangle' style='font-size:9px;vertical-align:-1px'></i> "+advEsc(txt)+"</div>";
+  });
+  html+="</div>";
+  el.innerHTML=html;
+  el.style.display="block";
+}
+
+function advRenderVision(summary,model){
+  var el=document.getElementById("adv-vision"); if(!el) return;
+  if(!summary){ el.innerHTML=""; el.style.display="none"; return; }
+  el.innerHTML="<div class='card' style='border-color:var(--purple);margin-bottom:10px'>"+
+    "<div class='ct'>Chart Vision</div>"+
+    "<div style='font-size:9px;color:var(--text2);line-height:1.6'>"+advEsc(summary)+"</div>"+
+    (model?"<div style='margin-top:6px;font-size:8px;color:var(--text3)'>Vision model: "+advEsc(model)+"</div>":"")+
+    "</div>";
+  el.style.display="block";
+}
+
+function advRenderSignal(sig){
+  var el=document.getElementById("adv-signal"); if(!el) return;
+  if(!sig){ el.innerHTML=""; return; }
+  var sc=sig.setup_confidence||{};
+  var meta=sig._meta||{};
+  var isWait=(sig.verdict||"").toUpperCase()==="WAIT";
+  var html="";
+
+  // Header card — bias / verdict / market condition / confidence / model
+  html+="<div class='card' style='margin-bottom:10px;border-width:1.5px'>";
+  html+="<div style='display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px'>"+
+    advBiasBadge(sig.bias)+" "+advVerdictBadge(sig.verdict)+
+    "<span class='neu' style='font-size:10px'>"+advEsc(sig.market_condition||"")+"</span></div>";
+  html+=advRow("Setup Confidence",
+    (sc.score!=null?sc.score+" / 100":"--")+
+    (sc.label?" <span class='bdg "+(sc.score>=65?"bg":sc.score>=35?"bo":"br")+"'>"+advEsc(sc.label)+"</span>":""));
+  if(sc.note) html+="<div style='font-size:8px;color:var(--text3);margin-top:3px'>"+advEsc(sc.note)+"</div>";
+  var mp=[];
+  if(meta.provider)mp.push(advEsc(meta.provider));
+  if(meta.model)mp.push(advEsc(meta.model));
+  html+=advRow("Provider / Model", mp.length?mp.join(" · "):"--");
+  html+="</div>";
+
+  // WAIT — prominent reason, no entry/SL/TP details
+  if(isWait){
+    html+="<div class='adv-warn'><b style='letter-spacing:1px'>WAIT REASON</b>"+
+      "<div style='margin-top:3px'>"+advEsc(sig.wait_reason||"No high-quality setup right now — standing aside.")+"</div></div>";
+  } else {
+    var ez=sig.entry_zone||{};
+    html+="<div class='card' style='margin-bottom:10px'><div class='ct'>Trade Levels</div>";
+    html+=advRow("Entry Zone",(ez.low!=null&&ez.high!=null)?"$"+ez.low+" &ndash; $"+ez.high:"--");
+    html+=advRow("Invalidation",sig.invalidation!=null?"$"+sig.invalidation:"--");
+    html+=advRow("Stop Loss",sig.stop_loss!=null?"$"+sig.stop_loss:"--");
+    html+=advRow("TP1",sig.target_1!=null?"$"+sig.target_1:"--");
+    html+=advRow("TP2",sig.target_2!=null?"$"+sig.target_2:"--");
+    html+=advRow("TP3",sig.target_3!=null?"$"+sig.target_3:"--");
+    html+=advRow("R:R",sig.reward_risk!=null?advEsc(sig.reward_risk):"--");
+    html+="</div>";
+  }
+
+  html+=advListCard("Technical Reasons",sig.technical_reasons);
+  html+=advListCard("Fundamental Reasons",sig.fundamental_reasons);
+  html+=advTextCard("Offering Analysis",sig.offering_analysis);
+  html+=advTextCard("Liquidity Risk",sig.liquidity_risk);
+  html+=advTextCard("Psychology Risk",sig.psychology_risk);
+  html+=advListCard("Invalidation Conditions",sig.invalidation_conditions);
+  html+=advListCard("Strategy Conflicts",sig.strategy_conflicts);
+  html+=advTextCard("Assessment",sig.assessment);
+
+  el.innerHTML=html;
+}
+
+function advRenderHistory(signals){
+  var t=document.getElementById("adv-history-tbl"); if(!t) return;
+  var empty=document.getElementById("adv-history-empty");
+  var rows=signals||[];
+  var head="<tr><th>#</th><th>Verdict</th><th>Bias</th><th>Price</th><th>Confidence</th><th>Time</th></tr>";
+  if(!rows.length){
+    t.innerHTML=head;
+    if(empty)empty.style.display="block";
+    return;
+  }
+  if(empty)empty.style.display="none";
+  var html=head;
+  rows.forEach(function(s){
+    var v=(s.verdict||"").toUpperCase();
+    var vBdg=v==="TRADE"?"bg":v==="WAIT"?"bo":"bc";
+    var b=(s.bias||"").toLowerCase();
+    var bTxt=b==="long"?"LONG":b==="short"?"SHORT":"NEUTRAL";
+    var price="--";
+    var payload=(s.payload&&typeof s.payload==="object")?s.payload:null;
+    var lp=(payload&&payload.snapshot&&payload.snapshot.live_price);
+    if(lp!=null) price="$"+lp;
+    else if(s.entry_low!=null) price="$"+s.entry_low+(s.entry_high!=null&&s.entry_high!==s.entry_low?"&ndash;$"+s.entry_high:"");
+    html+="<tr><td style='color:var(--text3)'>#"+s.signal_num+"</td>"+
+      "<td><span class='bdg "+vBdg+"'>"+v+"</span></td>"+
+      "<td><span class='bdg "+(b==="long"?"bg":b==="short"?"br":"bc")+"'>"+bTxt+"</span></td>"+
+      "<td>"+price+"</td>"+
+      "<td>"+(s.confidence_label?advEsc(s.confidence_label):"--")+(s.confidence_score!=null?" ("+s.confidence_score+")":"")+"</td>"+
+      "<td style='color:var(--text3);font-size:8px;white-space:nowrap'>"+(s.created_at?toIST(s.created_at):"--")+"</td></tr>";
+  });
+  t.innerHTML=html;
+}
+
+function loadAdvHealth(){
+  fetch("/adv/health").then(function(r){return r.json()}).then(function(d){
+    var el=document.getElementById("adv-providers"); if(!el) return;
+    if(d&&d.ok===false){ el.innerHTML="<span style='color:var(--red)'>"+advEsc((d.errors&&d.errors[0]&&d.errors[0].message)||"Provider health unavailable")+"</span>"; return; }
+    var p=(d&&d.providers)||{};
+    var labels={grok:"Grok",openrouter:"OpenRouter",groq:"Groq"};
+    var parts=[];
+    Object.keys(p).forEach(function(k){
+      var v=p[k]||[];
+      var on=!!v[0];
+      parts.push("<span style='"+(on?"color:var(--green)":"color:var(--red)")+"'>"+(labels[k]||k)+" "+(on?"✓":"✗")+"</span>"+
+        (v[1]?" <span style='color:var(--text3)'>"+advEsc(v[1])+"</span>":""));
+    });
+    el.innerHTML=parts.length?parts.join(" &middot; "):"<span style='color:var(--text3)'>No providers reported</span>";
+  }).catch(function(){
+    var el=document.getElementById("adv-providers"); if(!el) return;
+    el.innerHTML="<span style='color:var(--text3)'>Provider status unavailable</span>";
+  });
+}
+
+function loadAdvHistory(){
+  fetch("/adv/history?limit=20").then(function(r){return r.json()}).then(function(d){
+    if(d&&d.ok===false){ return; }
+    advRenderHistory((d&&d.signals)||[]);
+  }).catch(function(){});
+}
+
+var _advRunning=false;
+function runAdvAnalysis(){
+  if(_advRunning) return;
+  var btn=document.getElementById("adv-run-btn");
+  var fileInput=document.getElementById("adv-chart-file");
+  var note=document.getElementById("adv-user-note");
+  var file=(fileInput&&fileInput.files&&fileInput.files[0])||null;
+  var userNote=note?note.value:"";
+
+  _advRunning=true;
+  if(btn){ btn.disabled=true; btn.innerHTML="<i class='ti ti-loader adv-spin'></i> ANALYZING..."; }
+  advClearStatus();
+  advRenderSignal(null);
+  advRenderVision(null,null);
+
+  function finish(){
+    _advRunning=false;
+    if(btn){ btn.disabled=false; btn.innerHTML="RUN ADVANCED ANALYSIS"; }
+    if(fileInput) fileInput.value="";
+    loadAdvHistory();
+  }
+  function parseResp(r){
+    return r.json().then(function(d){ return {ok_http:r.ok, status:r.status, data:d}; })
+      .catch(function(){ return {ok_http:r.ok, status:r.status, data:null}; });
+  }
+  function doAnalyze(){
+    fetch("/adv/analyze",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({user_note:userNote||"",with_vision:!!file})})
+      .then(parseResp)
+      .then(function(res){
+        var d=res.data;
+        if(!d){
+          advShowFatal("Empty or non-JSON response from /adv/analyze (HTTP "+res.status+").");
+          return;
+        }
+        if(!res.ok_http){
+          advShowErrors((d.errors&&d.errors.length)?d.errors:[{code:"http_"+res.status,message:"Advanced analysis failed with HTTP "+res.status+".",details:{}}]);
+          if(d.partial&&d.partial.signal) advRenderSignal(d.partial.signal);
+          return;
+        }
+        if(d.ok===false){
+          advShowErrors(d.errors||[]);
+          if(d.partial&&d.partial.signal) advRenderSignal(d.partial.signal);
+          return;
+        }
+        advShowWarnings(d.warnings||[]);
+        advRenderSignal(d.signal||null);
+        if(d.vision&&d.vision.summary) advRenderVision(d.vision.summary,(d.vision.model)||null);
+      })
+      .catch(function(){
+        advShowFatal("Could not reach /adv/analyze — check that the dashboard server is running.");
+      })
+      .then(finish);
+  }
+
+  if(file){
+    var fd=new FormData();
+    fd.append("chart",file);
+    fetch("/adv/vision",{method:"POST",body:fd})
+      .then(parseResp)
+      .then(function(res){
+        var d=res.data;
+        if(!d){
+          advShowFatal("Empty or non-JSON response from /adv/vision (HTTP "+res.status+").");
+        } else if(!res.ok_http){
+          advShowErrors((d.errors&&d.errors.length)?d.errors:[{code:"http_"+res.status,message:"Vision request failed with HTTP "+res.status+".",details:{}}]);
+        } else if(d.ok===false){
+          advShowErrors(d.errors||[]);
+        } else if(d.summary){
+          advRenderVision(d.summary,d.model||null);
+        }
+      })
+      .catch(function(){
+        advShowFatal("Could not reach /adv/vision — the chart screenshot was not analyzed.");
+      })
+      .then(doAnalyze);
+  } else {
+    doAnalyze();
+  }
 }
 
 function loadAll() {
