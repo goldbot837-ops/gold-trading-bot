@@ -117,19 +117,34 @@ def run_analysis(*, instrument="XAU/USD", vision_summary=None,
     errors = []
 
     # ── Resolve instrument ──────────────────────────────────────────────────
+    # A reliably detected chart instrument (from the uploaded screenshot) is
+    # authoritative over the default/selected instrument. The pipeline must
+    # analyze what the chart shows — the default XAU/USD selection must never
+    # override a detected chart instrument, or market data from two different
+    # instruments would be mixed into one signal.
+    detected_td = None
+    if vision_instrument:
+        try:
+            detected_td = resolve_instrument(vision_instrument)["td"]
+        except MarketDataError:
+            detected_td = None  # unreliable/unsupported — keep the selection
     try:
-        inst = resolve_instrument(instrument)
+        inst = resolve_instrument(detected_td or instrument)
     except MarketDataError as e:
         return error_envelope(e, partial={"stage": "instrument", "instrument": instrument})
     decimals = inst["decimals"]
     instrument_label = inst["label"]
 
-    # ── Cross-check screenshot vs selected instrument ───────────────────────
-    if vision_instrument and vision_instrument != inst["td"]:
+    # Cross-check screenshot vs selected instrument. When the chart instrument
+    # resolved it already IS the analysis instrument (handled above), so no
+    # warning is needed. When it could not be resolved, warn that analysis ran
+    # on the selected instrument instead of an unsupported chart label.
+    if vision_instrument and not detected_td:
         warnings_cross = (
-            f"Chart screenshot shows {vision_instrument} but analysis ran on "
-            f"{instrument_label} — instruments do not match. Live market data "
-            f"is for {instrument_label}, not the charted instrument."
+            f"Chart screenshot instrument {vision_instrument!r} is not a "
+            f"supported Advanced Analyzing instrument — analysis ran on "
+            f"{instrument_label} instead. Use one of: "
+            f"{', '.join(sorted(supported_instruments()))}."
         )
     else:
         warnings_cross = None
@@ -213,6 +228,23 @@ def run_analysis(*, instrument="XAU/USD", vision_summary=None,
                         "label": score_result["label"],
                         "ok": score_result["ok"],
                         "checks": score_result["checks"]}
+
+    # ── Final consistency check (chart / analysis / live-data / signal) ─────
+    # Every instrument label that reaches the user must belong to the same
+    # market. If any of them diverge, fail loudly instead of rendering a board
+    # built from mixed instruments.
+    if detected_td and detected_td != inst["td"]:
+        return error_envelope(AdvError(
+            "Instrument mismatch: chart instrument %s diverged from the "
+            "analysis instrument %s." % (detected_td, inst["td"]),
+            code="instrument_mismatch"), partial=partial)
+    for _field, _value in (("Signal Board", board.get("instrument") if board else None),
+                           ("signal", signal.get("instrument"))):
+        if _value and _value != instrument_label:
+            return error_envelope(AdvError(
+                "Instrument mismatch: the %s instrument %r differs from the "
+                "analysis instrument %r." % (_field, _value, instrument_label),
+                code="instrument_mismatch"), partial=partial)
 
     # 7. Journaling (never crashes the pipeline; result flagged).
     signal_num, journaled = None, False

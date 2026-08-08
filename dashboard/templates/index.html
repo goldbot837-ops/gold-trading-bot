@@ -3898,8 +3898,13 @@ function runAdvAnalysis(){
           visionInstrument=d.instrument||null;
           _advVisionInstrument=visionInstrument||null;
           if(visionInstrument&&instSelect){
-            var hasInst=Array.prototype.some.call(instSelect.options,function(o){return o.value===visionInstrument;});
-            if(hasInst&&instSelect.value===instrument){ instSelect.value=visionInstrument; instrument=visionInstrument; }
+            // Vision reports the Twelve Data symbol (DJI/SPX/NDX for the index
+            // CFDs); map it to the dropdown's canonical key so the detected
+            // chart instrument always drives the analysis instrument.
+            var tdToKey={DJI:"US30",SPX:"US500",NDX:"NAS100"};
+            var dropKey=tdToKey[visionInstrument]||visionInstrument;
+            var hasInst=Array.prototype.some.call(instSelect.options,function(o){return o.value===dropKey;});
+            if(hasInst&&instSelect.value===instrument){ instSelect.value=dropKey; instrument=dropKey; }
           }
         }
         doAnalyze(visionSummary,visionInstrument);
