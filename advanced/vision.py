@@ -59,8 +59,8 @@ _VISION_PROMPT = (
     "labels, and end your reply with a single line exactly in this form:\n"
     "INSTRUMENT: <canonical name>\n"
     "Use one canonical name from: XAU/USD, XAG/USD, BTC/USD, ETH/USD, NIFTY, "
-    "US30, US500, NAS100, EUR/USD, GBP/USD, USD/JPY, USD/INR. If you cannot "
-    "tell the instrument, write INSTRUMENT: UNKNOWN."
+    "SENSEX, US30, US500, NAS100, EUR/USD, GBP/USD, USD/JPY, USD/INR. "
+    "If you cannot tell the instrument, write INSTRUMENT: UNKNOWN."
 )
 
 
@@ -138,19 +138,35 @@ def _extract_text(data):
 
 
 def _detect_instrument(summary):
-    """Pull the canonical instrument key out of the summary's trailing
-    ``INSTRUMENT: ...`` line. Returns the canonical key or None (also strips
-    the line from the returned summary via the caller)."""
+    """Pull the instrument key out of the summary's trailing
+    ``INSTRUMENT: ...`` line.
+
+    Returns:
+      - canonical td key (e.g. ``"BTC/USD"``) when the label resolves,
+      - the raw detected label (e.g. ``"BTC/USDT"``) when it is detected
+        but unsupported — the pipeline must report it rather than silently
+        fall back to the selected instrument, or
+      - ``None`` when the chart's instrument is genuinely unidentified
+        (``UNKNOWN`` / absent line).
+    """
     if not summary:
         return None
-    m = re.search(r"\bINSTRUMENT\s*:\s*([A-Za-z0-9/_.\- ]+)", summary)
+    m = re.search(r"\bINSTRUMENT\s*:\s*([^\n]+)", summary)
     if not m:
         return None
-    raw = m.group(1).strip()
+    raw = m.group(1).strip().rstrip(".").strip()
+    if not raw:
+        return None
+    # "UNKNOWN" / "N/A" → genuinely unidentified.
+    if raw.upper() in ("UNKNOWN", "N/A"):
+        return None
+    # Exchange prefixes like "BINANCE:BTCUSDT" or "COINBASE:BTC/USD".
+    if ":" in raw:
+        raw = raw.split(":")[-1].strip()
     try:
         return resolve_instrument(raw)["td"]
     except Exception:
-        return None
+        return raw  # detected but unsupported — surface it to the pipeline
 
 
 def _strip_instrument_line(summary):

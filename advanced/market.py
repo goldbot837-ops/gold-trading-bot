@@ -67,6 +67,8 @@ INSTRUMENT_CONFIGS = {
                 "decimals": 2, "quote_url": None},
     "USD/INR": {"td": "USD/INR", "yf": "INR=X", "label": "Dollar / Rupee",
                 "decimals": 2, "quote_url": None},
+    "SENSEX":  {"td": "SENSEX", "yf": "^BSESN", "label": "BSE Sensex",
+                "decimals": 0, "quote_url": None},
 }
 
 # User-facing name aliases (from vision detection, UI dropdown, or route args)
@@ -78,9 +80,12 @@ _ALIASES = {
     "XAG/USD": "XAG/USD", "XAGUSD": "XAG/USD", "SILVER": "XAG/USD",
     "BTC/USD": "BTC/USD", "BTCUSD": "BTC/USD", "BTC": "BTC/USD",
     "BITCOIN": "BTC/USD", "XBT/USD": "BTC/USD",
+    "BTC/USDT": "BTC/USD", "BTCUSDT": "BTC/USD", "BTC/USD.P": "BTC/USD",
     "ETH/USD": "ETH/USD", "ETHUSD": "ETH/USD", "ETH": "ETH/USD",
     "ETHEREUM": "ETH/USD",
+    "ETH/USDT": "ETH/USD", "ETHUSDT": "ETH/USD",
     "NIFTY": "NIFTY", "NIFTY50": "NIFTY", "NIFTY 50": "NIFTY", "^NSEI": "NIFTY",
+    "SENSEX": "SENSEX", "BSE SENSEX": "SENSEX", "BSE": "SENSEX", "^BSESN": "SENSEX",
     "US30": "US30", "DOW": "US30", "DJI": "US30", "^DJI": "US30",
     "US500": "US500", "SPX": "US500", "SP500": "US500", "S&P500": "US500",
     "S&P 500": "US500", "^GSPC": "US500",

@@ -102,7 +102,11 @@ def run_analysis(*, instrument="XAU/USD", vision_summary=None,
     vision_summary : str | None
         Optional Gemini chart-analysis text (already computed by /adv/vision).
     vision_instrument : str | None
-        The instrument the screenshot showed (if detected), for cross-check.
+        The instrument the screenshot showed (if detected).  When a screenshot
+        is analyzed but the detected instrument is unsupported or
+        unidentified, the pipeline returns a clear error instead of silently
+        falling back to the selected instrument — this prevents mixing chart
+        evidence from one market with live data from another.
     user_note : str
         Optional analyst note from the user.
 
@@ -122,32 +126,55 @@ def run_analysis(*, instrument="XAU/USD", vision_summary=None,
     # analyze what the chart shows — the default XAU/USD selection must never
     # override a detected chart instrument, or market data from two different
     # instruments would be mixed into one signal.
+    #
+    # CRITICAL: when a screenshot is being analyzed (vision_summary or
+    # vision_instrument present) but the chart instrument is unsupported or
+    # unidentified, we MUST return a clear report instead of silently falling
+    # back to the selected instrument. Mixing chart evidence from one market
+    # with live data from another is exactly the bug we prevent here.
     detected_td = None
+    _supported = ", ".join(sorted(supported_instruments()))
     if vision_instrument:
         try:
             detected_td = resolve_instrument(vision_instrument)["td"]
         except MarketDataError:
-            detected_td = None  # unreliable/unsupported — keep the selection
+            # Vision detected a specific instrument label (e.g. BTC/USDT,
+            # SENSEX) that isn't in the supported registry.  Do NOT fall back
+            # to the selected instrument — that mixes chart evidence from one
+            # market with live data from another.  Report clearly instead.
+            return error_envelope(
+                AdvError(
+                    "Chart screenshot shows %s, which is not a supported "
+                    "Advanced Analyzing instrument. No signal was generated "
+                    "to avoid mixing %s chart evidence with %s data. "
+                    "Supported instruments: %s."
+                    % (vision_instrument, vision_instrument, instrument,
+                       _supported),
+                    code="unsupported_instrument",
+                    details={"detected": vision_instrument}),
+                partial={"stage": "instrument",
+                         "detected": vision_instrument,
+                         "selected": instrument})
+    elif vision_summary:
+        # A screenshot was analyzed but the chart's instrument could not be
+        # reliably identified.  Do NOT silently fall back to the selected
+        # instrument — the summary may contain chart evidence from a
+        # completely different market.
+        return error_envelope(
+            AdvError(
+                "The uploaded chart's instrument could not be reliably "
+                "identified, so no signal was generated. Re-upload a chart "
+                "that clearly shows its ticker/axis label, or remove the "
+                "screenshot and run analysis on the selected instrument.",
+                code="unidentified_chart_instrument",
+                details={"selected": instrument}),
+            partial={"stage": "instrument"})
     try:
         inst = resolve_instrument(detected_td or instrument)
     except MarketDataError as e:
         return error_envelope(e, partial={"stage": "instrument", "instrument": instrument})
     decimals = inst["decimals"]
     instrument_label = inst["label"]
-
-    # Cross-check screenshot vs selected instrument. When the chart instrument
-    # resolved it already IS the analysis instrument (handled above), so no
-    # warning is needed. When it could not be resolved, warn that analysis ran
-    # on the selected instrument instead of an unsupported chart label.
-    if vision_instrument and not detected_td:
-        warnings_cross = (
-            f"Chart screenshot instrument {vision_instrument!r} is not a "
-            f"supported Advanced Analyzing instrument — analysis ran on "
-            f"{instrument_label} instead. Use one of: "
-            f"{', '.join(sorted(supported_instruments()))}."
-        )
-    else:
-        warnings_cross = None
 
     # 1. Market context (4h/1h non-negotiable; 1d/5m best-effort).
     try:
@@ -187,10 +214,6 @@ def run_analysis(*, instrument="XAU/USD", vision_summary=None,
         errors.append({"code": "board_error",
                        "message": "Signal Board could not be computed.",
                        "details": {"error": str(e)}})
-
-    # Prepend the cross-check warning to the board's warnings list if set.
-    if warnings_cross and board:
-        board.setdefault("warnings", []).insert(0, warnings_cross)
 
     # 4. Groq TRADE reasoning (vision findings folded in as secondary input).
     try:
