@@ -24,7 +24,7 @@ import re
 import requests
 
 from .errors import ConfigError, ProviderError, RateLimitError, ValidationError, VisionError
-from .market import resolve_instrument
+from .market import _ALIASES, resolve_instrument
 
 log = logging.getLogger("advanced.vision")
 
@@ -56,11 +56,16 @@ _VISION_PROMPT = (
     "Be specific and numeric. If the image is unreadable, not a chart, or has "
     "no price scale, say so plainly — do not invent levels.\n"
     "Finally, identify the instrument shown on the chart from its ticker/axis "
-    "labels, and end your reply with a single line exactly in this form:\n"
+    "labels, and end your reply with a single final line exactly in this "
+    "form:\n"
     "INSTRUMENT: <canonical name>\n"
     "Use one canonical name from: XAU/USD, XAG/USD, BTC/USD, ETH/USD, NIFTY, "
     "SENSEX, US30, US500, NAS100, EUR/USD, GBP/USD, USD/JPY, USD/INR. "
-    "If you cannot tell the instrument, write INSTRUMENT: UNKNOWN."
+    "If the pair/ticker label (e.g. 'BTC/USD', 'XAU/USD', 'NIFTY', 'SENSEX') "
+    "is visible anywhere — title, axis, or watermark — it MUST appear on that "
+    "line; do not write UNKNOWN. Put only the canonical name after the colon "
+    "(e.g. 'INSTRUMENT: BTC/USD'). Write 'INSTRUMENT: UNKNOWN' only when no "
+    "ticker or price-scale label is visible anywhere on the chart."
 )
 
 
@@ -137,6 +142,34 @@ def _extract_text(data):
     return text
 
 
+# Instrument mentions to scan the vision prose for when the explicit
+# INSTRUMENT: line is absent or says UNKNOWN. Built from the alias registry
+# so a chart Gemini described in prose (e.g. "Bitcoin (BTC/USD) on the 1h")
+# still drives the analysis instead of being rejected as unidentified.
+# Longest label first so the most specific match wins.
+_PROSE_LABELS = sorted(
+    {k for k in _ALIASES if len(k) >= 3},
+    key=len, reverse=True,
+)
+
+
+def _prose_instrument(summary):
+    """Scan vision prose for the first supported instrument mention.
+
+    Returns the canonical td key or None. Deliberately never returns a raw
+    unsupported label: an unsupported market should surface via its explicit
+    INSTRUMENT: line so it reports clearly, not get coerced onto a similar
+    one by a loose prose match.
+    """
+    for label in _PROSE_LABELS:
+        if re.search(r"\b%s\b" % re.escape(label), summary, re.IGNORECASE):
+            try:
+                return resolve_instrument(label)["td"]
+            except Exception:
+                continue
+    return None
+
+
 def _detect_instrument(summary):
     """Pull the instrument key out of the summary's trailing
     ``INSTRUMENT: ...`` line.
@@ -147,26 +180,26 @@ def _detect_instrument(summary):
         but unsupported — the pipeline must report it rather than silently
         fall back to the selected instrument, or
       - ``None`` when the chart's instrument is genuinely unidentified
-        (``UNKNOWN`` / absent line).
+        (``UNKNOWN`` / absent line / no supported mention in prose).
     """
     if not summary:
         return None
-    m = re.search(r"\bINSTRUMENT\s*:\s*([^\n]+)", summary)
-    if not m:
-        return None
-    raw = m.group(1).strip().rstrip(".").strip()
-    if not raw:
-        return None
-    # "UNKNOWN" / "N/A" → genuinely unidentified.
-    if raw.upper() in ("UNKNOWN", "N/A"):
-        return None
-    # Exchange prefixes like "BINANCE:BTCUSDT" or "COINBASE:BTC/USD".
-    if ":" in raw:
-        raw = raw.split(":")[-1].strip()
-    try:
-        return resolve_instrument(raw)["td"]
-    except Exception:
-        return raw  # detected but unsupported — surface it to the pipeline
+    # Explicit trailing line first — any casing, since Gemini often writes
+    # "Instrument:" / "instrument:" instead of the requested all-caps form.
+    m = re.search(r"\bINSTRUMENT\s*:\s*([^\n]+)", summary, re.IGNORECASE)
+    raw = m.group(1).strip().rstrip(".").strip() if m else ""
+    if raw and raw.upper() not in ("UNKNOWN", "N/A"):
+        # Exchange prefixes like "BINANCE:BTCUSDT" or "COINBASE:BTC/USD".
+        if ":" in raw:
+            raw = raw.split(":")[-1].strip()
+        try:
+            return resolve_instrument(raw)["td"]
+        except Exception:
+            return raw  # detected but unsupported — surface it to the pipeline
+    # No usable explicit line (absent / UNKNOWN / N/A): fall back to scanning
+    # the prose. Gemini sometimes names the ticker in the body but writes
+    # UNKNOWN (or drops the line) — that chart is still analyzable.
+    return _prose_instrument(summary)
 
 
 def _strip_instrument_line(summary):
@@ -174,7 +207,10 @@ def _strip_instrument_line(summary):
     for the LLM folding step."""
     if not summary:
         return summary
-    return re.sub(r"\n*INSTRUMENT\s*:\s*[A-Za-z0-9/_.\- ]+\.?$", "", summary).rstrip()
+    # Any casing; the line may carry exchange prefixes (BINANCE:BTCUSDT), so
+    # strip whatever follows the colon to end-of-line.
+    return re.sub(r"\n*INSTRUMENT\s*:\s*[^\n]+$", "", summary,
+                  flags=re.IGNORECASE).rstrip()
 
 
 def analyze_chart(image_bytes, *, prompt_override=None):
