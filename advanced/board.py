@@ -31,7 +31,7 @@ Design contract
 This module never raises — every missing-data path produces a structured
 neutral / unavailable result so the board is always visible.
 """
-from .board_levels import MIN_RR, _levels_for, _round
+from .board_levels import MIN_RR, RR_EXTREME, _levels_for, _round
 
 # ── Evidence weights ──────────────────────────────────────────────────────────
 _W = {
@@ -54,9 +54,13 @@ _WEAK_FLOOR   = 38
 _AGREE_FLOOR  = 0.55                     # min agreement share to call a direction
 
 # Penalties
-_PEN_CONFLICT  = 10
-_PEN_ENTRY_FAR = 8
-_PEN_RR_FLOOR  = 12
+_PEN_CONFLICT   = 10
+_PEN_ENTRY_FAR  = 8
+_PEN_RR_FLOOR   = 12
+_PEN_RR_EXTREME = 8   # extreme R:R — unrealistic reward / noise-tight stop
+_PEN_TIGHT_SL   = 5   # stop within 0.3 % of price — likely noise-stopped
+
+_TIGHT_SL_PCT = 0.003   # stop narrower than this share of price is noise-prone
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -274,6 +278,27 @@ def _data_status(snap, quote):
             "ok": False}
 
 
+def _data_sources(snap, quote):
+    """Distinguish the live-tick source from the historical-bar sources so the
+    UI can show where each displayed number actually came from. `mixed` is True
+    only when the price tick and the bars come from different providers —
+    that is the case that needs a visible explanation."""
+    src = snap.get("sources") or {}
+    price_src = (quote or {}).get("source")
+
+    def _prov(s):
+        if not s:
+            return None
+        return "yfinance" if s == "yfinance fast" else s
+
+    bar_srcs = {s for s in (src.get("4h"), src.get("1h")) if s}
+    bar_provs = {_prov(s) for s in bar_srcs}
+    price_prov = _prov(price_src)
+    mixed = bool(price_prov and bar_provs and price_prov not in bar_provs)
+    return {"price": price_src, "4h": src.get("4h"), "1h": src.get("1h"),
+            "mixed": mixed}
+
+
 # ═════════════════════════════════════════════════════════════════════════════
 #  Main API
 # ═════════════════════════════════════════════════════════════════════════════
@@ -340,6 +365,23 @@ def compute_board(snap, *, instrument="XAU/USD", quote=None,
         if not rr_ok:
             quality = max(0, quality - _PEN_RR_FLOOR)
             penalties.append(f"R:R {rr_str} below {MIN_RR} floor")
+        # Extreme R:R — flag, not rejection: a huge ratio usually means the
+        # stop is noise-tight or the target is aspirational, so the reward
+        # side is not a realistic expectation.
+        if levels_dict.get("extreme_rr"):
+            quality = max(0, quality - _PEN_RR_EXTREME)
+            penalties.append(
+                f"R:R {rr_str} is extreme (> {RR_EXTREME}:1) — tight stop or "
+                f"distant target")
+        # Tight stop relative to price — a stop that is a fraction of a percent
+        # of price will be hit by noise before the thesis resolves.
+        if stop_loss and entry_zone and price:
+            ref = entry_zone.get("low") if side == "buy" else entry_zone.get("high")
+            risk_pct = abs(ref - stop_loss) / price if ref else 0.0
+            if risk_pct < _TIGHT_SL_PCT:
+                quality = max(0, quality - _PEN_TIGHT_SL)
+                penalties.append(
+                    f"stop {risk_pct * 100:.2f}% from entry — noise-stop risk")
 
     quality = max(0, min(100, quality))
     strength, direction_label = _direction_label(side, quality)
@@ -348,6 +390,15 @@ def compute_board(snap, *, instrument="XAU/USD", quote=None,
     supporting, conflicting = _conflicts_and_support(evidence, side)
     risk = _risk_levels(snap)
     why = _why_signal(side, evidence, rr_ok, levels_dict)
+
+    # ── Extreme R:R explanation (displayed under the R:R level) ─────────────
+    extreme_rr = rr_val is not None and rr_val > RR_EXTREME
+    extreme_rr_note = None
+    if extreme_rr:
+        extreme_rr_note = (
+            f"R:R {rr_str} is extreme — usually a noise-tight stop or an "
+            "aspirational target. The reward side is a stretch, not an "
+            "expectation; verify the stop is not below normal volatility.")
 
     # ── Verdict: follow the final visual state, not the raw side ────────────
     tradeable = direction_label != "NEUTRAL"
@@ -391,6 +442,8 @@ def compute_board(snap, *, instrument="XAU/USD", quote=None,
         "reward_risk": rr_str,
         "rr_value": rr_val,
         "rr_ok": rr_ok,
+        "extreme_rr": extreme_rr,
+        "extreme_rr_note": extreme_rr_note,
         "confluence": [e for e in evidence if e["side"] == side],
         "supporting_strategies": supporting,
         "conflicting_strategies": conflicting,
@@ -400,6 +453,8 @@ def compute_board(snap, *, instrument="XAU/USD", quote=None,
         "levels_note": levels_err,
         "evidence": evidence,
         "warnings": warnings,
+        "sources": snap.get("sources") or {},
+        "data_sources": _data_sources(snap, quote),
         "verdict": "TRADE" if tradeable else "WAIT",
         "wait_reason": wait_reason,
     }
@@ -430,6 +485,8 @@ def _neutral_board(reason, snap, instrument, quote, decimals=2):
         "reward_risk": None,
         "rr_value": None,
         "rr_ok": False,
+        "extreme_rr": False,
+        "extreme_rr_note": None,
         "confluence": [],
         "supporting_strategies": [],
         "conflicting_strategies": [],
@@ -439,6 +496,8 @@ def _neutral_board(reason, snap, instrument, quote, decimals=2):
         "levels_note": reason,
         "evidence": [],
         "warnings": [],
+        "sources": snap.get("sources") or {},
+        "data_sources": _data_sources(snap, quote),
         "verdict": "WAIT",
         "wait_reason": reason,
     }

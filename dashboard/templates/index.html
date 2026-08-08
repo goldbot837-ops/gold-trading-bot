@@ -3332,6 +3332,18 @@ function advModeBadge(hasScreenshot){
     "</div>";
 }
 
+function advSessionLabel(s){
+  if(!s) return "session unavailable";
+  return (String(s).toUpperCase()==="OFF") ? "CLOSED" : String(s);
+}
+
+function advSrcName(s){
+  if(!s) return "--";
+  var m={ "gold-api.com":"gold-api.com (live)", "yfinance fast":"yfinance (live)",
+    "twelvedata":"Twelve Data", "yfinance":"yfinance", "cache":"cached", "mock":"mock" };
+  return m[s]||s;
+}
+
 function advMarketContextLine(board){
   if(!board) return "";
   var parts=[];
@@ -3343,7 +3355,7 @@ function advMarketContextLine(board){
     var dir=/bullish/i.test(seg)?"bullish":/bearish/i.test(seg)?"bearish":/neutral/i.test(seg)?"neutral":null;
     if(m&&dir) parts.push("<span class='sboard-ctx-tag'>"+advEsc(m[1])+" · "+dir+"</span>");
   });
-  if(board.current_session) parts.push("<span class='sboard-ctx-tag'>"+advEsc(board.current_session)+"</span>");
+  if(board.current_session) parts.push("<span class='sboard-ctx-tag'>"+advEsc(advSessionLabel(board.current_session))+"</span>");
   if(!parts.length) return "";
   return "<div class='sboard-market'><i class='ti ti-world'></i> Market Context: "+parts.join("")+"</div>";
 }
@@ -3513,9 +3525,7 @@ function advRenderBoard(board, signal){
 
   // ── Header: instrument · price · status · timeframes ─────────────────────
   html+="<div class='sboard-top'>";
-  html+="<div class='sboard-inst'>"+advEsc(d.instrument||"--")+
-    "<small>"+advEsc(d.current_session||"session unavailable")+"</small>"+
-    advModeBadge(_advHasScreenshot)+"</div>";
+  html+="<div class='sboard-inst'>"+advEsc(d.instrument||"--")+advModeBadge(_advHasScreenshot)+"</div>";
   html+="<div class='sboard-rhs'>";
   html+="<div style='text-align:center'><div class='sboard-price' style='color:"+col.hex+"'>"+priceFmt(d.live_price)+"</div>"+
     "<div style='font-size:7px;color:var(--text3);letter-spacing:1px;margin-top:2px'>"+
@@ -3524,7 +3534,7 @@ function advRenderBoard(board, signal){
   html+="<div class='sboard-meta'>"+
     (d.timeframe?"<div>TF: "+advEsc(d.timeframe)+"</div>":"")+
     (d.ist_time?"<div>IST: "+advEsc(d.ist_time)+"</div>":"")+
-    "<div style='margin-top:2px'><i class='ti ti-clock'></i> "+(d.current_session||"--")+"</div></div>";
+    "<div style='margin-top:2px'><i class='ti ti-clock'></i> Session: "+advEsc(advSessionLabel(d.current_session))+"</div></div>";
   html+="</div></div>";
 
   // ── Hero: direction state · quality gauge · why this signal ──────────────
@@ -3561,17 +3571,21 @@ function advRenderBoard(board, signal){
   var hasLevels=(d.entry_zone||d.stop_loss||d.target_1)&&!isWait;
   if(hasLevels){
     html+="<div class='sboard-levels'>";
-    html+=advLevelBox("Entry",(ez.low!=null&&ez.high!=null)?ez.low+" – "+ez.high:"--",
-      (d.entry_kind?advEsc(d.entry_kind):"")+(d.entry_note?" · "+advEsc(d.entry_note):""),
+    var ezSub=[d.entry_kind?advEsc(d.entry_kind).trim():"",d.entry_note?advEsc(d.entry_note).trim():""].filter(Boolean).join(" · ");
+    html+=advLevelBox("Entry",(ez.low!=null&&ez.high!=null)?ez.low+" – "+ez.high:"--",ezSub||"",
       col.bdg==="bg"?"pos":col.bdg==="br"?"neg":"");
-    html+=advLevelBox("Stop Loss",d.stop_loss!=null?d.stop_loss:"--","invalidation "+(d.invalidation!=null?d.invalidation:"--"));
-    html+=advLevelBox("Invalidation",d.invalidation!=null?d.invalidation:"--");
+    html+=advLevelBox("Stop Loss",d.stop_loss!=null?d.stop_loss:"--","exit point — trade closed here");
+    var invSub=((d.direction==="sell")?"bearish":"bullish")+" structure broken";
+    if(d.invalidation!=null&&d.stop_loss!=null) invSub+=" · gap "+Math.abs(d.invalidation-d.stop_loss)+" from SL";
+    html+=advLevelBox("Invalidation",d.invalidation!=null?d.invalidation:"--",invSub);
     html+=advLevelBox("Target 1",d.target_1!=null?d.target_1:"--");
     html+=advLevelBox("Target 2",d.target_2!=null?d.target_2:"--");
     html+=advLevelBox("Target 3",d.target_3!=null?d.target_3:"--");
-    html+=advLevelBox("R : R",d.reward_risk?advEsc(d.reward_risk):"--",
-      d.rr_ok?"meets floor":(d.rr_value!=null?"below 1:1.3 floor":""),
-      d.rr_ok?"pos":"neg");
+    var rrSub,rrCls="pos";
+    if(d.extreme_rr){ rrSub="⚠ extreme R:R — tight stop or distant target"; rrCls="neg"; }
+    else if(d.rr_ok){ rrSub="meets floor"; rrCls="pos"; }
+    else { rrSub=(d.rr_value!=null)?"below 1:1.3 floor":""; rrCls="neg"; }
+    html+=advLevelBox("R : R",d.reward_risk?advEsc(d.reward_risk):"--",rrSub,rrCls);
     html+="</div>";
     var metaSlot=advTargetTypeSlot(d,signal)+advSetupStatusSlot(d,signal);
     if(metaSlot) html+="<div class='sboard-meta-chips'>"+metaSlot+"</div>";
@@ -3590,6 +3604,19 @@ function advRenderBoard(board, signal){
   var rk=d.risk_levels||{};
   html+="<div class='sboard-block'><div class='bl'><i class='ti ti-alert-triangle'></i> Risk Levels</div>"+
     "<div class='sboard-risk'>"+advEsc(rk.summary||"--")+"</div></div>";
+
+  // ── Data sources: live tick vs historical bars (only when providers differ
+  //    so the live-vs-derived split is visible where it actually matters) ──
+  var ds=d.data_sources||{};
+  var barParts=[];
+  if(ds["4h"]) barParts.push("4H "+advSrcName(ds["4h"]));
+  if(ds["1h"]) barParts.push("1H "+advSrcName(ds["1h"]));
+  if(ds.mixed){
+    var mixTag="<span class='sboard-ctx-tag' style='color:var(--gold)' title='Live price and historical bars come from different providers'>mixed providers</span>";
+    html+="<div class='sboard-block'><div class='bl'><i class='ti ti-database'></i> Data Sources</div>"+
+      "<div class='sboard-risk'>Price: "+advEsc(advSrcName(ds.price))+
+      (barParts.length?" &nbsp;|&nbsp; Bars: "+advEsc(barParts.join(", ")):"")+" "+mixTag+"</div></div>";
+  }
 
   // ── Penalties ───────────────────────────────────────────────────────────
   var pens=(d.penalties||[]).filter(Boolean);

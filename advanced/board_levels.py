@@ -13,6 +13,9 @@ levels are never invented.
 """
 # Knowledge-base floor (mirrors scoring.py and RISK_MODEL in knowledge.py)
 MIN_RR = 1.3
+# Upper sanity bound: an R:R above this usually means a noise-tight stop or an
+# aspirational target — a quality signal, not a rejection.
+RR_EXTREME = 10
 
 
 def _round(price, decimals):
@@ -78,7 +81,17 @@ def _levels_for(snap, side, price, atr, decimals):
         # market entry at current price
         e_lo = e_hi = _round(price, decimals)
         e_kind = "market"
-        entry_note = " (no demand/supply zone within ATR — market entry)"
+        entry_note = "no demand/supply zone within ATR — market entry"
+    elif e_kind != "market":
+        # Pullback / limit entry: price sits outside the zone and must retrace
+        # into it. Explain the distance so a below-price entry is not read as
+        # a typo or a stale price.
+        near_edge = e_hi if side == "buy" else e_lo
+        dist = abs(price - near_edge)
+        pct = (dist / price * 100) if price else 0.0
+        entry_note = ("pullback entry — price must retrace %s (%s%%) into "
+                      "this %s zone" % (_round(dist, decimals),
+                                        round(pct, 2), e_kind))
 
     if side == "buy":
         entry_low, entry_high = _round(e_lo, decimals), _round(e_hi, decimals)
@@ -152,6 +165,7 @@ def _levels_for(snap, side, price, atr, decimals):
     rr_val = round(reward / risk, 2) if (reward and risk > 0) else None
     rr_str = f"1:{rr_val}" if rr_val else None
     rr_ok = rr_val is not None and rr_val >= MIN_RR
+    rr_extreme = rr_val is not None and rr_val > RR_EXTREME
 
     return {
         "entry_zone": {"low": entry_low, "high": entry_high},
@@ -165,4 +179,5 @@ def _levels_for(snap, side, price, atr, decimals):
         "reward_risk": rr_str,
         "rr_value": rr_val,
         "rr_ok": rr_ok,
+        "extreme_rr": rr_extreme,
     }, None
