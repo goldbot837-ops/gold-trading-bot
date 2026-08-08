@@ -134,7 +134,8 @@ def build_indicator_snapshot(frames, quote=None, *, live_price=None,
 def _compact_for_prompt(snap):
     """Flatten the snapshot into the compact text the Groq prompt embeds."""
     lines = []
-    lines.append(f"current price (live): {snap['live_price']}")
+    price_src = 'chart screenshot' if snap.get('price_is_chart') else 'live'
+    lines.append(f"current price ({price_src}): {snap['live_price']}")
     lines.append(f"current session: {snap['current_session']} (IST {snap['ist_time']})")
 
     src = ", ".join(f"{iv}={s}" for iv, s in sorted(snap["sources"].items()))
@@ -177,3 +178,117 @@ def _compact_for_prompt(snap):
     lines.append(f"nearest liquidity — above: {snap['liquidity']['nearest_above']}, "
                  f"below: {snap['liquidity']['nearest_below']}")
     return "\n".join(lines)
+
+
+# ── Screenshot chart-context merge ──────────────────────────────────────────
+
+def merge_chart_context(snap, ctx, *, decimals=2):
+    """Apply screenshot chart context as PRIMARY over a live snapshot.
+
+    The uploaded chart is authoritative for what it actually shows — visible
+    price, structure, key S/R levels, FVG/OB zones, liquidity, session range.
+    Live-derived values the chart cannot reliably supply (ATR, RSI, EMA,
+    session clock) are kept from the live snapshot as a cross-check fill and
+    are never silently replaced.
+
+    Returns (merged_snap, chart_meta) where chart_meta describes what was
+    applied and the divergence between chart and live price.  chart_meta is
+    None when the context was not usable.
+    """
+    if not ctx or not ctx.get("usable"):
+        return snap, None
+    price = ctx.get("price")
+    if not isinstance(price, (int, float)) or price <= 0:
+        return snap, None
+
+    merged = dict(snap)
+    merged["live_price"] = round(float(price), decimals)
+    merged["price_is_chart"] = True
+    applied = ["price"]
+
+    # ── Structure → slot matching chart timeframe ─────────────────────────
+    # The chart's visible structure replaces only the matching slot (1h for
+    # intraday TFs, 4h for 4h+). The other slot stays from the live bars so
+    # the 4H/1H conflict penalty can still fire as a cross-check.
+    regime = ctx.get("regime")
+    slot = "1h"
+    tf = (ctx.get("timeframe") or "").lower()
+    if tf in ("4h", "1d", "1w"):
+        slot = "4h"
+    if regime in ("bullish", "bearish", "range"):
+        struct = {"regime": regime,
+                  "up_legs": 1 if regime == "bullish" else 0,
+                  "down_legs": 1 if regime == "bearish" else 0}
+        merged["structure"][slot] = struct
+        applied.append(f"structure ({slot})")
+    merged["chart_timeframe"] = tf or None
+
+    # ── Key levels from the chart ────────────────────────────────────────
+    lvls = ctx.get("key_levels") or []
+    if lvls:
+        clean = [{"price": round(float(l["price"]), decimals),
+                  "touches": int(l.get("touches") or 1)}
+                 for l in lvls if isinstance(l.get("price"), (int, float))]
+        if clean:
+            merged["key_levels"] = clean
+            applied.append(f"{len(clean)} key levels")
+
+    # ── FVG / OB zones from the chart ────────────────────────────────────
+    zones = ctx.get("zones") or []
+    zone_count = 0
+    for z in zones:
+        lo, hi = z.get("bottom"), z.get("top")
+        if not isinstance(lo, (int, float)) or not isinstance(hi, (int, float)):
+            continue
+        lo, hi = min(lo, hi), max(lo, hi)
+        ztf = (z.get("timeframe") or tf or "").lower()
+        zslot = "4h" if ztf in ("4h", "1d", "1w") else slot
+        kind = (z.get("kind") or "").lower()
+        side = (z.get("side") or "").lower()
+        if "fvg" in kind or "imbalance" in kind or "gap" in kind:
+            merged["fvg"][zslot].append({"side": side, "bottom": lo, "top": hi})
+        else:
+            sk = "bullish" if side in ("bullish", "buy", "demand") else "bearish"
+            merged["order_blocks"][zslot][sk].append({"bottom": lo, "top": hi})
+        zone_count += 1
+    if zone_count:
+        applied.append(f"{zone_count} zones")
+
+    # ── Liquidity recomputed from chart levels ────────────────────────────
+    lvl_prices = sorted(l["price"] for l in merged["key_levels"])
+    if lvl_prices:
+        above = [p for p in lvl_prices if p > merged["live_price"]]
+        below = [p for p in lvl_prices if p < merged["live_price"]]
+        merged["liquidity"]["nearest_above"] = (
+            round(min(above), 2) if above else merged["liquidity"].get("nearest_above"))
+        merged["liquidity"]["nearest_below"] = (
+            round(max(below), 2) if below else merged["liquidity"].get("nearest_below"))
+        applied.append("liquidity")
+
+    # ── Session range from the chart ─────────────────────────────────────
+    sr = ctx.get("session_range") or {}
+    if isinstance(sr.get("high"), (int, float)) and isinstance(sr.get("low"), (int, float)):
+        hi, lo = max(sr["high"], sr["low"]), min(sr["high"], sr["low"])
+        merged["session_range"] = {"high": round(float(hi), 2),
+                                   "low": round(float(lo), 2),
+                                   "mid": round(float((hi + lo) / 2), 2)}
+        applied.append("session range")
+
+    # ── Chart-vs-live divergence ──────────────────────────────────────────
+    live_price = snap.get("live_price")
+    divergence_pct = None
+    if isinstance(live_price, (int, float)) and live_price:
+        divergence_pct = round(
+            abs(merged["live_price"] - live_price) / live_price * 100, 3)
+
+    chart_meta = {
+        "source": ctx.get("source", "prose"),
+        "chart_price": merged["live_price"],
+        "live_price": live_price,
+        "divergence_pct": divergence_pct,
+        "timeframe": merged.get("chart_timeframe"),
+        "regime": regime,
+        "applied": applied,
+        "note": ctx.get("note"),
+    }
+    return merged, chart_meta

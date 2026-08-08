@@ -4,8 +4,11 @@ Gemini vision service for the advanced package — chart screenshot analysis.
 Per product spec, Gemini is used for ONE purpose only: analyzing a chart
 screenshot the user uploads in the Advanced Analyzing panel. It reads the
 chart (structure, FVG/OB zones, session range, liquidity pools, price-action
-patterns) and returns structured prose the Groq TRADE engine folds in as a
-secondary input. It never decides trades and never reads market data.
+patterns) and returns structured prose plus a parsed chart_context dict (price,
+timeframe, regime, key levels, zones) the pipeline uses as the PRIMARY
+analysis snapshot when present. The prose also folds into the Groq TRADE
+engine as secondary reasoning input. It never decides trades and never reads
+live market data.
 
 Free-tier quota is aggressively rate-limited (429s are common), so this module
 is careful: images are downscaled before upload, the model output is capped,
@@ -54,7 +57,16 @@ _VISION_PROMPT = (
     "7. The key levels / horizontal lines marked on the chart and their "
     "approximate prices.\n"
     "Be specific and numeric. If the image is unreadable, not a chart, or has "
-    "no price scale, say so plainly — do not invent levels.\n"
+    "no price scale, say so plainly — do not invent levels.\n\n"
+    "Before the INSTRUMENT line below, add a single structured line exactly in "
+    "this form:\n"
+    "CHART_DATA: price=<number> timeframe=<tf> regime=<bullish|bearish|range>\n"
+    "Where:\n"
+    "- price = the current/last visible price as a plain number (no commas, "
+    "no $ sign). Use the y-axis label, crosshair, or last candle close.\n"
+    "- tf = chart timeframe: 5m, 15m, 30m, 1h, 4h, 1d, 1w.\n"
+    "- regime = bullish if HH/HL, bearish if LH/LL, range if consolidation.\n"
+    "Write price=UNKNOWN only if the price scale is truly unreadable.\n\n"
     "Finally, identify the instrument shown on the chart from its ticker/axis "
     "labels, and end your reply with a single final line exactly in this "
     "form:\n"
@@ -214,11 +226,217 @@ def _strip_instrument_line(summary):
                   flags=re.IGNORECASE | re.MULTILINE).rstrip()
 
 
+# ── Structured CHART_DATA line from the Gemini prompt ────────────────────────
+_CHART_DATA_RE = re.compile(
+    r"^\s*CHART_DATA\s*:\s*(.*)$", re.IGNORECASE | re.MULTILINE)
+
+
+def _parse_chart_data_line(raw):
+    """Parse the structured CHART_DATA line emitted by Gemini.
+
+    Returns a dict with price (float|None), timeframe (str|None),
+    regime (str|None), and source='structured'.  Returns None when
+    the line is absent or unusable."""
+    if not raw:
+        return None
+    m = _CHART_DATA_RE.search(raw)
+    if not m:
+        return None
+    content = m.group(1).strip()
+    price, timeframe, regime = None, None, None
+    for token in content.split():
+        if token.lower().startswith("price="):
+            val = token.split("=", 1)[1].replace(",", "")
+            if val.upper() == "UNKNOWN":
+                continue
+            try:
+                price = float(val)
+            except ValueError:
+                continue
+        elif token.lower().startswith("timeframe="):
+            timeframe = token.split("=", 1)[1].strip()
+        elif token.lower().startswith("regime="):
+            regime = token.split("=", 1)[1].strip().lower()
+            if regime not in ("bullish", "bearish", "range"):
+                regime = None
+    if price is None:
+        return None
+    return {"price": price, "timeframe": timeframe, "regime": regime,
+            "key_levels": [], "zones": [], "liquidity": {},
+            "session_range": {}, "usable": True, "source": "structured"}
+
+
+# ── Conservative prose-based chart-context parser (fallback) ─────────────────
+_PRICE_RE = re.compile(
+    r"(?:current\s+price|price\s+(?:is|~|around|at|:\s*)|"
+    r"last\s+(?:visible\s+)?price|trading\s+(?:at|~)|"
+    r"(?:now|now\s+trading))\s*[:~–\-]?\s*\$?"
+    r"\s*([0-9]{1,3}(?:[,][0-9]{3})*(?:\.[0-9]+)?)",
+    re.IGNORECASE)
+_TIMEFRAME_RE = re.compile(
+    r"(?:on\s+the\s+)?\b(5m|15m|30m|1h|4h|1d|1w)\b", re.IGNORECASE)
+_RIME_BULL = re.compile(r"HH\s*/?\s*HL|higher\s+highs|higher\s+lows",
+                         re.IGNORECASE)
+_RIME_BEAR = re.compile(r"LH\s*/?\s*LL|lower\s+highs|lower\s+lows",
+                         re.IGNORECASE)
+_RIME_RANGE = re.compile(r"\b(?:ranging|consolidation|sideways|range)\b",
+                          re.IGNORECASE)
+
+# Level-associated words — only capture numbers next to these labels.
+_LEVEL_PATTERNS = [
+    re.compile(p, re.IGNORECASE) for p in [
+        r"(?:support|resistance|key\s+level|S/R|level)\s+(?:at|@|near|~)?\s*\$?"
+        r"\s*([0-9]{1,3}(?:[,][0-9]{3})*(?:\.[0-9]+)?)",
+        r"horizontal\s+(?:line|level)\s+(?:at|@)?\s*\$?"
+        r"\s*([0-9]{1,3}(?:[,][0-9]{3})*(?:\.[0-9]+)?)",
+    ]
+]
+
+# FVG / OB / demand / supply zone — "from X to Y" or "(X–Y)" patterns
+_ZONE_RE = re.compile(
+    r"(?:fair\s+value\s+gap|FVG|imbalance|order\s+block|OB|"
+    r"demand\s+zone|supply\s+zone|"
+    r"(?:bullish|bearish)\s+(?:FVG|OB|gap|zone))\b"
+    r".*?"
+    r"(?:from|between)?\s*\$?\s*([0-9]{1,3}(?:[,][0-9]{3})*(?:\.[0-9]+)?)"
+    r"\s*[–\-to]+\s*\$?\s*([0-9]{1,3}(?:[,][0-9]{3})*(?:\.[0-9]+)?)",
+    re.IGNORECASE | re.DOTALL)
+
+_LIQ_RE = re.compile(
+    r"(?:buy[\-\s]*stops?|stops?\s+above|liquidity\s+above)"
+    r"[^0-9]*([0-9]{1,3}(?:[,][0-9]{3})*(?:\.[0-9]+)?)",
+    re.IGNORECASE)
+_LIQ_BELOW_RE = re.compile(
+    r"(?:sell[\-\s]*stops?|stops?\s+below|liquidity\s+below)"
+    r"[^0-9]*([0-9]{1,3}(?:[,][0-9]{3})*(?:\.[0-9]+)?)",
+    re.IGNORECASE)
+
+_SESSION_RE = re.compile(
+    r"session\s+(?:range|high|low).*?"
+    r"(?:high)[:\s]*\$?\s*([0-9]{1,3}(?:[,][0-9]{3})*(?:\.[0-9]+)?)"
+    r".*?(?:low)[:\s]*\$?\s*([0-9]{1,3}(?:[,][0-9]{3})*(?:\.[0-9]+)?)",
+    re.IGNORECASE | re.DOTALL)
+
+
+def _num(s):
+    """Parse a number string with optional thousands separators."""
+    if not s:
+        return None
+    try:
+        return float(s.replace(",", ""))
+    except ValueError:
+        return None
+
+
+def parse_chart_context(summary):
+    """Conservative prose-based extraction of chart context from vision text.
+
+    Returns a dict: {price, timeframe, regime, key_levels, zones, liquidity,
+    session_range, usable, source, note}.  `usable` is True when at least a
+    confident price was extracted.  source is always 'prose'."""
+    if not summary:
+        return {"usable": False, "source": "prose", "note": "no summary"}
+    # Price
+    price = None
+    pm = _PRICE_RE.search(summary)
+    if pm:
+        price = _num(pm.group(1))
+    if price is None:
+        # Fallback: look for a large number (4+ digits) near price keywords.
+        for kw in ("current", "price", "trading", "last"):
+            wm = re.search(
+                r"\b" + re.escape(kw) + r"\b[^0-9]{0,20}"
+                r"\$?\s*([0-9]{1,3}(?:[,][0-9]{3})*(?:\.[0-9]+)?)",
+                summary, re.IGNORECASE)
+            if wm:
+                price = _num(wm.group(1))
+                if price and price > 100:
+                    break
+                price = None
+    usable = price is not None and price > 0
+
+    # Timeframe
+    tf = None
+    tm = _TIMEFRAME_RE.search(summary)
+    if tm:
+        tf = tm.group(1).lower()
+
+    # Regime
+    regime = None
+    if _RIME_BULL.search(summary):
+        regime = "bullish"
+    elif _RIME_BEAR.search(summary):
+        regime = "bearish"
+    elif _RIME_RANGE.search(summary):
+        regime = "range"
+
+    # Key levels (only those explicitly labeled as support/resistance/etc.)
+    seen = set()
+    key_levels = []
+    for pat in _LEVEL_PATTERNS:
+        for m in pat.finditer(summary):
+            p = _num(m.group(1))
+            if p and p not in seen:
+                seen.add(p)
+                key_levels.append({"price": p, "touches": 1})
+
+    # FVG / OB zones
+    zones = []
+    for zm in _ZONE_RE.finditer(summary):
+        lo, hi = _num(zm.group(1)), _num(zm.group(2))
+        if lo and hi and lo != hi:
+            kind = "fvg" if re.search(r"fvg|fair\s+value|gap|imbalance",
+                                       zm.group(0), re.IGNORECASE) else "ob"
+            side = "bearish" if re.search(r"bear|supply", zm.group(0),
+                                          re.IGNORECASE) else "bullish"
+            zones.append({"side": side, "bottom": min(lo, hi),
+                          "top": max(lo, hi), "kind": kind,
+                          "timeframe": tf})
+
+    # Liquidity
+    liq = {}
+    lm = _LIQ_RE.search(summary)
+    if lm:
+        liq["above"] = _num(lm.group(1))
+    lb = _LIQ_BELOW_RE.search(summary)
+    if lb:
+        liq["below"] = _num(lb.group(1))
+
+    # Session range
+    session_range = {}
+    sm = _SESSION_RE.search(summary)
+    if sm:
+        hi, lo = _num(sm.group(1)), _num(sm.group(2))
+        if hi and lo:
+            session_range = {"high": max(hi, lo), "low": min(hi, lo)}
+
+    note = None
+    if not key_levels:
+        note = "no key levels extracted from prose"
+    elif not zones:
+        note = "no FVG/OB zones extracted from prose"
+
+    return {"price": price, "timeframe": tf, "regime": regime,
+            "key_levels": key_levels, "zones": zones,
+            "liquidity": liq, "session_range": session_range,
+            "usable": usable, "source": "prose", "note": note}
+
+
+def _strip_meta_lines(raw):
+    """Strip both CHART_DATA and INSTRUMENT lines from the raw Gemini summary
+    so only clean prose remains for the LLM folding step."""
+    if not raw:
+        return raw
+    clean = re.sub(r"\n*\s*CHART_DATA\s*:\s*[^\n]+", "", raw,
+                   flags=re.IGNORECASE).rstrip()
+    return _strip_instrument_line(clean)
+
+
 def analyze_chart(image_bytes, *, prompt_override=None):
     """Analyze a chart screenshot with Gemini vision.
 
     Returns a dict: {"ok": True, "summary": <prose>, "instrument": <canonical
-    key or None>, "model": <name>}.
+    key or None>, "chart_data": <parsed chart context or None>, "model": <name>}.
     Raises ConfigError (no key), ValidationError (bad image), RateLimitError
     (429), ProviderError (upstream), VisionError (empty/unparseable).
     """
@@ -243,9 +461,16 @@ def analyze_chart(image_bytes, *, prompt_override=None):
         },
     }
     data = _post(key, body)
-    summary = _extract_text(data)
-    instrument = _detect_instrument(summary)
+    raw_summary = _extract_text(data)
+    instrument = _detect_instrument(raw_summary)
+    # Parse the structured CHART_DATA line from raw Gemini output; fall back
+    # to prose-based extraction when the line is missing or malformed.
+    chart_data = _parse_chart_data_line(raw_summary)
+    if not chart_data:
+        stripped_prose = _strip_meta_lines(raw_summary)
+        chart_data = parse_chart_context(stripped_prose)
     return {"ok": True,
-            "summary": _strip_instrument_line(summary),
+            "summary": _strip_meta_lines(raw_summary),
             "instrument": instrument,  # canonical key or None (e.g. UNKNOWN)
+            "chart_data": chart_data,
             "model": GEMINI_MODEL}

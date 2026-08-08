@@ -12,12 +12,15 @@ JSON-safe result: `{"ok": ...}` always carries an `errors[]` list and keeps
 any `partial` result produced before the failure. Nothing is swallowed.
 """
 import logging
+import uuid
+from datetime import datetime, timezone
 
 from . import journal
 from .errors import AdvError, ConfigError, MarketDataError, error_envelope
 from .market import market_context, resolve_instrument, supported_instruments
 from .scoring import score_signal
-from .snapshot import build_indicator_snapshot, _compact_for_prompt
+from .snapshot import build_indicator_snapshot, _compact_for_prompt, \
+    merge_chart_context
 from .board import compute_board, board_for_prompt
 from .trade_engine import analyze_signal
 
@@ -91,7 +94,8 @@ def _merge_board(signal, board):
 # ─────────────────────────────────────────────────────────────────────────────
 
 def run_analysis(*, instrument="XAU/USD", vision_summary=None,
-                 vision_instrument=None, user_note="", journal_signal=True):
+                 vision_instrument=None, vision_chart_data=None,
+                 user_note="", journal_signal=True):
     """Run a full Advanced Analyzing cycle.
 
     Parameters
@@ -107,18 +111,33 @@ def run_analysis(*, instrument="XAU/USD", vision_summary=None,
         unidentified, the pipeline returns a clear error instead of silently
         falling back to the selected instrument — this prevents mixing chart
         evidence from one market with live data from another.
+    vision_chart_data : dict | None
+        Structured chart context parsed from the uploaded screenshot (from
+        /adv/vision).  When present and usable it becomes the PRIMARY analysis
+        snapshot: price, structure, key levels, zones, liquidity and session
+        range all come FROM THE CHART.  Live data fills only what a chart
+        cannot show (ATR/RSI/EMA, session clock) as a cross-check.  If absent
+        but vision_summary is present, the chart context is parsed from the
+        vision prose instead.
     user_note : str
         Optional analyst note from the user.
 
     Returns a JSON-safe dict:
       {"ok": True, "board": {...}, "signal": {...}, "score": {...},
        "snapshot": {...}, "warnings": [...], "vision": {...} | None,
-       "journaled": bool, "signal_num": int | None}
+       "analysis_id": str, "analyzed_at": str, "journaled": bool,
+       "signal_num": int | None}
     or, on failure:
       {"ok": False, "errors": [...], "partial": {...}}
     """
     partial = {}
     errors = []
+
+    # Unique run identity — proves each analysis is fresh and traceable (the
+    # user asked to verify "unique analysis/run ID and correct instrument +
+    # timestamp" on screenshot-driven signals).
+    analysis_id = uuid.uuid4().hex[:12]
+    analyzed_at = datetime.now(timezone.utc).isoformat()
 
     # ── Resolve instrument ──────────────────────────────────────────────────
     # A reliably detected chart instrument (from the uploaded screenshot) is
@@ -202,6 +221,41 @@ def run_analysis(*, instrument="XAU/USD", vision_summary=None,
     except AdvError as e:
         return error_envelope(e, partial={"stage": "snapshot", **partial})
 
+    # 2b. Screenshot chart context is PRIMARY when a chart is uploaded.  The
+    # deterministic snapshot above is live-data derived; when the user analyzed
+    # a screenshot, the chart's visible values (price, structure, key levels,
+    # zones, liquidity, session range) REPLACE the matching snapshot fields so
+    # the board and signal are computed FROM THE CHART.  Live values the chart
+    # cannot show (ATR/RSI/EMA, session clock) stay as a cross-check fill and
+    # are never silently replaced.  chart_meta is None when no usable chart
+    # context exists (button-only flow) or when the chart price was unusable.
+    chart_ctx = None
+    chart_meta = None
+    if vision_summary:
+        ctx = None
+        if isinstance(vision_chart_data, dict) and vision_chart_data.get("usable"):
+            ctx = vision_chart_data
+        else:
+            from .vision import parse_chart_context  # prose fallback
+            ctx = parse_chart_context(vision_summary)
+        if ctx and ctx.get("usable"):
+            merged_snap, chart_meta = merge_chart_context(snap, ctx,
+                                                          decimals=decimals)
+            if chart_meta is not None:
+                snap = merged_snap
+                snapshot_text = _compact_for_prompt(snap)
+                chart_ctx = ctx
+                # Refresh the partial snapshot so a partial failure report
+                # still shows the chart price as primary.
+                partial["snapshot"] = {
+                    "live_price": snap["live_price"],
+                    "sources": snap["sources"],
+                    "structure_4h": (snap["structure"]["4h"] or {}).get("regime"),
+                    "structure_1h": (snap["structure"]["1h"] or {}).get("regime"),
+                    "session": snap["current_session"],
+                    "price_is_chart": True,
+                }
+
     # 3. Deterministic Signal Board (PRIMARY result — always visible).
     try:
         board = compute_board(snap, instrument=instrument_label, quote=quote,
@@ -214,6 +268,16 @@ def run_analysis(*, instrument="XAU/USD", vision_summary=None,
         errors.append({"code": "board_error",
                        "message": "Signal Board could not be computed.",
                        "details": {"error": str(e)}})
+
+    # When the chart is primary, mark the board's price source and attach the
+    # chart context so the UI can show the signal was built FROM THE CHART.
+    if board and chart_meta:
+        board["chart_context"] = chart_meta
+        board["price_status"] = {"label": "CHART",
+                                 "detail": "from uploaded chart screenshot",
+                                 "ok": True}
+        board["data_sources"] = dict(board.get("data_sources") or {})
+        board["data_sources"]["price"] = "from uploaded chart"
 
     # 4. Groq TRADE reasoning (vision findings folded in as secondary input).
     try:
@@ -232,6 +296,10 @@ def run_analysis(*, instrument="XAU/USD", vision_summary=None,
     # Stamp the canonical instrument on the signal so history / journaling can
     # show it per-row (multi-instrument dashboard).
     signal["instrument"] = instrument_label
+    # Stamp run identity on the signal too — it persists into the journal's
+    # JSON payload so every stored row links back to its run.
+    signal["analysis_id"] = analysis_id
+    signal["analyzed_at"] = analyzed_at
 
     # 6. Deterministic scoring / "Setup Confidence" (independent checks).
     score_result = score_signal(signal, snap)
@@ -280,6 +348,16 @@ def run_analysis(*, instrument="XAU/USD", vision_summary=None,
                            "message": "Signal produced but could not be saved.",
                            "details": {"error": str(e)}})
 
+    # Surface chart-vs-live divergence as a visible warning so the user knows
+    # the signal was built from the uploaded chart, not the live feed.
+    if chart_meta and chart_meta.get("divergence_pct") is not None:
+        warnings = list(warnings or [])
+        warnings.append(
+            "Chart price %s differs from the live %s price by %.3f%% — "
+            "this signal was built from the uploaded chart."
+            % (chart_meta["chart_price"], instrument_label,
+               chart_meta["divergence_pct"]))
+
     out = {
         "ok": True,
         "board": board,
@@ -287,7 +365,10 @@ def run_analysis(*, instrument="XAU/USD", vision_summary=None,
         "score": partial["score"],
         "snapshot": partial["snapshot"],
         "warnings": warnings or [],
-        "vision": {"summary": vision_summary} if vision_summary else None,
+        "vision": {"summary": vision_summary, "chart_data": chart_ctx}
+                 if vision_summary else None,
+        "analysis_id": analysis_id,
+        "analyzed_at": analyzed_at,
         "journaled": journaled,
         "signal_num": signal_num,
     }

@@ -3340,7 +3340,8 @@ function advSessionLabel(s){
 function advSrcName(s){
   if(!s) return "--";
   var m={ "gold-api.com":"gold-api.com (live)", "yfinance fast":"yfinance (live)",
-    "twelvedata":"Twelve Data", "yfinance":"yfinance", "cache":"cached", "mock":"mock" };
+    "twelvedata":"Twelve Data", "yfinance":"yfinance", "cache":"cached", "mock":"mock",
+    "from uploaded chart":"uploaded chart" };
   return m[s]||s;
 }
 
@@ -3509,7 +3510,7 @@ function advLevelBox(label,val,sub,cls){
     (sub?"<div class='s'>"+sub+"</div>":"")+"</div>";
 }
 
-function advRenderBoard(board, signal){
+function advRenderBoard(board, signal, runInfo){
   var el=document.getElementById("adv-board"); if(!el) return;
   if(!board){ advBoardUnavailable("The Signal Board could not be built for this run."); return; }
   var d=board;
@@ -3558,6 +3559,29 @@ function advRenderBoard(board, signal){
 
   // ── Market context one-liner (derived from existing board fields) ────────
   html+=advMarketContextLine(d);
+
+  // ── FROM YOUR CHART panel (screenshot-driven runs) ───────────────────────
+  // The board carries chart_context whenever a chart screenshot drove the
+  // signal.  It proves the run was built from the uploaded chart, shows the
+  // chart-vs-live divergence, and lists exactly which fields came from it.
+  var cc=d.chart_context;
+  if(cc){
+    var ccApplied=(cc.applied||[]).join(", ")||"--";
+    var ccParts=[];
+    if(cc.timeframe) ccParts.push("TF "+advEsc(String(cc.timeframe)).toUpperCase());
+    if(cc.regime) ccParts.push(advEsc(String(cc.regime)).toUpperCase());
+    html+="<div class='sboard-block' style='border:1px solid var(--purple);background:linear-gradient(180deg,rgba(157,78,221,.10),transparent)'>"+
+      "<div class='bl' style='color:var(--purple)'><i class='ti ti-photo'></i> From Your Chart</div>"+
+      "<div class='sboard-risk'>This signal was built from the uploaded chart — not the live feed. Live data is only a cross-check and never replaces what the chart shows.</div>"+
+      "<div class='sboard-risk' style='margin-top:4px'><b>Chart price:</b> "+priceFmt(cc.chart_price)+
+        (cc.live_price!=null?" <span style='opacity:.55'>(live cross-check: "+priceFmt(cc.live_price)+")</span>":"")+
+        (cc.divergence_pct!=null?" <span class='sboard-ctx-tag' style='color:var(--gold)' title='Difference between the uploaded chart price and the live feed'>"+cc.divergence_pct+"% vs live</span>":"")+
+      "</div>"+
+      (ccParts.length?"<div class='sboard-risk' style='margin-top:2px'><b>Chart context:</b> "+ccParts.join(" · ")+"</div>":"")+
+      "<div class='sboard-risk' style='margin-top:2px;opacity:.75'><b>Applied from chart:</b> "+advEsc(ccApplied)+"</div>"+
+      (cc.note?"<div class='sboard-risk' style='margin-top:2px;opacity:.75'>"+advEsc(cc.note)+"</div>":"")+
+      "</div>";
+  }
 
   // ── Wait reason (WAIT verdict) ───────────────────────────────────────────
   if(isWait){
@@ -3629,6 +3653,15 @@ function advRenderBoard(board, signal){
   // ── Collapsible detailed analysis (LLM signal + vision) ──────────────────
   html+="<details class='sboard-collapse'><summary><i class='ti ti-chevron-down'></i> Detailed Analysis</summary>"+
     "<div class='sboard-detail' id='adv-signal-inner'></div></details>";
+
+  // ── Run identity footer — unique ID + timestamp for every analysis ───────
+  if(runInfo&&runInfo.analysis_id){
+    html+="<div style='display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin-top:8px;"+
+      "padding-top:6px;border-top:1px dashed var(--line,rgba(255,255,255,.08));"+
+      "font-size:7.5px;color:var(--text3);letter-spacing:.5px'>"+
+      "<i class='ti ti-hash'></i> Run "+advEsc(runInfo.analysis_id)+
+      (runInfo.analyzed_at?" &nbsp;·&nbsp; "+advEsc(runInfo.analyzed_at):"")+"</div>";
+  }
 
   html+="</div>";
   el.innerHTML=html;
@@ -3864,9 +3897,10 @@ function runAdvAnalysis(){
       .catch(function(){ return {ok_http:r.ok, status:r.status, data:null}; });
   }
 
-  function doAnalyze(visionSummary, visionInstrument){
+  function doAnalyze(visionSummary, visionInstrument, visionChartData){
     var body={instrument:instrument, user_note:userNote||"",
-      vision_summary:visionSummary||null, vision_instrument:visionInstrument||null};
+      vision_summary:visionSummary||null, vision_instrument:visionInstrument||null,
+      vision_chart_data:visionChartData||null};
     fetch("/adv/analyze",{method:"POST",headers:{"Content-Type":"application/json"},
       body:JSON.stringify(body)})
       .then(parseResp)
@@ -3894,7 +3928,8 @@ function runAdvAnalysis(){
           return;
         }
         advShowWarnings(d.warnings||[]);
-        advRenderBoard(d.board||null,d.signal||null);
+        advRenderBoard(d.board||null,d.signal||null,
+          {analysis_id:d.analysis_id, analyzed_at:d.analyzed_at});
         if(d.board) advRenderSignal(null);
         if(d.vision&&d.vision.summary) advRenderVision(d.vision.summary,(d.vision.model)||null);
       })
@@ -3912,7 +3947,7 @@ function runAdvAnalysis(){
       .then(parseResp)
       .then(function(res){
         var d=res.data;
-        var visionSummary=null, visionInstrument=null;
+        var visionSummary=null, visionInstrument=null, visionChartData=null;
         if(!d){
           advShowFatal("Empty or non-JSON response from /adv/vision (HTTP "+res.status+").");
         } else if(!res.ok_http){
@@ -3923,6 +3958,7 @@ function runAdvAnalysis(){
           advRenderVision(d.summary,d.model||null);
           visionSummary=d.summary;
           visionInstrument=d.instrument||null;
+          visionChartData=(d.chart_data&&d.chart_data.usable)?d.chart_data:null;
           _advVisionInstrument=visionInstrument||null;
           if(visionInstrument&&instSelect){
             // Vision reports the Twelve Data symbol (DJI/SPX/NDX for the index
@@ -3934,7 +3970,7 @@ function runAdvAnalysis(){
             if(hasInst&&instSelect.value===instrument){ instSelect.value=dropKey; instrument=dropKey; }
           }
         }
-        doAnalyze(visionSummary,visionInstrument);
+        doAnalyze(visionSummary,visionInstrument,visionChartData);
       })
       .catch(function(){
         advShowFatal("Could not reach /adv/vision — the chart screenshot was not analyzed.");

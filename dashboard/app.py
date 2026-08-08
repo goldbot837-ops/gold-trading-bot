@@ -2190,10 +2190,14 @@ def adv_analyze():
         vision_instrument = data.get("vision_instrument")
         if not isinstance(vision_instrument, str) or not vision_instrument.strip():
             vision_instrument = None
+        vision_chart_data = data.get("vision_chart_data")
+        if not isinstance(vision_chart_data, dict) or not vision_chart_data.get("usable"):
+            vision_chart_data = None
         result = run_analysis(
             instrument=instrument,
             vision_summary=vision_summary,
             vision_instrument=vision_instrument,
+            vision_chart_data=vision_chart_data,
             user_note=user_note,
         )
         return jsonify(result)
