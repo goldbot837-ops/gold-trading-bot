@@ -186,7 +186,8 @@ def _detect_instrument(summary):
         return None
     # Explicit trailing line first — any casing, since Gemini often writes
     # "Instrument:" / "instrument:" instead of the requested all-caps form.
-    m = re.search(r"\bINSTRUMENT\s*:\s*([^\n]+)", summary, re.IGNORECASE)
+    m = re.search(r"^\s*INSTRUMENT\s*:\s*([^\n]+)", summary,
+                  re.IGNORECASE | re.MULTILINE)
     raw = m.group(1).strip().rstrip(".").strip() if m else ""
     if raw and raw.upper() not in ("UNKNOWN", "N/A"):
         # Exchange prefixes like "BINANCE:BTCUSDT" or "COINBASE:BTC/USD".
@@ -210,7 +211,7 @@ def _strip_instrument_line(summary):
     # Any casing; the line may carry exchange prefixes (BINANCE:BTCUSDT), so
     # strip whatever follows the colon to end-of-line.
     return re.sub(r"\n*INSTRUMENT\s*:\s*[^\n]+$", "", summary,
-                  flags=re.IGNORECASE).rstrip()
+                  flags=re.IGNORECASE | re.MULTILINE).rstrip()
 
 
 def analyze_chart(image_bytes, *, prompt_override=None):
