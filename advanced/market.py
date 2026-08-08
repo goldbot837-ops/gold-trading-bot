@@ -166,7 +166,10 @@ def _from_records(records):
     if not records:
         return pd.DataFrame()
     df = pd.DataFrame(records)
-    df["timestamp"] = pd.to_datetime(df["timestamp"])
+    # Normalize to tz-aware UTC: cache entries can mix tz-aware (yfinance
+    # index) and naive (Twelve Data) ISO strings, and to_datetime() without
+    # utc=True raises "Mixed timezones" on that. UTC keeps every bar comparable.
+    df["timestamp"] = pd.to_datetime(df["timestamp"], utc=True, format="mixed")
     df = df.set_index("timestamp").sort_index()
     return df
 
@@ -213,7 +216,9 @@ def _td_fetch(interval, outputsize, inst):
     try:
         df = pd.DataFrame(data["values"])
         df = df.rename(columns={"datetime": "timestamp"})
-        df["timestamp"] = pd.to_datetime(df["timestamp"])
+        # Twelve Data returns naive timestamps; treat them as UTC so the index
+        # stays tz-aware and consistent with cached/yfinance frames.
+        df["timestamp"] = pd.to_datetime(df["timestamp"], utc=True, format="mixed")
         df = df.set_index("timestamp").sort_index()
         for col in ["open", "high", "low", "close"]:
             df[col] = pd.to_numeric(df[col])
@@ -242,6 +247,10 @@ def _yf_fetch(interval, period, yf_interval, inst):
             raise ValueError("empty frame")
         if isinstance(df.columns, pd.MultiIndex):
             df.columns = df.columns.get_level_values(0)
+        # yfinance returns a tz-aware index (exchange timezone); normalize to
+        # UTC so _to_records() caches consistent timestamps and restores never
+        # raise "Mixed timezones".
+        df.index = pd.to_datetime(df.index, utc=True)
         df = df.dropna(subset=["Open", "High", "Low", "Close"])
         clean, _ = validate_ohlc(df, f"adv {interval} (yfinance)")
         if len(clean) < 3:
