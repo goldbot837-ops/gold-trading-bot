@@ -164,6 +164,52 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
 .adv-warn{background:var(--gdim);border:1px solid var(--gold);color:var(--gold);border-radius:6px;padding:8px 10px;font-size:9px;margin-bottom:10px;line-height:1.5}
 .adv-err{background:var(--rdim);border:1px solid var(--red);color:var(--red);border-radius:6px;padding:8px 10px;font-size:9px;margin-bottom:8px;line-height:1.5}
 .adv-provider{font-size:9px;color:var(--text3);letter-spacing:1px;line-height:1.6}
+/* ── SIGNAL BOARD (adv board render) ─────────────── */
+.sboard{border:1px solid var(--border2);border-radius:8px;background:linear-gradient(180deg,var(--bg2),var(--bg3));margin-bottom:10px;overflow:hidden}
+.sboard-top{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--border);flex-wrap:wrap}
+.sboard-inst{font-family:"Orbitron",monospace;font-size:13px;font-weight:700;letter-spacing:1.5px}
+.sboard-inst small{font-size:8px;color:var(--text3);letter-spacing:1px;display:block;margin-top:2px;font-weight:400}
+.sboard-rhs{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+.sboard-price{font-family:"Orbitron",monospace;font-size:22px;font-weight:900;letter-spacing:1px;line-height:1}
+.sboard-live{font-size:8px;padding:2px 8px;border-radius:10px;letter-spacing:1px;font-weight:600;border:1px solid}
+.sboard-live.ok{color:var(--green);border-color:var(--green);background:var(--grdim)}
+.sboard-live.bad{color:var(--gold);border-color:var(--gold);background:var(--gdim)}
+.sboard-live.no{color:var(--red);border-color:var(--red);background:var(--rdim)}
+.sboard-meta{font-size:8px;color:var(--text3);line-height:1.7;text-align:right}
+.sboard-hero{display:flex;gap:20px;align-items:center;padding:14px 16px;flex-wrap:wrap}
+.sboard-dir-badge{font-size:17px;padding:10px 24px;letter-spacing:2px;flex-shrink:0}
+.sboard-why{font-size:9px;color:var(--text2);line-height:1.65;flex:1;min-width:220px;border-left:2px solid var(--border2);padding-left:14px}
+.sboard-why b{color:var(--text);letter-spacing:1px;font-size:8.5px;text-transform:uppercase}
+.sboard-why .why-note{color:var(--text3);font-size:8px;margin-top:4px;font-style:italic}
+.sboard-levels{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:8px;padding:12px 14px;border-top:1px solid var(--border);background:var(--bg3)}
+.sboard-lv{border:1px solid var(--border);border-radius:6px;padding:7px 8px;background:var(--bg2)}
+.sboard-lv .l{font-size:7px;color:var(--text3);letter-spacing:1px;text-transform:uppercase;margin-bottom:3px}
+.sboard-lv .v{font-family:"JetBrains Mono",monospace;font-size:11px;font-weight:600}
+.sboard-lv .s{font-size:7.5px;color:var(--text3);margin-top:2px;line-height:1.4}
+.sboard-lv .v.neg{color:var(--red)}.sboard-lv .v.pos{color:var(--green)}
+.sboard-block{padding:10px 14px;border-top:1px solid var(--border)}
+.sboard-block .bl{font-size:8px;color:var(--text3);letter-spacing:1.5px;text-transform:uppercase;margin-bottom:6px;display:flex;align-items:center;gap:5px;font-weight:500}
+.sboard-block .bl i{font-size:10px}
+.sboard-chips{display:flex;flex-wrap:wrap;gap:5px}
+.sboard-chip{font-size:8px;padding:2px 8px;border-radius:10px;border:1px solid var(--border2);color:var(--text2);background:var(--bg3);letter-spacing:0.5px}
+.sboard-chip.sup{color:var(--green);border-color:var(--green);background:var(--grdim)}
+.sboard-chip.con{color:var(--red);border-color:var(--red);background:var(--rdim)}
+.sboard-chip i{font-size:8px;margin-right:3px;vertical-align:-1px}
+.sboard-risk{font-size:9px;color:var(--text2);line-height:1.6}
+.sboard-pen{font-size:8.5px;color:var(--gold);line-height:1.6}
+.sboard-collapse{border-top:1px solid var(--border)}
+.sboard-collapse summary{cursor:pointer;padding:10px 14px;font-size:9px;letter-spacing:1.5px;color:var(--cyan);display:flex;align-items:center;gap:7px;user-select:none}
+.sboard-collapse summary:hover{background:var(--cdim)}
+.sboard-collapse[open] summary{border-bottom:1px solid var(--border)}
+.sboard-detail{padding:10px 14px}
+.sboard-invalid{display:flex;gap:12px;align-items:center;padding:14px 16px}
+.sboard-invalid i{font-size:22px;color:var(--red)}
+.sboard-invalid div{font-size:9px;color:var(--text2);line-height:1.6}
+.adv-period{display:flex;gap:2px;margin-bottom:10px}
+.adv-period .ni2{font-size:8px;padding:4px 8px}
+.adv-statrow{display:flex;justify-content:space-between;align-items:baseline;gap:8px;padding:4px 0;border-bottom:1px solid var(--border);font-size:9px}
+.adv-statrow .l{color:var(--text3)}
+.adv-statrow .v{font-family:"JetBrains Mono",monospace;color:var(--text2)}
 @media (max-width:600px){
   .adv-controls{flex-direction:column;align-items:stretch}
   .adv-filelab{flex-direction:column;align-items:flex-start}
@@ -879,6 +925,23 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
       <div class="card" style="margin-bottom:10px">
         <div class="ct">Analyze Controls</div>
         <div class="adv-controls">
+          <label style="font-size:9px;color:var(--text3);display:flex;align-items:center;gap:6px">
+            <i class="ti ti-coins"></i> Instrument
+            <select class="ifield" id="adv-instrument" style="width:180px">
+              <option value="XAU/USD">XAU/USD — Gold</option>
+              <option value="XAG/USD">XAG/USD — Silver</option>
+              <option value="BTC/USD">BTC/USD — Bitcoin</option>
+              <option value="ETH/USD">ETH/USD — Ethereum</option>
+              <option value="NIFTY">NIFTY — Nifty 50</option>
+              <option value="US30">US30 — Dow Jones</option>
+              <option value="US500">US500 — S&amp;P 500</option>
+              <option value="NAS100">NAS100 — Nasdaq 100</option>
+              <option value="EUR/USD">EUR/USD — Euro</option>
+              <option value="GBP/USD">GBP/USD — Pound</option>
+              <option value="USD/JPY">USD/JPY — Dollar/Yen</option>
+              <option value="USD/INR">USD/INR — Dollar/Rupee</option>
+            </select>
+          </label>
           <label class="adv-filelab">
             <i class="ti ti-photo"></i> Chart screenshot (optional)
             <input type="file" class="ifield" id="adv-chart-file" accept="image/*">
@@ -906,8 +969,23 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
       <!-- Vision result -->
       <div id="adv-vision" style="display:none"></div>
 
-      <!-- Signal output -->
+      <!-- Signal Board — PRIMARY result -->
+      <div id="adv-board"></div>
+
+      <!-- Signal output (detailed LLM analysis, below the board) -->
       <div id="adv-signal"></div>
+
+      <!-- Performance journal (win rate from resolved lessons only) -->
+      <div class="card" style="margin-top:10px">
+        <div class="ct">Performance Journal</div>
+        <div class="adv-period" id="adv-stats-tabs">
+          <button class="ni2 on" data-period="all" onclick="loadAdvStats('all',this)">ALL</button>
+          <button class="ni2" data-period="month" onclick="loadAdvStats('month',this)">MONTH</button>
+          <button class="ni2" data-period="week" onclick="loadAdvStats('week',this)">WEEK</button>
+          <button class="ni2" data-period="today" onclick="loadAdvStats('today',this)">TODAY</button>
+        </div>
+        <div id="adv-stats" style="font-size:9px;color:var(--text3)">Loading...</div>
+      </div>
 
       <!-- History -->
       <div class="card" style="margin-top:10px">
@@ -1102,7 +1180,7 @@ function sp(name, el) {
   if (name==="brain") { loadLessons(); loadMLReadiness(); loadPerformanceMetrics(); }
   if (name==="log") { loadTrades(); loadMonitorLog(); }
   if (name==="ctrl") { loadPaused(); loadKSStatus(); }
-  if (name==="adv") { loadAdvHealth(); loadAdvHistory(); }
+  if (name==="adv") { loadAdvHealth(); loadAdvHistory(); loadAdvStats("all",null); }
 }
 
 function sb(s, btn) {
@@ -3229,6 +3307,191 @@ function advRenderVision(summary,model){
   el.style.display="block";
 }
 
+// ── Signal Board renderer (PRIMARY result) ──────────────────────────────
+function advDirColors(state){
+  var s=(state||"").toUpperCase();
+  if(s.indexOf("SELL")>=0) return {hex:"#ff2d55",var:"var(--red)",bdg:"br",icon:"ti-trending-down"};
+  if(s.indexOf("BUY")>=0)  return {hex:"#00ff88",var:"var(--green)",bdg:"bg",icon:"ti-trending-up"};
+  return {hex:"#00d4ff",var:"var(--cyan)",bdg:"bc",icon:"ti-trending-flat"};
+}
+
+function advBoardUnavailable(msg){
+  var el=document.getElementById("adv-board"); if(!el) return;
+  el.innerHTML="<div class='sboard'>"+
+    "<div class='sboard-invalid'><i class='ti ti-alert-octagon'></i><div>"+
+    "<b style='letter-spacing:1px;color:var(--text)'>SIGNAL BOARD UNAVAILABLE</b><br>"+
+    advEsc(msg||"Live market data could not be fetched, so no deterministic board could be computed. ")+
+    "</div></div></div>";
+}
+
+function advBoardGauge(q,colorHex,colorVar){
+  var circ=263.9;
+  var off=circ*(1-(Math.max(0,Math.min(100,q||0))/100));
+  return "<div class='ring' style='width:92px;height:92px;flex-shrink:0'>"+
+    "<svg width='92' height='92' viewBox='0 0 100 100'>"+
+    "<circle cx='50' cy='50' r='42' fill='none' stroke='#0d2a3e' stroke-width='7'/>"+
+    "<circle cx='50' cy='50' r='42' fill='none' stroke='"+colorVar+"' stroke-width='7' "+
+    "stroke-dasharray='"+circ+"' stroke-dashoffset='"+off+"' stroke-linecap='round'/></svg>"+
+    "<div style='text-align:center'><div class='rv' style='font-size:16px;color:"+colorHex+"'>"+(q||0)+"</div>"+
+    "<div style='font-size:7px;color:var(--text3);letter-spacing:1px'>QUALITY</div></div></div>";
+}
+
+function advLevelBox(label,val,sub,cls){
+  return "<div class='sboard-lv'><div class='l'>"+label+"</div>"+
+    "<div class='v"+(cls?" "+cls:"")+"'>"+(val!=null?val:"--")+"</div>"+
+    (sub?"<div class='s'>"+sub+"</div>":"")+"</div>";
+}
+
+function advRenderBoard(board, signal){
+  var el=document.getElementById("adv-board"); if(!el) return;
+  if(!board){ advBoardUnavailable("The Signal Board could not be built for this run."); return; }
+  var d=board;
+  var state=(d.direction_state||"NEUTRAL").toUpperCase();
+  var col=advDirColors(state);
+  var q=d.trade_quality!=null?d.trade_quality:0;
+  var ps=d.price_status||{};
+  var liveCls=ps.ok?"ok":((ps.label||"").toUpperCase()==="UNAVAILABLE"?"no":"bad");
+  var priceFmt=function(p){ return p!=null ? String(p) : "--"; };
+  var isWait=(d.verdict||"").toUpperCase()==="WAIT";
+
+  var html="<div class='sboard' style='border-left:3px solid "+col.hex+"'>";
+
+  // ── Header: instrument · price · status · timeframes ─────────────────────
+  html+="<div class='sboard-top'>";
+  html+="<div class='sboard-inst'>"+advEsc(d.instrument||"--")+
+    "<small>"+advEsc(d.current_session||"session unavailable")+"</small></div>";
+  html+="<div class='sboard-rhs'>";
+  html+="<div style='text-align:center'><div class='sboard-price' style='color:"+col.hex+"'>"+priceFmt(d.live_price)+"</div>"+
+    "<div style='font-size:7px;color:var(--text3);letter-spacing:1px;margin-top:2px'>"+
+    (ps.detail?advEsc(ps.detail):"")+"</div></div>";
+  html+="<div><span class='sboard-live "+liveCls+"'>"+(ps.label||"STATUS")+"</span></div>";
+  html+="<div class='sboard-meta'>"+
+    (d.timeframe?"<div>TF: "+advEsc(d.timeframe)+"</div>":"")+
+    (d.ist_time?"<div>IST: "+advEsc(d.ist_time)+"</div>":"")+
+    "<div style='margin-top:2px'><i class='ti ti-clock'></i> "+(d.current_session||"--")+"</div></div>";
+  html+="</div></div>";
+
+  // ── Hero: direction state · quality gauge · why this signal ──────────────
+  html+="<div class='sboard-hero'>";
+  html+="<div style='text-align:center;flex-shrink:0'>"+
+    "<span class='bdg "+col.bdg+" sboard-dir-badge'><i class='ti "+col.icon+"'></i> "+advEsc(state)+"</span>"+
+    "<div style='font-size:7.5px;color:var(--text3);letter-spacing:1px;margin-top:4px'>"+advEsc(d.quality_label||"")+"</div></div>";
+  html+=advBoardGauge(q,col.hex,col.var);
+  html+="<div class='sboard-why'><b>Why this signal?</b>"+
+    "<div style='margin-top:3px'>"+advEsc(d.why_signal||"--")+"</div>"+
+    "<div class='why-note'>Trade Quality "+q+"/100 is a setup-quality score from live market data — it is NOT a probability of winning.</div></div>";
+  html+="</div>";
+
+  // ── Wait reason (WAIT verdict) ───────────────────────────────────────────
+  if(isWait){
+    html+="<div class='sboard-block' style='background:var(--gdim)'>"+
+      "<div class='bl' style='color:var(--gold)'><i class='ti ti-hand-stop'></i> Wait Reason</div>"+
+      "<div class='sboard-risk'>"+advEsc(d.wait_reason||"No high-quality setup right now — standing aside.")+"</div></div>";
+  }
+
+  // ── Trade levels grid (only when directional levels exist) ───────────────
+  var ez=d.entry_zone||{};
+  var hasLevels=(d.entry_zone||d.stop_loss||d.target_1)&&!isWait;
+  if(hasLevels){
+    html+="<div class='sboard-levels'>";
+    html+=advLevelBox("Entry",(ez.low!=null&&ez.high!=null)?ez.low+" – "+ez.high:"--",
+      (d.entry_kind?advEsc(d.entry_kind):"")+(d.entry_note?" · "+advEsc(d.entry_note):""),
+      col.bdg==="bg"?"pos":col.bdg==="br"?"neg":"");
+    html+=advLevelBox("Stop Loss",d.stop_loss!=null?d.stop_loss:"--","invalidation "+(d.invalidation!=null?d.invalidation:"--"));
+    html+=advLevelBox("Invalidation",d.invalidation!=null?d.invalidation:"--");
+    html+=advLevelBox("Target 1",d.target_1!=null?d.target_1:"--");
+    html+=advLevelBox("Target 2",d.target_2!=null?d.target_2:"--");
+    html+=advLevelBox("Target 3",d.target_3!=null?d.target_3:"--");
+    html+=advLevelBox("R : R",d.reward_risk?advEsc(d.reward_risk):"--",
+      d.rr_ok?"meets floor":(d.rr_value!=null?"below 1:1.3 floor":""),
+      d.rr_ok?"pos":"neg");
+    html+="</div>";
+  } else if(d.levels_note){
+    html+="<div class='sboard-block'><div class='bl'><i class='ti ti-info-circle'></i> Levels</div>"+
+      "<div class='sboard-risk'>"+advEsc(d.levels_note)+"</div></div>";
+  }
+
+  // ── Strategy confluence / conflicts ──────────────────────────────────────
+  var sup=(d.supporting_strategies||[]);
+  var con=(d.conflicting_strategies||[]);
+  var chips="";
+  if(!sup.length&&!con.length){
+    chips="<div class='sboard-risk'>No strategy confluence identified from available data.</div>";
+  } else {
+    var cs="";
+    (sup||[]).forEach(function(x){ cs+="<span class='sboard-chip sup'><i class='ti ti-check'></i>"+advEsc(x)+"</span>"; });
+    (con||[]).forEach(function(x){ cs+="<span class='sboard-chip con'><i class='ti ti-x'></i>"+advEsc(x)+"</span>"; });
+    chips="<div class='sboard-chips'>"+cs+"</div>";
+  }
+  html+="<div class='sboard-block'><div class='bl'><i class='ti ti-stack-2'></i> Strategy Confluence</div>"+chips+"</div>";
+
+  // ── Risk levels ─────────────────────────────────────────────────────────
+  var rk=d.risk_levels||{};
+  html+="<div class='sboard-block'><div class='bl'><i class='ti ti-alert-triangle'></i> Risk Levels</div>"+
+    "<div class='sboard-risk'>"+advEsc(rk.summary||"--")+"</div></div>";
+
+  // ── Penalties ───────────────────────────────────────────────────────────
+  var pens=(d.penalties||[]).filter(Boolean);
+  if(pens.length){
+    html+="<div class='sboard-block' style='background:var(--gdim)'>"+
+      "<div class='bl' style='color:var(--gold)'><i class='ti ti-flag'></i> Quality Penalties</div>"+
+      "<div class='sboard-pen'>"+pens.map(advEsc).join("<br>")+"</div></div>";
+  }
+
+  // ── Collapsible detailed analysis (LLM signal + vision) ──────────────────
+  html+="<details class='sboard-collapse'><summary><i class='ti ti-chevron-down'></i> Detailed Analysis</summary>"+
+    "<div class='sboard-detail' id='adv-signal-inner'></div></details>";
+
+  html+="</div>";
+  el.innerHTML=html;
+
+  // Render the detailed LLM signal inside the collapsible section.
+  var inner=document.getElementById("adv-signal-inner");
+  if(inner&&signal) inner.innerHTML=advBuildDetail(signal);
+}
+
+// Build the detailed LLM analysis cards (verdict, levels, reasons, risks).
+function advBuildDetail(sig){
+  if(!sig) return "<div style='font-size:9px;color:var(--text3)'>No LLM narrative for this run.</div>";
+  var sc=sig.setup_confidence||{};
+  var meta=sig._meta||{};
+  var isWait=(sig.verdict||"").toUpperCase()==="WAIT";
+  var html="";
+  html+="<div style='display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px'>"+
+    advBiasBadge(sig.bias)+" "+advVerdictBadge(sig.verdict)+
+    "<span class='neu' style='font-size:10px'>"+advEsc(sig.market_condition||"")+"</span></div>";
+  html+=advRow("Setup Confidence",(sc.score!=null?sc.score+" / 100":"--")+
+    (sc.label?" <span class='bdg "+(sc.score>=65?"bg":sc.score>=35?"bo":"br")+"'>"+advEsc(sc.label)+"</span>":""));
+  if(sc.note) html+="<div style='font-size:8px;color:var(--text3);margin-top:3px'>"+advEsc(sc.note)+"</div>";
+  var mp=[];
+  if(meta.provider)mp.push(advEsc(meta.provider));
+  if(meta.model)mp.push(advEsc(meta.model));
+  html+=advRow("Provider / Model", mp.length?mp.join(" · "):"--");
+  if(isWait){
+    html+="<div class='adv-warn' style='margin-top:8px'><b style='letter-spacing:1px'>WAIT REASON</b>"+
+      "<div style='margin-top:3px'>"+advEsc(sig.wait_reason||"No high-quality setup right now — standing aside.")+"</div></div>";
+  } else {
+    var ez=sig.entry_zone||{};
+    html+="<div style='margin-top:6px'><b style='font-size:8px;letter-spacing:1px;color:var(--text3)'>TRADE LEVELS</b></div>";
+    html+=advRow("Entry Zone",(ez.low!=null&&ez.high!=null)?"$"+ez.low+" – $"+ez.high:"--");
+    html+=advRow("Invalidation",sig.invalidation!=null?"$"+sig.invalidation:"--");
+    html+=advRow("Stop Loss",sig.stop_loss!=null?"$"+sig.stop_loss:"--");
+    html+=advRow("TP1",sig.target_1!=null?"$"+sig.target_1:"--");
+    html+=advRow("TP2",sig.target_2!=null?"$"+sig.target_2:"--");
+    html+=advRow("TP3",sig.target_3!=null?"$"+sig.target_3:"--");
+    html+=advRow("R:R",sig.reward_risk!=null?advEsc(sig.reward_risk):"--");
+  }
+  html+=advListCard("Technical Reasons",sig.technical_reasons);
+  html+=advListCard("Fundamental Reasons",sig.fundamental_reasons);
+  html+=advTextCard("Offering Analysis",sig.offering_analysis);
+  html+=advTextCard("Liquidity Risk",sig.liquidity_risk);
+  html+=advTextCard("Psychology Risk",sig.psychology_risk);
+  html+=advListCard("Invalidation Conditions",sig.invalidation_conditions);
+  html+=advListCard("Strategy Conflicts",sig.strategy_conflicts);
+  html+=advTextCard("Assessment",sig.assessment);
+  return html;
+}
+
 function advRenderSignal(sig){
   var el=document.getElementById("adv-signal"); if(!el) return;
   if(!sig){ el.innerHTML=""; return; }
@@ -3285,7 +3548,7 @@ function advRenderHistory(signals){
   var t=document.getElementById("adv-history-tbl"); if(!t) return;
   var empty=document.getElementById("adv-history-empty");
   var rows=signals||[];
-  var head="<tr><th>#</th><th>Verdict</th><th>Bias</th><th>Price</th><th>Confidence</th><th>Time</th></tr>";
+  var head="<tr><th>#</th><th>Instrument</th><th>Verdict</th><th>Bias</th><th>Price</th><th>Confidence</th><th>Time</th></tr>";
   if(!rows.length){
     t.innerHTML=head;
     if(empty)empty.style.display="block";
@@ -3303,7 +3566,9 @@ function advRenderHistory(signals){
     var lp=(payload&&payload.snapshot&&payload.snapshot.live_price);
     if(lp!=null) price="$"+lp;
     else if(s.entry_low!=null) price="$"+s.entry_low+(s.entry_high!=null&&s.entry_high!==s.entry_low?"&ndash;$"+s.entry_high:"");
+    var inst=(payload&&payload.instrument)||"--";
     html+="<tr><td style='color:var(--text3)'>#"+s.signal_num+"</td>"+
+      "<td style='white-space:nowrap'>"+advEsc(inst)+"</td>"+
       "<td><span class='bdg "+vBdg+"'>"+v+"</span></td>"+
       "<td><span class='bdg "+(b==="long"?"bg":b==="short"?"br":"bc")+"'>"+bTxt+"</span></td>"+
       "<td>"+price+"</td>"+
@@ -3340,56 +3605,107 @@ function loadAdvHistory(){
   }).catch(function(){});
 }
 
+function loadAdvStats(period,btn){
+  if(btn){
+    document.querySelectorAll("#adv-stats-tabs .ni2").forEach(function(b){b.classList.remove("on")});
+    btn.classList.add("on");
+  }
+  var el=document.getElementById("adv-stats"); if(!el) return;
+  el.innerHTML="<div style='font-size:9px;color:var(--text3)'>Loading…</div>";
+  fetch("/adv/stats?period="+encodeURIComponent(period||"all"))
+    .then(function(r){return r.json()})
+    .then(function(d){
+      if(!d||d.ok===false){ el.innerHTML="<div style='font-size:9px;color:var(--text3)'>Stats unavailable.</div>"; return; }
+      var s=d.stats||{};
+      var wr=s.win_rate!=null?s.win_rate:"--";
+      var wrColor=(wr!=="--"&&wr>=60)?"var(--green)":(wr!=="--"&&wr<50)?"var(--red)":"var(--gold)";
+      var html="<div style='display:flex;gap:18px;align-items:center;flex-wrap:wrap;margin-bottom:10px'>"+
+        "<div style='text-align:center'><div style='font-family:Orbitron,monospace;font-size:22px;font-weight:900;color:"+wrColor+"'>"+(wr==="--"?"--":wr+"%")+"</div>"+
+        "<div style='font-size:7.5px;color:var(--text3);letter-spacing:1px'>WIN RATE</div></div>"+
+        "<div><div class='adv-statrow'><span class='l'>Signals</span><span class='v'>"+(s.signals||0)+"</span></div>"+
+        "<div class='adv-statrow'><span class='l'>Resolved</span><span class='v'>"+(s.resolved||0)+"</span></div>"+
+        "<div class='adv-statrow'><span class='l'>Wins (TP hit)</span><span class='v pos'>"+(s.wins||0)+"</span></div>"+
+        "<div class='adv-statrow'><span class='l'>Losses (SL hit)</span><span class='v neg'>"+(s.losses||0)+"</span></div></div></div>";
+      var oc=s.outcomes||{};
+      var oks=Object.keys(oc).filter(function(k){return oc[k]>0;});
+      if(oks.length){
+        html+="<div style='font-size:8px;color:var(--text3);line-height:1.6'>Outcomes: "+
+          oks.map(function(k){return advEsc(k)+": "+oc[k];}).join(" · ")+"</div>";
+      }
+      html+="<div style='font-size:8px;color:var(--text3);margin-top:6px;font-style:italic'>Win rate uses resolved outcomes only (TP hit = win, SL hit = loss). Ambiguous outcomes are counted separately and do not affect win rate. Trade Quality ≠ probability of winning.</div>";
+      el.innerHTML=html;
+    }).catch(function(){
+      el.innerHTML="<div style='font-size:9px;color:var(--text3)'>Stats unavailable.</div>";
+    });
+}
+
 var _advRunning=false;
 function runAdvAnalysis(){
   if(_advRunning) return;
   var btn=document.getElementById("adv-run-btn");
   var fileInput=document.getElementById("adv-chart-file");
   var note=document.getElementById("adv-user-note");
+  var instSelect=document.getElementById("adv-instrument");
   var file=(fileInput&&fileInput.files&&fileInput.files[0])||null;
   var userNote=note?note.value:"";
+  var instrument=(instSelect&&instSelect.value)||"XAU/USD";
 
   _advRunning=true;
   if(btn){ btn.disabled=true; btn.innerHTML="<i class='ti ti-loader adv-spin'></i> ANALYZING..."; }
   advClearStatus();
   advRenderSignal(null);
   advRenderVision(null,null);
+  advBoardUnavailable("Fetching live market data…");
 
   function finish(){
     _advRunning=false;
     if(btn){ btn.disabled=false; btn.innerHTML="RUN ADVANCED ANALYSIS"; }
     if(fileInput) fileInput.value="";
     loadAdvHistory();
+    loadAdvStats("all",null);
   }
   function parseResp(r){
     return r.json().then(function(d){ return {ok_http:r.ok, status:r.status, data:d}; })
       .catch(function(){ return {ok_http:r.ok, status:r.status, data:null}; });
   }
-  function doAnalyze(){
-    fetch("/adv/analyze",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({user_note:userNote||"",with_vision:!!file})})
+
+  function doAnalyze(visionSummary, visionInstrument){
+    var body={instrument:instrument, user_note:userNote||"",
+      vision_summary:visionSummary||null, vision_instrument:visionInstrument||null};
+    fetch("/adv/analyze",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify(body)})
       .then(parseResp)
       .then(function(res){
         var d=res.data;
         if(!d){
           advShowFatal("Empty or non-JSON response from /adv/analyze (HTTP "+res.status+").");
+          advBoardUnavailable("No response from the analysis server.");
           return;
         }
+        var renderPartial=function(board,signal,prefix){
+          if(board){ advRenderBoard(board,signal||null); advRenderSignal(null); }
+          else if(signal){ advRenderSignal(signal); advBoardUnavailable((prefix||"")+"Detailed analysis is shown below."); }
+          else advBoardUnavailable(prefix||"No board available for this run.");
+        };
         if(!res.ok_http){
           advShowErrors((d.errors&&d.errors.length)?d.errors:[{code:"http_"+res.status,message:"Advanced analysis failed with HTTP "+res.status+".",details:{}}]);
-          if(d.partial&&d.partial.signal) advRenderSignal(d.partial.signal);
+          renderPartial((d.partial&&d.partial.board)||null,(d.partial&&d.partial.signal)||null,"Analysis failed — no board available.");
           return;
         }
         if(d.ok===false){
           advShowErrors(d.errors||[]);
-          if(d.partial&&d.partial.signal) advRenderSignal(d.partial.signal);
+          renderPartial((d.partial&&d.partial.board)||null,(d.partial&&d.partial.signal)||null,
+            "Analysis errored — no board available. "+((d.errors&&d.errors[0]&&d.errors[0].message)||""));
           return;
         }
         advShowWarnings(d.warnings||[]);
-        advRenderSignal(d.signal||null);
+        advRenderBoard(d.board||null,d.signal||null);
+        if(d.board) advRenderSignal(null);
         if(d.vision&&d.vision.summary) advRenderVision(d.vision.summary,(d.vision.model)||null);
       })
       .catch(function(){
         advShowFatal("Could not reach /adv/analyze — check that the dashboard server is running.");
+        advBoardUnavailable("Dashboard server unreachable.");
       })
       .then(finish);
   }
@@ -3401,6 +3717,7 @@ function runAdvAnalysis(){
       .then(parseResp)
       .then(function(res){
         var d=res.data;
+        var visionSummary=null, visionInstrument=null;
         if(!d){
           advShowFatal("Empty or non-JSON response from /adv/vision (HTTP "+res.status+").");
         } else if(!res.ok_http){
@@ -3409,14 +3726,21 @@ function runAdvAnalysis(){
           advShowErrors(d.errors||[]);
         } else if(d.summary){
           advRenderVision(d.summary,d.model||null);
+          visionSummary=d.summary;
+          visionInstrument=d.instrument||null;
+          if(visionInstrument&&instSelect){
+            var hasInst=Array.prototype.some.call(instSelect.options,function(o){return o.value===visionInstrument;});
+            if(hasInst&&instSelect.value===instrument){ instSelect.value=visionInstrument; instrument=visionInstrument; }
+          }
         }
+        doAnalyze(visionSummary,visionInstrument);
       })
       .catch(function(){
         advShowFatal("Could not reach /adv/vision — the chart screenshot was not analyzed.");
-      })
-      .then(doAnalyze);
+        doAnalyze(null,null);
+      });
   } else {
-    doAnalyze();
+    doAnalyze(null,null);
   }
 }
 

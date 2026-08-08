@@ -22,6 +22,7 @@ never shipped to the frontend.
 """
 import json
 import logging
+import re
 
 from .errors import TradeEngineError
 from .knowledge import knowledge_context
@@ -95,9 +96,9 @@ _SIGNAL_TOOL = {
     "type": "function",
     "function": {
         "name": "produce_signal",
-        "description": ("Emit the professional XAU/USD analysis signal. When "
-                        "verdict is WAIT, leave entry_zone/stop_loss/targets "
-                        "null and fill wait_reason."),
+        "description": ("Emit the professional analysis signal for the "
+                        "instrument under review. When verdict is WAIT, leave "
+                        "entry_zone/stop_loss/targets null and fill wait_reason."),
         "parameters": {
             "type": "object",
             "properties": {
@@ -145,20 +146,29 @@ _SIGNAL_TOOL = {
 }
 
 
-def _system_prompt():
-    return f"""You are a professional XAU/USD (gold) analyst feeding a human-facing
-"Advanced Analyzing" dashboard in a gold-trading bot. You produce ONE honest signal.
-
+def _system_prompt(instrument="XAU/USD", board_text=None):
+    board_section = ""
+    if board_text:
+        board_section = f"""
+## Deterministic Signal Board (code-enforced GROUND TRUTH)
+{board_text}
+"""
+    return f"""You are a professional {instrument} analyst feeding a human-facing
+"Advanced Analyzing" dashboard in a trading bot. You produce ONE honest signal.
+{board_section}
 Knowledge base you reason over (from the project's trading PDFs):
 {knowledge_context()}
 
 Rules — code-enforced, cannot be overridden by prose:
-1. The indicator snapshot is GROUND TRUTH, computed by deterministic code from
-   live market data. Never contradict it; reason FROM it.
-2. Direction comes off the 4H structure first, 1H second.
+1. The deterministic SIGNAL BOARD above is GROUND TRUTH: every direction,
+   quality level, and structural price level is computed by code from live
+   market data. You must follow it exactly.
+2. If the board is BUY/SELL, your verdict MUST be TRADE with bias = long
+   (buy) or short (sell). Mirror the board's entry, SL, invalidation and
+   targets. Only when the board is NEUTRAL/WAIT may verdict be WAIT.
 3. verdict must be TRADE or WAIT. WAIT is a legitimate, honest outcome when
-   confluence is missing, structure is choppy, R:R is below the floor, or
-   HTF and LTF disagree — NOT an error. Say exactly why.
+   the deterministic board has no defensible direction, R:R is below the
+   floor, or the setup is genuinely invalid — NOT an error. Say exactly why.
 4. setup_confidence.score is a SETUP-QUALITY score (0-100) — it measures how
    clean the setup is. It is NOT a probability of winning. Say so in note.
 5. entry_zone is a small range; stop_loss on structure (below swing low / FVG /
@@ -169,7 +179,7 @@ Rules — code-enforced, cannot be overridden by prose:
 7. strategy_conflicts lists anything else in the snapshot that argues the other
    way and how you handled it (e.g. "1H FVG opposite the 4H bias — reduced
    confidence rather than flipped").
-8. Numbers must be exact XAU/USD prices. Use the tool to emit the signal."""
+8. Numbers must be exact {instrument} prices. Use the tool to emit the signal."""
 
 
 def _build_user_content(snapshot_text, vision_findings, user_note):
@@ -248,15 +258,18 @@ def _validate_signal(sig):
 
 
 def analyze_signal(snapshot_text=None, *, frames=None, quote=None, live_price=None,
-                   vision_findings=None, user_note=""):
+                   vision_findings=None, user_note="", instrument="XAU/USD",
+                   board=None):
     """Run the full TRADE analysis and return a validated signal dict.
 
     Parameters (at least one of snapshot_text / frames must be provided):
       snapshot_text : str        pre-rendered snapshot (internal fast path)
       frames, quote, live_price  market context — snapshot_text is computed
                                  from these if not given
-      vision_findings : str      optional Gemini chart-analysis text
+      vision_findings : str      optional chart-analysis text
       user_note : str            optional analyst note
+      instrument : str           canonical instrument key, e.g. "XAU/USD"
+      board : dict | None        deterministic signal board (ground truth)
 
     Raises ConfigError if no LLM provider key is configured, ProviderError /
     RateLimitError on upstream failure, TradeEngineError on unparseable or
@@ -271,8 +284,13 @@ def analyze_signal(snapshot_text=None, *, frames=None, quote=None, live_price=No
         snap = build_indicator_snapshot(frames, quote, live_price=live_price)
         snapshot_text = _compact_for_prompt(snap)
 
+    board_text = None
+    if board and isinstance(board, dict):
+        from .board import board_for_prompt
+        board_text = board_for_prompt(board)
+
     user_content = _build_user_content(snapshot_text, vision_findings, user_note)
-    system = _system_prompt()
+    system = _system_prompt(instrument=instrument, board_text=board_text)
     total_chars = len(system) + len(user_content) + 5500  # tool-def overhead
     if total_chars > _MAX_INPUT_CHARS:
         # Trim vision findings first, then the analyst note (JSON-safe whole-field drops).

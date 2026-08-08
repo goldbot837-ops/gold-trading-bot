@@ -2172,17 +2172,30 @@ def modify_position():
 @app.route("/adv/analyze", methods=["POST"])
 def adv_analyze():
     """Run a full Advanced Analyzing cycle (market data → indicator
-    snapshot → Groq/Grok TRADE reasoning → deterministic scoring →
-    journaling). Returns the pipeline's JSON-safe result dict."""
+    snapshot → deterministic Signal Board → Groq/Grok TRADE reasoning →
+    board merge → deterministic scoring → journaling). Returns the pipeline's
+    JSON-safe result dict, including the `board` payload (the primary result
+    the Signal Board UI renders)."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
     try:
         from advanced.pipeline import run_analysis
         data = request.get_json(silent=True) or {}
+        instrument = data.get("instrument") or "XAU/USD"
         user_note = data.get("user_note", "")
         if not isinstance(user_note, str):
             user_note = str(user_note)
-        with_vision = bool(data.get("with_vision", False))
-        result = run_analysis(user_note=user_note)
+        vision_summary = data.get("vision_summary")
+        if not isinstance(vision_summary, str) or not vision_summary.strip():
+            vision_summary = None
+        vision_instrument = data.get("vision_instrument")
+        if not isinstance(vision_instrument, str) or not vision_instrument.strip():
+            vision_instrument = None
+        result = run_analysis(
+            instrument=instrument,
+            vision_summary=vision_summary,
+            vision_instrument=vision_instrument,
+            user_note=user_note,
+        )
         return jsonify(result)
     except Exception as e:
         return jsonify({"ok": False, "errors": [{"code":"unknown_error","message":str(e),"details":{}}]}), 500
@@ -2243,6 +2256,28 @@ def adv_health():
     try:
         from advanced.providers import provider_summary
         return jsonify({"ok": True, "providers": provider_summary()})
+    except Exception as e:
+        return jsonify({"ok": False, "errors": [{"code":"unknown_error","message":str(e),"details":{}}]}), 500
+
+@app.route("/adv/stats", methods=["GET"])
+def adv_stats():
+    """Period view of resolved Advanced Analyzing performance (win rate).
+    `period` query param: today | week | month | all (default all)."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.journal import stats
+        period = request.args.get("period", default="all")
+        return jsonify({"ok": True, "stats": stats(period=period)})
+    except Exception as e:
+        return jsonify({"ok": False, "errors": [{"code":"unknown_error","message":str(e),"details":{}}]}), 500
+
+@app.route("/adv/instruments", methods=["GET"])
+def adv_instruments():
+    """Supported Advanced Analyzing instruments for the UI dropdown."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.market import supported_instruments
+        return jsonify({"ok": True, "instruments": supported_instruments()})
     except Exception as e:
         return jsonify({"ok": False, "errors": [{"code":"unknown_error","message":str(e),"details":{}}]}), 500
 

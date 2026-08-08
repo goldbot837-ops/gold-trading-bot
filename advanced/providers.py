@@ -69,7 +69,10 @@ PROVIDER_CHAIN = [
 ]
 
 # Transient codes: rotate. Everything else 4xx is permanent config/request.
-_RECOVERABLE_CODES = frozenset({408, 429, 500, 502, 503, 504})
+# 402 (insufficient credits) is treated as recoverable too: a drained credit
+# balance should fall through to the next provider, not hard-fail the pipeline
+# (the user can top up and the chain returns to primary automatically).
+_RECOVERABLE_CODES = frozenset({402, 408, 429, 500, 502, 503, 504})
 _RATE_LIMIT_WAIT_RE = re.compile(r"please try again in (\d+(?:\.\d+)?)s", re.I)
 
 

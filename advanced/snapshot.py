@@ -15,7 +15,8 @@ from .errors import MarketDataError
 from . import indicators as ind
 
 
-def build_indicator_snapshot(frames, quote=None, *, live_price=None):
+def build_indicator_snapshot(frames, quote=None, *, live_price=None,
+                             decimals=2):
     """Compute the full indicator snapshot the engine reasons over.
 
     Parameters
@@ -28,10 +29,12 @@ def build_indicator_snapshot(frames, quote=None, *, live_price=None):
     live_price : float | None
         Explicit current price override (callers may pass the fallback 1h
         close when no live quote exists).
+    decimals : int
+        Decimal places for rounding price-level values (2 for XAU, 0 for BTC).
 
     Returns
     -------
-    dict with keys: live_price, sources, structure_4h/1h, atr, rsi,
+    dict with keys: live_price, decimals, sources, structure_4h/1h, atr, rsi,
     ema_8/21, fvg, order_blocks, session_range, key_levels, liquidity
     """
     price = live_price
@@ -40,7 +43,7 @@ def build_indicator_snapshot(frames, quote=None, *, live_price=None):
     if price is None:
         h1 = frames.get("1h", {}).get("df")
         if h1 is not None and not h1.empty:
-            price = round(float(h1["Close"].iloc[-1]), 2)
+            price = round(float(h1["Close"].iloc[-1]), decimals)
         else:
             raise MarketDataError("No price available for the snapshot — "
                                   "live quote failed and 1h close is empty.")
@@ -55,7 +58,8 @@ def build_indicator_snapshot(frames, quote=None, *, live_price=None):
         return df
 
     snap = {
-        "live_price": round(float(price), 2),
+        "decimals": decimals,
+        "live_price": round(float(price), decimals),
         "quote": quote,
         "sources": sources,
         "atr": {"4h": None, "1h": None},

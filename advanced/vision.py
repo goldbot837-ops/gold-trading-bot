@@ -19,10 +19,12 @@ import base64
 import io
 import logging
 import os
+import re
 
 import requests
 
 from .errors import ConfigError, ProviderError, RateLimitError, ValidationError, VisionError
+from .market import resolve_instrument
 
 log = logging.getLogger("advanced.vision")
 
@@ -36,9 +38,9 @@ _JPEG_QUALITY = 88
 _MAX_OUTPUT_TOKENS = 800
 
 _VISION_PROMPT = (
-    "You are a professional XAU/USD chart analyst. Analyze this gold chart "
-    "screenshot and report ONLY what you can actually see, in compact prose "
-    "with exact price levels where visible. Cover, in order:\n"
+    "You are a professional chart analyst. Analyze this chart screenshot and "
+    "report ONLY what you can actually see, in compact prose with exact price "
+    "levels where visible. Cover, in order:\n"
     "1. Visible timeframe & instrument (infer from axes/labels if shown).\n"
     "2. Market structure: swing highs/lows, HH/HL (bullish) or LH/LL (bearish), "
     "the current position relative to the most recent structure.\n"
@@ -52,7 +54,13 @@ _VISION_PROMPT = (
     "7. The key levels / horizontal lines marked on the chart and their "
     "approximate prices.\n"
     "Be specific and numeric. If the image is unreadable, not a chart, or has "
-    "no price scale, say so plainly — do not invent levels."
+    "no price scale, say so plainly — do not invent levels.\n"
+    "Finally, identify the instrument shown on the chart from its ticker/axis "
+    "labels, and end your reply with a single line exactly in this form:\n"
+    "INSTRUMENT: <canonical name>\n"
+    "Use one canonical name from: XAU/USD, XAG/USD, BTC/USD, ETH/USD, NIFTY, "
+    "US30, US500, NAS100, EUR/USD, GBP/USD, USD/JPY, USD/INR. If you cannot "
+    "tell the instrument, write INSTRUMENT: UNKNOWN."
 )
 
 
@@ -129,10 +137,35 @@ def _extract_text(data):
     return text
 
 
+def _detect_instrument(summary):
+    """Pull the canonical instrument key out of the summary's trailing
+    ``INSTRUMENT: ...`` line. Returns the canonical key or None (also strips
+    the line from the returned summary via the caller)."""
+    if not summary:
+        return None
+    m = re.search(r"\bINSTRUMENT\s*:\s*([A-Za-z0-9/_.\- ]+)", summary)
+    if not m:
+        return None
+    raw = m.group(1).strip()
+    try:
+        return resolve_instrument(raw)["td"]
+    except Exception:
+        return None
+
+
+def _strip_instrument_line(summary):
+    """Remove the trailing ``INSTRUMENT: ...`` line so the prose stays clean
+    for the LLM folding step."""
+    if not summary:
+        return summary
+    return re.sub(r"\n*INSTRUMENT\s*:\s*[A-Za-z0-9/_.\- ]+\.?$", "", summary).rstrip()
+
+
 def analyze_chart(image_bytes, *, prompt_override=None):
     """Analyze a chart screenshot with Gemini vision.
 
-    Returns a dict: {"ok": True, "summary": <prose>, "model": <name>}.
+    Returns a dict: {"ok": True, "summary": <prose>, "instrument": <canonical
+    key or None>, "model": <name>}.
     Raises ConfigError (no key), ValidationError (bad image), RateLimitError
     (429), ProviderError (upstream), VisionError (empty/unparseable).
     """
@@ -158,4 +191,8 @@ def analyze_chart(image_bytes, *, prompt_override=None):
     }
     data = _post(key, body)
     summary = _extract_text(data)
-    return {"ok": True, "summary": summary, "model": GEMINI_MODEL}
+    instrument = _detect_instrument(summary)
+    return {"ok": True,
+            "summary": _strip_instrument_line(summary),
+            "instrument": instrument,  # canonical key or None (e.g. UNKNOWN)
+            "model": GEMINI_MODEL}

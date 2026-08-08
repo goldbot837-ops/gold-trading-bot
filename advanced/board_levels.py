@@ -1,0 +1,168 @@
+"""
+Structural trade levels for the Signal Board — entry / SL / invalidation /
+TP1-3 / R:R, computed deterministically from the indicator snapshot.
+
+Kept separate from board.py so each module stays focused and under the
+project's 500-line guidance: board.py owns evidence, the directional vote and
+the quality score; this module owns price-level geometry.
+
+Every level is derived from real data in the snapshot (key S/R levels,
+nearest liquidity, ATR, FVG / order-block zones). If ATR is unavailable the
+caller receives (None, reason) and the board reports the honest reason —
+levels are never invented.
+"""
+# Knowledge-base floor (mirrors scoring.py and RISK_MODEL in knowledge.py)
+MIN_RR = 1.3
+
+
+def _round(price, decimals):
+    if price is None:
+        return None
+    return round(float(price), decimals)
+
+
+def _collect_zones(snap):
+    """Flatten FVG + OB zones into a unified list of structural zones.
+    Each entry: (low, high, kind, side, timeframe). Not direction-filtered —
+    the caller filters by direction."""
+    zones = []
+    for iv in ("4h", "1h"):
+        for z in (snap.get("fvg") or {}).get(iv, []):
+            lo, hi = z.get("bottom"), z.get("top")
+            if isinstance(lo, (int, float)) and isinstance(hi, (int, float)):
+                zones.append((min(lo, hi), max(lo, hi),
+                              f"FVG ({iv.upper()})", z.get("side", ""), iv))
+        obs = ((snap.get("order_blocks") or {}).get(iv) or {})
+        for kind in ("bullish", "bearish"):
+            for z in (obs.get(kind) or []):
+                lo, hi = z.get("bottom"), z.get("top")
+                if isinstance(lo, (int, float)) and isinstance(hi, (int, float)):
+                    zones.append((min(lo, hi), max(lo, hi),
+                                  f"OB ({iv.upper()})", kind, iv))
+    return zones
+
+
+def _pick_entry(zones, side, price, atr):
+    """Best entry zone for the direction. Returns (entry_low, entry_high,
+    entry_kind) or (None, None, None) if nothing within 1.4 × ATR — caller
+    falls back to market entry."""
+    max_dist = 1.4 * atr if atr else price * 0.01
+    if side == "buy":
+        # demand zones whose TOP is below price (pullback entry)
+        for lo, hi, kind, zside, _tf in sorted(zones, key=lambda z: z[1],
+                                               reverse=True):
+            if zside in ("bullish",) and hi < price and price - hi <= max_dist:
+                return (lo, hi, kind)
+    else:
+        # supply zones whose BOTTOM is above price
+        for lo, hi, kind, zside, _tf in sorted(zones, key=lambda z: z[0]):
+            if zside in ("bearish",) and lo > price and lo - price <= max_dist:
+                return (lo, hi, kind)
+    return (None, None, None)
+
+
+def _levels_for(snap, side, price, atr, decimals):
+    """Compute structural Trade Levels for the given direction.
+    Returns (levels_dict, None) or (None, reason)."""
+    if atr is None or atr <= 0:
+        return None, "ATR unavailable — structural levels cannot be computed."
+
+    key_prices = sorted(lv["price"] for lv in (snap.get("key_levels") or []))
+    liq_above = (snap.get("liquidity") or {}).get("nearest_above")
+    liq_below = (snap.get("liquidity") or {}).get("nearest_below")
+    zones = _collect_zones(snap)
+    e_lo, e_hi, e_kind = _pick_entry(zones, side, price, atr)
+    entry_note = ""
+
+    if e_lo is None:
+        # market entry at current price
+        e_lo = e_hi = _round(price, decimals)
+        e_kind = "market"
+        entry_note = " (no demand/supply zone within ATR — market entry)"
+
+    if side == "buy":
+        entry_low, entry_high = _round(e_lo, decimals), _round(e_hi, decimals)
+
+        # ── SL: structural stop below the entry zone ────────────────────────
+        below_entry = [p for p in key_prices if p < entry_low - 0.05 * atr]
+        struct_sl = max(below_entry) if below_entry else None
+        if struct_sl and entry_low - struct_sl < 1.8 * atr:
+            sl = struct_sl - 0.05 * atr   # small buffer below structure
+        else:
+            sl = entry_low - 0.65 * atr
+        sl = _round(sl, decimals)
+
+        # ── Invalidation: key level below SL ────────────────────────────────
+        below_sl = [p for p in key_prices if p < sl]
+        inv = _round(max(below_sl) if below_sl else (sl - 0.45 * atr), decimals)
+
+        # ── Targets: liquidity / key levels above, then ATR extension ───────
+        candidates = [p for p in key_prices if p > entry_high]
+        if liq_above and liq_above > entry_high:
+            candidates.append(liq_above)
+        first = min(candidates) if candidates else None
+        tps = [first] if first else []
+        if first is not None:
+            rest = [p for p in candidates if p > first and p != first]
+            if rest:
+                tps.append(min(rest))
+        tp1 = _round(tps[0], decimals) if tps else None
+        tp2 = _round(tps[1], decimals) if len(tps) > 1 else None
+        tp3 = _round(entry_high + 2.5 * atr, decimals)
+        highest = tp2 or tp1
+        if tp3 and highest and tp3 <= highest:
+            tp3 = _round(highest + atr, decimals)
+
+    else:  # sell — mirror
+        entry_low, entry_high = _round(e_lo, decimals), _round(e_hi, decimals)
+
+        # ── SL: structural stop above the entry zone ────────────────────────
+        above_entry = [p for p in key_prices if p > entry_high + 0.05 * atr]
+        struct_sl = min(above_entry) if above_entry else None
+        if struct_sl and struct_sl - entry_high < 1.8 * atr:
+            sl = struct_sl + 0.05 * atr
+        else:
+            sl = entry_high + 0.65 * atr
+        sl = _round(sl, decimals)
+
+        # ── Invalidation: key level above SL ────────────────────────────────
+        above_sl = [p for p in key_prices if p > sl]
+        inv = _round(min(above_sl) if above_sl else (sl + 0.45 * atr), decimals)
+
+        # ── Targets: liquidity / key levels below, then ATR extension ───────
+        candidates = [p for p in key_prices if p < entry_low]
+        if liq_below and liq_below < entry_low:
+            candidates.append(liq_below)
+        first = max(candidates) if candidates else None
+        tps = [first] if first else []
+        if first is not None:
+            rest = [p for p in candidates if p < first and p != first]
+            if rest:
+                tps.append(max(rest))
+        tp1 = _round(tps[0], decimals) if tps else None
+        tp2 = _round(tps[1], decimals) if len(tps) > 1 else None
+        tp3 = _round(entry_low - 2.5 * atr, decimals)
+        lowest = tp2 or tp1
+        if tp3 and lowest and tp3 >= lowest:
+            tp3 = _round(lowest - atr, decimals)
+
+    # ── R:R ────────────────────────────────────────────────────────────────
+    risk = abs(entry_high - sl)
+    reward = abs(tp1 - entry_high) if tp1 else None
+    rr_val = round(reward / risk, 2) if (reward and risk > 0) else None
+    rr_str = f"1:{rr_val}" if rr_val else None
+    rr_ok = rr_val is not None and rr_val >= MIN_RR
+
+    return {
+        "entry_zone": {"low": entry_low, "high": entry_high},
+        "entry_kind": e_kind,
+        "entry_note": entry_note,
+        "stop_loss": sl,
+        "invalidation": inv,
+        "target_1": tp1,
+        "target_2": tp2,
+        "target_3": tp3,
+        "reward_risk": rr_str,
+        "rr_value": rr_val,
+        "rr_ok": rr_ok,
+    }, None

@@ -276,6 +276,57 @@ def save_adv_lesson(signal_num: int, outcome: str, notes: str, payload: dict):
     except Exception as e:
         print(f"[DB] save_adv_lesson error: {e}")
 
+def get_adv_stats(period="all"):
+    """Historical Advanced Analyzing performance for a period view.
+
+    ``period`` is one of today | week | month | all. The win rate is computed
+    ONLY from resolved directional outcomes in ``adv_lessons`` — hit_target is
+    a win, hit_sl is a loss. Anything ambiguous (swept_reversed, waited_out,
+    no_resolution) is reported as a separate count and never folded into the
+    win rate, which is therefore conservative and never mixed with Trade
+    Quality. Returns a dict (all values 0/None when there is no data or on
+    failure — never raises)."""
+    window = {
+        "today": "NOW() - INTERVAL '24 hours'",
+        "week":  "NOW() - INTERVAL '7 days'",
+        "month": "NOW() - INTERVAL '30 days'",
+        "all":   "'1970-01-01'",
+    }.get((period or "all").lower(), "'1970-01-01'")
+    out = {
+        "period": period or "all",
+        "signals": 0, "resolved": 0,
+        "wins": 0, "losses": 0, "win_rate": None,
+        "outcomes": {},
+    }
+    try:
+        conn = get_conn()
+        cur = conn.cursor()
+        cur.execute(f"""
+            SELECT COUNT(*) FROM adv_signals
+            WHERE created_at >= {window}
+        """)
+        out["signals"] = cur.fetchone()[0]
+        cur.execute(f"""
+            SELECT outcome, COUNT(*) FROM adv_lessons
+            WHERE created_at >= {window}
+            GROUP BY outcome
+        """)
+        counts = dict(cur.fetchall())
+        cur.close()
+        conn.close()
+    except Exception as e:
+        print(f"[DB] get_adv_stats error: {e}")
+        return out
+    out["outcomes"] = counts
+    out["resolved"] = sum(counts.values())
+    wins  = int(counts.get("hit_target", 0))
+    losses = int(counts.get("hit_sl", 0))
+    out["wins"], out["losses"] = wins, losses
+    decided = wins + losses
+    if decided > 0:
+        out["win_rate"] = round(100.0 * wins / decided, 1)
+    return out
+
 def get_adv_lessons(limit=10):
     try:
         conn = get_conn()

@@ -43,6 +43,18 @@ def recent_signals(limit=20):
         return []
 
 
+def stats(period="all"):
+    """Period view of resolved Advanced Analyzing performance. Delegates to the
+    shared DB helper so the route stays thin; win rate comes from resolved
+    lessons only (hit_target/hit_sl), never Trade Quality."""
+    try:
+        return database.get_adv_stats(period=period)
+    except Exception as e:
+        log.error("stats failed: %s", e)
+        return {"period": period, "signals": 0, "resolved": 0,
+                "wins": 0, "losses": 0, "win_rate": None, "outcomes": {}}
+
+
 def record_lesson(signal_num, outcome, notes, *, payload=None):
     """Record what happened to a signal and why. `outcome` is a stable slug
     (hit_sl / hit_target / swept_reversed / waited_out / no_resolution)."""
