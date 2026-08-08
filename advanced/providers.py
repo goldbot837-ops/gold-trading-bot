@@ -1,13 +1,16 @@
 """
-LLM provider router for the advanced package — Grok/xAI primary, OpenRouter
-fallback, Groq final safety net.
+LLM provider router for the advanced package — Grok/xAI primary, Gemini,
+OpenRouter fallback, Groq final safety net.
 
 This is the trading-bot counterpart of the sibling XAU project's rotation
 pattern (primary provider + OpenAI-compatible fallback), applied to the
 Advanced TRADE engine per explicit instruction:
 
   * Grok/xAI is the PRIMARY reasoning provider.
-  * OpenRouter is the fallback when Grok hits its rate limit or is
+  * Gemini (Google) is the next tier — same OpenAI-compatible shape, no
+    separate SDK — and becomes the de-facto primary whenever Grok is
+    unconfigured (no XAI_API_KEY in Railway).
+  * OpenRouter is the fallback when the above hit their rate limits or are
     temporarily unavailable.
   * Groq remains as a final optional tier (keeps the earlier "reuse the
     existing Groq key" decision alive; skipped when unconfigured).
@@ -49,6 +52,14 @@ PROVIDER_CHAIN = [
         "key_env": "XAI_API_KEY",
         "model_env": "XAI_MODEL",
         "default_model": "grok-4",
+    },
+    {
+        "name": "gemini",
+        "label": "Gemini",
+        "endpoint": "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+        "key_env": "GEMINI_API_KEY",
+        "model_env": "GEMINI_MODEL",
+        "default_model": "gemini-3-flash-preview",
     },
     {
         "name": "openrouter",
@@ -160,7 +171,7 @@ def chat_completion(system, user, *, tools=None, tool_choice=None,
     if not providers:
         raise ConfigError(
             "No LLM provider configured. Set XAI_API_KEY (primary, Grok/xAI), "
-            "and optionally OPENROUTER_API_KEY (fallback) or GROQ_API_KEY "
+            "GEMINI_API_KEY (Gemini), or OPENROUTER_API_KEY / GROQ_API_KEY "
             "in Railway, then redeploy.")
 
     body = {
@@ -194,8 +205,8 @@ def chat_completion(system, user, *, tools=None, tool_choice=None,
 
     # Every provider failed with a recoverable error.
     raise ProviderError(
-        "All LLM providers are currently unavailable — Grok/xAI, OpenRouter "
-        "and Groq all failed transiently. The most recent attempt is reported "
-        "below; the underlying failures are in details.",
+        "All LLM providers are currently unavailable — Grok/xAI, Gemini, "
+        "OpenRouter and Groq all failed transiently. The most recent attempt "
+        "is reported below; the underlying failures are in details.",
         provider="all", recoverable=True,
         details={"attempts": attempts})
