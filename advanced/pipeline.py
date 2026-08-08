@@ -146,54 +146,91 @@ def run_analysis(*, instrument="XAU/USD", vision_summary=None,
     # override a detected chart instrument, or market data from two different
     # instruments would be mixed into one signal.
     #
-    # CRITICAL: when a screenshot is being analyzed (vision_summary or
-    # vision_instrument present) but the chart instrument is unsupported or
-    # unidentified, we MUST return a clear report instead of silently falling
-    # back to the selected instrument. Mixing chart evidence from one market
-    # with live data from another is exactly the bug we prevent here.
+    # SOFT FALLBACK: when the chart's instrument is NOT reliably identified
+    # (UNKNOWN / unsupported / absent ticker) but the uploaded chart is still
+    # clearly analyzable (a usable price + chart context was read from it),
+    # we analyze the visible chart context and mark the instrument as
+    # uncertain — we never hard-reject a readable chart just because the
+    # ticker read was imperfect, and we never silently claim the chart is the
+    # selected instrument.  The chart stays PRIMARY; the selected instrument's
+    # live bars only fill the cross-check the chart cannot show (ATR/RSI/EMA),
+    # and the result is clearly labelled UNCERTAIN.
     detected_td = None
+    chart_instrument_uncertain = False
     _supported = ", ".join(sorted(supported_instruments()))
+
+    # Parse the chart context up front (structured vision data, else prose
+    # fallback) so the fallback decision below can tell a readable chart from
+    # an unreadable upload.
+    chart_ctx = None
+    if vision_summary:
+        if isinstance(vision_chart_data, dict) and vision_chart_data.get("usable"):
+            chart_ctx = vision_chart_data
+        else:
+            from .vision import parse_chart_context  # prose fallback
+            chart_ctx = parse_chart_context(vision_summary)
+    chart_readable = bool(chart_ctx and chart_ctx.get("usable"))
+
     if vision_instrument:
         try:
             detected_td = resolve_instrument(vision_instrument)["td"]
         except MarketDataError:
-            # Vision detected a specific instrument label (e.g. BTC/USDT,
-            # SENSEX) that isn't in the supported registry.  Do NOT fall back
-            # to the selected instrument — that mixes chart evidence from one
-            # market with live data from another.  Report clearly instead.
+            # Vision detected a specific instrument label that isn't in the
+            # supported registry (e.g. SOL/USDT, AAPL). When the chart is
+            # analyzable, proceed on the visible chart context and mark the
+            # instrument as detected/unsupported instead of rejecting the
+            # upload — a chart is analyzed for what it shows, not rejected
+            # because its market has no live provider.
+            if chart_readable:
+                chart_instrument_uncertain = True
+                detected_label = vision_instrument
+            else:
+                return error_envelope(
+                    AdvError(
+                        "Chart screenshot shows %s, which is not a supported "
+                        "Advanced Analyzing instrument, and the chart has no "
+                        "readable price context to analyze on its own. "
+                        "Supported instruments: %s."
+                        % (vision_instrument, _supported),
+                        code="unsupported_instrument",
+                        details={"detected": vision_instrument}),
+                    partial={"stage": "instrument",
+                             "detected": vision_instrument,
+                             "selected": instrument})
+    elif vision_summary:
+        if chart_readable:
+            # Chart is clearly analyzable but its ticker could not be read.
+            # Proceed on the visible chart context and mark the instrument as
+            # uncertain — DO NOT reject the analysis and DO NOT silently
+            # claim the selected instrument.
+            chart_instrument_uncertain = True
+            detected_label = None
+        else:
             return error_envelope(
                 AdvError(
-                    "Chart screenshot shows %s, which is not a supported "
-                    "Advanced Analyzing instrument. No signal was generated "
-                    "to avoid mixing %s chart evidence with %s data. "
-                    "Supported instruments: %s."
-                    % (vision_instrument, vision_instrument, instrument,
-                       _supported),
-                    code="unsupported_instrument",
-                    details={"detected": vision_instrument}),
-                partial={"stage": "instrument",
-                         "detected": vision_instrument,
-                         "selected": instrument})
-    elif vision_summary:
-        # A screenshot was analyzed but the chart's instrument could not be
-        # reliably identified.  Do NOT silently fall back to the selected
-        # instrument — the summary may contain chart evidence from a
-        # completely different market.
-        return error_envelope(
-            AdvError(
-                "The uploaded chart's instrument could not be reliably "
-                "identified, so no signal was generated. Re-upload a chart "
-                "that clearly shows its ticker/axis label, or remove the "
-                "screenshot and run analysis on the selected instrument.",
-                code="unidentified_chart_instrument",
-                details={"selected": instrument}),
-            partial={"stage": "instrument"})
+                    "The uploaded chart's instrument could not be reliably "
+                    "identified and no readable price/context could be "
+                    "extracted from the chart, so no signal was generated. "
+                    "Re-upload a sharper chart that clearly shows its "
+                    "ticker/axis label and price scale, or remove the "
+                    "screenshot and run analysis on the selected instrument.",
+                    code="unidentified_chart_instrument",
+                    details={"selected": instrument}),
+                partial={"stage": "instrument"})
     try:
         inst = resolve_instrument(detected_td or instrument)
     except MarketDataError as e:
         return error_envelope(e, partial={"stage": "instrument", "instrument": instrument})
     decimals = inst["decimals"]
     instrument_label = inst["label"]
+
+    # When the chart instrument is uncertain/unsupported, the board and signal
+    # must say so — the analysis is built from the uploaded chart and is not
+    # confirmed to be the selected market.
+    if chart_instrument_uncertain:
+        instrument_label = ("%s (unsupported — chart analysis)" % detected_label
+                            if detected_label
+                            else "%s (uncertain)" % instrument_label)
 
     # 1. Market context (4h/1h non-negotiable; 1d/5m best-effort).
     try:
@@ -229,32 +266,23 @@ def run_analysis(*, instrument="XAU/USD", vision_summary=None,
     # cannot show (ATR/RSI/EMA, session clock) stay as a cross-check fill and
     # are never silently replaced.  chart_meta is None when no usable chart
     # context exists (button-only flow) or when the chart price was unusable.
-    chart_ctx = None
     chart_meta = None
-    if vision_summary:
-        ctx = None
-        if isinstance(vision_chart_data, dict) and vision_chart_data.get("usable"):
-            ctx = vision_chart_data
-        else:
-            from .vision import parse_chart_context  # prose fallback
-            ctx = parse_chart_context(vision_summary)
-        if ctx and ctx.get("usable"):
-            merged_snap, chart_meta = merge_chart_context(snap, ctx,
-                                                          decimals=decimals)
-            if chart_meta is not None:
-                snap = merged_snap
-                snapshot_text = _compact_for_prompt(snap)
-                chart_ctx = ctx
-                # Refresh the partial snapshot so a partial failure report
-                # still shows the chart price as primary.
-                partial["snapshot"] = {
-                    "live_price": snap["live_price"],
-                    "sources": snap["sources"],
-                    "structure_4h": (snap["structure"]["4h"] or {}).get("regime"),
-                    "structure_1h": (snap["structure"]["1h"] or {}).get("regime"),
-                    "session": snap["current_session"],
-                    "price_is_chart": True,
-                }
+    if chart_ctx and chart_ctx.get("usable"):
+        merged_snap, chart_meta = merge_chart_context(snap, chart_ctx,
+                                                      decimals=decimals)
+        if chart_meta is not None:
+            snap = merged_snap
+            snapshot_text = _compact_for_prompt(snap)
+            # Refresh the partial snapshot so a partial failure report
+            # still shows the chart price as primary.
+            partial["snapshot"] = {
+                "live_price": snap["live_price"],
+                "sources": snap["sources"],
+                "structure_4h": (snap["structure"]["4h"] or {}).get("regime"),
+                "structure_1h": (snap["structure"]["1h"] or {}).get("regime"),
+                "session": snap["current_session"],
+                "price_is_chart": True,
+            }
 
     # 3. Deterministic Signal Board (PRIMARY result — always visible).
     try:
@@ -278,6 +306,13 @@ def run_analysis(*, instrument="XAU/USD", vision_summary=None,
                                  "ok": True}
         board["data_sources"] = dict(board.get("data_sources") or {})
         board["data_sources"]["price"] = "from uploaded chart"
+    # An uncertain/unsupported chart instrument is never presented as a
+    # confirmed market on the board — it is flagged so the UI can show the
+    # signal is chart-driven, not confirmed to be the selected instrument.
+    if board and chart_instrument_uncertain:
+        board["instrument_confirmed"] = False
+        board.setdefault("data_sources", {})["live_cross_check"] = (
+            "from %s" % inst["label"])
 
     # 4. Groq TRADE reasoning (vision findings folded in as secondary input).
     try:
@@ -357,6 +392,17 @@ def run_analysis(*, instrument="XAU/USD", vision_summary=None,
             "this signal was built from the uploaded chart."
             % (chart_meta["chart_price"], instrument_label,
                chart_meta["divergence_pct"]))
+
+    # An unconfirmed chart instrument is a material caveat: the analysis is
+    # chart-driven but the market is not certain, so say so plainly.
+    if chart_instrument_uncertain:
+        warnings = list(warnings or [])
+        warnings.append(
+            "The uploaded chart's instrument could not be reliably "
+            "identified — this signal is built from the uploaded chart "
+            "context and the instrument is marked UNCERTAIN. Live "
+            "cross-check data (ATR/RSI/EMA) is from %s and may not match "
+            "the chart's market." % inst["label"])
 
     out = {
         "ok": True,

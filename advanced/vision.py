@@ -271,7 +271,7 @@ _PRICE_RE = re.compile(
     r"(?:current\s+price|price\s+(?:is|~|around|at|:\s*)|"
     r"last\s+(?:visible\s+)?price|trading\s+(?:at|~)|"
     r"(?:now|now\s+trading))\s*[:~–\-]?\s*\$?"
-    r"\s*([0-9]{1,3}(?:[,][0-9]{3})*(?:\.[0-9]+)?)",
+    r"\s*([0-9]+(?:[,][0-9]{3})*(?:\.[0-9]+)?)",
     re.IGNORECASE)
 _TIMEFRAME_RE = re.compile(
     r"(?:on\s+the\s+)?\b(5m|15m|30m|1h|4h|1d|1w)\b", re.IGNORECASE)
@@ -286,9 +286,9 @@ _RIME_RANGE = re.compile(r"\b(?:ranging|consolidation|sideways|range)\b",
 _LEVEL_PATTERNS = [
     re.compile(p, re.IGNORECASE) for p in [
         r"(?:support|resistance|key\s+level|S/R|level)\s+(?:at|@|near|~)?\s*\$?"
-        r"\s*([0-9]{1,3}(?:[,][0-9]{3})*(?:\.[0-9]+)?)",
+        r"\s*([0-9]+(?:[,][0-9]{3})*(?:\.[0-9]+)?)",
         r"horizontal\s+(?:line|level)\s+(?:at|@)?\s*\$?"
-        r"\s*([0-9]{1,3}(?:[,][0-9]{3})*(?:\.[0-9]+)?)",
+        r"\s*([0-9]+(?:[,][0-9]{3})*(?:\.[0-9]+)?)",
     ]
 ]
 
@@ -298,23 +298,23 @@ _ZONE_RE = re.compile(
     r"demand\s+zone|supply\s+zone|"
     r"(?:bullish|bearish)\s+(?:FVG|OB|gap|zone))\b"
     r".*?"
-    r"(?:from|between)?\s*\$?\s*([0-9]{1,3}(?:[,][0-9]{3})*(?:\.[0-9]+)?)"
-    r"\s*[–\-to]+\s*\$?\s*([0-9]{1,3}(?:[,][0-9]{3})*(?:\.[0-9]+)?)",
+    r"(?:from|between)?\s*\$?\s*([0-9]+(?:[,][0-9]{3})*(?:\.[0-9]+)?)"
+    r"\s*[–\-to]+\s*\$?\s*([0-9]+(?:[,][0-9]{3})*(?:\.[0-9]+)?)",
     re.IGNORECASE | re.DOTALL)
 
 _LIQ_RE = re.compile(
     r"(?:buy[\-\s]*stops?|stops?\s+above|liquidity\s+above)"
-    r"[^0-9]*([0-9]{1,3}(?:[,][0-9]{3})*(?:\.[0-9]+)?)",
+    r"[^0-9]*([0-9]+(?:[,][0-9]{3})*(?:\.[0-9]+)?)",
     re.IGNORECASE)
 _LIQ_BELOW_RE = re.compile(
     r"(?:sell[\-\s]*stops?|stops?\s+below|liquidity\s+below)"
-    r"[^0-9]*([0-9]{1,3}(?:[,][0-9]{3})*(?:\.[0-9]+)?)",
+    r"[^0-9]*([0-9]+(?:[,][0-9]{3})*(?:\.[0-9]+)?)",
     re.IGNORECASE)
 
 _SESSION_RE = re.compile(
     r"session\s+(?:range|high|low).*?"
-    r"(?:high)[:\s]*\$?\s*([0-9]{1,3}(?:[,][0-9]{3})*(?:\.[0-9]+)?)"
-    r".*?(?:low)[:\s]*\$?\s*([0-9]{1,3}(?:[,][0-9]{3})*(?:\.[0-9]+)?)",
+    r"(?:high)[:\s]*\$?\s*([0-9]+(?:[,][0-9]{3})*(?:\.[0-9]+)?)"
+    r".*?(?:low)[:\s]*\$?\s*([0-9]+(?:[,][0-9]{3})*(?:\.[0-9]+)?)",
     re.IGNORECASE | re.DOTALL)
 
 
@@ -346,7 +346,7 @@ def parse_chart_context(summary):
         for kw in ("current", "price", "trading", "last"):
             wm = re.search(
                 r"\b" + re.escape(kw) + r"\b[^0-9]{0,20}"
-                r"\$?\s*([0-9]{1,3}(?:[,][0-9]{3})*(?:\.[0-9]+)?)",
+                r"\$?\s*([0-9]+(?:[,][0-9]{3})*(?:\.[0-9]+)?)",
                 summary, re.IGNORECASE)
             if wm:
                 price = _num(wm.group(1))
