@@ -24,6 +24,36 @@ def _round(price, decimals):
     return round(float(price), decimals)
 
 
+def _round_decimals(price, atr, decimals):
+    """Raise rounding precision when the caller's decimals are coarser than the
+    ATR-scaled offsets it applies — e.g. EUR/USD at 2 dp with a 0.0035 ATR: a
+    0.65×ATR stop offset of ~0.002 rounds away, making SL == entry. Granularity
+    stays at or below ~1% of ATR so every level offset survives rounding, while
+    instruments with big ATRs (XAU, BTC) keep their config precision."""
+    if atr and atr > 0:
+        try:
+            import math
+            return max(decimals, -int(math.floor(math.log10(atr))) + 2)
+        except (ValueError, OverflowError):
+            pass
+    return decimals
+
+
+def display_decimals(price, min_decimals):
+    """Enough display precision that rounding stays below ~0.1% of price — a
+    $1.09 EUR/USD price needs 3 dp, XAU keeps 2, BTC stays at 0. Mirrors the
+    scaling used by key_levels so snapshot key levels never round onto one
+    price for low-priced instruments."""
+    if not price or price <= 0:
+        return min_decimals
+    try:
+        import math
+        return min(max(min_decimals,
+                       -int(math.floor(math.log10(abs(price)))) + 3), 6)
+    except (ValueError, OverflowError):
+        return min_decimals
+
+
 def _collect_zones(snap):
     """Flatten FVG + OB zones into a unified list of structural zones.
     Each entry: (low, high, kind, side, timeframe). Not direction-filtered —
@@ -70,12 +100,16 @@ def _levels_for(snap, side, price, atr, decimals, tf=None):
 
     tf is the uploaded chart's detected timeframe ("" / None for the button
     flow). Intraday charts (5m/15m/30m/1h) cap target reach so a distant
-    higher-timeframe key level never becomes an intraday TP2/TP3; the cap and
-    ATR-ladder fallbacks only activate for those timeframes, leaving the 4H+
-    and button-flow paths byte-identical.
+    higher-timeframe key level never becomes an intraday TP2/TP3. When
+    structure/liquidity near price is sparse, missing target rungs are filled
+    with ATR-scaled steps so every tradable direction carries a full 3-target
+    ladder and a defined R:R — never an orphan TP3. Precision is raised from
+    ATR so offsets never round away for low-priced instruments (EUR/USD).
     """
     if atr is None or atr <= 0:
         return None, "ATR unavailable — structural levels cannot be computed."
+
+    round_dec = _round_decimals(price, atr, decimals)
 
     intraday = (tf or "").lower() in ("5m", "15m", "30m", "1h")
     max_tp_dist = 2.5 * atr if intraday else None
@@ -89,7 +123,7 @@ def _levels_for(snap, side, price, atr, decimals, tf=None):
 
     if e_lo is None:
         # market entry at current price
-        e_lo = e_hi = _round(price, decimals)
+        e_lo = e_hi = _round(price, round_dec)
         e_kind = "market"
         entry_note = "no demand/supply zone within ATR — market entry"
     elif e_kind != "market":
@@ -100,11 +134,11 @@ def _levels_for(snap, side, price, atr, decimals, tf=None):
         dist = abs(price - near_edge)
         pct = (dist / price * 100) if price else 0.0
         entry_note = ("pullback entry — price must retrace %s (%s%%) into "
-                      "this %s zone" % (_round(dist, decimals),
+                      "this %s zone" % (_round(dist, round_dec),
                                         round(pct, 2), e_kind))
 
     if side == "buy":
-        entry_low, entry_high = _round(e_lo, decimals), _round(e_hi, decimals)
+        entry_low, entry_high = _round(e_lo, round_dec), _round(e_hi, round_dec)
 
         # ── SL: structural stop below the entry zone ────────────────────────
         below_entry = [p for p in key_prices if p < entry_low - 0.05 * atr]
@@ -113,17 +147,19 @@ def _levels_for(snap, side, price, atr, decimals, tf=None):
             sl = struct_sl - 0.05 * atr   # small buffer below structure
         else:
             sl = entry_low - 0.65 * atr
-        sl = _round(sl, decimals)
+        sl = _round(sl, round_dec)
 
         # ── Invalidation: key level below SL ────────────────────────────────
         below_sl = [p for p in key_prices if p < sl]
-        inv = _round(max(below_sl) if below_sl else (sl - 0.45 * atr), decimals)
+        inv = _round(max(below_sl) if below_sl else (sl - 0.45 * atr), round_dec)
 
         # ── Targets: liquidity / key levels above, then ATR extension ───────
         # Intraday caps candidate reach so a distant HTF level (e.g. a weekly
         # high 6,500-pt above a 30m BTC entry) never becomes an intraday
-        # TP2/TP3, and fills the ladder with ATR steps when near structure is
-        # sparse so intraday always gets a realistic 3-rung target set.
+        # TP2/TP3. When structure/liquidity near price is sparse, missing rungs
+        # are filled with ATR steps (any timeframe) so a tradable direction
+        # always carries a full 3-target ladder and a defined R:R — never an
+        # orphan TP3 with no reachable TP1/TP2.
         candidates = [p for p in key_prices if p > entry_high and
                       (max_tp_dist is None or p - entry_high < max_tp_dist)]
         if liq_above and liq_above > entry_high and \
@@ -135,22 +171,21 @@ def _levels_for(snap, side, price, atr, decimals, tf=None):
             rest = [p for p in candidates if p > first]
             if rest:
                 tps.append(min(rest))
-        if intraday:
-            if not tps:
-                tps = [_round(entry_high + 1.2 * atr, decimals),
-                       _round(entry_high + 2.0 * atr, decimals)]
-            elif len(tps) == 1:
-                tps.append(_round(min(tps[0] + atr,
-                                      entry_high + 2.5 * atr), decimals))
-        tp1 = _round(tps[0], decimals) if tps else None
-        tp2 = _round(tps[1], decimals) if len(tps) > 1 else None
-        tp3 = _round(entry_high + 2.5 * atr, decimals)
+        if not tps:
+            tps = [_round(entry_high + 1.2 * atr, round_dec),
+                   _round(entry_high + 2.0 * atr, round_dec)]
+        elif len(tps) == 1:
+            tps.append(_round(min(tps[0] + atr,
+                                  entry_high + 2.5 * atr), round_dec))
+        tp1 = _round(tps[0], round_dec) if tps else None
+        tp2 = _round(tps[1], round_dec) if len(tps) > 1 else None
+        tp3 = _round(entry_high + 2.5 * atr, round_dec)
         highest = tp2 or tp1
         if tp3 and highest and tp3 <= highest:
-            tp3 = _round(highest + atr, decimals)
+            tp3 = _round(highest + atr, round_dec)
 
     else:  # sell — mirror
-        entry_low, entry_high = _round(e_lo, decimals), _round(e_hi, decimals)
+        entry_low, entry_high = _round(e_lo, round_dec), _round(e_hi, round_dec)
 
         # ── SL: structural stop above the entry zone ────────────────────────
         above_entry = [p for p in key_prices if p > entry_high + 0.05 * atr]
@@ -159,16 +194,18 @@ def _levels_for(snap, side, price, atr, decimals, tf=None):
             sl = struct_sl + 0.05 * atr
         else:
             sl = entry_high + 0.65 * atr
-        sl = _round(sl, decimals)
+        sl = _round(sl, round_dec)
 
         # ── Invalidation: key level above SL ────────────────────────────────
         above_sl = [p for p in key_prices if p > sl]
-        inv = _round(min(above_sl) if above_sl else (sl + 0.45 * atr), decimals)
+        inv = _round(min(above_sl) if above_sl else (sl + 0.45 * atr), round_dec)
 
         # ── Targets: liquidity / key levels below, then ATR extension ───────
         # Intraday caps candidate reach (no distant HTF level as an intraday
-        # TP2/TP3) and fills the ladder with ATR steps when near structure is
-        # sparse so intraday always gets a realistic 3-rung target set.
+        # TP2/TP3). When structure/liquidity near price is sparse, missing rungs
+        # are filled with ATR steps (any timeframe) so a tradable direction
+        # always carries a full 3-target ladder and a defined R:R — never an
+        # orphan TP3 with no reachable TP1/TP2.
         candidates = [p for p in key_prices if p < entry_low and
                       (max_tp_dist is None or entry_low - p < max_tp_dist)]
         if liq_below and liq_below < entry_low and \
@@ -180,19 +217,18 @@ def _levels_for(snap, side, price, atr, decimals, tf=None):
             rest = [p for p in candidates if p < first]
             if rest:
                 tps.append(max(rest))
-        if intraday:
-            if not tps:
-                tps = [_round(entry_low - 1.2 * atr, decimals),
-                       _round(entry_low - 2.0 * atr, decimals)]
-            elif len(tps) == 1:
-                tps.append(_round(max(tps[0] - atr,
-                                      entry_low - 2.5 * atr), decimals))
-        tp1 = _round(tps[0], decimals) if tps else None
-        tp2 = _round(tps[1], decimals) if len(tps) > 1 else None
-        tp3 = _round(entry_low - 2.5 * atr, decimals)
+        if not tps:
+            tps = [_round(entry_low - 1.2 * atr, round_dec),
+                   _round(entry_low - 2.0 * atr, round_dec)]
+        elif len(tps) == 1:
+            tps.append(_round(max(tps[0] - atr,
+                                  entry_low - 2.5 * atr), round_dec))
+        tp1 = _round(tps[0], round_dec) if tps else None
+        tp2 = _round(tps[1], round_dec) if len(tps) > 1 else None
+        tp3 = _round(entry_low - 2.5 * atr, round_dec)
         lowest = tp2 or tp1
         if tp3 and lowest and tp3 >= lowest:
-            tp3 = _round(lowest - atr, decimals)
+            tp3 = _round(lowest - atr, round_dec)
 
     # ── R:R ────────────────────────────────────────────────────────────────
     risk = abs(entry_high - sl)

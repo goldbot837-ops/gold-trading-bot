@@ -23,7 +23,9 @@ from .scoring import score_signal
 from .snapshot import build_indicator_snapshot, _compact_for_prompt, \
     merge_chart_context
 from .board import compute_board, board_for_prompt
+from .board_levels import display_decimals
 from .trade_engine import analyze_signal
+from .validate_levels import validate_levels
 
 log = logging.getLogger("advanced.pipeline")
 
@@ -61,11 +63,62 @@ def _merge_board(signal, board):
         signal["wait_reason"] = None
 
     # Board says TRADE but levels unavailable (e.g. no ATR) → align bias,
-    # let the LLM's levels stand.
+    # let the LLM's levels stand — but only after they survive the validation
+    # layer. The board could not build structural levels, so the LLM levels are
+    # the only levels available; sanitize or drop them rather than letting a
+    # hallucinated price, a crossed stop, or an off-market target reach the
+    # signal. Without an entry zone there is nothing to validate (no-op).
     elif verdict == "TRADE" and direction:
         signal["verdict"] = "TRADE"
         signal["bias"] = "long" if direction == "buy" else "short"
         signal["wait_reason"] = None
+
+        _ez = signal.get("entry_zone")
+        _lp = board.get("live_price")
+        if (_ez and _ez.get("low") is not None and _ez.get("high") is not None
+                and _lp):
+            _side = "buy" if direction == "buy" else "sell"
+            _llm_levels = {
+                "entry_zone": {"low": _ez["low"], "high": _ez["high"]},
+                "entry_kind": "market",
+                "entry_note": "",
+                "stop_loss": signal.get("stop_loss"),
+                "invalidation": signal.get("invalidation"),
+                "target_1": signal.get("target_1"),
+                "target_2": signal.get("target_2"),
+                "target_3": signal.get("target_3"),
+                "reward_risk": signal.get("reward_risk"),
+            }
+            _dec = display_decimals(_lp, 2)
+            _fixed, _issues = validate_levels(
+                _llm_levels, side=_side, price=_lp,
+                atr=board.get("atr"), decimals=_dec,
+                tf=board.get("chart_timeframe"))
+            if _fixed:
+                _fz = _fixed.get("entry_zone") or {}
+                signal["entry_zone"] = _fz or None
+                signal["stop_loss"] = _fixed.get("stop_loss")
+                signal["invalidation"] = _fixed.get("invalidation")
+                signal["target_1"] = _fixed.get("target_1")
+                signal["target_2"] = _fixed.get("target_2")
+                signal["target_3"] = _fixed.get("target_3")
+                signal["reward_risk"] = _fixed.get("reward_risk")
+            else:
+                # Irrecoverably bad levels (price-scale hallucination, ...) —
+                # the board's structural path already failed, and these are the
+                # only remaining levels. Without actionable levels a TRADE is
+                # not usable, so downgrade to WAIT and say why.
+                signal["verdict"] = "WAIT"
+                signal["bias"] = "neutral"
+                signal["entry_zone"] = None
+                signal["stop_loss"] = None
+                signal["invalidation"] = None
+                signal["target_1"] = signal["target_2"] = signal["target_3"] = None
+                signal["reward_risk"] = None
+                signal["wait_reason"] = (
+                    "Levels rejected by validation layer: " +
+                    "; ".join(_issues) if _issues else
+                    "Levels rejected by validation layer.")
 
     # Board says WAIT → downgrade any directional LLM call, which would be
     # fabricated confluence (the code could not build a defensible signal).
@@ -363,6 +416,17 @@ def run_analysis(*, instrument="XAU/USD", vision_summary=None,
         return error_envelope(e,
                               partial={"stage": "market_data",
                                        "instrument": instrument_label})
+
+    # 1b. Price-appropriate display precision. Low-priced instruments
+    # (EUR/USD ~1.09, GBP/USD ~1.28) keep the 2-dp config default but need
+    # more precision for key levels and ATR-scaled levels, otherwise every
+    # level rounds onto the same price and the signal collapses. Derived from
+    # the live price so it tracks the actual market, not a hard-coded value.
+    try:
+        _price_now = float((frames.get("1h") or frames.get("4h"))["Close"].iloc[-1])
+    except Exception:
+        _price_now = quote or 0.0
+    decimals = display_decimals(_price_now, decimals)
 
     # 2. Deterministic indicator snapshot.
     try:

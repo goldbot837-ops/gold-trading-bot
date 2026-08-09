@@ -34,6 +34,7 @@ neutral / unavailable result so the board is always visible.
 import math
 
 from .board_levels import MIN_RR, RR_EXTREME, _levels_for, _round
+from .validate_levels import validate_levels
 
 # ── Evidence weights ──────────────────────────────────────────────────────────
 _W = {
@@ -363,17 +364,30 @@ def compute_board(snap, *, instrument="XAU/USD", quote=None,
         levels_dict, levels_err = _levels_for(snap, side, price, atr, decimals,
                                               tf=chart_tf or None)
         if levels_dict:
-            entry_zone = levels_dict["entry_zone"]
-            stop_loss = levels_dict["stop_loss"]
-            invalidation = levels_dict["invalidation"]
-            tp1 = levels_dict["target_1"]
-            tp2 = levels_dict["target_2"]
-            tp3 = levels_dict["target_3"]
-            rr_str = levels_dict["reward_risk"]
-            rr_val = levels_dict["rr_value"]
-            rr_ok = levels_dict["rr_ok"]
-            entry_kind = levels_dict["entry_kind"]
-            entry_note = levels_dict["entry_note"]
+            # ── Validate & sanitize levels before they reach the board ──────
+            levels_dict, val_issues = validate_levels(
+                levels_dict, side=side, price=price, atr=atr,
+                decimals=decimals, tf=chart_tf or None)
+            if levels_dict:
+                entry_zone = levels_dict["entry_zone"]
+                stop_loss = levels_dict["stop_loss"]
+                invalidation = levels_dict["invalidation"]
+                tp1 = levels_dict["target_1"]
+                tp2 = levels_dict["target_2"]
+                tp3 = levels_dict["target_3"]
+                rr_str = levels_dict["reward_risk"]
+                rr_val = levels_dict["rr_value"]
+                rr_ok = levels_dict["rr_ok"]
+                entry_kind = levels_dict["entry_kind"]
+                entry_note = levels_dict["entry_note"]
+                warnings.extend(val_issues)
+            else:
+                # Validation found irrecoverable issues (e.g. price-scale
+                # mismatch) — report the honest reason and drop the levels.
+                levels_dict = None
+                levels_err = ("Levels rejected by validation layer: " +
+                              "; ".join(val_issues) if val_issues else
+                              "Levels rejected by validation layer.")
 
     # ── Penalties ───────────────────────────────────────────────────────────
     penalties = []
@@ -450,6 +464,8 @@ def compute_board(snap, *, instrument="XAU/USD", quote=None,
     return {
         "instrument": instrument,
         "live_price": _round(price, decimals),
+        "atr": atr,
+        "chart_timeframe": chart_tf or None,
         "price_status": data_status,
         "timeframe": timeframe,
         "ist_time": snap.get("ist_time"),
@@ -493,6 +509,8 @@ def _neutral_board(reason, snap, instrument, quote, decimals=2):
     return {
         "instrument": instrument,
         "live_price": _round(snap.get("live_price"), decimals),
+        "atr": None,
+        "chart_timeframe": None,
         "price_status": _data_status(snap, quote),
         "timeframe": "no timeframe data",
         "ist_time": snap.get("ist_time"),

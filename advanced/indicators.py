@@ -224,30 +224,54 @@ def recent_session_range(df, session="ASIAN", tz_offset=0):
 def key_levels(df, num=6):
     """Simple clustering of recent swing highs/lows into horizontal levels —
     the classic S&R zones the PDF knowledge base emphasizes. Returns levels
-    sorted by touch-count then recency, each {price, kind, touches}."""
+    sorted by touch-count then recency, each {price, touches}.
+
+    Bucket width and merge distance scale with the swing-price axis, so a
+    $1.09 EUR/USD level and a $24,500 NIFTY level both cluster at their own
+    natural granularity. (The old whole-dollar bucket collapsed every sub-$10
+    market's swings onto the ~1.0 axis, emitting nonsense levels like $0.29 for
+    EUR/USD and breaking S/R evidence, liquidity, SL-on-structure and the whole
+    target ladder for forex instruments.)
+    """
     hi_idx, lo_idx = swing_pivots(df, window=2)
     highs = [float(df["High"].iloc[i]) for i in hi_idx]
     lows = [float(df["Low"].iloc[i]) for i in lo_idx]
     if not highs and not lows:
         return []
-    # Quantize to 1.0 (gold ticks in cents) and cluster.
+    prices = highs + lows
+    span = max(prices) - min(prices)
+    # Natural bucket: two significant figures of the swing range (0.001 for a
+    # ~0.02 EUR/USD range, 1.0 for a ~35-pt gold range, 100 for a ~7k BTC
+    # range), never finer than ~0.01% of the price axis so micro-noise cannot
+    # mint spurious levels.
+    magnitude = max(abs(p) for p in prices) or 1.0
+    if span > 0:
+        bucket = 10 ** (np.floor(np.log10(span)) - 1)
+    else:
+        bucket = magnitude * 0.001
+    bucket = max(bucket, magnitude * 0.0001)
+    merge_dist = 1.5 * bucket
+    dp = int(max(0, -np.floor(np.log10(bucket)))) if bucket > 0 else 2
+
     def cluster(prices):
         from collections import defaultdict
         buckets = defaultdict(list)
         for p in prices:
-            buckets[round(p, 0)].append(p)
+            buckets[round(p / bucket)].append(p)
         out = []
-        for key, items in buckets.items():
-            out.append({"price": round(float(np.mean(items)), 2), "touches": len(items)})
+        for items in buckets.values():
+            out.append({"price": round(float(np.mean(items)), dp),
+                        "touches": len(items)})
         return out
+
     level_list = cluster(highs) + cluster(lows)
-    # de-dupe near-equal levels
+    # de-dupe near-equal levels (merge distance scaled with the price axis)
     level_list.sort(key=lambda x: x["price"])
     merged = []
     for lv in level_list:
-        if merged and abs(merged[-1]["price"] - lv["price"]) < 1.5:
+        if merged and abs(merged[-1]["price"] - lv["price"]) < merge_dist:
             merged[-1]["touches"] += lv["touches"]
-            merged[-1]["price"] = round((merged[-1]["price"] + lv["price"]) / 2, 2)
+            merged[-1]["price"] = round((merged[-1]["price"] + lv["price"]) / 2, dp)
         else:
             merged.append(dict(lv))
     merged.sort(key=lambda x: (-x["touches"]))
