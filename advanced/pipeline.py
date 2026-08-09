@@ -17,7 +17,8 @@ from datetime import datetime, timezone
 
 from . import journal
 from .errors import AdvError, ConfigError, MarketDataError, error_envelope
-from .market import market_context, resolve_instrument, supported_instruments
+from .market import market_context, resolve_instrument, supported_instruments, \
+    get_live_price
 from .scoring import score_signal
 from .snapshot import build_indicator_snapshot, _compact_for_prompt, \
     merge_chart_context
@@ -90,6 +91,78 @@ def _merge_board(signal, board):
 
 
 # ─────────────────────────────────────────────────────────────────────────────
+#  Chart price → instrument inference
+# ─────────────────────────────────────────────────────────────────────────────
+# When the uploaded chart's instrument cannot be identified by vision, we infer
+# it from the chart's visible price scale. Each supported instrument has a
+# typical price range; a chart price that uniquely matches one range names that
+# instrument. When ranges overlap (e.g. NIFTY ~24,000 and NAS100 ~20,000), we
+# disambiguate by comparing the chart price to each candidate's LIVE market
+# price — the closest match wins. This is "stronger evidence" resolution: we
+# never silently fall back to the selected dropdown instrument when a chart is
+# uploaded, because that would mix two markets into one signal.
+_CHART_PRICE_RANGES = {
+    "XAU/USD": (1800, 5500),
+    "XAG/USD": (15, 60),
+    "BTC/USD": (30000, 200000),
+    "ETH/USD": (1500, 8000),
+    "NIFTY": (18000, 32000),
+    "US30": (30000, 60000),
+    "US500": (4000, 8000),
+    "NAS100": (12000, 30000),
+    "SENSEX": (60000, 120000),
+    "EUR/USD": (0.7, 1.5),
+    "GBP/USD": (0.8, 1.7),
+    "USD/JPY": (100, 200),
+    "USD/INR": (60, 110),
+}
+
+
+def _infer_instrument_from_chart(chart_price):
+    """Infer the chart's instrument from its visible price scale.
+
+    Returns the canonical instrument key when the price uniquely matches one
+    supported instrument's typical range, or the closest live-price match when
+    multiple ranges overlap. Returns None only when no supported instrument's
+    range plausibly contains the chart price — the caller must then BLOCK
+    rather than fall back to the selected instrument.
+    """
+    if not chart_price or chart_price <= 0:
+        return None
+
+    candidates = [k for k, (lo, hi) in _CHART_PRICE_RANGES.items()
+                  if lo <= chart_price <= hi]
+
+    if len(candidates) == 0:
+        return None
+
+    # Confirm (or disambiguate) candidates against their live market price.
+    # An intraday chart is typically within 1-2% of the live price.  For a
+    # unique match the live price confirms the identification; for multiple
+    # overlaps it picks the closest match.
+    best_key, best_div = None, float('inf')
+    for key in candidates:
+        try:
+            quote = get_live_price(key)
+            live = quote.get("price", 0) if quote else 0
+            if live > 0:
+                div = abs(live - chart_price) / chart_price
+                if div < best_div:
+                    best_div = div
+                    best_key = key
+        except Exception:
+            continue
+
+    # Require the best match to be within 15% to avoid a false identification.
+    # This threshold is tight enough to reject SOL/USDT ~185 being mis-mapped
+    # to USD/JPY (live ~150, divergence ~23%).
+    if best_key and best_div < 0.15:
+        return best_key
+
+    return None
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 #  Main pipeline
 # ─────────────────────────────────────────────────────────────────────────────
 
@@ -146,15 +219,14 @@ def run_analysis(*, instrument="XAU/USD", vision_summary=None,
     # override a detected chart instrument, or market data from two different
     # instruments would be mixed into one signal.
     #
-    # SOFT FALLBACK: when the chart's instrument is NOT reliably identified
-    # (UNKNOWN / unsupported / absent ticker) but the uploaded chart is still
-    # clearly analyzable (a usable price + chart context was read from it),
-    # we analyze the visible chart context and mark the instrument as
-    # uncertain — we never hard-reject a readable chart just because the
-    # ticker read was imperfect, and we never silently claim the chart is the
-    # selected instrument.  The chart stays PRIMARY; the selected instrument's
-    # live bars only fill the cross-check the chart cannot show (ATR/RSI/EMA),
-    # and the result is clearly labelled UNCERTAIN.
+    # HARD ISOLATION: when the chart's instrument is NOT reliably identified
+    # (UNKNOWN / unsupported / absent ticker) but the chart is readable, we try
+    # to resolve it from the chart's visible price scale (`_infer_instrument_
+    # _from_chart`). If the price uniquely names a supported instrument, that
+    # instrument drives ALL market data. If the price cannot be matched, we
+    # BLOCK — we never fall back to the selected dropdown instrument, because
+    # that would mix the chart's market with a different market's live data
+    # (ATR/RSI/EMA/FVG/liquidity) into one signal.
     detected_td = None
     chart_instrument_uncertain = False
     _supported = ", ".join(sorted(supported_instruments()))
@@ -176,14 +248,33 @@ def run_analysis(*, instrument="XAU/USD", vision_summary=None,
             detected_td = resolve_instrument(vision_instrument)["td"]
         except MarketDataError:
             # Vision detected a specific instrument label that isn't in the
-            # supported registry (e.g. SOL/USDT, AAPL). When the chart is
-            # analyzable, proceed on the visible chart context and mark the
-            # instrument as detected/unsupported instead of rejecting the
-            # upload — a chart is analyzed for what it shows, not rejected
-            # because its market has no live provider.
+            # supported registry (e.g. SOL/USDT, AAPL). Try to infer the
+            # chart's actual supported instrument from its price scale —
+            # never fall back to the selected instrument.
             if chart_readable:
-                chart_instrument_uncertain = True
-                detected_label = vision_instrument
+                chart_price = (chart_ctx or {}).get("price")
+                inferred = _infer_instrument_from_chart(chart_price)
+                if inferred:
+                    detected_td = resolve_instrument(inferred)["td"]
+                    chart_instrument_uncertain = True
+                    detected_label = vision_instrument
+                else:
+                    return error_envelope(
+                        AdvError(
+                            "Chart screenshot shows %s, which is not a "
+                            "supported Advanced Analyzing instrument, and "
+                            "the chart price could not be matched to a "
+                            "supported instrument (%s). Supported "
+                            "instruments: %s."
+                            % (vision_instrument,
+                               (str(chart_price) if chart_price
+                                else "no readable price"), _supported),
+                            code="unsupported_instrument",
+                            details={"detected": vision_instrument,
+                                     "chart_price": chart_price}),
+                        partial={"stage": "instrument",
+                                 "detected": vision_instrument,
+                                 "selected": instrument})
             else:
                 return error_envelope(
                     AdvError(
@@ -200,11 +291,28 @@ def run_analysis(*, instrument="XAU/USD", vision_summary=None,
     elif vision_summary:
         if chart_readable:
             # Chart is clearly analyzable but its ticker could not be read.
-            # Proceed on the visible chart context and mark the instrument as
-            # uncertain — DO NOT reject the analysis and DO NOT silently
-            # claim the selected instrument.
-            chart_instrument_uncertain = True
-            detected_label = None
+            # Infer the instrument from the chart's price scale — DO NOT
+            # reject and DO NOT silently claim the selected instrument.
+            chart_price = (chart_ctx or {}).get("price")
+            inferred = _infer_instrument_from_chart(chart_price)
+            if inferred:
+                detected_td = resolve_instrument(inferred)["td"]
+                chart_instrument_uncertain = True
+                detected_label = None
+            else:
+                return error_envelope(
+                    AdvError(
+                        "The uploaded chart's instrument could not be "
+                        "identified from its ticker or price scale%s. "
+                        "Re-upload a sharper chart that clearly shows its "
+                        "ticker/axis label, or remove the screenshot and "
+                        "run analysis on the selected instrument."
+                        % ((" (chart price: %s)" % chart_price)
+                           if chart_price else ""),
+                        code="unidentified_chart_instrument",
+                        details={"selected": instrument,
+                                 "chart_price": chart_price}),
+                    partial={"stage": "instrument"})
         else:
             return error_envelope(
                 AdvError(
@@ -224,13 +332,15 @@ def run_analysis(*, instrument="XAU/USD", vision_summary=None,
     decimals = inst["decimals"]
     instrument_label = inst["label"]
 
-    # When the chart instrument is uncertain/unsupported, the board and signal
-    # must say so — the analysis is built from the uploaded chart and is not
-    # confirmed to be the selected market.
+    # When the chart instrument was inferred (vision could not confirm it),
+    # the board and signal must say so — the market is resolved from the
+    # chart's price scale, not confirmed by the chart's ticker.
     if chart_instrument_uncertain:
-        instrument_label = ("%s (unsupported — chart analysis)" % detected_label
-                            if detected_label
-                            else "%s (uncertain)" % instrument_label)
+        if detected_label:
+            instrument_label = "%s (inferred — vision saw %s)" % (
+                inst["label"], detected_label)
+        else:
+            instrument_label = "%s (inferred)" % inst["label"]
 
     # 1. Market context (4h/1h non-negotiable; 1d/5m best-effort).
     try:
@@ -314,6 +424,52 @@ def run_analysis(*, instrument="XAU/USD", vision_summary=None,
         board.setdefault("data_sources", {})["live_cross_check"] = (
             "from %s" % inst["label"])
 
+    # ── Hard level sanity (data-isolation guard) ─────────────────────────────
+    # When a chart is uploaded, the board must live in the SAME market as the
+    # chart. Two independent guards block a mixed-market signal:
+    #
+    #  (a) chart-vs-live divergence: the resolved instrument's live price must
+    #      be close to the chart price. If they diverge by more than 25%, the
+    #      resolved instrument is NOT the chart's market — its ATR/RSI/EMA
+    #      would be wrong-market data even though the chart price is primary.
+    #  (b) level price-scale: every board level (entry, SL, invalidation,
+    #      TP1/2/3) must be within 50% of the chart price — otherwise two
+    #      price scales were mixed into one board.
+    if board and chart_meta and chart_meta.get("divergence_pct") is not None:
+        if chart_meta["divergence_pct"] > 25.0:
+            return error_envelope(
+                AdvError(
+                    "Data-isolation guard: the chart price (%s) diverges from "
+                    "the %s live price by %.1f%% — the chart and the market "
+                    "data used are different instruments. Signal blocked."
+                    % (chart_meta["chart_price"], instrument_label,
+                       chart_meta["divergence_pct"]),
+                    code="instrument_mismatch"),
+                partial=partial)
+    if board and chart_ctx and chart_ctx.get("usable") and chart_ctx.get("price"):
+        _cp = chart_ctx["price"]
+        if _cp > 0:
+            _level_fields = [
+                ("entry_low", (board.get("entry_zone") or {}).get("low")),
+                ("entry_high", (board.get("entry_zone") or {}).get("high")),
+                ("stop_loss", board.get("stop_loss")),
+                ("invalidation", board.get("invalidation")),
+                ("target_1", board.get("target_1")),
+                ("target_2", board.get("target_2")),
+                ("target_3", board.get("target_3")),
+            ]
+            for _fname, _fval in _level_fields:
+                if _fval is not None and abs(_fval - _cp) / _cp > 0.5:
+                    return error_envelope(
+                        AdvError(
+                            "Data-isolation guard: board %s (%s) is more than "
+                            "50%% away from the chart price (%s) — the board "
+                            "was built from a different market than the chart. "
+                            "Signal blocked."
+                            % (_fname, _fval, _cp),
+                            code="level_mismatch"),
+                        partial=partial)
+
     # 4. Groq TRADE reasoning (vision findings folded in as secondary input).
     try:
         signal = analyze_signal(
@@ -393,16 +549,15 @@ def run_analysis(*, instrument="XAU/USD", vision_summary=None,
             % (chart_meta["chart_price"], instrument_label,
                chart_meta["divergence_pct"]))
 
-    # An unconfirmed chart instrument is a material caveat: the analysis is
-    # chart-driven but the market is not certain, so say so plainly.
+    # An inferred chart instrument is a material caveat: the analysis is
+    # chart-driven and the market was resolved from the chart's price scale,
+    # not confirmed by the chart's ticker — say so plainly.
     if chart_instrument_uncertain:
         warnings = list(warnings or [])
         warnings.append(
-            "The uploaded chart's instrument could not be reliably "
-            "identified — this signal is built from the uploaded chart "
-            "context and the instrument is marked UNCERTAIN. Live "
-            "cross-check data (ATR/RSI/EMA) is from %s and may not match "
-            "the chart's market." % inst["label"])
+            "The uploaded chart's instrument was inferred from the chart's "
+            "price scale (not confirmed by the chart's ticker). All market "
+            "data and trade levels are from %s." % inst["label"])
 
     out = {
         "ok": True,
