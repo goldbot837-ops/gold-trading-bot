@@ -251,6 +251,16 @@ def _validate_signal(sig):
         elif not isinstance(sig.get(field), (int, float)):
             raise TradeEngineError(f"TRADE signal missing numeric {field}.",
                                    details={"signal": sig})
+    # target_2/target_3 are optional in the produce_signal schema but must be
+    # numeric when present. A dict/object here (an LLM emitting {} for a number
+    # field) would flow into the validation layer and crash its arithmetic, so
+    # reject it at the source exactly like the required numeric fields above.
+    for field in ("target_2", "target_3"):
+        val = sig.get(field)
+        if val is not None and not isinstance(val, (int, float)):
+            raise TradeEngineError(
+                f"TRADE signal non-numeric {field} (got {type(val).__name__}).",
+                details={"signal": sig})
     if not (sig.get("assessment") or "").strip():
         raise TradeEngineError("TRADE signal missing assessment.",
                                details={"signal": sig})

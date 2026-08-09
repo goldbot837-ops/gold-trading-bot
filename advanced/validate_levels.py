@@ -84,12 +84,10 @@ def validate_levels(levels, *, side, price, atr, decimals, tf=None):
         return levels, []
     if not side or side not in ("buy", "sell"):
         return levels, []
-    if not price or price <= 0 or not atr or atr <= 0:
-        return levels, []
 
     issues = []
     L = dict(levels)  # shallow copy; we mutate level values only
-    ez = dict(L.get("entry_zone") or {})
+    ez = L.get("entry_zone") if isinstance(L.get("entry_zone"), dict) else {}
     entry_low = ez.get("low")
     entry_high = ez.get("high")
     sl = L.get("stop_loss")
@@ -97,6 +95,26 @@ def validate_levels(levels, *, side, price, atr, decimals, tf=None):
     t1 = L.get("target_1")
     t2 = L.get("target_2")
     t3 = L.get("target_3")
+
+    # ── 0. Type sanity ─────────────────────────────────────────────────────
+    # Every level must be numeric (int/float) or None. A dict/object where a
+    # price is expected (an LLM emitted an object for a number field) can never
+    # be a valid level — it would poison every arithmetic check below with a
+    # TypeError. Reject the whole levels set the same way as a price-scale
+    # hallucination so the caller reports WAIT instead of crashing. This runs
+    # before the ATR early-return on purpose: a non-numeric level is invalid
+    # even when there is no ATR to judge volatility against.
+    _bad = [name for name, v in (
+        ("entry_low", entry_low), ("entry_high", entry_high),
+        ("stop_loss", sl), ("invalidation", inv),
+        ("target_1", t1), ("target_2", t2), ("target_3", t3),
+    ) if v is not None and not isinstance(v, (int, float))]
+    if _bad:
+        return None, ["Non-numeric level: " + "; ".join(_bad)]
+
+    if not price or price <= 0 or not atr or atr <= 0:
+        return levels, []
+
     intraday = (tf or "").lower() in ("5m", "15m", "30m", "1h")
     # ATR-aware rounding: the caller's decimals may be too coarse for the small
     # ATR-scaled offsets we apply during sanitization (e.g. 0.65×ATR for SL,

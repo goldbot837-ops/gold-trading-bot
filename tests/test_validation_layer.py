@@ -20,6 +20,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from advanced.validate_levels import validate_levels
 from advanced.board import compute_board
 from advanced.pipeline import _merge_board
+from advanced.errors import TradeEngineError
+from advanced.trade_engine import _validate_signal
 
 
 # ── Category A: validate_levels unit behaviour ───────────────────────────────
@@ -213,6 +215,68 @@ def test_atr_unavailable_is_noop():
     assert issues == []
 
 
+def test_non_numeric_level_rejected():
+    """A dict where a price is expected (LLM emitted an object for a number
+    field) is structurally invalid — the whole levels set is dropped instead of
+    crashing the arithmetic checks with a TypeError."""
+    levels = {
+        "entry_zone": {"low": 99.00, "high": 100.00},
+        "entry_kind": "market", "entry_note": "",
+        "stop_loss": 97.50, "invalidation": 96.00,
+        "target_1": 105.00, "target_2": {}, "target_3": 111.00,
+        "reward_risk": "1:2",
+    }
+    out, issues = validate_levels(levels, side="buy", price=100.0, atr=1.0,
+                                  decimals=2)
+    assert out is None
+    assert any("Non-numeric level" in i for i in issues)
+
+
+def test_non_numeric_level_rejected_even_without_atr():
+    """Type sanity is independent of ATR availability — a dict is rejected even
+    when there is no ATR to judge volatility against (the missing-ATR noop must
+    not smuggle a non-numeric level through)."""
+    levels = {
+        "entry_zone": {"low": 99.00, "high": 100.00},
+        "entry_kind": "market", "entry_note": "",
+        "stop_loss": 97.50, "invalidation": 96.00,
+        "target_1": 105.00, "target_2": {}, "target_3": 111.00,
+        "reward_risk": "1:2",
+    }
+    out, issues = validate_levels(levels, side="buy", price=100.0, atr=None,
+                                  decimals=2)
+    assert out is None
+    assert any("Non-numeric level" in i for i in issues)
+
+
+def _trade_signal_for_type_test(**kw):
+    signal = {
+        "verdict": "TRADE", "bias": "long",
+        "entry_zone": {"low": 99.0, "high": 100.0},
+        "stop_loss": 98.0, "invalidation": 97.0,
+        "target_1": 105.0, "target_2": 108.0, "target_3": 111.0,
+        "assessment": "balanced test assessment",
+    }
+    signal.update(kw)
+    return signal
+
+
+def test_trade_signal_rejects_non_numeric_optional_targets():
+    for field in ("target_2", "target_3"):
+        try:
+            _validate_signal(_trade_signal_for_type_test(**{field: {}}))
+        except TradeEngineError as exc:
+            assert f"non-numeric {field}" in str(exc)
+        else:
+            raise AssertionError(f"{field} dict was not rejected")
+
+
+def test_trade_signal_accepts_numeric_or_none_optional_targets():
+    for value in (108.0, None):
+        signal = _trade_signal_for_type_test(target_2=value, target_3=value)
+        assert _validate_signal(signal) is signal
+
+
 # ── Category B: _merge_board LLM-levels path ─────────────────────────────────
 
 def _board(verdict="TRADE", direction="buy", **kw):
@@ -277,6 +341,22 @@ def test_merge_board_no_llm_entry_zone_noop():
     _merge_board(sig, board)
     assert sig["verdict"] == "TRADE"
     assert sig["bias"] == "long"
+
+
+def test_merge_board_dict_target_2_downgraded_to_wait():
+    """Regression: a dict target_2 from the LLM (empty {} for a number field)
+    used to crash validate_levels with a TypeError. It must now downgrade to
+    WAIT with the levels dropped — never a crash, never a non-numeric level in
+    the signal."""
+    board = _board()          # TRADE buy, but no structural levels
+    sig = _signal(target_2={}, target_3=None)
+    _merge_board(sig, board)
+    assert sig["verdict"] == "WAIT"
+    assert sig["bias"] == "neutral"
+    assert sig["target_1"] is None
+    assert sig["target_2"] is None
+    assert sig["target_3"] is None
+    assert "validation" in (sig.get("wait_reason") or "")
 
 
 def test_merge_board_board_levels_are_authoritative():
