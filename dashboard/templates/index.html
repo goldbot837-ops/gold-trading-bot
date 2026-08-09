@@ -4000,12 +4000,16 @@ function runAdvAnalysis(){
       .then(function(res){
         var d=res.data;
         var visionSummary=null, visionInstrument=null, visionChartData=null;
+        var _chartFailed=false;
         if(!d){
           advShowFatal("Empty or non-JSON response from /adv/vision (HTTP "+res.status+").");
+          _chartFailed=true;
         } else if(!res.ok_http){
           advShowErrors((d.errors&&d.errors.length)?d.errors:[{code:"http_"+res.status,message:"Vision request failed with HTTP "+res.status+".",details:{}}]);
+          _chartFailed=true;
         } else if(d.ok===false){
           advShowErrors(d.errors||[]);
+          _chartFailed=true;
         } else if(d.summary){
           advRenderVision(d.summary,d.model||null);
           visionSummary=d.summary;
@@ -4021,12 +4025,21 @@ function runAdvAnalysis(){
             var hasInst=Array.prototype.some.call(instSelect.options,function(o){return o.value===dropKey;});
             if(hasInst&&instSelect.value===instrument){ instSelect.value=dropKey; instrument=dropKey; }
           }
+        } else {
+          // Vision produced no usable summary — do NOT fall back to a live-data
+          // signal for the selected instrument.
+          advShowErrors([{code:"chart_unreadable",
+            message:"The uploaded chart could not be analyzed — no readable price, timeframe, or structure was extracted. Please upload a clearer chart."}]);
+          _chartFailed=true;
         }
+        // Only proceed with analysis if vision produced a usable result.
+        // On failure: never generate a live-data signal for the dropdown instrument.
+        if(_chartFailed) return;
         doAnalyze(visionSummary,visionInstrument,visionChartData);
       })
       .catch(function(){
         advShowFatal("Could not reach /adv/vision — the chart screenshot was not analyzed.");
-        doAnalyze(null,null);
+        advBoardUnavailable("The uploaded chart could not be analyzed. Please upload a clearer chart.");
       });
   } else {
     doAnalyze(null,null);

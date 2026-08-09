@@ -304,6 +304,26 @@ def run_analysis(*, instrument="XAU/USD", vision_summary=None,
             chart_ctx = parse_chart_context(vision_summary)
     chart_readable = bool(chart_ctx and chart_ctx.get("usable"))
 
+    # HARD ISOLATION: when a chart is uploaded but its context is unreadable
+    # (no price, no timeframe, no structure extracted), the chart CANNOT be
+    # the source of truth. Return a clear error instead of silently falling
+    # back to live data for the selected instrument — that would mix two
+    # markets into one signal.
+    if vision_summary and not chart_readable:
+        return error_envelope(
+            AdvError(
+                "The uploaded chart could not be analyzed — no readable "
+                "price, timeframe, or structure was extracted. The chart "
+                "must be the sole source of truth for the analysis; "
+                "falling back to the selected instrument would produce a "
+                "signal for the wrong market. Please upload a clearer "
+                "chart that clearly shows its ticker, price scale, and "
+                "candlestick pattern.",
+                code="chart_unreadable",
+                details={"selected": instrument,
+                         "vision_instrument": vision_instrument}),
+            partial={"stage": "chart_context"})
+
     if vision_instrument:
         try:
             detected_td = resolve_instrument(vision_instrument)["td"]
