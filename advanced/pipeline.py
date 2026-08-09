@@ -422,9 +422,10 @@ def run_analysis(*, instrument="XAU/USD", vision_summary=None,
     # level rounds onto the same price and the signal collapses. Derived from
     # the live price so it tracks the actual market, not a hard-coded value.
     try:
-        _price_now = float((frames.get("1h") or frames.get("4h"))["Close"].iloc[-1])
+        _h1 = ((frames.get("1h") or {}).get("df") or (frames.get("4h") or {}).get("df"))
+        _price_now = float(_h1["Close"].iloc[-1])
     except Exception:
-        _price_now = quote or 0.0
+        _price_now = (quote or {}).get("price") if isinstance(quote, dict) else (quote or 0.0)
     decimals = display_decimals(_price_now, decimals)
 
     # 2. Deterministic indicator snapshot.
