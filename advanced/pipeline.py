@@ -153,10 +153,12 @@ def _infer_instrument_from_chart(chart_price):
         except Exception:
             continue
 
-    # Require the best match to be within 15% to avoid a false identification.
-    # This threshold is tight enough to reject SOL/USDT ~185 being mis-mapped
-    # to USD/JPY (live ~150, divergence ~23%).
-    if best_key and best_div < 0.15:
+    # Require the best match to be within 10% to avoid a false identification.
+    # An intraday chart tracks its market within a few percent; anything
+    # further is either a stale screenshot or a different market.  A looser
+    # 15% threshold let SOL/USDT ~185 (not a supported instrument) slip
+    # through as USD/JPY — real USD/JPY was ~158, only ~15% from 185.
+    if best_key and best_div < 0.10:
         return best_key
 
     return None
