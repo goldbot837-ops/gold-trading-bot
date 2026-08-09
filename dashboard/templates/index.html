@@ -3765,11 +3765,26 @@ function advRenderSignal(sig){
   el.innerHTML=html;
 }
 
+var _ADV_OUTCOME_LABEL={hit_target:["TP Hit","bg"],hit_sl:["SL Hit","br"],
+  swept_reversed:["Swept & Reversed","bo"],waited_out:["Waited Out","bc"],
+  no_resolution:["No Resolution","bc"]};
+function advResolveButtons(num){
+  var dark="#06121a";
+  var btn=function(out,label,color,title){
+    return "<button title='"+title+"' onclick='resolveAdvSignal("+num+",\""+out+"\")' "+
+      "style='cursor:pointer;border:none;border-radius:3px;color:"+dark+";font-size:8px;font-weight:800;padding:2px 5px;margin-right:3px;background:"+color+"'>"+label+"</button>";
+  };
+  return btn("hit_target","TP","var(--green)","Target reached")+
+    btn("hit_sl","SL","var(--red)","Stop loss hit")+
+    btn("swept_reversed","Sweep","var(--gold)","Swept then reversed")+
+    btn("waited_out","Wait","var(--text3)","No move; WAIT was right")+
+    btn("no_resolution","None","var(--text3)","Still open / undecided");
+}
 function advRenderHistory(signals){
   var t=document.getElementById("adv-history-tbl"); if(!t) return;
   var empty=document.getElementById("adv-history-empty");
   var rows=signals||[];
-  var head="<tr><th>#</th><th>Instrument</th><th>Verdict</th><th>Bias</th><th>Price</th><th>Confidence</th><th>Time</th></tr>";
+  var head="<tr><th>#</th><th>Instrument</th><th>Verdict</th><th>Bias</th><th>Price</th><th>Confidence</th><th>Time</th><th>Outcome</th></tr>";
   if(!rows.length){
     t.innerHTML=head;
     if(empty)empty.style.display="block";
@@ -3788,15 +3803,42 @@ function advRenderHistory(signals){
     if(lp!=null) price="$"+lp;
     else if(s.entry_low!=null) price="$"+s.entry_low+(s.entry_high!=null&&s.entry_high!==s.entry_low?"&ndash;$"+s.entry_high:"");
     var inst=(payload&&payload.instrument)||"--";
+    // Outcome cell: resolved rows show a badge; unresolved rows get resolve
+    // buttons (the self-learning loop's entry point — see /adv/resolve).
+    var outCell;
+    if(s.outcome){
+      var o=_ADV_OUTCOME_LABEL[s.outcome]||[advEsc(s.outcome),"bc"];
+      outCell="<td><span class='bdg "+o[1]+"'>"+o[0]+"</span></td>";
+    }else{
+      outCell="<td style='white-space:nowrap'>"+advResolveButtons(s.signal_num)+"</td>";
+    }
     html+="<tr><td style='color:var(--text3)'>#"+s.signal_num+"</td>"+
       "<td style='white-space:nowrap'>"+advEsc(inst)+"</td>"+
       "<td><span class='bdg "+vBdg+"'>"+v+"</span></td>"+
       "<td><span class='bdg "+(b==="long"?"bg":b==="short"?"br":"bc")+"'>"+bTxt+"</span></td>"+
       "<td>"+price+"</td>"+
       "<td>"+(s.confidence_label?advEsc(s.confidence_label):"--")+(s.confidence_score!=null?" ("+s.confidence_score+")":"")+"</td>"+
-      "<td style='color:var(--text3);font-size:8px;white-space:nowrap'>"+(s.created_at?toIST(s.created_at):"--")+"</td></tr>";
+      "<td style='color:var(--text3);font-size:8px;white-space:nowrap'>"+(s.created_at?toIST(s.created_at):"--")+"</td>"+
+      outCell+"</tr>";
   });
   t.innerHTML=html;
+}
+
+function resolveAdvSignal(signalNum, outcome){
+  fetch("/adv/resolve",{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({signal_num:signalNum, outcome:outcome, notes:""})})
+    .then(function(r){return r.json()})
+    .then(function(d){
+      if(d&&d.ok===false){
+        advShowErrors((d.errors&&d.errors.length)?d.errors:[{code:"resolve_error",message:"Could not record outcome for #"+signalNum+".",details:{}}]);
+        return;
+      }
+      loadAdvHistory();
+      loadAdvStats("all",null);
+    })
+    .catch(function(){
+      advShowErrors([{code:"resolve_network",message:"Could not reach /adv/resolve — outcome for #"+signalNum+" not recorded.",details:{}}]);
+    });
 }
 
 function loadAdvHealth(){
@@ -3901,8 +3943,13 @@ function runAdvAnalysis(){
     var body={instrument:instrument, user_note:userNote||"",
       vision_summary:visionSummary||null, vision_instrument:visionInstrument||null,
       vision_chart_data:visionChartData||null};
-    fetch("/adv/analyze",{method:"POST",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify(body)})
+    // Client-side guard: a total LLM outage must not hang the panel for minutes.
+    // Race the fetch against a 120s timer so the user gets a clear timeout error.
+    Promise.race([
+      fetch("/adv/analyze",{method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify(body)}),
+      new Promise(function(_,rej){ setTimeout(function(){ rej(new Error("timeout")); }, 120000); })
+    ])
       .then(parseResp)
       .then(function(res){
         var d=res.data;
@@ -3933,7 +3980,12 @@ function runAdvAnalysis(){
         if(d.board) advRenderSignal(null);
         if(d.vision&&d.vision.summary) advRenderVision(d.vision.summary,(d.vision.model)||null);
       })
-      .catch(function(){
+      .catch(function(err){
+        if(err&&err.message==="timeout"){
+          advShowFatal("Analysis timed out after 120s. The LLM providers may be unavailable.");
+          advBoardUnavailable("Analysis timed out — the LLM providers may be unavailable.");
+          return;
+        }
         advShowFatal("Could not reach /adv/analyze — check that the dashboard server is running.");
         advBoardUnavailable("Dashboard server unreachable.");
       })

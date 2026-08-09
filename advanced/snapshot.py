@@ -141,6 +141,13 @@ def _compact_for_prompt(snap):
     src = ", ".join(f"{iv}={s}" for iv, s in sorted(snap["sources"].items()))
     lines.append(f"data sources: {src or 'none'}")
 
+    # When bar sources are COMEX futures (GC=F / SI=F) while the live tick is
+    # spot gold/silver, flag it in the LLM prompt so the narrative acknowledges
+    # the data-source discrepancy.
+    if any("COMEX futures" in str(v) for v in snap["sources"].values()):
+        lines.append("⚠ DATA NOTE: OHLC bars from COMEX futures, not spot. "
+                     "The futures-spot basis can differ from the live price.")
+
     st4 = snap["structure"]["4h"]
     st1 = snap["structure"]["1h"]
     lines.append(f"4H structure: {st4['regime'] if st4 else 'n/a'} "

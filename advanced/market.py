@@ -153,6 +153,11 @@ def _cache_key(interval, symbol=SYMBOL):
     return f"adv_td_cache_{symbol.replace('/', '_')}_{interval}"
 
 
+def _fail_key(interval, symbol=SYMBOL):
+    """Separate key for TD failure metadata so it never overwrites cached OHLC."""
+    return f"adv_td_fail_{symbol.replace('/', '_')}_{interval}"
+
+
 def _to_records(df):
     out = []
     for idx, row in df.iterrows():
@@ -180,18 +185,19 @@ def _from_records(records):
 
 
 def _cache_hit(interval, outputsize, symbol=SYMBOL):
+    """Return (df, source) for a fresh cache hit, else (None, None)."""
     try:
         cached = load_memory(_cache_key(interval, symbol), {}) or {}
     except Exception:
-        return None
+        return None, None
     at = _parse_iso(cached.get("cached_at"))
     if at and (_utcnow() - at).total_seconds() < CACHE_SECONDS:
         recs = cached.get("records", [])
         if len(recs) >= min(outputsize, 3):
             df = _from_records(recs)
             if not df.empty:
-                return df
-    return None
+                return df, cached.get("source") or "cache"
+    return None, None
 
 
 def _td_fetch(interval, outputsize, inst):
@@ -216,6 +222,16 @@ def _td_fetch(interval, outputsize, inst):
                               details={"interval": interval, "symbol": inst["label"]})
     if not isinstance(data, dict) or "values" not in data:
         msg = data.get("message", "no values") if isinstance(data, dict) else str(data)
+        # 401 from Twelve Data means the API key is invalid or expired — a
+        # permanent config error that should never be retried silently.
+        if isinstance(data, dict) and (
+            str(data.get("code")) == "401"
+            or "apikey parameter is incorrect" in str(data.get("message", "")).lower()
+        ):
+            raise ConfigError(
+                f"Twelve Data API key is invalid or expired: {msg}",
+                details={"interval": interval, "symbol": inst["label"],
+                          "status_code": getattr(resp, "status_code", None)})
         raise MarketDataError(f"Twelve Data {interval} rejected: {msg}",
                               details={"interval": interval, "symbol": inst["label"]})
     try:
@@ -281,13 +297,17 @@ def fetch_interval(interval="1h", outputsize=80, symbol=SYMBOL):
         raise MarketDataError(f"Unsupported interval: {interval!r}",
                               details={"interval": interval})
 
-    cached = _cache_hit(interval, outputsize, inst["td"])
+    cached, cached_source = _cache_hit(interval, outputsize, inst["td"])
     if cached is not None:
-        return cached, "cache"
+        return cached, cached_source
 
     key = _cache_key(interval, inst["td"])
+    # Cooldown/failure metadata lives on its own key (adv_td_fail_*) so a TD
+    # failure never overwrites the cached OHLC records on the data key, and a
+    # successful yfinance fallback never wipes the failure timestamp (B4/B5).
+    fail_key = _fail_key(interval, inst["td"])
     try:
-        last = load_memory(key, {}) or {}
+        last = load_memory(fail_key, {}) or {}
     except Exception:
         last = {}
     last_attempt = _parse_iso(last.get("last_td_attempt"))
@@ -299,12 +319,20 @@ def fetch_interval(interval="1h", outputsize=80, symbol=SYMBOL):
     if can_try_td:
         try:
             df, source = _td_fetch(interval, outputsize, inst)
+            # Success clears the failure marker so the next 401/429 is
+            # diagnosed fresh; the timestamp still enforces the 60s cooldown.
+            try:
+                save_memory(fail_key, {
+                    "last_td_attempt": _iso(), "last_td_error": None,
+                })
+            except Exception:
+                pass
         except (MarketDataError, ConfigError) as e:
             df, source = None, None
             td_failed = True
             td_reason = getattr(e, "message", str(e))
             try:
-                save_memory(key, {
+                save_memory(fail_key, {
                     "last_td_attempt": _iso(), "last_td_error": td_reason,
                 })
             except Exception:
@@ -314,6 +342,11 @@ def fetch_interval(interval="1h", outputsize=80, symbol=SYMBOL):
         yf_period, yf_interval = _YF_CFG[interval]
         try:
             df, source = _yf_fetch(interval, yf_period, yf_interval, inst)
+            # Surface the spot-vs-futures discrepancy for instruments where
+            # yfinance delivers futures (GC=F, SI=F) while the live tick is
+            # spot — only a label change, no data or logic impact.
+            if source == "yfinance" and inst["yf"].endswith("=F"):
+                source = f"yfinance ({inst['yf']}, COMEX futures)"
         except MarketDataError as e:
             if td_failed:
                 raise MarketDataError(
@@ -331,7 +364,6 @@ def fetch_interval(interval="1h", outputsize=80, symbol=SYMBOL):
         save_memory(key, {
             "cached_at": _iso(), "records": _to_records(df),
             "source": source,
-            "last_td_attempt": _iso() if source == "twelvedata" else last.get("last_td_attempt"),
         })
     except Exception:
         pass
@@ -361,31 +393,27 @@ def get_live_price(symbol=SYMBOL):
         raise MarketDataError(f"Live {inst['label']} quote unavailable: {e}")
 
 
-def get_market_context(include_5m=True, symbol=SYMBOL):
+def get_market_context(symbol=SYMBOL):
     """Fetch the multi-timeframe stack the Advanced engine reasons over.
 
-    4h and 1h are non-negotiable (structure + bias); 1d and 5m are best-effort
-    and, if unavailable, are reported in `warnings` rather than failing the
-    whole analysis. Returns (frames, warnings)."""
+    4h and 1h are non-negotiable (structure + bias); 1d is best-effort and, if
+    unavailable, is reported in `warnings` rather than failing the whole
+    analysis. Returns (frames, warnings)."""
     frames = {}
     warnings = []
     for iv in ("4h", "1h", "1d"):
         try:
             df, src = fetch_interval(iv, outputsize=160 if iv != "1h" else 200,
                                      symbol=symbol)
-            frames[iv] = {"df": df, "source": src}
+            fr = {"df": df, "source": src}
+            if "COMEX futures" in str(src):
+                fr["source_detail"] = "futures"
+            frames[iv] = fr
         except MarketDataError as e:
             if iv in ("4h", "1h"):
                 raise  # non-negotiable
             warnings.append(str(e))
             frames[iv] = None
-    if include_5m:
-        try:
-            df, src = fetch_interval("5m", outputsize=200, symbol=symbol)
-            frames["5m"] = {"df": df, "source": src}
-        except MarketDataError as e:
-            warnings.append(str(e))
-            frames["5m"] = None
     return frames, warnings
 
 
@@ -402,7 +430,7 @@ def _td_warnings(frames, symbol=SYMBOL):
         if f.get("source") == "twelvedata":
             continue
         try:
-            rec = load_memory(_cache_key(iv, symbol), {}) or {}
+            rec = load_memory(_fail_key(iv, symbol), {}) or {}
         except Exception:
             continue
         if rec.get("last_td_error"):
@@ -412,13 +440,13 @@ def _td_warnings(frames, symbol=SYMBOL):
     return out
 
 
-def market_context(include_5m=True, symbol=SYMBOL):
+def market_context(symbol=SYMBOL):
     """Multi-timeframe context + live quote.
 
     Returns (frames, quote, warnings). quote is a dict or None; when the live
     tick fails it is None and the failure lands in warnings (the engine falls
     back to the last 1h close rather than inventing a price)."""
-    frames, warnings = get_market_context(include_5m=include_5m, symbol=symbol)
+    frames, warnings = get_market_context(symbol=symbol)
     warnings.extend(_td_warnings(frames, symbol=symbol))
     quote = None
     try:

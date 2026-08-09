@@ -13,9 +13,9 @@ structured, professional XAU/USD signal in the exact format the spec mandates:
   LABELED "Setup Confidence" (never "probability"), with strategy conflicts
   surfaced, WAIT as a legitimate outcome, and never-silent errors.
 
-LLM provider chain (see providers.py): Grok/xAI primary → OpenRouter fallback
-→ Groq final safety net, rotating on rate-limit/transient failures. Keys are
-read from Railway env at call time — never embedded, logged, or committed.
+LLM provider chain (see providers.py): Grok/xAI → Gemini → OpenRouter → Groq,
+rotating on rate-limit/transient failures. Keys are read from Railway env at
+call time — never embedded, logged, or committed.
 
 API-key isolation: the LLM keys are consumed ONLY here, at the service layer,
 never shipped to the frontend.
@@ -195,8 +195,8 @@ def _build_user_content(snapshot_text, vision_findings, user_note):
 
 def _call_llm(system, user_content):
     """Call the configured LLM provider chain and return (data, provider,
-    model). Rotation across Grok/xAI → OpenRouter → Groq is handled inside
-    providers.chat_completion."""
+    model). Rotation across Grok/xAI → Gemini → OpenRouter → Groq is handled
+    inside providers.chat_completion."""
     return providers.chat_completion(
         system, user_content,
         tools=[_SIGNAL_TOOL],

@@ -251,8 +251,18 @@ def get_adv_signals(limit=20):
     try:
         conn = get_conn()
         cur  = conn.cursor()
-        cur.execute("SELECT * FROM adv_signals ORDER BY signal_num DESC LIMIT %s",
-                    (limit,))
+        # Attach the MOST RECENT lesson outcome per signal (adv_lessons can hold
+        # several rows for one signal; the correlated subquery keeps one row per
+        # signal, no duplication). `outcome` is None until the user resolves it.
+        cur.execute("""
+            SELECT s.*, (
+                SELECT l.outcome FROM adv_lessons l
+                WHERE l.signal_num = s.signal_num
+                ORDER BY l.id DESC LIMIT 1
+            ) AS outcome
+            FROM adv_signals s
+            ORDER BY s.signal_num DESC LIMIT %s
+        """, (limit,))
         cols = [d[0] for d in cur.description]
         rows = [dict(zip(cols, row)) for row in cur.fetchall()]
         cur.close()

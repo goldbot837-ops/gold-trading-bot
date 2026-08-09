@@ -407,8 +407,7 @@ def run_analysis(*, instrument="XAU/USD", vision_summary=None,
 
     # 1. Market context (4h/1h non-negotiable; 1d/5m best-effort).
     try:
-        frames, quote, warnings = market_context(include_5m=True,
-                                                 symbol=inst["td"])
+        frames, quote, warnings = market_context(symbol=inst["td"])
         partial["market"] = {"frames": list(frames.keys()),
                              "quote": quote,
                              "warnings": warnings}

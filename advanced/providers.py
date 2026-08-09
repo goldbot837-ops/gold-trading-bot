@@ -1,19 +1,12 @@
 """
-LLM provider router for the advanced package — Grok/xAI primary, Gemini,
-OpenRouter fallback, Groq final safety net.
+LLM provider router for the advanced package — four-provider rotation:
+Grok/xAI → Gemini → OpenRouter → Groq.
 
-This is the trading-bot counterpart of the sibling XAU project's rotation
-pattern (primary provider + OpenAI-compatible fallback), applied to the
-Advanced TRADE engine per explicit instruction:
-
-  * Grok/xAI is the PRIMARY reasoning provider.
-  * Gemini (Google) is the next tier — same OpenAI-compatible shape, no
-    separate SDK — and becomes the de-facto primary whenever Grok is
-    unconfigured (no XAI_API_KEY in Railway).
-  * OpenRouter is the fallback when the above hit their rate limits or are
-    temporarily unavailable.
-  * Groq remains as a final optional tier (keeps the earlier "reuse the
-    existing Groq key" decision alive; skipped when unconfigured).
+  * Grok/xAI (XAI_API_KEY) is the PRIMARY reasoning provider.
+  * Gemini (GEMINI_API_KEY) is the second tier — same OpenAI-compatible
+    shape — and becomes the de-facto primary when Grok is unconfigured.
+  * OpenRouter (OPENROUTER_API_KEY) is the third tier.
+  * Groq (GROQ_API_KEY) is the final optional tier; skipped when unconfigured.
 
 Rotation semantics:
   * Transient failures (HTTP 429, 408, 5xx, connection error/timeout) rotate
@@ -85,6 +78,11 @@ PROVIDER_CHAIN = [
 # (the user can top up and the chain returns to primary automatically).
 _RECOVERABLE_CODES = frozenset({402, 408, 429, 500, 502, 503, 504})
 _RATE_LIMIT_WAIT_RE = re.compile(r"please try again in (\d+(?:\.\d+)?)s", re.I)
+
+# Hard ceiling on the ENTIRE provider chain. A single healthy call is 5-15s, so
+# 60s allows one provider a full attempt plus one retry of a second, but bounds
+# worst-case cascading failure (4 providers x 90s each) to a meaningful error.
+_TOTAL_TIMEOUT_SECONDS = 60
 
 
 def _provider_model(p):
@@ -188,7 +186,12 @@ def chat_completion(system, user, *, tools=None, tool_choice=None,
         body["tool_choice"] = tool_choice
 
     attempts = []
+    timed_out = False
+    started = time.monotonic()
     for p in providers:
+        if time.monotonic() - started > _TOTAL_TIMEOUT_SECONDS:
+            timed_out = True
+            break
         try:
             data = _post(p, {**body, "model": p["model"]})
             return data, p["name"], p["model"]
@@ -202,6 +205,14 @@ def chat_completion(system, user, *, tools=None, tool_choice=None,
             log.warning("rotating off %s (%s): %s",
                         p["label"], e.code, e.message)
             continue
+
+    if timed_out:
+        raise ProviderError(
+            "LLM timeout: all providers exceeded the 60s total budget. "
+            "Each provider was given a chance but none completed in time — "
+            "try again in a minute.",
+            provider="all", recoverable=True,
+            details={"attempts": attempts})
 
     # Every provider failed with a recoverable error.
     raise ProviderError(

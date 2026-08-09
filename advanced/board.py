@@ -223,7 +223,15 @@ def _quality(buy, sell):
 
 
 def _direction_label(side, quality):
-    """Map (side, quality) → (strength, visual state label)."""
+    """Map (side, quality) → (strength, visual state label).
+
+    Quality bands here (strong>=72, moderate>=50, floor>=38) are AUTHORITATIVE
+    for UI display and intentionally differ from scoring.py's independent
+    check thresholds (>=80/65/50/35): the board measures signal strength from
+    evidence voting, while scoring.py measures rule-compliance deductions on
+    the resulting signal. They serve different purposes by design — do not
+    "align" them.
+    """
     if side is None or quality < _WEAK_FLOOR:
         return "neutral", "NEUTRAL"
     direction = "buy" if side == "buy" else "sell"
@@ -295,7 +303,7 @@ def _data_status(snap, quote):
     if any(s == "twelvedata" for s in src.values()):
         return {"label": "REALTIME", "detail": "Twelve Data (1-5 min delay)",
                 "ok": True}
-    if any(s == "yfinance" for s in src.values()):
+    if any(str(s).startswith("yfinance") for s in src.values()):
         return {"label": "DELAYED", "detail": "yfinance (fallback)",
                 "ok": False}
     if src:
@@ -309,7 +317,8 @@ def _data_sources(snap, quote):
     """Distinguish the live-tick source from the historical-bar sources so the
     UI can show where each displayed number actually came from. `mixed` is True
     only when the price tick and the bars come from different providers —
-    that is the case that needs a visible explanation."""
+    that is the case that needs a visible explanation. `note` provides
+    additional context when bar sources are futures while the live tick is spot."""
     src = snap.get("sources") or {}
     price_src = (quote or {}).get("source")
 
@@ -322,8 +331,18 @@ def _data_sources(snap, quote):
     bar_provs = {_prov(s) for s in bar_srcs}
     price_prov = _prov(price_src)
     mixed = bool(price_prov and bar_provs and price_prov not in bar_provs)
-    return {"price": price_src, "4h": src.get("4h"), "1h": src.get("1h"),
-            "mixed": mixed}
+
+    # Surface the futures-vs-spot discrepancy so the UI is honest about it.
+    fut_tickers = sorted({s.split("(")[1].split(",")[0].strip()
+                          for s in bar_srcs if "COMEX futures" in s and "(" in s})
+    note = (f"Historical bars from COMEX futures ({', '.join(fut_tickers)}); "
+            "live tick is spot. The futures-spot basis can vary.") if fut_tickers else None
+
+    result = {"price": price_src, "4h": src.get("4h"), "1h": src.get("1h"),
+              "mixed": mixed}
+    if note:
+        result["note"] = note
+    return result
 
 
 # ═════════════════════════════════════════════════════════════════════════════
