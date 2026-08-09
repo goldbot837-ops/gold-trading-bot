@@ -182,10 +182,12 @@ def run_analysis(*, instrument="XAU/USD", vision_summary=None,
         Optional Gemini chart-analysis text (already computed by /adv/vision).
     vision_instrument : str | None
         The instrument the screenshot showed (if detected).  When a screenshot
-        is analyzed but the detected instrument is unsupported or
-        unidentified, the pipeline returns a clear error instead of silently
-        falling back to the selected instrument — this prevents mixing chart
-        evidence from one market with live data from another.
+        is analyzed and its instrument is not supported, the pipeline returns a
+        clear error instead of mixing chart evidence from one market with live
+        data from another.  When the chart is readable but its instrument
+        cannot be identified at all, the chart context stays primary and the
+        signal is computed from the chart's visible data (instrument flagged
+        UNKNOWN / unconfirmed).
     vision_chart_data : dict | None
         Structured chart context parsed from the uploaded screenshot (from
         /adv/vision).  When present and usable it becomes the PRIMARY analysis
@@ -225,12 +227,16 @@ def run_analysis(*, instrument="XAU/USD", vision_summary=None,
     # (UNKNOWN / unsupported / absent ticker) but the chart is readable, we try
     # to resolve it from the chart's visible price scale (`_infer_instrument_
     # _from_chart`). If the price uniquely names a supported instrument, that
-    # instrument drives ALL market data. If the price cannot be matched, we
-    # BLOCK — we never fall back to the selected dropdown instrument, because
-    # that would mix the chart's market with a different market's live data
-    # (ATR/RSI/EMA/FVG/liquidity) into one signal.
+    # instrument drives ALL market data. If the price cannot be matched, the
+    # CHART stays the primary context (price/structure/levels all come from the
+    # screenshot) and the selected dropdown instrument is used ONLY as market-
+    # data fill (ATR/RSI/EMA/session clock) the chart cannot show — it is never
+    # claimed as the chart's instrument, and the data-isolation guards below
+    # still block a genuine cross-market mix (live price diverging >25% from
+    # the chart price).
     detected_td = None
     chart_instrument_uncertain = False
+    chart_instrument_unknown = False
     _supported = ", ".join(sorted(supported_instruments()))
 
     # Parse the chart context up front (structured vision data, else prose
@@ -302,19 +308,17 @@ def run_analysis(*, instrument="XAU/USD", vision_summary=None,
                 chart_instrument_uncertain = True
                 detected_label = None
             else:
-                return error_envelope(
-                    AdvError(
-                        "The uploaded chart's instrument could not be "
-                        "identified from its ticker or price scale%s. "
-                        "Re-upload a sharper chart that clearly shows its "
-                        "ticker/axis label, or remove the screenshot and "
-                        "run analysis on the selected instrument."
-                        % ((" (chart price: %s)" % chart_price)
-                           if chart_price else ""),
-                        code="unidentified_chart_instrument",
-                        details={"selected": instrument,
-                                 "chart_price": chart_price}),
-                    partial={"stage": "instrument"})
+                # Chart is readable (price/timeframe/structure) but the
+                # instrument could not be matched to a supported market — e.g.
+                # the chart is stale, or the live quote check that confirms a
+                # candidate failed. Do NOT reject a readable chart. The chart
+                # context stays PRIMARY and the signal is computed from the
+                # chart's visible data; the selected instrument is used only
+                # as market-data fill (ATR/RSI/EMA/session clock), never as
+                # the chart's claimed instrument. The data-isolation guards
+                # below still block any genuine cross-market mix.
+                chart_instrument_unknown = True
+                detected_label = None
         else:
             return error_envelope(
                 AdvError(
@@ -343,6 +347,10 @@ def run_analysis(*, instrument="XAU/USD", vision_summary=None,
                 inst["label"], detected_label)
         else:
             instrument_label = "%s (inferred)" % inst["label"]
+    elif chart_instrument_unknown:
+        # Readable chart, but no supported instrument could be identified —
+        # never present the selected instrument as if the chart confirmed it.
+        instrument_label = "UNKNOWN (chart instrument unconfirmed)"
 
     # 1. Market context (4h/1h non-negotiable; 1d/5m best-effort).
     try:
@@ -421,7 +429,7 @@ def run_analysis(*, instrument="XAU/USD", vision_summary=None,
     # An uncertain/unsupported chart instrument is never presented as a
     # confirmed market on the board — it is flagged so the UI can show the
     # signal is chart-driven, not confirmed to be the selected instrument.
-    if board and chart_instrument_uncertain:
+    if board and (chart_instrument_uncertain or chart_instrument_unknown):
         board["instrument_confirmed"] = False
         board.setdefault("data_sources", {})["live_cross_check"] = (
             "from %s" % inst["label"])
@@ -560,6 +568,17 @@ def run_analysis(*, instrument="XAU/USD", vision_summary=None,
             "The uploaded chart's instrument was inferred from the chart's "
             "price scale (not confirmed by the chart's ticker). All market "
             "data and trade levels are from %s." % inst["label"])
+
+    # Unknown chart instrument: the chart was readable but no supported
+    # instrument could be confirmed — the signal is chart-driven, with the
+    # selected instrument used only for market data that the chart cannot show.
+    if chart_instrument_unknown:
+        warnings = list(warnings or [])
+        warnings.append(
+            "The chart's instrument could not be confirmed (ticker not "
+            "readable / price not matched to a supported market). The signal "
+            "is built from the chart's visible data; market data is filled "
+            "from %s as an unconfirmed cross-check." % inst["label"])
 
     out = {
         "ok": True,
