@@ -64,11 +64,21 @@ def _pick_entry(zones, side, price, atr):
     return (None, None, None)
 
 
-def _levels_for(snap, side, price, atr, decimals):
+def _levels_for(snap, side, price, atr, decimals, tf=None):
     """Compute structural Trade Levels for the given direction.
-    Returns (levels_dict, None) or (None, reason)."""
+    Returns (levels_dict, None) or (None, reason).
+
+    tf is the uploaded chart's detected timeframe ("" / None for the button
+    flow). Intraday charts (5m/15m/30m/1h) cap target reach so a distant
+    higher-timeframe key level never becomes an intraday TP2/TP3; the cap and
+    ATR-ladder fallbacks only activate for those timeframes, leaving the 4H+
+    and button-flow paths byte-identical.
+    """
     if atr is None or atr <= 0:
         return None, "ATR unavailable — structural levels cannot be computed."
+
+    intraday = (tf or "").lower() in ("5m", "15m", "30m", "1h")
+    max_tp_dist = 2.5 * atr if intraday else None
 
     key_prices = sorted(lv["price"] for lv in (snap.get("key_levels") or []))
     liq_above = (snap.get("liquidity") or {}).get("nearest_above")
@@ -110,15 +120,28 @@ def _levels_for(snap, side, price, atr, decimals):
         inv = _round(max(below_sl) if below_sl else (sl - 0.45 * atr), decimals)
 
         # ── Targets: liquidity / key levels above, then ATR extension ───────
-        candidates = [p for p in key_prices if p > entry_high]
-        if liq_above and liq_above > entry_high:
+        # Intraday caps candidate reach so a distant HTF level (e.g. a weekly
+        # high 6,500-pt above a 30m BTC entry) never becomes an intraday
+        # TP2/TP3, and fills the ladder with ATR steps when near structure is
+        # sparse so intraday always gets a realistic 3-rung target set.
+        candidates = [p for p in key_prices if p > entry_high and
+                      (max_tp_dist is None or p - entry_high < max_tp_dist)]
+        if liq_above and liq_above > entry_high and \
+                (max_tp_dist is None or liq_above - entry_high < max_tp_dist):
             candidates.append(liq_above)
         first = min(candidates) if candidates else None
         tps = [first] if first else []
         if first is not None:
-            rest = [p for p in candidates if p > first and p != first]
+            rest = [p for p in candidates if p > first]
             if rest:
                 tps.append(min(rest))
+        if intraday:
+            if not tps:
+                tps = [_round(entry_high + 1.2 * atr, decimals),
+                       _round(entry_high + 2.0 * atr, decimals)]
+            elif len(tps) == 1:
+                tps.append(_round(min(tps[0] + atr,
+                                      entry_high + 2.5 * atr), decimals))
         tp1 = _round(tps[0], decimals) if tps else None
         tp2 = _round(tps[1], decimals) if len(tps) > 1 else None
         tp3 = _round(entry_high + 2.5 * atr, decimals)
@@ -143,15 +166,27 @@ def _levels_for(snap, side, price, atr, decimals):
         inv = _round(min(above_sl) if above_sl else (sl + 0.45 * atr), decimals)
 
         # ── Targets: liquidity / key levels below, then ATR extension ───────
-        candidates = [p for p in key_prices if p < entry_low]
-        if liq_below and liq_below < entry_low:
+        # Intraday caps candidate reach (no distant HTF level as an intraday
+        # TP2/TP3) and fills the ladder with ATR steps when near structure is
+        # sparse so intraday always gets a realistic 3-rung target set.
+        candidates = [p for p in key_prices if p < entry_low and
+                      (max_tp_dist is None or entry_low - p < max_tp_dist)]
+        if liq_below and liq_below < entry_low and \
+                (max_tp_dist is None or entry_low - liq_below < max_tp_dist):
             candidates.append(liq_below)
         first = max(candidates) if candidates else None
         tps = [first] if first else []
         if first is not None:
-            rest = [p for p in candidates if p < first and p != first]
+            rest = [p for p in candidates if p < first]
             if rest:
                 tps.append(max(rest))
+        if intraday:
+            if not tps:
+                tps = [_round(entry_low - 1.2 * atr, decimals),
+                       _round(entry_low - 2.0 * atr, decimals)]
+            elif len(tps) == 1:
+                tps.append(_round(max(tps[0] - atr,
+                                      entry_low - 2.5 * atr), decimals))
         tp1 = _round(tps[0], decimals) if tps else None
         tp2 = _round(tps[1], decimals) if len(tps) > 1 else None
         tp3 = _round(entry_low - 2.5 * atr, decimals)

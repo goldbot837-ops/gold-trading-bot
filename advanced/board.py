@@ -31,6 +31,8 @@ Design contract
 This module never raises — every missing-data path produces a structured
 neutral / unavailable result so the board is always visible.
 """
+import math
+
 from .board_levels import MIN_RR, RR_EXTREME, _levels_for, _round
 
 # ── Evidence weights ──────────────────────────────────────────────────────────
@@ -61,6 +63,30 @@ _PEN_RR_EXTREME = 8   # extreme R:R — unrealistic reward / noise-tight stop
 _PEN_TIGHT_SL   = 5   # stop within 0.3 % of price — likely noise-stopped
 
 _TIGHT_SL_PCT = 0.003   # stop narrower than this share of price is noise-prone
+
+# Intraday chart timeframes use the 1H ATR scaled to their timeframe so a 30m
+# setup never generates targets from the 4H ATR. Square-root-of-time scaling.
+_INTRADAY_TFS = ("5m", "15m", "30m", "1h")
+_ATR_SCALE = {"5m": 1.0 / math.sqrt(12.0),
+              "15m": 1.0 / 2.0,
+              "30m": 1.0 / math.sqrt(2.0),
+              "1h": 1.0}
+
+
+def _chart_atr(snap):
+    """ATR used for structural levels, scaled to the chart's timeframe.
+
+    A 30m chart must not build targets from the 4H ATR (~6,500-pt swing on a
+    BTC setup). Intraday charts use the 1H ATR scaled by square-root-of-time;
+    4H+ charts and the button flow (no chart_timeframe) keep the 4H-first
+    behavior unchanged.
+    """
+    a = snap.get("atr") or {}
+    a1, a4 = a.get("1h"), a.get("4h")
+    tf = (snap.get("chart_timeframe") or "").lower()
+    if tf in _ATR_SCALE and a1:
+        return a1 * _ATR_SCALE[tf]
+    return a4 or a1
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -325,7 +351,8 @@ def compute_board(snap, *, instrument="XAU/USD", quote=None,
     strength, direction_label = _direction_label(side, quality)
 
     # ── Structural levels (if directional) ──────────────────────────────────
-    atr = snap.get("atr", {}).get("4h") or snap.get("atr", {}).get("1h")
+    atr = _chart_atr(snap)
+    chart_tf = (snap.get("chart_timeframe") or "").lower()
     levels_dict, levels_err = None, None
     entry_zone = stop_loss = invalidation = None
     tp1 = tp2 = tp3 = rr_str = rr_val = rr_ok = None
@@ -333,7 +360,8 @@ def compute_board(snap, *, instrument="XAU/USD", quote=None,
     entry_note = ""
 
     if side:
-        levels_dict, levels_err = _levels_for(snap, side, price, atr, decimals)
+        levels_dict, levels_err = _levels_for(snap, side, price, atr, decimals,
+                                              tf=chart_tf or None)
         if levels_dict:
             entry_zone = levels_dict["entry_zone"]
             stop_loss = levels_dict["stop_loss"]
