@@ -91,6 +91,21 @@ MAX_ENTRY_SLIP_PCT = 0.005 # entry zone not more than 0.5% from price
 CACHE_SECONDS          = _env_int("ADV_CACHE_SECONDS", 150)
 RETRY_COOLDOWN_SECONDS = _env_int("ADV_RETRY_COOLDOWN_SECONDS", 60)
 
+# HTTP retry policy for market-data fetchers (exponential backoff, capped).
+# TD gets more attempts than yfinance: TD is the primary exact-data provider,
+# yfinance is already the fallback and does its own internal retries.
+TD_MAX_RETRIES     = _env_int("ADV_TD_MAX_RETRIES", 3)
+YF_MAX_RETRIES     = _env_int("ADV_YF_MAX_RETRIES", 2)
+RETRY_BASE_SECONDS = _env_float("ADV_RETRY_BASE_SECONDS", 2.0)
+RETRY_CAP_SECONDS  = _env_float("ADV_RETRY_CAP_SECONDS", 10.0)
+
+# Staleness horizon per interval — a last bar OLDER than this is flagged as
+# stale. Values are ~4x the bar length (1h=4h, 4h=16h, 1d=4d, 5m=20m):
+# generous enough for data-delivery lag and holiday windows, tight enough to
+# surface a real provider outage so a signal is never silently built on
+# long-dead bars.
+STALE_AFTER_SECONDS = {"5m": 1200, "1h": 14400, "4h": 57600, "1d": 345600}
+
 # ── LLM providers (providers.py) ──────────────────────────────────────────────
 # Total budget for the ENTIRE provider chain. A single healthy call is 5-15s,
 # so 60s allows one provider a full attempt plus a retry of a second, but
@@ -101,3 +116,11 @@ TOTAL_TIMEOUT_SECONDS = _env_float("ADV_LLM_TOTAL_TIMEOUT", 60)
 PER_PROVIDER_TIMEOUT_SECONDS = _env_float("ADV_LLM_PER_PROVIDER_TIMEOUT", 20)
 # Cap on the wait before a rate-limit retry within a single provider.
 RATE_LIMIT_WAIT_CAP_SECONDS = _env_float("ADV_LLM_RATE_LIMIT_WAIT_CAP", 10)
+
+# Circuit breaker: after this many consecutive recoverable failures a provider
+# is tripped OPEN (skipped in rotation) for the cooldown, then allowed one
+# trial attempt. A half-open success closes the circuit; a failure re-opens it.
+# Permanent failures (bad key / bad request) never trip the breaker — they
+# raise immediately so the real config problem stays visible.
+CIRCUIT_BREAKER_THRESHOLD        = _env_int("ADV_CIRCUIT_THRESHOLD", 3)
+CIRCUIT_BREAKER_COOLDOWN_SECONDS = _env_float("ADV_CIRCUIT_COOLDOWN_SECONDS", 300)

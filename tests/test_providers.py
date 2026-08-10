@@ -285,3 +285,91 @@ def test_health_accumulates_tokens_across_calls():
     assert h["prompt_tokens"] == 200
     assert h["completion_tokens"] == 100
     assert h["total_tokens"] == 300
+
+
+# ── Circuit breaker ─────────────────────────────────────────────────────────
+
+def _reset_health():
+    from advanced.providers import _PROVIDER_HEALTH
+    _PROVIDER_HEALTH.clear()
+
+
+def test_circuit_opens_after_threshold():
+    """After threshold consecutive recoverable failures, circuit trips OPEN."""
+    from advanced.providers import (
+        _note_failure, _note_success, _circuit_open,
+        _PROVIDER_HEALTH, _ensure_health,
+    )
+    _reset_health()
+    for _ in range(3):  # default threshold = 3
+        _note_failure("grok", 503, "server error", 100, recoverable=True)
+    assert _circuit_open("grok") is True
+    h = _ensure_health("grok")
+    assert h["circuit_state"] == "open"
+    assert h["circuit_opened_at"] is not None
+
+
+def test_circuit_stays_closed_for_permanent_failure():
+    """Permanent (non-recoverable) failures don't trip the breaker."""
+    from advanced.providers import _note_failure, _circuit_open, _ensure_health
+    _reset_health()
+    for _ in range(5):
+        _note_failure("grok", 401, "bad key", 50, recoverable=False)
+    assert _circuit_open("grok") is False
+    h = _ensure_health("grok")
+    assert h["circuit_state"] == "closed"
+
+
+def test_circuit_closes_on_success():
+    """A successful call closes a tripped circuit."""
+    from advanced.providers import _note_failure, _note_success, _circuit_open
+    _reset_health()
+    for _ in range(3):
+        _note_failure("grok", 503, "down", 100, recoverable=True)
+    assert _circuit_open("grok") is True
+    _note_success("grok", 200)
+    assert _circuit_open("grok") is False
+
+
+def test_circuit_half_open_after_cooldown():
+    """After cooldown elapses, breaker allows a trial (half-open)."""
+    from advanced.providers import (
+        _note_failure, _circuit_open, _CIRCUIT_COOLDOWN, _PROVIDER_HEALTH,
+    )
+    _reset_health()
+    # Trip the circuit, then backdate the open timestamp past the cooldown
+    for _ in range(3):
+        _note_failure("gemini", 503, "down", 100, recoverable=True)
+    _PROVIDER_HEALTH["gemini"]["circuit_opened_at"] = (
+        datetime.now(timezone.utc) - timedelta(seconds=_CIRCUIT_COOLDOWN + 1)
+    ).isoformat()
+    assert _circuit_open("gemini") is False  # cooldown elapsed → half-open
+    h = _PROVIDER_HEALTH["gemini"]
+    assert h["circuit_state"] == "half-open"
+
+
+def test_circuit_open_provider_skipped_in_chain():
+    """chat_completion skips a circuit-open provider and returns the next one."""
+    _reset_health()
+    from advanced.providers import (
+        chat_completion, provider_health, _PROVIDER_HEALTH,
+        _note_failure, _ensure_health,
+    )
+    # Trip Grok's circuit
+    for _ in range(3):
+        _note_failure("grok", 503, "down", 100, recoverable=True)
+    # Gemini should be tried and succeed
+    r = MagicMock()
+    r.status_code = 200
+    r.ok = True
+    r.json.return_value = {"choices": [], "usage": {}}
+    with patch.dict(os.environ, {"XAI_API_KEY": "fake", "GEMINI_API_KEY": "fake"}):
+        with patch("advanced.providers.requests.post", return_value=r):
+            data, provider, model = chat_completion("sys", "usr")
+    assert provider == "gemini"
+    h_grok = provider_health()["grok"]
+    assert h_grok["circuit_skipped"] >= 1
+
+
+# Need datetime + timedelta for the cooldown test
+from datetime import datetime, timedelta, timezone

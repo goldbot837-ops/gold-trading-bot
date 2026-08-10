@@ -44,6 +44,8 @@ from datetime import datetime, timezone
 import requests
 
 from .config import (
+    CIRCUIT_BREAKER_COOLDOWN_SECONDS,
+    CIRCUIT_BREAKER_THRESHOLD,
     PER_PROVIDER_TIMEOUT_SECONDS,
     RATE_LIMIT_WAIT_CAP_SECONDS,
     TOTAL_TIMEOUT_SECONDS,
@@ -112,6 +114,15 @@ _RETRY_SLEEP_SECONDS = 1.0
 # Each provider gets exactly this many attempts before rotating.
 _PER_PROVIDER_ATTEMPTS = 2
 
+# ── Circuit breaker ───────────────────────────────────────────────────────────
+# A provider with this many consecutive recoverable failures is tripped OPEN
+# (skipped in rotation) until the cooldown elapses, then allowed one trial
+# attempt. Stops a degraded provider being hammered on every analysis. A
+# permanent failure (bad key / bad request) never trips the breaker — it
+# raises immediately so the real config problem stays visible.
+_CIRCUIT_THRESHOLD = CIRCUIT_BREAKER_THRESHOLD
+_CIRCUIT_COOLDOWN  = CIRCUIT_BREAKER_COOLDOWN_SECONDS
+
 
 # ── Provider health state ─────────────────────────────────────────────────────
 # Thread-safe snapshot of per-provider health, surfaced by provider_health().
@@ -136,6 +147,9 @@ def _ensure_health(name):
             "prompt_tokens": 0,
             "completion_tokens": 0,
             "total_tokens": 0,
+            "circuit_state": "closed",
+            "circuit_opened_at": None,
+            "circuit_skipped": 0,
         }
     return _PROVIDER_HEALTH[name]
 
@@ -152,13 +166,15 @@ def _note_success(name, elapsed_ms, usage=None):
         h["last_status"] = "ok"
         h["last_elapsed_ms"] = elapsed_ms
         h["last_success_at"] = _now_iso()
+        h["circuit_state"] = "closed"
+        h["circuit_opened_at"] = None
         if usage:
             h["prompt_tokens"] += usage.get("prompt_tokens") or 0
             h["completion_tokens"] += usage.get("completion_tokens") or 0
             h["total_tokens"] += usage.get("total_tokens") or 0
 
 
-def _note_failure(name, code, message, elapsed_ms):
+def _note_failure(name, code, message, elapsed_ms, recoverable=True):
     with _health_lock:
         h = _ensure_health(name)
         h["total_calls"] += 1
@@ -169,6 +185,51 @@ def _note_failure(name, code, message, elapsed_ms):
         h["last_error"] = (message or "")[:200]
         h["last_elapsed_ms"] = elapsed_ms
         h["last_error_at"] = _now_iso()
+        # Trip the breaker only on recoverable failures — a permanent config
+        # error (bad key / bad request) must stay loud, never silently skipped.
+        if recoverable and h["consecutive_failures"] >= _CIRCUIT_THRESHOLD:
+            if h["circuit_state"] != "open":
+                h["circuit_state"] = "open"
+                h["circuit_opened_at"] = _now_iso()
+                log.warning("%s circuit OPEN — skipping in rotation", name)
+
+
+def _note_skipped(name):
+    """Record that a tripped provider was skipped this round."""
+    with _health_lock:
+        h = _ensure_health(name)
+        h["circuit_skipped"] += 1
+        h["last_status"] = "circuit-open"
+        h["last_error"] = "circuit open — skipped in rotation"
+        h["last_error_at"] = _now_iso()
+
+
+def _circuit_open(name):
+    """True if provider's circuit is OPEN and the cooldown hasn't elapsed.
+
+    When the cooldown HAS elapsed the breaker transitions to HALF-OPEN: the
+    provider is allowed one trial attempt. A success closes it (see
+    _note_success); a failure re-opens it from the trial's timestamp.
+    """
+    with _health_lock:
+        h = _ensure_health(name)
+        if h.get("circuit_state") != "open":
+            return False
+        opened = h.get("circuit_opened_at")
+        if not opened:
+            h["circuit_state"] = "closed"
+            return False
+        try:
+            opened_dt = datetime.fromisoformat(opened)
+        except Exception:
+            opened_dt = None
+        if opened_dt is None:
+            h["circuit_state"] = "closed"
+            return False
+        if (datetime.now(timezone.utc) - opened_dt).total_seconds() < _CIRCUIT_COOLDOWN:
+            return True
+        h["circuit_state"] = "half-open"
+        return False
 
 
 def provider_health():
@@ -317,6 +378,19 @@ def chat_completion(system, user, *, tools=None, tool_choice=None,
         if time.monotonic() - started > _TOTAL_TIMEOUT_SECONDS:
             timed_out = True
             break
+        # Skip providers whose circuit breaker is OPEN (consecutive failures
+        # tripped it) — try the next configured provider instead.
+        if _circuit_open(p["name"]):
+            _note_skipped(p["name"])
+            attempts.append({
+                "provider": p["name"],
+                "code": "circuit_open",
+                "recoverable": True,
+                "elapsed_ms": 0,
+                "message": "circuit open — skipped in rotation (too many failures)",
+            })
+            log.warning("%s circuit OPEN — skipping this round", p["label"])
+            continue
         attempt_start = time.monotonic()
         try:
             data = _post(p, {**body, "model": p["model"]})
@@ -330,7 +404,8 @@ def chat_completion(system, user, *, tools=None, tool_choice=None,
             return data, p["name"], p["model"]
         except (RateLimitError, ProviderError) as e:
             elapsed_ms = round((time.monotonic() - attempt_start) * 1000)
-            _note_failure(p["name"], e.code, e.message, elapsed_ms)
+            _note_failure(p["name"], e.code, e.message, elapsed_ms,
+                          recoverable=getattr(e, "recoverable", False))
             attempts.append({
                 "provider": p["name"],
                 "code": e.code,

@@ -22,13 +22,18 @@ All fetchers:
 """
 from datetime import datetime, timezone
 
+import logging
 import os
+import time
+
 import requests
 import pandas as pd
 
 from .errors import MarketDataError, ConfigError
 from data_quality import validate_ohlc
 from database import load_memory, save_memory
+
+log = logging.getLogger("advanced.market")
 
 SYMBOL = "XAU/USD"
 
@@ -120,8 +125,16 @@ def supported_instruments():
     return sorted(INSTRUMENT_CONFIGS)
 
 # Twelve Data free tier is 8 calls/min / 800 credits/day — aggressive caching.
-# TTLs come from config.py (single source, env-overridable for a deploy).
-from .config import CACHE_SECONDS, RETRY_COOLDOWN_SECONDS
+# All knobs come from config.py (single source, env-overridable for a deploy).
+from .config import (
+    CACHE_SECONDS,
+    RETRY_COOLDOWN_SECONDS,
+    RETRY_BASE_SECONDS,
+    RETRY_CAP_SECONDS,
+    STALE_AFTER_SECONDS,
+    TD_MAX_RETRIES,
+    YF_MAX_RETRIES,
+)
 
 # Interval -> (yfinance period, yfinance interval)
 _YF_CFG = {
@@ -200,6 +213,34 @@ def _cache_hit(interval, outputsize, symbol=SYMBOL):
     return None, None
 
 
+def _backoff_wait(attempt):
+    """Exponential backoff for a retry, capped so a string of failures can't
+    stall the worker for minutes: 2s, 4s, 8s, ... capped at RETRY_CAP_SECONDS."""
+    return min(RETRY_BASE_SECONDS * (2 ** attempt), RETRY_CAP_SECONDS)
+
+
+def _retry_on_transient(max_retries, what, fn):
+    """Run ``fn()``, retrying on requests.RequestException with backoff.
+
+    Only transport-level failures (connection error / timeout) retry — an
+    HTTP response we DID receive (even an error body) is a real answer and is
+    returned so the caller diagnoses it once instead of hammering. Raises the
+    last exception after ``max_retries`` attempts.
+    """
+    last = None
+    for attempt in range(max_retries):
+        try:
+            return fn()
+        except requests.RequestException as e:
+            last = e
+            if attempt < max_retries - 1:
+                wait = _backoff_wait(attempt)
+                log.warning("%s attempt %d failed (%s) — retrying in %.1fs",
+                            what, attempt + 1, e, wait)
+                time.sleep(wait)
+    raise last
+
+
 def _td_fetch(interval, outputsize, inst):
     """Fetch exact spot/level OHLC from Twelve Data. Raises MarketDataError on
     any failure — never silently degrades."""
@@ -209,16 +250,18 @@ def _td_fetch(interval, outputsize, inst):
                           "Advanced market data cannot be fetched.",
                           details={"interval": interval, "symbol": inst["label"]})
     try:
-        resp = requests.get(
-            "https://api.twelvedata.com/time_series",
-            params={"symbol": inst["td"], "interval": interval,
-                    "outputsize": outputsize,
-                    "apikey": api_key, "format": "JSON"},
-            timeout=15,
-        )
+        resp = _retry_on_transient(
+            TD_MAX_RETRIES, f"Twelve Data {interval}",
+            lambda: requests.get(
+                "https://api.twelvedata.com/time_series",
+                params={"symbol": inst["td"], "interval": interval,
+                        "outputsize": outputsize,
+                        "apikey": api_key, "format": "JSON"},
+                timeout=15))
         data = resp.json()
     except requests.RequestException as e:
-        raise MarketDataError(f"Twelve Data {interval} request failed: {e}",
+        raise MarketDataError(f"Twelve Data {interval} request failed after "
+                              f"{TD_MAX_RETRIES} attempts: {e}",
                               details={"interval": interval, "symbol": inst["label"]})
     if not isinstance(data, dict) or "values" not in data:
         msg = data.get("message", "no values") if isinstance(data, dict) else str(data)
@@ -259,29 +302,72 @@ def _td_fetch(interval, outputsize, inst):
 
 
 def _yf_fetch(interval, period, yf_interval, inst):
-    """yfinance fallback. Raises MarketDataError on failure."""
-    try:
-        import yfinance as yf
-        df = yf.download(inst["yf"], period=period, interval=yf_interval,
-                         auto_adjust=True, progress=False)
-        if df is None or df.empty:
-            raise ValueError("empty frame")
-        if isinstance(df.columns, pd.MultiIndex):
-            df.columns = df.columns.get_level_values(0)
-        # yfinance returns a tz-aware index (exchange timezone); normalize to
-        # UTC so _to_records() caches consistent timestamps and restores never
-        # raise "Mixed timezones".
-        df.index = pd.to_datetime(df.index, utc=True)
-        df = df.dropna(subset=["Open", "High", "Low", "Close"])
-        clean, _ = validate_ohlc(df, f"adv {interval} (yfinance)")
-        if len(clean) < 3:
-            raise ValueError(f"{len(clean)} bars")
-        return clean, "yfinance"
-    except MarketDataError:
-        raise
-    except Exception as e:
-        raise MarketDataError(f"yfinance {interval} fallback failed: {e}",
-                              details={"interval": interval, "yf_interval": yf_interval})
+    """yfinance fallback with a bounded retry. Raises MarketDataError.
+
+    yfinance failures don't always surface as requests.RequestException, so the
+    retry catches broadly; the final failure is reported with the attempt
+    count so a repeated outage is never mistaken for a one-off blip."""
+    last = None
+    for attempt in range(YF_MAX_RETRIES):
+        try:
+            import yfinance as yf
+            df = yf.download(inst["yf"], period=period, interval=yf_interval,
+                             auto_adjust=True, progress=False)
+            if df is None or df.empty:
+                raise ValueError("empty frame")
+            if isinstance(df.columns, pd.MultiIndex):
+                df.columns = df.columns.get_level_values(0)
+            # yfinance returns a tz-aware index (exchange timezone); normalize
+            # to UTC so _to_records() caches consistent timestamps and restores
+            # never raise "Mixed timezones".
+            df.index = pd.to_datetime(df.index, utc=True)
+            df = df.dropna(subset=["Open", "High", "Low", "Close"])
+            clean, _ = validate_ohlc(df, f"adv {interval} (yfinance)")
+            if len(clean) < 3:
+                raise ValueError(f"{len(clean)} bars")
+            return clean, "yfinance"
+        except MarketDataError:
+            raise
+        except Exception as e:
+            last = e
+            if attempt < YF_MAX_RETRIES - 1:
+                wait = _backoff_wait(attempt)
+                log.warning("yfinance %s attempt %d failed (%s) — retrying in %.1fs",
+                            interval, attempt + 1, e, wait)
+                time.sleep(wait)
+    raise MarketDataError(
+        f"yfinance {interval} fallback failed after {YF_MAX_RETRIES} attempts: {last}",
+        details={"interval": interval, "yf_interval": yf_interval})
+
+
+def check_staleness(df, interval):
+    """Return (stale, detail) for a frame's last bar vs the interval horizon.
+
+    ``interval`` keys the STALE_AFTER_SECONDS table (e.g. a 1h bar older than
+    4h). A stale frame is still returned to the caller — the market may simply
+    be closed (weekend) — but it MUST be surfaced as a warning so a signal is
+    never silently reasoned on long-dead bars. Missing/empty frames are stale
+    by definition. ``detail`` is None when fresh, else a human warning string.
+    """
+    if df is None or getattr(df, "empty", True):
+        return True, f"{interval} has no data — cannot judge staleness"
+    last_ts = pd.Timestamp(df.index[-1])
+    age_s = (pd.Timestamp.now(tz="UTC") - last_ts).total_seconds()
+    horizon = STALE_AFTER_SECONDS.get(interval)
+    if horizon is None:
+        # Unknown interval — infer 4x the bar length from common notation
+        # (e.g. "15m" -> 3600s) and fall back to an hour.
+        try:
+            n = int("".join(c for c in interval if c.isdigit()) or "1")
+            unit = "".join(c for c in interval if c.isalpha()).lower()
+            horizon = n * {"m": 60, "h": 3600, "d": 86400}.get(unit, 3600) * 4
+        except Exception:
+            horizon = 3600 * 4
+    if age_s <= horizon:
+        return False, None
+    return True, (
+        f"{interval} last bar {age_s / 3600:.1f}h old (limit {horizon / 3600:.1f}h) — "
+        f"market may be closed or data stale")
 
 
 def fetch_interval(interval="1h", outputsize=80, symbol=SYMBOL):
@@ -405,7 +491,10 @@ def get_market_context(symbol=SYMBOL):
         try:
             df, src = fetch_interval(iv, outputsize=160 if iv != "1h" else 200,
                                      symbol=symbol)
-            fr = {"df": df, "source": src}
+            stale, stale_detail = check_staleness(df, iv)
+            if stale and stale_detail:
+                warnings.append(stale_detail)
+            fr = {"df": df, "source": src, "stale": stale}
             if "COMEX futures" in str(src):
                 fr["source_detail"] = "futures"
             frames[iv] = fr
