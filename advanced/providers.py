@@ -9,12 +9,26 @@ Grok/xAI → Gemini → OpenRouter → Groq.
   * Groq (GROQ_API_KEY) is the final optional tier; skipped when unconfigured.
 
 Rotation semantics:
-  * Transient failures (HTTP 429, 408, 5xx, connection error/timeout) rotate
-    to the next configured provider, each with its own retry.
+  * Transient failures (HTTP 402/408/429/5xx, connection error/timeout) rotate
+    to the next configured provider, each with its own bounded retry.
   * Permanent failures (HTTP 400/401/403/404 — bad key or bad request) raise
     immediately: rotating would only mask a real config problem.
   * Every provider that failed is listed in the raised error so the UI shows
     the full story — never a silent fallback.
+
+Reliability budget (all of it configurable in advanced/config.py):
+  * Per-provider request timeout (default 20s) bounds a single POST.
+  * One retry per provider; rate-limit retries wait a capped, bounded backoff.
+  * A hard 60 s wall-clock budget bounds the ENTIRE chain — a "more reliable"
+    backend must never become one that waits indefinitely.
+
+Observability:
+  * Each call is timed; elapsed ms is attached to every failure attempt and to
+    the success log line.
+  * Token usage (prompt / completion / total) is logged and accumulated per
+    provider in the health state.
+  * ``provider_health()`` exposes per-provider call / error counts, last status
+    and timestamps for the ``/adv/health`` endpoint — never key material.
 
 Keys are read from the environment AT CALL TIME (not import time) so that
 rotating a key in Railway → redeploy takes effect with zero code changes, and
@@ -23,10 +37,17 @@ no key is ever embedded, logged, or committed.
 import logging
 import os
 import re
+import threading
 import time
+from datetime import datetime, timezone
 
 import requests
 
+from .config import (
+    PER_PROVIDER_TIMEOUT_SECONDS,
+    RATE_LIMIT_WAIT_CAP_SECONDS,
+    TOTAL_TIMEOUT_SECONDS,
+)
 from .errors import ConfigError, ProviderError, RateLimitError
 
 log = logging.getLogger("advanced.providers")
@@ -79,11 +100,98 @@ PROVIDER_CHAIN = [
 _RECOVERABLE_CODES = frozenset({402, 408, 429, 500, 502, 503, 504})
 _RATE_LIMIT_WAIT_RE = re.compile(r"please try again in (\d+(?:\.\d+)?)s", re.I)
 
-# Hard ceiling on the ENTIRE provider chain. A single healthy call is 5-15s, so
-# 60s allows one provider a full attempt plus one retry of a second, but bounds
-# worst-case cascading failure (4 providers x 90s each) to a meaningful error.
-_TOTAL_TIMEOUT_SECONDS = 60
+# ── Reliability budget ────────────────────────────────────────────────────────
+# Per-provider POST timeout (bounds a single HTTP attempt).
+_PER_PROVIDER_TIMEOUT = PER_PROVIDER_TIMEOUT_SECONDS
+# Total wall-clock budget for the ENTIRE provider chain.
+_TOTAL_TIMEOUT_SECONDS = TOTAL_TIMEOUT_SECONDS
+# Cap on the rate-limit wait before a retry within a single provider.
+_RATE_LIMIT_WAIT_CAP = RATE_LIMIT_WAIT_CAP_SECONDS
+# Sleep between the two attempts per provider (connection-error retry).
+_RETRY_SLEEP_SECONDS = 1.0
+# Each provider gets exactly this many attempts before rotating.
+_PER_PROVIDER_ATTEMPTS = 2
 
+
+# ── Provider health state ─────────────────────────────────────────────────────
+# Thread-safe snapshot of per-provider health, surfaced by provider_health().
+_health_lock = threading.Lock()
+_PROVIDER_HEALTH = {}
+
+
+def _ensure_health(name):
+    """Create a blank health entry if one doesn't exist. Caller must hold
+    ``_health_lock``."""
+    if name not in _PROVIDER_HEALTH:
+        _PROVIDER_HEALTH[name] = {
+            "total_calls": 0,
+            "errors": 0,
+            "consecutive_failures": 0,
+            "last_status": "idle",
+            "last_error_code": None,
+            "last_error": None,
+            "last_elapsed_ms": None,
+            "last_success_at": None,
+            "last_error_at": None,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+        }
+    return _PROVIDER_HEALTH[name]
+
+
+def _now_iso():
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _note_success(name, elapsed_ms, usage=None):
+    with _health_lock:
+        h = _ensure_health(name)
+        h["total_calls"] += 1
+        h["consecutive_failures"] = 0
+        h["last_status"] = "ok"
+        h["last_elapsed_ms"] = elapsed_ms
+        h["last_success_at"] = _now_iso()
+        if usage:
+            h["prompt_tokens"] += usage.get("prompt_tokens") or 0
+            h["completion_tokens"] += usage.get("completion_tokens") or 0
+            h["total_tokens"] += usage.get("total_tokens") or 0
+
+
+def _note_failure(name, code, message, elapsed_ms):
+    with _health_lock:
+        h = _ensure_health(name)
+        h["total_calls"] += 1
+        h["errors"] += 1
+        h["consecutive_failures"] += 1
+        h["last_status"] = "error"
+        h["last_error_code"] = code
+        h["last_error"] = (message or "")[:200]
+        h["last_elapsed_ms"] = elapsed_ms
+        h["last_error_at"] = _now_iso()
+
+
+def provider_health():
+    """Per-provider health snapshot for the ``/adv/health`` endpoint.
+
+    Includes call counts, error rates, last timestamps and accumulated token
+    usage — never API key material. Providers without a configured key are
+    listed as ``configured: false``; providers never yet called show
+    ``last_status: "idle"``.
+    """
+    snapshot = {}
+    with _health_lock:
+        for p in PROVIDER_CHAIN:
+            name = p["name"]
+            h = _PROVIDER_HEALTH.get(name)
+            row = dict(h) if h is not None else {"state": "idle"}
+            row["configured"] = bool((os.environ.get(p["key_env"]) or "").strip())
+            row["model"] = _provider_model(p)
+            snapshot[name] = row
+    return snapshot
+
+
+# ── Provider resolution ───────────────────────────────────────────────────────
 
 def _provider_model(p):
     return (os.environ.get(p["model_env"]) or "").strip() or p["default_model"]
@@ -108,26 +216,33 @@ def provider_summary():
                         _provider_model(p)) for p in PROVIDER_CHAIN}
 
 
+# ── Single-provider POST ──────────────────────────────────────────────────────
+
 def _post(provider, body):
     """One POST to one provider with a single rate-limit-aware retry. Raises
     RateLimitError (recoverable) or ProviderError (recoverable for transient,
-    permanent otherwise)."""
+    permanent otherwise).
+
+    The per-provider timeout (``_PER_PROVIDER_TIMEOUT``) bounds every attempt;
+    a call that exceeds it is treated as a connection error and retried once.
+    """
     headers = {"Content-Type": "application/json",
                "Authorization": f"Bearer {provider['key']}"}
     resp = None
-    for attempt in (1, 2):
+    for attempt in range(_PER_PROVIDER_ATTEMPTS):
         try:
             resp = requests.post(provider["endpoint"], headers=headers,
-                                 json=body, timeout=90)
+                                 json=body, timeout=_PER_PROVIDER_TIMEOUT)
         except requests.RequestException as e:
-            if attempt == 1:
-                time.sleep(1.0)
+            if attempt == 0:
+                time.sleep(_RETRY_SLEEP_SECONDS)
                 continue
             raise ProviderError(f"{provider['label']} request failed: {e}",
                                 provider=provider["name"], recoverable=True)
-        if resp.status_code == 429 and attempt == 1:
+        if resp.status_code == 429 and attempt == 0:
             m = _RATE_LIMIT_WAIT_RE.search(resp.text)
-            wait_s = min(float(m.group(1)), 45.0) + 1.0 if m else 30.0
+            wait_s = (min(float(m.group(1)), _RATE_LIMIT_WAIT_CAP) + 1.0
+                      if m else _RATE_LIMIT_WAIT_CAP + 1.0)
             log.warning("%s rate-limited — waiting %.1fs then retrying once",
                         provider["label"], wait_s)
             time.sleep(wait_s)
@@ -156,14 +271,24 @@ def _post(provider, body):
     return resp.json()
 
 
+# ── Provider chain ────────────────────────────────────────────────────────────
+
 def chat_completion(system, user, *, tools=None, tool_choice=None,
                     max_tokens=4000):
     """Call the LLM through the provider chain. Returns
-    (data, provider_name, model).
+    ``(data, provider_name, model)``.
+
+    Reliability:
+      * Each provider gets exactly one retry (bounded by its per-provider
+        timeout) before rotating.
+      * A hard total-chain timeout (``_TOTAL_TIMEOUT_SECONDS``) bounds wall-
+        clock latency even when all providers are slow.
+      * Permanent failures (bad key / bad request) raise immediately — no
+        rotation to mask the real config problem.
 
     Raises ConfigError when no provider is configured at all, or the
-    last/first permanent error otherwise (with every provider attempt in
-    `details`). Never silently degrades.
+    last / first permanent error otherwise (with every provider attempt in
+    ``details``). Never silently degrades.
     """
     providers = list(configured_providers())
     if not providers:
@@ -192,13 +317,27 @@ def chat_completion(system, user, *, tools=None, tool_choice=None,
         if time.monotonic() - started > _TOTAL_TIMEOUT_SECONDS:
             timed_out = True
             break
+        attempt_start = time.monotonic()
         try:
             data = _post(p, {**body, "model": p["model"]})
+            elapsed_ms = round((time.monotonic() - attempt_start) * 1000)
+            usage = data.get("usage") or {}
+            _note_success(p["name"], elapsed_ms, usage)
+            log.info("%s (%s) OK in %.0fms — prompt %s / completion %s tokens",
+                     p["label"], p["model"], elapsed_ms,
+                     usage.get("prompt_tokens", "—"),
+                     usage.get("completion_tokens", "—"))
             return data, p["name"], p["model"]
         except (RateLimitError, ProviderError) as e:
-            attempts.append({"provider": p["name"], "code": e.code,
-                             "recoverable": getattr(e, "recoverable", False),
-                             "message": e.message})
+            elapsed_ms = round((time.monotonic() - attempt_start) * 1000)
+            _note_failure(p["name"], e.code, e.message, elapsed_ms)
+            attempts.append({
+                "provider": p["name"],
+                "code": e.code,
+                "recoverable": getattr(e, "recoverable", False),
+                "elapsed_ms": elapsed_ms,
+                "message": e.message,
+            })
             if not getattr(e, "recoverable", False):
                 # Permanent (bad key/request) — rotating would mask the problem.
                 raise
@@ -208,9 +347,9 @@ def chat_completion(system, user, *, tools=None, tool_choice=None,
 
     if timed_out:
         raise ProviderError(
-            "LLM timeout: all providers exceeded the 60s total budget. "
-            "Each provider was given a chance but none completed in time — "
-            "try again in a minute.",
+            f"LLM timeout: all providers exceeded the {_TOTAL_TIMEOUT_SECONDS}s "
+            "total budget. Each provider was given a chance but none completed "
+            "in time — try again in a minute.",
             provider="all", recoverable=True,
             details={"attempts": attempts})
 

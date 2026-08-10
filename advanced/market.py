@@ -120,8 +120,8 @@ def supported_instruments():
     return sorted(INSTRUMENT_CONFIGS)
 
 # Twelve Data free tier is 8 calls/min / 800 credits/day — aggressive caching.
-CACHE_SECONDS = 150          # same cadence as the existing 5m cache
-RETRY_COOLDOWN_SECONDS = 60  # remember a failed Twelve Data attempt
+# TTLs come from config.py (single source, env-overridable for a deploy).
+from .config import CACHE_SECONDS, RETRY_COOLDOWN_SECONDS
 
 # Interval -> (yfinance period, yfinance interval)
 _YF_CFG = {

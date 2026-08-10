@@ -2258,8 +2258,9 @@ def adv_health():
     Never exposes key material."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
     try:
-        from advanced.providers import provider_summary
-        return jsonify({"ok": True, "providers": provider_summary()})
+        from advanced.providers import provider_summary, provider_health
+        return jsonify({"ok": True, "providers": provider_summary(),
+                        "health": provider_health()})
     except Exception as e:
         return jsonify({"ok": False, "errors": [{"code":"unknown_error","message":str(e),"details":{}}]}), 500
 

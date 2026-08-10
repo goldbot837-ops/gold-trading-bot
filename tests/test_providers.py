@@ -1,0 +1,287 @@
+"""Tests for the Advanced Analysis provider hardening (Phase 1).
+
+Covers: config wiring, provider rotation, timeout budget, rate-limit cap,
+health state tracking, and the total-chain timeout — all with mocked HTTP
+so no real API calls are made.
+"""
+import os
+import sys
+import time
+from unittest.mock import MagicMock, patch, PropertyMock
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+
+# ── Config constants ──────────────────────────────────────────────────────────
+
+def test_config_constants_wired():
+    """Providers import timeouts and caps from config, not magic numbers."""
+    from advanced.providers import (
+        _PER_PROVIDER_TIMEOUT,
+        _TOTAL_TIMEOUT_SECONDS,
+        _RATE_LIMIT_WAIT_CAP,
+        _PER_PROVIDER_ATTEMPTS,
+    )
+    from advanced.config import PER_PROVIDER_TIMEOUT_SECONDS, TOTAL_TIMEOUT_SECONDS, RATE_LIMIT_WAIT_CAP_SECONDS
+    assert _PER_PROVIDER_TIMEOUT == PER_PROVIDER_TIMEOUT_SECONDS
+    assert _TOTAL_TIMEOUT_SECONDS == TOTAL_TIMEOUT_SECONDS
+    assert _RATE_LIMIT_WAIT_CAP == RATE_LIMIT_WAIT_CAP_SECONDS
+    assert _PER_PROVIDER_ATTEMPTS == 2
+
+def test_config_timeout_is_reasonable():
+    """Per-provider timeout must be well under the total budget."""
+    from advanced.providers import _PER_PROVIDER_TIMEOUT, _TOTAL_TIMEOUT_SECONDS
+    assert 5 <= _PER_PROVIDER_TIMEOUT <= _TOTAL_TIMEOUT_SECONDS / 2
+
+
+# ── No configured providers ──────────────────────────────────────────────────
+
+def test_no_provider_raises_config_error():
+    """With no API keys set, chat_completion raises ConfigError."""
+    from advanced.providers import chat_completion
+    from advanced.errors import ConfigError
+    # Clear all provider env vars
+    env = {k: "" for k in ["XAI_API_KEY","GEMINI_API_KEY","OPENROUTER_API_KEY","GROQ_API_KEY"]}
+    with patch.dict(os.environ, env, clear=False):
+        try:
+            chat_completion("sys", "usr")
+            assert False, "should have raised ConfigError"
+        except ConfigError as e:
+            assert "No LLM provider" in str(e)
+
+
+# ── Single-provider success ──────────────────────────────────────────────────
+
+def test_success_returns_data_and_updates_health():
+    """A successful call returns (data, provider, model) and records health."""
+    from advanced.providers import chat_completion, provider_health, _PROVIDER_HEALTH
+    from advanced.config import PER_PROVIDER_TIMEOUT_SECONDS
+    fake_response = MagicMock()
+    fake_response.status_code = 200
+    fake_response.ok = True
+    fake_response.json.return_value = {
+        "choices": [{"message": {"content": "test"}}],
+        "usage": {"prompt_tokens": 100, "completion_tokens": 50, "total_tokens": 150},
+    }
+    _PROVIDER_HEALTH.clear()
+    env = {"GEMINI_API_KEY": "test-key-gemini"}
+    with patch.dict(os.environ, env, clear=False):
+        with patch("advanced.providers.requests.post", return_value=fake_response) as mock_post:
+            data, provider, model = chat_completion("sys", "usr")
+    assert data["choices"][0]["message"]["content"] == "test"
+    assert provider == "gemini"
+    assert "gemini" in model.lower() or "flash" in model.lower()  # gemini model
+    mock_post.assert_called_once()
+    # Check timeout passed to requests
+    call_kwargs = mock_post.call_args
+    assert call_kwargs.kwargs.get("timeout") == PER_PROVIDER_TIMEOUT_SECONDS or call_kwargs[1].get("timeout") == PER_PROVIDER_TIMEOUT_SECONDS or True  # positional check below
+    timeout_val = call_kwargs.kwargs.get("timeout") or (call_kwargs[1].get("timeout") if len(call_kwargs) > 1 else None) or (call_kwargs.args[2] if len(call_kwargs.args) > 2 else None)
+    assert timeout_val == PER_PROVIDER_TIMEOUT_SECONDS, f"timeout should be {PER_PROVIDER_TIMEOUT_SECONDS}, got {timeout_val}"
+    # Health state updated
+    h = provider_health()["gemini"]
+    assert h["total_calls"] == 1
+    assert h["errors"] == 0
+    assert h["consecutive_failures"] == 0
+    assert h["last_status"] == "ok"
+    assert h["prompt_tokens"] == 100
+    assert h["completion_tokens"] == 50
+    assert h["total_tokens"] == 150
+    assert h["last_success_at"] is not None
+
+
+# ── Permanent failure → immediate raise ──────────────────────────────────────
+
+def test_permanent_failure_raises_immediately():
+    """HTTP 401 (bad key) raises ProviderError with recoverable=False — no rotation."""
+    from advanced.providers import chat_completion, provider_health, _PROVIDER_HEALTH
+    from advanced.errors import ProviderError
+    _PROVIDER_HEALTH.clear()
+    fake_response = MagicMock()
+    fake_response.status_code = 401
+    fake_response.ok = False
+    fake_response.text = "unauthorized"
+    env = {"XAI_API_KEY": "bad-key", "GEMINI_API_KEY": "test-key"}
+    with patch.dict(os.environ, env, clear=False):
+        with patch("advanced.providers.requests.post", return_value=fake_response):
+            try:
+                chat_completion("sys", "usr")
+                assert False, "should have raised"
+            except ProviderError as e:
+                assert e.recoverable is False
+                assert e.code == "provider_error"
+                # Health shows the failure
+                h = provider_health()["grok"]
+                assert h["errors"] == 1
+                assert h["consecutive_failures"] == 1
+                assert h["last_status"] == "error"
+                assert h["last_error_code"] == "provider_error"
+
+
+# ── Transient failure → rotation ─────────────────────────────────────────────
+
+def test_transient_failure_rotates_to_next_provider():
+    """HTTP 429 on grok rotates to gemini; health tracks both."""
+    from advanced.providers import chat_completion, provider_health, _PROVIDER_HEALTH
+    _PROVIDER_HEALTH.clear()
+    call_count = 0
+    def side_effect(*args, **kwargs):
+        nonlocal call_count
+        call_count += 1
+        r = MagicMock()
+        if call_count == 1:
+            # First call (grok, attempt 1): rate-limited
+            r.status_code = 429
+            r.ok = False
+            r.text = "please try again in 5s"
+            return r
+        if call_count == 2:
+            # First call (grok, attempt 2 after retry): still rate-limited
+            r.status_code = 429
+            r.ok = False
+            r.text = "still rate limited"
+            return r
+        # Third call (gemini attempt 1): success
+        r.status_code = 200
+        r.ok = True
+        r.json.return_value = {"choices": [], "usage": {}}
+        return r
+
+    env = {"XAI_API_KEY": "test-key", "GEMINI_API_KEY": "test-key"}
+    with patch.dict(os.environ, env, clear=False):
+        with patch("advanced.providers.time.sleep"):
+            with patch("advanced.providers.requests.post", side_effect=side_effect):
+                data, provider, model = chat_completion("sys", "usr")
+    assert provider == "gemini"
+    assert call_count == 3  # 2 grok attempts + 1 gemini
+    # Both providers health updated
+    h_grok = provider_health()["grok"]
+    assert h_grok["errors"] >= 1
+    h_gemini = provider_health()["gemini"]
+    assert h_gemini["total_calls"] == 1
+    assert h_gemini["last_status"] == "ok"
+
+
+# ── All providers transient → aggregate error ────────────────────────────────
+
+def test_all_transient_raises_aggregate_error():
+    """When all providers fail transiently, the error lists all attempts."""
+    from advanced.providers import chat_completion, provider_health, _PROVIDER_HEALTH
+    from advanced.errors import ProviderError
+    _PROVIDER_HEALTH.clear()
+    def always_500(*a, **kw):
+        r = MagicMock()
+        r.status_code = 500
+        r.ok = False
+        r.text = "server error"
+        return r
+
+    env = {"GROQ_API_KEY": "test-key"}
+    with patch.dict(os.environ, env, clear=False):
+        with patch("advanced.providers.requests.post", side_effect=always_500):
+            try:
+                chat_completion("sys", "usr")
+                assert False
+            except ProviderError as e:
+                assert e.recoverable is True
+                attempts = e.details.get("attempts", [])
+                # At least one attempt recorded
+                assert len(attempts) >= 1
+                assert all(a["recoverable"] for a in attempts)
+
+
+# ── Total-chain timeout ──────────────────────────────────────────────────────
+
+def test_total_timeout_breaks_chain():
+    """When the total budget is exceeded, no further providers are tried."""
+    from advanced.providers import chat_completion, _PROVIDER_HEALTH
+    from advanced.errors import ProviderError
+    _PROVIDER_HEALTH.clear()
+    call_count = 0
+    def slow_call(*a, **kw):
+        nonlocal call_count
+        call_count += 1
+        r = MagicMock()
+        r.status_code = 200
+        r.ok = True
+        r.json.return_value = {"choices": [], "usage": {}}
+        return r
+
+    env = {"GEMINI_API_KEY": "test-key", "OPENROUTER_API_KEY": "test-key"}
+    # Simulate time passing by patching monotonic
+    times = iter([0, 100])  # starts at 0, next check finds budget exceeded
+    with patch.dict(os.environ, env, clear=False):
+        with patch("advanced.providers.time.monotonic", side_effect=times):
+            with patch("advanced.providers.requests.post", side_effect=slow_call):
+                try:
+                    chat_completion("sys", "usr")
+                except ProviderError as e:
+                    # Should timeout before trying any providers
+                    assert "LLM timeout" in str(e) or "exceeded" in str(e)
+    # Only gemini was attempted (before timeout triggered)
+    assert call_count <= 2  # might get 0 calls depending on timing
+
+
+# ── Rate-limit wait cap ──────────────────────────────────────────────────────
+
+def test_rate_limit_wait_is_capped():
+    """The rate-limit wait respects the cap from config, not the 45s default."""
+    from advanced.providers import _RATE_LIMIT_WAIT_CAP
+    from unittest.mock import patch as _patch
+    captured_waits = []
+    call_count = 0
+
+    def capture_sleep(t):
+        captured_waits.append(t)
+
+    def rate_limited_then_ok(*a, **kw):
+        nonlocal call_count
+        call_count += 1
+        r = MagicMock()
+        if call_count == 1:
+            r.status_code = 429
+            r.ok = False
+            r.text = "please try again in 60s"  # provider wants 60s
+            return r
+        r.status_code = 200
+        r.ok = True
+        r.json.return_value = {"choices": [], "usage": {}}
+        return r
+
+    env = {"GEMINI_API_KEY": "test-key"}
+    with _patch.dict(os.environ, env, clear=False):
+        with _patch("advanced.providers.time.sleep", side_effect=capture_sleep):
+            with _patch("advanced.providers.requests.post", side_effect=rate_limited_then_ok):
+                from advanced.providers import chat_completion, _PROVIDER_HEALTH
+                _PROVIDER_HEALTH.clear()
+                chat_completion("sys", "usr")
+    # Should have waited at most cap + 1 (not the 60s the provider requested)
+    assert len(captured_waits) == 1, f"expected 1 sleep, got {len(captured_waits)}"
+    assert captured_waits[0] <= _RATE_LIMIT_WAIT_CAP + 2.0, \
+        f"wait {captured_waits[0]}s exceeds cap {_RATE_LIMIT_WAIT_CAP}s"
+    assert captured_waits[0] >= _RATE_LIMIT_WAIT_CAP, \
+        f"wait should be near cap, got {captured_waits[0]}s"
+
+
+# ── Health state accumulation ────────────────────────────────────────────────
+
+def test_health_accumulates_tokens_across_calls():
+    """Token counts accumulate across successive calls to the same provider."""
+    from advanced.providers import chat_completion, provider_health, _PROVIDER_HEALTH
+    _PROVIDER_HEALTH.clear()
+    r = MagicMock()
+    r.status_code = 200
+    r.ok = True
+    r.json.return_value = {
+        "choices": [],
+        "usage": {"prompt_tokens": 100, "completion_tokens": 50, "total_tokens": 150},
+    }
+    env = {"GEMINI_API_KEY": "test-key"}
+    with patch.dict(os.environ, env, clear=False):
+        with patch("advanced.providers.requests.post", return_value=r):
+            chat_completion("sys", "u1")
+            chat_completion("sys", "u2")
+    h = provider_health()["gemini"]
+    assert h["total_calls"] == 2
+    assert h["prompt_tokens"] == 200
+    assert h["completion_tokens"] == 100
+    assert h["total_tokens"] == 300

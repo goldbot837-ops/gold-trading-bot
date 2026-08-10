@@ -19,12 +19,13 @@ here, not in prose.
 The score is explicitly a SETUP-QUALITY score, never a win probability.
 """
 from . import indicators as ind
-
-MIN_RR = 1.3          # knowledge: minimum 1:1.3
-PRO_RR = 2.0          # professional floor
-TAKER_FEE_PCT = 0.001  # config.py: 0.1% per side
-SLIPPAGE_PCT = 0.0005  # config.py: 0.05%
-MAX_ENTRY_SLIP_PCT = 0.005  # entry zone not more than 0.5% from price
+from .config import (
+    MAX_ENTRY_SLIP_PCT,
+    MIN_RR,
+    PRO_RR,
+    SLIPPAGE_PCT,
+    TAKER_FEE_PCT,
+)
 
 
 def _rr_of(signal):

@@ -11,11 +11,9 @@ nearest liquidity, ATR, FVG / order-block zones). If ATR is unavailable the
 caller receives (None, reason) and the board reports the honest reason —
 levels are never invented.
 """
-# Knowledge-base floor (mirrors scoring.py and RISK_MODEL in knowledge.py)
-MIN_RR = 1.3
-# Upper sanity bound: an R:R above this usually means a noise-tight stop or an
-# aspirational target — a quality signal, not a rejection.
-RR_EXTREME = 10
+# Knowledge-base floor and sanity bound — single source is config.py (also
+# consumed by board.py and scoring.py, so they can never drift apart).
+from .config import MIN_RR, RR_EXTREME
 
 
 def _round(price, decimals):

@@ -1,0 +1,103 @@
+"""
+Centralized configuration for the Advanced Analysis backend.
+
+Single home for the genuine Advanced Analysis tuning knobs and operational
+parameters that are shared across modules. Modules import these names so the
+value lives in exactly one place — no drifted copies between board.py,
+board_levels.py and scoring.py.
+
+Groups
+------
+  * Evidence / quality — Deterministic Signal Board weights, thresholds and
+    penalties (board.py).
+  * Risk / levels      — R:R floors and fee assumptions shared by board.py,
+    board_levels.py and scoring.py.
+  * Market data        — cache TTL and provider cooldown (market.py).
+  * Providers          — LLM provider timeout budget and rate-limit policy
+    (providers.py).
+
+Operational knobs (caches, timeouts) are env-overridable, Railway style, so a
+deploy can tune them without a code change. Analytical constants (weights,
+floors, penalties) are deliberately NOT env-overridable: they encode trading
+rules, and letting a stray env var silently change signal behavior is the kind
+of surprise the architecture explicitly avoids.
+"""
+import os
+
+
+def _env_int(name, default):
+    try:
+        return int(os.environ.get(name, default))
+    except (TypeError, ValueError):
+        return default
+
+
+def _env_float(name, default):
+    try:
+        return float(os.environ.get(name, default))
+    except (TypeError, ValueError):
+        return default
+
+
+# ── Evidence weights (evidence.py / board.py) ───────────────────────────────
+# Per-source weight; the board's max score is the sum (107). Changing a weight
+# changes the directional vote — treat as BEHAVIOR CHANGING. The last four are
+# the Phase-2 momentum / volatility / volume sources.
+EVIDENCE_WEIGHTS = {
+    "struct_4h": 20,
+    "struct_1h": 10,
+    "ema":       15,
+    "fvg_4h":     8,
+    "fvg_1h":     6,
+    "ob_4h":      8,
+    "ob_1h":      6,
+    "rsi":        6,
+    "key":        6,
+    "macd":       8,
+    "bb_squeeze": 5,
+    "volume":     4,
+    "vwap":       5,
+}
+
+# Quality score = agreement_weight * agreement + coverage_weight * coverage
+QUALITY_AGREEMENT_WEIGHT = 0.62
+QUALITY_COVERAGE_WEIGHT   = 0.38
+
+# Quality bands
+QUALITY_STRONG     = 72
+QUALITY_MODERATE   = 50
+QUALITY_WEAK_FLOOR = 38
+AGREE_FLOOR        = 0.55   # min agreement share to call a direction
+
+# Penalties (subtracted from the quality score)
+PEN_CONFLICT   = 10
+PEN_ENTRY_FAR  = 8
+PEN_RR_FLOOR   = 12
+PEN_RR_EXTREME = 8    # extreme R:R — unrealistic reward / noise-tight stop
+PEN_TIGHT_SL   = 5    # stop within 0.3% of price — likely noise-stopped
+
+# A stop narrower than this share of price is treated as noise-prone
+TIGHT_SL_PCT   = 0.003
+
+# ── Risk / levels (board.py, board_levels.py, scoring.py) ─────────────────────
+MIN_RR            = 1.3    # knowledge: minimum 1:1.3 reward:risk
+PRO_RR            = 2.0    # professional floor
+RR_EXTREME        = 10     # reward:risk above this is treated as unrealistic
+TAKER_FEE_PCT     = 0.001  # 0.1% per side (matches root config.py)
+SLIPPAGE_PCT      = 0.0005 # 0.05% per side (matches root config.py)
+MAX_ENTRY_SLIP_PCT = 0.005 # entry zone not more than 0.5% from price
+
+# ── Market data (market.py) ───────────────────────────────────────────────────
+CACHE_SECONDS          = _env_int("ADV_CACHE_SECONDS", 150)
+RETRY_COOLDOWN_SECONDS = _env_int("ADV_RETRY_COOLDOWN_SECONDS", 60)
+
+# ── LLM providers (providers.py) ──────────────────────────────────────────────
+# Total budget for the ENTIRE provider chain. A single healthy call is 5-15s,
+# so 60s allows one provider a full attempt plus a retry of a second, but
+# bounds worst-case cascading failure (4 providers x long timeouts) to a
+# meaningful error instead of an open-ended wait.
+TOTAL_TIMEOUT_SECONDS = _env_float("ADV_LLM_TOTAL_TIMEOUT", 60)
+# Per-provider request timeout. Must stay well under the total budget.
+PER_PROVIDER_TIMEOUT_SECONDS = _env_float("ADV_LLM_PER_PROVIDER_TIMEOUT", 20)
+# Cap on the wait before a rate-limit retry within a single provider.
+RATE_LIMIT_WAIT_CAP_SECONDS = _env_float("ADV_LLM_RATE_LIMIT_WAIT_CAP", 10)
