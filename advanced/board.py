@@ -13,9 +13,10 @@ Design contract
   * Every number on the board comes from the deterministic indicator snapshot
     (structure, FVG / OB zones, EMAs, RSI, ATR, key levels, liquidity)
     built in snapshot.py from live market data — nothing is invented.
-  * Direction is the weighted vote of independent, code-enforced evidence:
-    4H / 1H SMC structure, EMA trend, FVG retracement side, order block
-    side, RSI extreme, and key-level proximity.
+  * Direction is the weighted vote of independent, code-enforced evidence
+    (see evidence.py): 4H / 1H SMC structure, EMA trend, FVG retracement
+    side, order block side, RSI extreme or divergence, key-level proximity,
+    MACD momentum, Bollinger squeeze, volume confirmation, and VWAP position.
   * Trade Quality (0-100) = agreement × coverage, then penalized by concrete
     rule breaks (conflicting timeframes, entry unreachable, R:R below the
     knowledge-base floor). It is a SETUP-QUALITY score, never a probability.
@@ -34,36 +35,19 @@ neutral / unavailable result so the board is always visible.
 import math
 
 from .board_levels import MIN_RR, RR_EXTREME, _levels_for, _round
+from .config import (
+    PEN_CONFLICT as _PEN_CONFLICT,
+    PEN_ENTRY_FAR as _PEN_ENTRY_FAR,
+    PEN_RR_EXTREME as _PEN_RR_EXTREME,
+    PEN_RR_FLOOR as _PEN_RR_FLOOR,
+    PEN_TIGHT_SL as _PEN_TIGHT_SL,
+    QUALITY_MODERATE as _MODERATE,
+    QUALITY_STRONG as _STRONG,
+    QUALITY_WEAK_FLOOR as _WEAK_FLOOR,
+    TIGHT_SL_PCT as _TIGHT_SL_PCT,
+)
+from .evidence import _direction_label, _evidence, _quality, _vote
 from .validate_levels import validate_levels
-
-# ── Evidence weights ──────────────────────────────────────────────────────────
-_W = {
-    "struct_4h": 20,
-    "struct_1h": 10,
-    "ema":       15,
-    "fvg_4h":     8,
-    "fvg_1h":     6,
-    "ob_4h":      8,
-    "ob_1h":      6,
-    "rsi":        6,
-    "key":        6,
-}
-_MAX_W = sum(_W.values())                # 85
-
-# Quality thresholds
-_STRONG       = 72
-_MODERATE     = 50
-_WEAK_FLOOR   = 38
-_AGREE_FLOOR  = 0.55                     # min agreement share to call a direction
-
-# Penalties
-_PEN_CONFLICT   = 10
-_PEN_ENTRY_FAR  = 8
-_PEN_RR_FLOOR   = 12
-_PEN_RR_EXTREME = 8   # extreme R:R — unrealistic reward / noise-tight stop
-_PEN_TIGHT_SL   = 5   # stop within 0.3 % of price — likely noise-stopped
-
-_TIGHT_SL_PCT = 0.003   # stop narrower than this share of price is noise-prone
 
 # Intraday chart timeframes use the 1H ATR scaled to their timeframe so a 30m
 # setup never generates targets from the 4H ATR. Square-root-of-time scaling.
@@ -88,157 +72,6 @@ def _chart_atr(snap):
     if tf in _ATR_SCALE and a1:
         return a1 * _ATR_SCALE[tf]
     return a4 or a1
-
-
-# ═════════════════════════════════════════════════════════════════════════════
-#  Evidence gathering
-# ═════════════════════════════════════════════════════════════════════════════
-
-def _ev(name, side, weight, detail=""):
-    """Tiny evidence tuple."""
-    return {"name": name, "side": side, "weight": weight, "detail": detail}
-
-
-def _evidence(snap, price):
-    """Collect all independent evidence from the deterministic snapshot.
-    Returns a list of evidence dicts — only items with real data are included."""
-    ev = []
-    s4 = (snap.get("structure") or {}).get("4h") or {}
-    s1 = (snap.get("structure") or {}).get("1h") or {}
-    r4, r1 = s4.get("regime"), s1.get("regime")
-
-    # ── 4H SMC structure ────────────────────────────────────────────────────
-    if r4 in ("bullish", "bearish"):
-        ev.append(_ev(
-            "4H SMC structure", "buy" if r4 == "bullish" else "sell",
-            _W["struct_4h"],
-            f"{r4} ({s4.get('up_legs', '?')}↑ {s4.get('down_legs', '?')}↓)"))
-
-    # ── 1H SMC structure ────────────────────────────────────────────────────
-    if r1 in ("bullish", "bearish"):
-        ev.append(_ev(
-            "1H SMC structure", "buy" if r1 == "bullish" else "sell",
-            _W["struct_1h"],
-            f"{r1} ({s1.get('up_legs', '?')}↑ {s1.get('down_legs', '?')}↓)"))
-
-    # ── EMA trend alignment (1H) ────────────────────────────────────────────
-    ema = ((snap.get("ema") or {}).get("1h") or {})
-    e8, e21, e50 = ema.get("ema8"), ema.get("ema21"), ema.get("ema50")
-    if all(isinstance(x, (int, float)) for x in (e8, e21, e50)):
-        if e8 > e21 > e50:
-            ev.append(_ev("EMA trend (1H)", "buy", _W["ema"],
-                          f"{e8} > {e21} > {e50} — bullish stack"))
-        elif e8 < e21 < e50:
-            ev.append(_ev("EMA trend (1H)", "sell", _W["ema"],
-                          f"{e8} < {e21} < {e50} — bearish stack"))
-
-    # ── RSI extreme (1H) ────────────────────────────────────────────────────
-    rsi = (snap.get("rsi") or {}).get("1h")
-    if isinstance(rsi, (int, float)):
-        if rsi <= 30:
-            ev.append(_ev("RSI oversold (1H)", "buy", _W["rsi"], f"RSI {rsi}"))
-        elif rsi >= 70:
-            ev.append(_ev("RSI overbought (1H)", "sell", _W["rsi"], f"RSI {rsi}"))
-
-    # ── FVG retracement side vs price ───────────────────────────────────────
-    for iv, w in (("4h", _W["fvg_4h"]), ("1h", _W["fvg_1h"])):
-        for z in (snap.get("fvg") or {}).get(iv, []):
-            if z.get("side") == "bullish" and isinstance(z.get("top"), (int, float)):
-                if z["top"] < price:
-                    ev.append(_ev(f"FVG retracement ({iv.upper()})", "buy", w,
-                                  f"price above bullish FVG {z['bottom']}-{z['top']}"))
-                    break
-            if z.get("side") == "bearish" and isinstance(z.get("bottom"), (int, float)):
-                if z["bottom"] > price:
-                    ev.append(_ev(f"FVG retracement ({iv.upper()})", "sell", w,
-                                  f"price below bearish FVG {z['bottom']}-{z['top']}"))
-                    break
-
-    # ── Order block side vs price ───────────────────────────────────────────
-    for iv, w in (("4h", _W["ob_4h"]), ("1h", _W["ob_1h"])):
-        obs = ((snap.get("order_blocks") or {}).get(iv) or {})
-        for z in (obs.get("bullish") or []):
-            if isinstance(z.get("top"), (int, float)) and z["top"] < price:
-                ev.append(_ev(f"Order block ({iv.upper()})", "buy", w,
-                              f"bullish OB {z['bottom']}-{z['top']} below price"))
-                break
-        for z in (obs.get("bearish") or []):
-            if isinstance(z.get("bottom"), (int, float)) and z["bottom"] > price:
-                ev.append(_ev(f"Order block ({iv.upper()})", "sell", w,
-                              f"bearish OB {z['bottom']}-{z['top']} above price"))
-                break
-
-    # ── Key-level proximity (0.3 % of price) ────────────────────────────────
-    lvls = [lv["price"] for lv in (snap.get("key_levels") or [])]
-    if lvls:
-        above = [lv for lv in lvls if lv > price]
-        below = [lv for lv in lvls if lv < price]
-        near_a = min(above) if above else None
-        near_b = max(below) if below else None
-        if near_a is not None and near_b is not None:
-            dist_a, dist_b = near_a - price, price - near_b
-            threshold = price * 0.003
-            if dist_a < threshold or dist_b < threshold:
-                if dist_b <= dist_a:
-                    ev.append(_ev("Key level support", "buy", _W["key"],
-                                  f"price near support {near_b}"))
-                else:
-                    ev.append(_ev("Key level resistance", "sell", _W["key"],
-                                  f"price near resistance {near_a}"))
-
-    return ev
-
-
-# ═════════════════════════════════════════════════════════════════════════════
-#  Direction vote
-# ═════════════════════════════════════════════════════════════════════════════
-
-def _vote(evidence):
-    """Aggregate evidence into a directional vote.
-    Returns (side | None, agreement, buy_total, sell_total)."""
-    buy = sum(e["weight"] for e in evidence if e["side"] == "buy")
-    sell = sum(e["weight"] for e in evidence if e["side"] == "sell")
-    total = buy + sell
-    if total == 0:
-        return None, 0.0, buy, sell
-    agreement = max(buy, sell) / total
-    if agreement < _AGREE_FLOOR:
-        return None, agreement, buy, sell
-    side = "buy" if buy > sell else "sell"
-    return side, agreement, buy, sell
-
-
-# ═════════════════════════════════════════════════════════════════════════════
-#  Trade Quality
-# ═════════════════════════════════════════════════════════════════════════════
-
-def _quality(buy, sell):
-    """Base quality: agreement × 62 % + evidence coverage × 38 %, scaled 0-100."""
-    total = buy + sell
-    if total == 0:
-        return 0
-    agreement = max(buy, sell) / total
-    coverage = total / _MAX_W
-    return int(round(100 * (0.62 * agreement + 0.38 * min(coverage, 1.0))))
-
-
-def _direction_label(side, quality):
-    """Map (side, quality) → (strength, visual state label).
-
-    Quality bands here (strong>=72, moderate>=50, floor>=38) are AUTHORITATIVE
-    for UI display and intentionally differ from scoring.py's independent
-    check thresholds (>=80/65/50/35): the board measures signal strength from
-    evidence voting, while scoring.py measures rule-compliance deductions on
-    the resulting signal. They serve different purposes by design — do not
-    "align" them.
-    """
-    if side is None or quality < _WEAK_FLOOR:
-        return "neutral", "NEUTRAL"
-    direction = "buy" if side == "buy" else "sell"
-    strength = "strong" if quality >= _STRONG else "moderate"
-    word = "STRONG" if strength == "strong" else ""
-    label = f"{word} {'BUY' if direction == 'buy' else 'SELL'}".strip()
-    return strength, label
 
 
 def _quality_label(score):

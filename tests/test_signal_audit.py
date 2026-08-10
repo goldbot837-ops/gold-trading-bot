@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import advanced.indicators as ind
 from advanced.board_levels import _levels_for, _round, MIN_RR
-from advanced.board import _chart_atr, _evidence, _vote, _quality
+from advanced.board import _chart_atr
 from advanced.snapshot import merge_chart_context
 from advanced.pipeline import _infer_instrument_from_chart, _CHART_PRICE_RANGES
 from advanced.market import resolve_instrument, get_live_price

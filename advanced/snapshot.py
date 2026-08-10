@@ -65,6 +65,11 @@ def build_indicator_snapshot(frames, quote=None, *, live_price=None,
         "atr": {"4h": None, "1h": None},
         "rsi": {"1h": None, "5m": None},
         "ema": {"1h": {"ema8": None, "ema21": None, "ema50": None}},
+        "macd": {"1h": None},
+        "bollinger": {"1h": None},
+        "volume": {"1h": None},
+        "vwap": {"1h": None},
+        "rsi_divergence": {"1h": None},
         "structure": {"4h": None, "1h": None},
         "fvg": {"4h": [], "1h": []},
         "order_blocks": {"4h": {"bullish": [], "bearish": []}},
@@ -89,6 +94,54 @@ def build_indicator_snapshot(frames, quote=None, *, live_price=None,
             "ema21": round(float(ema21.iloc[-1]), 2),
             "ema50": round(float(ema50.iloc[-1]), 2),
         }
+
+        # ── MACD (momentum confirmation) ──────────────────────────────────
+        macd_l, macd_s, macd_h = ind.macd_series(closes)
+        snap["macd"]["1h"] = {
+            "macd": round(float(macd_l.iloc[-1]), 4),
+            "signal": round(float(macd_s.iloc[-1]), 4),
+            "histogram": round(float(macd_h.iloc[-1]), 4),
+            "prev_histogram": round(float(macd_h.iloc[-2]), 4) if len(macd_h) > 1 else None,
+        }
+
+        # ── Bollinger Bands (squeeze / expansion) ─────────────────────────
+        bb = ind.bollinger_bands(closes)
+        bb_upper = bb["upper"].iloc[-1]
+        bb_lower = bb["lower"].iloc[-1]
+        bb_range = bb_upper - bb_lower
+        squeeze, _cur_bw, _avg_bw, _sq_ratio = ind.bollinger_squeeze(bb)
+        snap["bollinger"]["1h"] = {
+            "upper": round(float(bb_upper), 2),
+            "middle": round(float(bb["middle"].iloc[-1]), 2),
+            "lower": round(float(bb_lower), 2),
+            "bandwidth": round(float(bb["bandwidth"].iloc[-1]), 2),
+            "pct_b": round(float((closes.iloc[-1] - bb_lower) / bb_range), 3)
+                     if bb_range > 0 else 0.5,
+            "squeeze": bool(squeeze),
+        }
+
+        # ── Volume ratio (confirmation) ───────────────────────────────────
+        vol_cur, vol_avg, vol_r = ind.volume_ratio(h1)
+        change_pct = None
+        if len(h1) >= 2:
+            c_last, c_prev = float(h1["Close"].iloc[-1]), float(h1["Close"].iloc[-2])
+            change_pct = round((c_last - c_prev) / c_prev * 100, 3) if c_prev else None
+        snap["volume"]["1h"] = {
+            "current": vol_cur, "average_20": vol_avg, "ratio": vol_r,
+            "change_pct": change_pct,
+        }
+
+        # ── VWAP (intraday fair-value anchor) ─────────────────────────────
+        vwap_vals = ind.vwap(h1)
+        snap["vwap"]["1h"] = (
+            round(float(vwap_vals.iloc[-1]), 2) if not vwap_vals.empty
+            else None
+        )
+
+        # ── RSI divergence (hidden momentum signal) ───────────────────────
+        rsi_full = ind.rsi_series(closes)
+        snap["rsi_divergence"]["1h"] = ind.detect_divergence(closes, rsi_full)
+
         snap["structure"]["1h"] = ind.market_structure(h1)
         snap["fvg"]["1h"] = ind.detect_fvg(h1)
         snap["order_blocks"]["1h"] = {
@@ -184,6 +237,26 @@ def _compact_for_prompt(snap):
     lines.append(f"key S/R levels: {lvls}")
     lines.append(f"nearest liquidity — above: {snap['liquidity']['nearest_above']}, "
                  f"below: {snap['liquidity']['nearest_below']}")
+
+    # ── New indicators ────────────────────────────────────────────────────
+    m = snap.get("macd", {}).get("1h")
+    if m:
+        lines.append(f"MACD(1H): {m['macd']} signal={m['signal']} hist={m['histogram']}")
+    b = snap.get("bollinger", {}).get("1h")
+    if b:
+        lines.append(f"BB(1H): upper={b['upper']} mid={b['middle']} lower={b['lower']} "
+                     f"bw={b['bandwidth']}% %B={b['pct_b']}")
+    v = snap.get("volume", {}).get("1h")
+    if v:
+        lines.append(f"Volume(1H): {v['current']:.0f} (avg={v['average_20']:.0f}, "
+                     f"ratio={v['ratio']}x)")
+    vw = snap.get("vwap", {}).get("1h")
+    if vw:
+        lines.append(f"VWAP(1H): {vw}")
+    d = snap.get("rsi_divergence", {}).get("1h")
+    if d and d.get("type") != "none":
+        lines.append(f"RSI divergence: {d['type']} — {d['detail']}")
+
     return "\n".join(lines)
 
 

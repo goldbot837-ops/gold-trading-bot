@@ -276,3 +276,156 @@ def key_levels(df, num=6):
             merged.append(dict(lv))
     merged.sort(key=lambda x: (-x["touches"]))
     return merged[:num]
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+#  New indicators — momentum, volatility, volume, VWAP, divergence
+# ══════════════════════════════════════════════════════════════════════════════
+
+def macd_series(closes, fast=12, slow=26, signal=9):
+    """MACD line, signal line, histogram. Returns (macd, signal, histogram) as
+    Series, matching the standard 12/26/9 parameters.
+
+    MACD = EMA(fast) − EMA(slow)
+    Signal = EMA(signal period) of MACD
+    Histogram = MACD − Signal
+    """
+    ema_fast = closes.ewm(span=fast, adjust=False).mean()
+    ema_slow = closes.ewm(span=slow, adjust=False).mean()
+    macd_line = ema_fast - ema_slow
+    signal_line = macd_line.ewm(span=signal, adjust=False).mean()
+    histogram = macd_line - signal_line
+    return macd_line, signal_line, histogram
+
+
+def bollinger_bands(closes, period=20, std_dev=2.0):
+    """Bollinger Bands: upper, middle (SMA), lower, bandwidth (percentage).
+
+    Returns a dict of Series keyed by upper/middle/lower/bandwidth.
+    Bandwidth = ((upper − lower) / middle) × 100.
+    """
+    mid = closes.rolling(window=period, min_periods=period).mean()
+    std = closes.rolling(window=period, min_periods=period).std()
+    upper = mid + (std * std_dev)
+    lower = mid - (std * std_dev)
+    bandwidth = ((upper - lower) / mid.replace(0, np.nan)) * 100
+    return {"upper": upper, "middle": mid, "lower": lower, "bandwidth": bandwidth}
+
+
+def bollinger_squeeze(bb, lookback=20, ratio=0.5):
+    """Detect a Bollinger Band squeeze — bandwidth compressed to a fraction of
+    its recent average, the classic pre-expansion setup trigger.
+
+    Parameters
+    ----------
+    bb : dict
+        Output of :func:`bollinger_bands` (Series keyed by upper/middle/lower/
+        bandwidth).
+    lookback : int
+        Window over which the average bandwidth is measured.
+    ratio : float
+        A squeeze fires when current bandwidth drops below this share of the
+        recent average (0.5 = bandwidth half of its 20-bar mean).
+
+    Returns (is_squeeze, current_bandwidth, avg_bandwidth, squeeze_ratio).
+    ``squeeze_ratio`` is None when there is not enough history to judge.
+    """
+    bw = bb["bandwidth"].astype(float)
+    if len(bw) < lookback:
+        return False, None, None, None
+    cur = float(bw.iloc[-1])
+    avg = float(bw.iloc[-lookback:].mean())
+    if not avg or avg <= 0 or not cur:
+        return False, cur, avg, None
+    r = cur / avg
+    return r < ratio, cur, avg, r
+
+
+def vwap(df):
+    """Volume Weighted Average Price from OHLCV data.
+
+    VWAP = cumulative(typical_price × volume) / cumulative(volume)
+    Reset at the start of the frame (the caller decides the reset boundary).
+    """
+    typical = (df["High"].astype(float) + df["Low"].astype(float) +
+               df["Close"].astype(float)) / 3
+    vol = df["Volume"].astype(float).replace(0, np.nan)
+    cum_tp_vol = (typical * vol).cumsum()
+    cum_vol = vol.cumsum()
+    return (cum_tp_vol / cum_vol.replace(0, np.nan)).round(2)
+
+
+def volume_ratio(df, period=20):
+    """Current volume vs rolling average. Returns (current_vol, avg_vol, ratio).
+
+    ratio > 1.0 means above average; a ratio > 2.0 is unusually high volume.
+    """
+    vol = df["Volume"].astype(float)
+    avg = vol.rolling(window=period, min_periods=min(period, len(vol))).mean()
+    current = float(vol.iloc[-1]) if len(vol) else 0.0
+    avg_val = float(avg.iloc[-1]) if len(avg) and not avg.empty else 1.0
+    ratio = current / avg_val if avg_val > 0 else 1.0
+    return current, avg_val, round(ratio, 2)
+
+
+def detect_divergence(closes, indicator, lookback=20):
+    """Bullish / bearish divergence between price and an indicator.
+
+    Bullish divergence: price makes a lower low, indicator makes a higher low
+    (momentum is strengthening under the surface).
+    Bearish divergence: price makes a higher high, indicator makes a lower high.
+
+    The function compares the last two swing lows (bullish) and swing highs
+    (bearish) within ``lookback`` bars. Returns a dict with ``type`` ("bullish",
+    "bearish", or "none") and a human-readable ``detail`` string.
+    """
+    closes_arr = closes.to_numpy(dtype=float) if hasattr(closes, "to_numpy") else np.asarray(closes, dtype=float)
+    ind_arr = indicator.to_numpy(dtype=float) if hasattr(indicator, "to_numpy") else np.asarray(indicator, dtype=float)
+    n = len(closes_arr)
+    if n < max(lookback, 5):
+        return {"type": "none", "detail": "insufficient data for divergence"}
+    window = min(lookback, n)
+    c_win = closes_arr[-window:]
+    i_win = ind_arr[-window:]
+
+    def _swing_lows(arr):
+        lows = []
+        for i in range(1, len(arr) - 1):
+            if arr[i] < arr[i - 1] and arr[i] < arr[i + 1]:
+                lows.append((i, float(arr[i])))
+        return lows
+
+    def _swing_highs(arr):
+        highs = []
+        for i in range(1, len(arr) - 1):
+            if arr[i] > arr[i - 1] and arr[i] > arr[i + 1]:
+                highs.append((i, float(arr[i])))
+        return highs
+
+    # Bullish divergence: price lower low + indicator higher low
+    c_lows = _swing_lows(c_win)
+    i_lows = _swing_lows(i_win)
+    if len(c_lows) >= 2 and len(i_lows) >= 2:
+        c_last2 = c_lows[-2:]
+        i_last2 = i_lows[-2:]
+        if c_last2[1][1] < c_last2[0][1]:       # price LL
+            if i_last2[1][1] > i_last2[0][1]:    # indicator HL
+                return {"type": "bullish",
+                        "detail": (f"price LL ({c_last2[1][1]:.2f} < "
+                                   f"{c_last2[0][1]:.2f}) but indicator HL "
+                                   f"({i_last2[1][1]:.2f} > {i_last2[0][1]:.2f})")}
+
+    # Bearish divergence: price higher high + indicator lower high
+    c_highs = _swing_highs(c_win)
+    i_highs = _swing_highs(i_win)
+    if len(c_highs) >= 2 and len(i_highs) >= 2:
+        c_last2 = c_highs[-2:]
+        i_last2 = i_highs[-2:]
+        if c_last2[1][1] > c_last2[0][1]:       # price HH
+            if i_last2[1][1] < i_last2[0][1]:    # indicator LH
+                return {"type": "bearish",
+                        "detail": (f"price HH ({c_last2[1][1]:.2f} > "
+                                   f"{c_last2[0][1]:.2f}) but indicator LH "
+                                   f"({i_last2[1][1]:.2f} < {i_last2[0][1]:.2f})")}
+
+    return {"type": "none", "detail": "no divergence detected"}
