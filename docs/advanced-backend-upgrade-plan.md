@@ -990,11 +990,11 @@ def mock_llm_response():
 21. Add structured output validation to `trade_engine.py`
 22. Add `test_journal.py`, `test_vision.py`, `test_trade_engine.py`
 
-### Phase 6: Adaptive Tuning (Future)
-23. Regime-adaptive evidence weights
-24. Dynamic RSI thresholds per instrument
-25. Adaptive ATR multipliers for levels
-26. Historical weight calibration from journal data
+### Phase 6: Adaptive Tuning (items 23-24 ✅ DONE; items 25-26 ⏸ DEFERRED)
+23. Regime-adaptive evidence weights ✅ — `REGIME_WEIGHT_MULTIPLIERS` in config.py, `_dominant_regime` / `_adaptive_weights` in evidence.py. Trending boosts structure / trims RSI; ranging boosts RSI / key-level / trims structure. Multipliers capped at ±20% of base (overfit mitigation). Non-tuned regimes read byte-identical.
+24. Dynamic RSI thresholds per instrument ✅ — `RSI_THRESHOLD_OFFSETS` in config.py, `_rsi_thresholds` in evidence.py; `compute_board(symbol=...)` threads the canonical market symbol (`ctx["inst"]["td"]` in pipeline.py). XAU/BTC 27/73, EUR/GBP 32/68, unlisted → base 30/70.
+25. Adaptive ATR multipliers for levels ⏸ deferred
+26. Historical weight calibration from journal data ⏸ deferred (needs resolved-journal outcomes; overfit risk without them)
 
 ---
 
