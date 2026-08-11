@@ -359,7 +359,8 @@ def _stage_board(ctx):
         board = compute_board(
             ctx["snap"], instrument=ctx["instrument_label"],
             quote=ctx["quote"], decimals=ctx["decimals"],
-            warnings=ctx["warnings"] or [])
+            warnings=ctx["warnings"] or [],
+            symbol=ctx["inst"]["td"])
         ctx["board"] = board
         ctx["partial"]["board"] = board
     except Exception as e:

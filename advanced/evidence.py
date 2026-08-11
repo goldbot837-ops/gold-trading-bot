@@ -24,6 +24,10 @@ from .config import (
     QUALITY_COVERAGE_WEIGHT as _QUALITY_COVERAGE_WEIGHT,
     QUALITY_STRONG as _STRONG,
     QUALITY_WEAK_FLOOR as _WEAK_FLOOR,
+    REGIME_WEIGHT_MULTIPLIERS as _REGIME_WEIGHT_MULTIPLIERS,
+    RSI_OVERBOUGHT as _RSI_OVERBOUGHT,
+    RSI_OVERSOLD as _RSI_OVERSOLD,
+    RSI_THRESHOLD_OFFSETS as _RSI_THRESHOLD_OFFSETS,
 )
 
 # Max total evidence weight — sum of every source's weight (85 + 22 new).
@@ -42,15 +46,67 @@ def _ev(name, side, weight, detail=""):
 
 
 # ═════════════════════════════════════════════════════════════════════════════
+#  Phase-6 adaptive tuning helpers (items 23-24)
+# ═════════════════════════════════════════════════════════════════════════════
+
+def _dominant_regime(snap):
+    """Dominant market regime from the snapshot's structure slots.
+
+    Prefers the 4H structure, falling back to the 1H. Returns "bullish",
+    "bearish", "ranging" (chart-context "range" normalized) or None when
+    neither timeframe has a usable regime.
+    """
+    for iv in ("4h", "1h"):
+        reg = ((snap.get("structure") or {}).get(iv) or {}).get("regime")
+        if reg in ("ranging", "range"):
+            return "ranging"
+        if reg in ("bullish", "bearish"):
+            return reg
+    return None
+
+
+def _adaptive_weights(regime):
+    """Evidence weights scaled by the dominant regime, capped at ±20% of base.
+
+    "trending" (bullish/bearish) boosts structure and trims RSI extreme;
+    "ranging" boosts RSI / key-level and trims structure. Unknown or None
+    regimes return the base weights, so non-tuned reads stay byte-identical.
+    """
+    cat = {"bullish": "trending", "bearish": "trending",
+           "range": "ranging", "ranging": "ranging"}.get(regime)
+    if cat is None:
+        return dict(_W)
+    w = dict(_W)
+    for k, m in _REGIME_WEIGHT_MULTIPLIERS[cat].items():
+        w[k] = round(w[k] * m, 2)
+    return w
+
+
+def _rsi_thresholds(symbol=None):
+    """Per-instrument RSI extreme thresholds → (oversold, overbought).
+
+    Unlisted / unknown / missing symbols fall back to the base 30/70. The
+    XAU-specific default is applied by ``_evidence`` — the helper itself
+    only tunes when given a symbol that has an offset.
+    """
+    os_, ob = _RSI_OVERSOLD, _RSI_OVERBOUGHT
+    d = _RSI_THRESHOLD_OFFSETS.get(symbol)
+    if d:
+        os_, ob = _RSI_OVERSOLD + d[0], _RSI_OVERBOUGHT + d[1]
+    return os_, ob
+
+
+# ═════════════════════════════════════════════════════════════════════════════
 #  Per-source collectors (each returns one evidence dict or None)
 # ═════════════════════════════════════════════════════════════════════════════
 
-def _ev_macd(snap):
+def _ev_macd(snap, w=None):
     """MACD signal-line crossover + histogram direction (1H).
 
     Buy when the MACD line trades above its signal line with a positive,
     rising histogram (bullish momentum); sell for the mirror image.
     """
+    w = _W if w is None else w
     m = ((snap.get("macd") or {}).get("1h")) or {}
     macd_l, sig, hist = m.get("macd"), m.get("signal"), m.get("histogram")
     prev_hist = m.get("prev_histogram")
@@ -59,43 +115,45 @@ def _ev_macd(snap):
     if macd_l > sig and hist > 0:
         crossover = (prev_hist is not None and prev_hist <= 0)
         note = "fresh bullish crossover" if crossover else "positive momentum"
-        return _ev("MACD momentum (1H)", "buy", _W["macd"],
+        return _ev("MACD momentum (1H)", "buy", w["macd"],
                    f"MACD {macd_l} > signal {sig}, hist {hist} ({note})")
     if macd_l < sig and hist < 0:
         crossover = (prev_hist is not None and prev_hist >= 0)
         note = "fresh bearish crossover" if crossover else "negative momentum"
-        return _ev("MACD momentum (1H)", "sell", _W["macd"],
+        return _ev("MACD momentum (1H)", "sell", w["macd"],
                    f"MACD {macd_l} < signal {sig}, hist {hist} ({note})")
     return None
 
 
-def _ev_bollinger(snap):
+def _ev_bollinger(snap, w=None):
     """Bollinger Band squeeze + position (1H).
 
     In a squeeze, bandwidth is compressed to a fraction of its recent average
     — the classic pre-expansion setup. Price pinned near the lower band in a
     squeeze reads bullish (expansion expected up), near the upper band bearish.
     """
+    w = _W if w is None else w
     b = ((snap.get("bollinger") or {}).get("1h")) or {}
     pct_b, squeeze = b.get("pct_b"), b.get("squeeze")
     if not isinstance(pct_b, (int, float)) or not squeeze:
         return None
     if pct_b <= _BB_LOWER:
-        return _ev("BB squeeze (1H)", "buy", _W["bb_squeeze"],
+        return _ev("BB squeeze (1H)", "buy", w["bb_squeeze"],
                    f"%B {pct_b} near lower band in squeeze — expansion expected")
     if pct_b >= _BB_UPPER:
-        return _ev("BB squeeze (1H)", "sell", _W["bb_squeeze"],
+        return _ev("BB squeeze (1H)", "sell", w["bb_squeeze"],
                    f"%B {pct_b} near upper band in squeeze — expansion expected")
     return None
 
 
-def _ev_volume(snap):
+def _ev_volume(snap, w=None):
     """Volume confirmation (1H) — above-average volume on a directional move.
 
     Evidence only fires when volume is clearly above average (ratio >= 1.3)
     AND the latest bar moved in that direction; a high-volume inside bar is
     not directional confirmation.
     """
+    w = _W if w is None else w
     v = ((snap.get("volume") or {}).get("1h")) or {}
     ratio, change = v.get("ratio"), v.get("change_pct")
     if not isinstance(ratio, (int, float)) or not isinstance(change, (int, float)):
@@ -103,42 +161,44 @@ def _ev_volume(snap):
     if ratio < _VOLUME_CONFIRM_RATIO:
         return None
     if change > 0:
-        return _ev("Volume confirm (1H)", "buy", _W["volume"],
+        return _ev("Volume confirm (1H)", "buy", w["volume"],
                    f"volume {ratio}x avg on an up move (+{change}%)")
     if change < 0:
-        return _ev("Volume confirm (1H)", "sell", _W["volume"],
+        return _ev("Volume confirm (1H)", "sell", w["volume"],
                    f"volume {ratio}x avg on a down move ({change}%)")
     return None
 
 
-def _ev_vwap(snap):
+def _ev_vwap(snap, w=None):
     """VWAP position (1H) — price above VWAP is an intraday bullish bias,
     below is bearish. Only meaningful intraday, so this reads the 1H slot."""
+    w = _W if w is None else w
     vw = ((snap.get("vwap") or {}).get("1h"))
     price = snap.get("live_price")
     if not isinstance(vw, (int, float)) or not isinstance(price, (int, float)):
         return None
     if price > vw:
-        return _ev("VWAP (1H)", "buy", _W["vwap"],
+        return _ev("VWAP (1H)", "buy", w["vwap"],
                    f"price {price} above VWAP {vw}")
     if price < vw:
-        return _ev("VWAP (1H)", "sell", _W["vwap"],
+        return _ev("VWAP (1H)", "sell", w["vwap"],
                    f"price {price} below VWAP {vw}")
     return None
 
 
-def _ev_rsi_divergence(snap):
+def _ev_rsi_divergence(snap, w=None):
     """RSI divergence (1H) — price makes a lower low while RSI makes a higher
     low (bullish hidden strength) or the mirror image. A stronger signal than
     RSI extreme alone, so it carries the RSI family's weight.
     """
+    w = _W if w is None else w
     d = ((snap.get("rsi_divergence") or {}).get("1h")) or {}
     t = d.get("type")
     if t == "bullish":
-        return _ev("RSI divergence (1H)", "buy", _W["rsi"],
+        return _ev("RSI divergence (1H)", "buy", w["rsi"],
                    d.get("detail") or "bullish divergence")
     if t == "bearish":
-        return _ev("RSI divergence (1H)", "sell", _W["rsi"],
+        return _ev("RSI divergence (1H)", "sell", w["rsi"],
                    d.get("detail") or "bearish divergence")
     return None
 
@@ -147,9 +207,15 @@ def _ev_rsi_divergence(snap):
 #  Evidence collection
 # ═════════════════════════════════════════════════════════════════════════════
 
-def _evidence(snap, price):
+def _evidence(snap, price, symbol="XAU/USD"):
     """Collect all independent evidence from the deterministic snapshot.
-    Returns a list of evidence dicts — only items with real data are included."""
+
+    Returns a list of evidence dicts — only items with real data are included.
+    Weights are regime-adaptive (item 23) and RSI extremes use the
+    per-instrument thresholds (item 24).
+    """
+    w = _adaptive_weights(_dominant_regime(snap))
+    os_, ob = _rsi_thresholds(symbol)
     ev = []
     s4 = (snap.get("structure") or {}).get("4h") or {}
     s1 = (snap.get("structure") or {}).get("1h") or {}
@@ -159,14 +225,14 @@ def _evidence(snap, price):
     if r4 in ("bullish", "bearish"):
         ev.append(_ev(
             "4H SMC structure", "buy" if r4 == "bullish" else "sell",
-            _W["struct_4h"],
+            w["struct_4h"],
             f"{r4} ({s4.get('up_legs', '?')}↑ {s4.get('down_legs', '?')}↓)"))
 
     # ── 1H SMC structure ────────────────────────────────────────────────────
     if r1 in ("bullish", "bearish"):
         ev.append(_ev(
             "1H SMC structure", "buy" if r1 == "bullish" else "sell",
-            _W["struct_1h"],
+            w["struct_1h"],
             f"{r1} ({s1.get('up_legs', '?')}↑ {s1.get('down_legs', '?')}↓)"))
 
     # ── EMA trend alignment (1H) ────────────────────────────────────────────
@@ -174,49 +240,51 @@ def _evidence(snap, price):
     e8, e21, e50 = ema.get("ema8"), ema.get("ema21"), ema.get("ema50")
     if all(isinstance(x, (int, float)) for x in (e8, e21, e50)):
         if e8 > e21 > e50:
-            ev.append(_ev("EMA trend (1H)", "buy", _W["ema"],
+            ev.append(_ev("EMA trend (1H)", "buy", w["ema"],
                           f"{e8} > {e21} > {e50} — bullish stack"))
         elif e8 < e21 < e50:
-            ev.append(_ev("EMA trend (1H)", "sell", _W["ema"],
+            ev.append(_ev("EMA trend (1H)", "sell", w["ema"],
                           f"{e8} < {e21} < {e50} — bearish stack"))
 
     # ── RSI divergence (stronger) OR RSI extreme (1H) ───────────────────────
-    div = _ev_rsi_divergence(snap)
+    div = _ev_rsi_divergence(snap, w=w)
     if div is not None:
         ev.append(div)
     else:
         rsi = (snap.get("rsi") or {}).get("1h")
         if isinstance(rsi, (int, float)):
-            if rsi <= 30:
-                ev.append(_ev("RSI oversold (1H)", "buy", _W["rsi"], f"RSI {rsi}"))
-            elif rsi >= 70:
-                ev.append(_ev("RSI overbought (1H)", "sell", _W["rsi"], f"RSI {rsi}"))
+            if rsi <= os_:
+                ev.append(_ev("RSI oversold (1H)", "buy", w["rsi"],
+                              f"RSI {rsi} ≤ {os_}"))
+            elif rsi >= ob:
+                ev.append(_ev("RSI overbought (1H)", "sell", w["rsi"],
+                              f"RSI {rsi} ≥ {ob}"))
 
     # ── FVG retracement side vs price ───────────────────────────────────────
-    for iv, w in (("4h", _W["fvg_4h"]), ("1h", _W["fvg_1h"])):
+    for iv, wiv in (("4h", w["fvg_4h"]), ("1h", w["fvg_1h"])):
         for z in (snap.get("fvg") or {}).get(iv, []):
             if z.get("side") == "bullish" and isinstance(z.get("top"), (int, float)):
                 if z["top"] < price:
-                    ev.append(_ev(f"FVG retracement ({iv.upper()})", "buy", w,
+                    ev.append(_ev(f"FVG retracement ({iv.upper()})", "buy", wiv,
                                   f"price above bullish FVG {z['bottom']}-{z['top']}"))
                     break
             if z.get("side") == "bearish" and isinstance(z.get("bottom"), (int, float)):
                 if z["bottom"] > price:
-                    ev.append(_ev(f"FVG retracement ({iv.upper()})", "sell", w,
+                    ev.append(_ev(f"FVG retracement ({iv.upper()})", "sell", wiv,
                                   f"price below bearish FVG {z['bottom']}-{z['top']}"))
                     break
 
     # ── Order block side vs price ───────────────────────────────────────────
-    for iv, w in (("4h", _W["ob_4h"]), ("1h", _W["ob_1h"])):
+    for iv, wiv in (("4h", w["ob_4h"]), ("1h", w["ob_1h"])):
         obs = ((snap.get("order_blocks") or {}).get(iv) or {})
         for z in (obs.get("bullish") or []):
             if isinstance(z.get("top"), (int, float)) and z["top"] < price:
-                ev.append(_ev(f"Order block ({iv.upper()})", "buy", w,
+                ev.append(_ev(f"Order block ({iv.upper()})", "buy", wiv,
                               f"bullish OB {z['bottom']}-{z['top']} below price"))
                 break
         for z in (obs.get("bearish") or []):
             if isinstance(z.get("bottom"), (int, float)) and z["bottom"] > price:
-                ev.append(_ev(f"Order block ({iv.upper()})", "sell", w,
+                ev.append(_ev(f"Order block ({iv.upper()})", "sell", wiv,
                               f"bearish OB {z['bottom']}-{z['top']} above price"))
                 break
 
@@ -232,29 +300,29 @@ def _evidence(snap, price):
             threshold = price * 0.003
             if dist_a < threshold or dist_b < threshold:
                 if dist_b <= dist_a:
-                    ev.append(_ev("Key level support", "buy", _W["key"],
+                    ev.append(_ev("Key level support", "buy", w["key"],
                                   f"price near support {near_b}"))
                 else:
-                    ev.append(_ev("Key level resistance", "sell", _W["key"],
+                    ev.append(_ev("Key level resistance", "sell", w["key"],
                                   f"price near resistance {near_a}"))
 
     # ── MACD momentum (1H) ──────────────────────────────────────────────────
-    m = _ev_macd(snap)
+    m = _ev_macd(snap, w=w)
     if m is not None:
         ev.append(m)
 
     # ── Bollinger squeeze (1H) ───────────────────────────────────────────────
-    b = _ev_bollinger(snap)
+    b = _ev_bollinger(snap, w=w)
     if b is not None:
         ev.append(b)
 
     # ── Volume confirmation (1H) ─────────────────────────────────────────────
-    v = _ev_volume(snap)
+    v = _ev_volume(snap, w=w)
     if v is not None:
         ev.append(v)
 
     # ── VWAP position (1H) ───────────────────────────────────────────────────
-    vw = _ev_vwap(snap)
+    vw = _ev_vwap(snap, w=w)
     if vw is not None:
         ev.append(vw)
 

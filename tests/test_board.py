@@ -99,6 +99,48 @@ def test_board_never_raises_on_bare_snapshot():
     assert board["trade_quality"] == 0
 
 
+# ── Phase-6: symbol kwarg + per-instrument RSI thresholds ────────────────────
+
+def _rsi_snap(rsi_value):
+    """Sparse snapshot where the only potential evidence is the RSI read."""
+    return {
+        "live_price": 100.0,
+        "structure": {"4h": {}, "1h": {}},
+        "ema": {"1h": {}},
+        "rsi": {"1h": rsi_value},
+        "fvg": {"4h": [], "1h": []},
+        "order_blocks": {"4h": {"bullish": [], "bearish": []},
+                         "1h": {"bullish": [], "bearish": []}},
+        "key_levels": [],
+        "macd": {"1h": None},
+        "bollinger": {"1h": None},
+        "volume": {"1h": None},
+        "vwap": {"1h": None},
+        "rsi_divergence": {"1h": None},
+        "atr": {"4h": None, "1h": None},
+        "liquidity": {"nearest_above": None, "nearest_below": None},
+        "sources": {},
+    }
+
+
+def test_board_accepts_symbol_kwarg():
+    """compute_board(symbol=...) is accepted and still yields a valid board."""
+    board = compute_board(_rsi_snap(50), symbol="EUR/USD")
+    assert board["direction_state"] == "NEUTRAL"   # RSI 50 fires nothing
+    assert board["verdict"] == "WAIT"
+    assert board["evidence"] == []
+
+
+def test_board_per_instrument_rsi_threshold():
+    """RSI 31 is oversold evidence for EUR/USD but neutral for XAU/USD — the
+    per-instrument threshold is visible through the board."""
+    board_eur = compute_board(_rsi_snap(31), symbol="EUR/USD")
+    board_xau = compute_board(_rsi_snap(31), symbol="XAU/USD")
+    eur_names = {e["name"] for e in board_eur["evidence"]}
+    assert "RSI oversold (1H)" in eur_names
+    assert board_xau["evidence"] == []
+
+
 # ── Prompt compacting ────────────────────────────────────────────────────────
 
 def test_compact_prompt_mentions_new_indicators():

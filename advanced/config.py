@@ -59,6 +59,29 @@ EVIDENCE_WEIGHTS = {
     "vwap":       5,
 }
 
+# Phase-6 regime-adaptive evidence multipliers (item 23). In a trend the SMC
+# structure carries more of the vote; in a range, RSI extreme and key-level
+# proximity lead while structure fades. Multipliers are capped at ±20% of base
+# so tuning can never overpower a source (overfit mitigation). Analytical
+# constants are deliberately NOT env-overridable — see module docstring.
+REGIME_WEIGHT_MULTIPLIERS = {
+    "trending": {"struct_4h": 1.2, "struct_1h": 1.1, "rsi": 0.8},
+    "ranging": {"rsi": 1.2, "key": 1.2, "struct_4h": 0.8, "struct_1h": 0.8},
+}
+
+# Phase-6 per-instrument RSI extreme thresholds (item 24). Base 30/70; offsets
+# widen the extremes for trend-happy instruments (XAU, BTC) so RSI is slower
+# to scream, and tighten them for range-bound FX pairs so RSI is quicker.
+# Unlisted instruments fall back to the base 30/70.
+RSI_OVERSOLD = 30
+RSI_OVERBOUGHT = 70
+RSI_THRESHOLD_OFFSETS = {
+    "XAU/USD": (-3, +3),   # (27, 73) wider — gold trends hard
+    "BTC/USD": (-3, +3),   # (27, 73) wider — crypto trends hard
+    "EUR/USD": (+2, -2),   # (32, 68) tighter — range-bound FX
+    "GBP/USD": (+2, -2),   # (32, 68) tighter — range-bound FX
+}
+
 # Quality score = agreement_weight * agreement + coverage_weight * coverage
 QUALITY_AGREEMENT_WEIGHT = 0.62
 QUALITY_COVERAGE_WEIGHT   = 0.38

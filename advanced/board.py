@@ -183,11 +183,13 @@ def _data_sources(snap, quote):
 # ═════════════════════════════════════════════════════════════════════════════
 
 def compute_board(snap, *, instrument="XAU/USD", quote=None,
-                  decimals=2, warnings=None):
+                  decimals=2, warnings=None, symbol="XAU/USD"):
     """Build the full deterministic Signal Board from a snapshot.
 
     Returns a JSON-safe dict with every board field. Never raises — missing
-    data produces an honest neutral / unavailable result.
+    data produces an honest neutral / unavailable result. ``symbol`` is the
+    canonical market symbol (e.g. "XAU/USD") used only for Phase-6 tuning
+    (per-instrument RSI thresholds); ``instrument`` stays the display label.
     """
     warnings = warnings or []
     price = snap.get("live_price")
@@ -196,7 +198,7 @@ def compute_board(snap, *, instrument="XAU/USD", quote=None,
                               snap, instrument, quote, decimals)
 
     # ── Evidence & direction ────────────────────────────────────────────────
-    evidence = _evidence(snap, price)
+    evidence = _evidence(snap, price, symbol=symbol)
     side, _agreement, buy, sell = _vote(evidence)
 
     # ── Base quality ────────────────────────────────────────────────────────

@@ -22,6 +22,9 @@ from advanced.evidence import (
     _vote,
     _quality,
     _direction_label,
+    _dominant_regime,
+    _adaptive_weights,
+    _rsi_thresholds,
     _VOLUME_CONFIRM_RATIO,
 )
 from advanced.config import (
@@ -328,3 +331,115 @@ def test_direction_label_neutral_below_floor():
 
 def test_direction_label_none_side():
     assert _direction_label(None, 0) == ("neutral", "NEUTRAL")
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+#  Phase-6: regime-adaptive weights + per-instrument RSI thresholds
+# ═════════════════════════════════════════════════════════════════════════════
+
+def test_dominant_regime_prefers_4h_falls_back_1h():
+    assert _dominant_regime(_snap()) is None
+    assert _dominant_regime(_snap(structure={"4h": {}, "1h": {}})) is None
+    # 4H wins over 1H when both are readable.
+    assert _dominant_regime(_snap(structure={"4h": {"regime": "bullish"},
+                                            "1h": {"regime": "ranging"}})) == "bullish"
+    # "insufficient" is skipped; the readable 1H regime is used.
+    assert _dominant_regime(_snap(structure={"4h": {"regime": "insufficient"},
+                                            "1h": {"regime": "bearish"}})) == "bearish"
+
+
+def test_dominant_regime_normalizes_range():
+    assert _dominant_regime(_snap(structure={"4h": {"regime": "range"},
+                                            "1h": {}})) == "ranging"
+    assert _dominant_regime(_snap(structure={"4h": {"regime": "ranging"},
+                                            "1h": {}})) == "ranging"
+
+
+def test_adaptive_weights_unknown_regime_returns_base():
+    for regime in (None, "insufficient", "weird"):
+        w = _adaptive_weights(regime)
+        assert w == _W
+        # A fresh copy — mutating it must not corrupt the base weights.
+        assert w is not _W
+
+
+def test_adaptive_weights_trending_boosts_structure_trims_rsi():
+    for regime in ("bullish", "bearish"):
+        w = _adaptive_weights(regime)
+        assert w["struct_4h"] == 24.0          # 20 * 1.2
+        assert w["struct_1h"] == 11.0          # 10 * 1.1
+        assert w["rsi"] == 4.8                 #  6 * 0.8
+        assert w["ema"] == 15                  # untouched sources stay int
+        # Every scaled weight stays within ±20% of base (float rounding may
+        # land a hair over the exact boundary, so add a tiny epsilon).
+        for k, base in _W.items():
+            rel = abs(w[k] - base) / base
+            assert rel <= 0.2 + 1e-9
+
+
+def test_adaptive_weights_ranging_normalizes_range():
+    for regime in ("ranging", "range"):
+        w = _adaptive_weights(regime)
+        assert w["rsi"] == 7.2                 #  6 * 1.2
+        assert w["key"] == 7.2                 #  6 * 1.2
+        assert w["struct_4h"] == 16.0          # 20 * 0.8
+        assert w["struct_1h"] == 8.0           # 10 * 0.8
+        assert w["ema"] == 15
+
+
+def test_rsi_thresholds_per_instrument():
+    # Wider extremes for trend-happy instruments.
+    assert _rsi_thresholds("XAU/USD") == (27, 73)
+    assert _rsi_thresholds("BTC/USD") == (27, 73)
+    # Tighter extremes for range-bound FX pairs.
+    assert _rsi_thresholds("EUR/USD") == (32, 68)
+    assert _rsi_thresholds("GBP/USD") == (32, 68)
+    # Unlisted / missing symbols fall back to base 30/70.
+    assert _rsi_thresholds("US30") == (30, 70)
+    assert _rsi_thresholds("") == (30, 70)
+    assert _rsi_thresholds() == (30, 70)
+
+
+def test_evidence_uses_per_instrument_rsi_thresholds():
+    """RSI 31 is oversold for EUR/USD (threshold 32) but neutral for XAU/USD
+    (threshold 27) — the same snapshot votes differently per instrument."""
+    snap = _snap(rsi={"1h": 31})
+    ev_eur = _evidence(snap, 100.0, symbol="EUR/USD")
+    ev_xau = _evidence(snap, 100.0, symbol="XAU/USD")
+    eur_names = {e["name"] for e in ev_eur}
+    assert "RSI oversold (1H)" in eur_names
+    assert all("RSI" not in e["name"] for e in ev_xau)
+    # The threshold itself is visible in the detail.
+    rsi_ev = [e for e in ev_eur if e["name"] == "RSI oversold (1H)"][0]
+    assert "≤ 32" in rsi_ev["detail"]
+
+
+def test_evidence_adaptive_weights_in_trending_regime():
+    """A trending snapshot emits structure evidence with the boosted weight."""
+    snap = _snap(structure={"4h": {"regime": "bullish", "up_legs": 3,
+                                   "down_legs": 0},
+                            "1h": {"regime": "bullish", "up_legs": 2,
+                                   "down_legs": 0}})
+    ev = _evidence(snap, 100.0)
+    s4 = [e for e in ev if e["name"] == "4H SMC structure"][0]
+    assert s4["side"] == "buy"
+    assert s4["weight"] == 24.0               # 20 * 1.2 (trending)
+    s1 = [e for e in ev if e["name"] == "1H SMC structure"][0]
+    assert s1["weight"] == 11.0               # 10 * 1.1 (trending)
+
+
+def test_evidence_adaptive_weights_in_ranging_regime():
+    """A ranging snapshot uses the base 30/70 RSI cutoffs with boosted weight.
+
+    ``symbol="US30"`` is unlisted, so the RSI threshold falls back to the base
+    30/70 — the boost is what this test isolates, not an instrument offset.
+    """
+    snap = _snap(structure={"4h": {"regime": "range"}, "1h": {}},
+                 rsi={"1h": 28})
+    ev = _evidence(snap, 100.0, symbol="US30")
+    rsi_ev = [e for e in ev if e["name"] == "RSI oversold (1H)"]
+    assert len(rsi_ev) == 1
+    assert rsi_ev[0]["weight"] == 7.2         # 6 * 1.2 (ranging)
+    assert "≤ 30" in rsi_ev[0]["detail"]      # unlisted symbol → base 30/70
+    # Ranging trims structure — no structure evidence on a bare range read.
+    assert all("SMC structure" not in e["name"] for e in ev)

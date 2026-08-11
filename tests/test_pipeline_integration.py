@@ -175,6 +175,36 @@ def test_wait_board_downgrades_llm_trade():
     assert signal["wait_reason"] == "No defensible direction."
 
 
+def test_stage_board_passes_canonical_symbol():
+    """_stage_board forwards the canonical market symbol (inst td) to
+    compute_board — the per-instrument RSI thresholds need the real symbol,
+    not the display label (which would never match an RSI offset)."""
+    board = {"verdict": "TRADE", "direction": "buy", "evidence": [],
+             "entry_zone": None, "stop_loss": None, "invalidation": None,
+             "target_1": None, "target_2": None, "target_3": None,
+             "reward_risk": None, "data_sources": {}}
+    ctx = {
+        "snap": {"live_price": 100.0},
+        "instrument_label": "Dow Jones",
+        "quote": {"price": 100.0},
+        "decimals": 2,
+        "warnings": [],
+        "inst": {"td": "DJI", "label": "Dow Jones"},
+        "partial": {},
+        "chart_meta": None,
+        "chart_instrument_uncertain": False,
+        "chart_instrument_unknown": False,
+        "chart_ctx": None,
+    }
+    with patch("advanced.pipeline.compute_board", return_value=board) as cb:
+        assert pipeline._stage_board(ctx) is None
+    kw = cb.call_args.kwargs
+    assert kw["symbol"] == "DJI"
+    assert kw["instrument"] == "Dow Jones"
+    assert ctx["board"] is board
+    assert ctx["partial"]["board"] is board
+
+
 # ═════════════════════════════════════════════════════════════════════════════
 #  Partial-failure envelopes — nothing swallowed
 # ═════════════════════════════════════════════════════════════════════════════
