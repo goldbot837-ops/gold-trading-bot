@@ -2169,6 +2169,28 @@ def modify_position():
 #  call the pipeline/helpers and jsonify the result.
 # ─────────────────────────────────────────────
 
+def _adv_rate_limit():
+    """Sliding-window throttle for the expensive Advanced Analyzing endpoints
+    (each analysis is one or more LLM calls). Returns a 429 response when the
+    client is over budget, else None. Keyed by client IP; state lives in the
+    module-level singleton in advanced/request_guard.py."""
+    from advanced.request_guard import rate_limiter
+    key = request.remote_addr or "unknown"
+    allowed, retry_after = rate_limiter.allow(key)
+    if not allowed:
+        resp = jsonify({"ok": False, "errors": [{
+            "code": "rate_limited",
+            "message": ("Rate limit reached — too many Advanced Analyzing "
+                        "requests. Try again in %ds." %
+                        max(1, int(retry_after))),
+            "details": {"retry_after": round(retry_after, 2)},
+        }]})
+        resp.status_code = 429
+        resp.headers["Retry-After"] = str(max(1, int(retry_after)))
+        return resp
+    return None
+
+
 @app.route("/adv/analyze", methods=["POST"])
 def adv_analyze():
     """Run a full Advanced Analyzing cycle (market data → indicator
@@ -2177,8 +2199,12 @@ def adv_analyze():
     JSON-safe result dict, including the `board` payload (the primary result
     the Signal Board UI renders)."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
+    blocked = _adv_rate_limit()
+    if blocked is not None:
+        return blocked
     try:
         from advanced.pipeline import run_analysis
+        from advanced.request_guard import analysis_key, request_dedupe
         data = request.get_json(silent=True) or {}
         instrument = data.get("instrument") or "XAU/USD"
         user_note = data.get("user_note", "")
@@ -2193,13 +2219,19 @@ def adv_analyze():
         vision_chart_data = data.get("vision_chart_data")
         if not isinstance(vision_chart_data, dict) or not vision_chart_data.get("usable"):
             vision_chart_data = None
-        result = run_analysis(
-            instrument=instrument,
-            vision_summary=vision_summary,
-            vision_instrument=vision_instrument,
-            vision_chart_data=vision_chart_data,
-            user_note=user_note,
-        )
+        # Rapid duplicate clicks coalesce onto a single pipeline run via the
+        # in-flight dedupe keyed on the exact analysis inputs.
+        key = analysis_key(instrument, user_note, vision_summary,
+                           vision_instrument, vision_chart_data)
+        result, _reused = request_dedupe.submit(
+            key,
+            lambda: run_analysis(
+                instrument=instrument,
+                vision_summary=vision_summary,
+                vision_instrument=vision_instrument,
+                vision_chart_data=vision_chart_data,
+                user_note=user_note,
+            ))
         return jsonify(result)
     except Exception as e:
         return jsonify({"ok": False, "errors": [{"code":"unknown_error","message":str(e),"details":{}}]}), 500
@@ -2209,6 +2241,9 @@ def adv_vision():
     """Chart-screenshot analysis (Gemini vision) without forcing a full
     TRADE cycle. Multipart upload field: `chart`."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
+    blocked = _adv_rate_limit()
+    if blocked is not None:
+        return blocked
     file = request.files.get("chart")
     if file is None:
         return jsonify({"ok": False, "errors": [{"code":"validation_error","message":"No chart screenshot uploaded."}]}), 400

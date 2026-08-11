@@ -124,3 +124,17 @@ RATE_LIMIT_WAIT_CAP_SECONDS = _env_float("ADV_LLM_RATE_LIMIT_WAIT_CAP", 10)
 # raise immediately so the real config problem stays visible.
 CIRCUIT_BREAKER_THRESHOLD        = _env_int("ADV_CIRCUIT_THRESHOLD", 3)
 CIRCUIT_BREAKER_COOLDOWN_SECONDS = _env_float("ADV_CIRCUIT_COOLDOWN_SECONDS", 300)
+
+# ── Request guards (request_guard.py / dashboard adv routes) ─────────────────
+# In-memory per-process throttle + coalescer in front of the expensive
+# Advanced Analyzing endpoints (each analysis is one or more LLM calls).
+# Env-overridable, Railway style, so a deploy under load can relax them
+# without a code change. Defaults: 12 analyses per 60s per client IP, and
+# identical in-flight requests reuse each other's result for 75s.
+RATE_LIMIT_MAX_REQUESTS   = _env_int("ADV_RATE_LIMIT_MAX", 12)
+RATE_LIMIT_WINDOW_SECONDS = _env_int("ADV_RATE_LIMIT_WINDOW", 60)
+# A completed analysis result is reused for a duplicate key within this window;
+# a duplicate of an IN-FLIGHT analysis waits up to DEDUPE_WAIT_SECONDS for the
+# runner's result before falling back to running the analysis itself.
+DEDUPE_WINDOW_SECONDS = _env_float("ADV_DEDUPE_WINDOW", 75)
+DEDUPE_WAIT_SECONDS   = _env_float("ADV_DEDUPE_WAIT", 45)
