@@ -189,7 +189,9 @@ def _build_user_content(snapshot_text, vision_findings, user_note):
                      f"{vision_findings}")
     if user_note:
         parts.append(f"## Analyst note\n{user_note}")
-    parts.append("Produce the signal now via the tool.")
+    parts.append("Produce the signal now via the tool. Keep output within the "
+                 f"{_MAX_OUTPUT_TOKENS}-token response budget; do not add prose "
+                 "outside the tool call.")
     return "\n\n".join(parts)
 
 
@@ -204,6 +206,25 @@ def _call_llm(system, user_content):
         max_tokens=_MAX_OUTPUT_TOKENS,
     )
 
+
+def _validate_llm_response(data):
+    """Pre-check the LLM response structure before signal extraction.
+
+    Catches structural issues (non-dict, missing choices, malformed message)
+    with specific TradeEngineErrors so the pipeline never silently swallows a
+    bad upstream response. This runs before ``_extract_signal`` so the signal
+    extraction only ever sees a plausible shape."""
+    if not isinstance(data, dict):
+        raise TradeEngineError("LLM returned non-dict response.",
+                               details={"raw": str(data)[:300]})
+    choices = data.get("choices")
+    if not isinstance(choices, list) or len(choices) == 0:
+        raise TradeEngineError("LLM returned no choices.",
+                               details={"raw": str(data)[:300]})
+    msg = (choices[0] or {}).get("message")
+    if not isinstance(msg, dict):
+        raise TradeEngineError("LLM message is malformed.",
+                               details={"raw": str(data)[:300]})
 
 def _extract_signal(data):
     """Pull the tool-call JSON out of a Groq response. Raises TradeEngineError
@@ -302,6 +323,12 @@ def analyze_signal(snapshot_text=None, *, frames=None, quote=None, live_price=No
     user_content = _build_user_content(snapshot_text, vision_findings, user_note)
     system = _system_prompt(instrument=instrument, board_text=board_text)
     total_chars = len(system) + len(user_content) + 5500  # tool-def overhead
+    # Surface the token budget in-prompt so the model never drifts past the
+    # provider's output ceiling and truncates the signal tool call.
+    system = (f"{system}\n\nToken budget: system + user content ≈ "
+              f"{total_chars // 4} tokens; max output is "
+              f"{_MAX_OUTPUT_TOKENS} tokens. Do not exceed these limits.")
+    total_chars = len(system) + len(user_content) + 5500
     if total_chars > _MAX_INPUT_CHARS:
         # Trim vision findings first, then the analyst note (JSON-safe whole-field drops).
         if vision_findings and len(vision_findings) > 600:
@@ -311,6 +338,7 @@ def analyze_signal(snapshot_text=None, *, frames=None, quote=None, live_price=No
     log.info("TRADE request: system=%d user=%d chars", len(system), len(user_content))
 
     data, provider_name, model = _call_llm(system, user_content)
+    _validate_llm_response(data)
     sig = _extract_signal(data)
     sig = _normalize_numbers(sig)
     sig = _validate_signal(sig)

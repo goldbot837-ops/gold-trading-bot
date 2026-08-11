@@ -19,10 +19,13 @@ API-key isolation: the Gemini key is consumed ONLY here, at the service layer.
 It is read from the environment and never logged or committed.
 """
 import base64
+import hashlib
 import io
 import logging
 import os
 import re
+import time
+from datetime import datetime, timezone
 
 import requests
 
@@ -39,6 +42,7 @@ _MAX_IMAGE_DIM = 1280          # longest edge after downscale
 _MAX_IMAGE_BYTES = 6 * 1024 * 1024  # reject anything huge outright
 _JPEG_QUALITY = 88
 _MAX_OUTPUT_TOKENS = 800
+_CACHE_SECONDS = 3600  # repeat screenshot uploads reuse Gemini output for 1 hour
 
 _VISION_PROMPT = (
     "You are a professional chart analyst. Analyze this chart screenshot and "
@@ -81,6 +85,9 @@ _VISION_PROMPT = (
 )
 
 
+_VALID_TIMEFRAMES = {"5m", "15m", "30m", "1h", "4h", "1d", "1w"}
+
+
 def _get_key():
     key = (os.environ.get("GEMINI_API_KEY") or "").strip()
     if not key:
@@ -88,6 +95,51 @@ def _get_key():
             "GEMINI_API_KEY is not set — chart screenshot analysis cannot run. "
             "Set the Gemini key in Railway and redeploy.")
     return key
+
+
+def _image_hash(image_bytes):
+    """SHA-256 of the image bytes, truncated to 16 hex chars — short enough for
+    a Postgres key, stable for identical files."""
+    return hashlib.sha256(image_bytes).hexdigest()[:16]
+
+
+def _now_iso():
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def _parse_iso(s):
+    try:
+        return datetime.fromisoformat(s.replace("Z", "+00:00"))
+    except Exception:
+        return None
+
+
+def _cache_fresh(cached):
+    """Return True when a cached vision result is still fresh (within
+    ``_CACHE_SECONDS`` of analysis). Invalid or un-parseable cached dicts
+    are treated as stale."""
+    if not isinstance(cached, dict) or not cached.get("ok"):
+        return False
+    ts = _parse_iso(cached.get("analyzed_at") or "")
+    if ts is None:
+        return False
+    return (datetime.now(timezone.utc) - ts).total_seconds() < _CACHE_SECONDS
+
+
+def _validate_chart_data(ctx):
+    """Validate chart_data has sane values before it's treated as PRIMARY.
+
+    Rejects obviously invalid data (price <= 0, unrecognised timeframe) so a
+    hallucinated CHART_DATA line never becomes the analysis anchor."""
+    if not ctx or not isinstance(ctx, dict):
+        return False
+    price = ctx.get("price")
+    if not isinstance(price, (int, float)) or price <= 0:
+        return False
+    tf = ctx.get("timeframe")
+    if tf and tf not in _VALID_TIMEFRAMES:
+        return False
+    return True
 
 
 def _downscale(image_bytes):
@@ -442,6 +494,21 @@ def analyze_chart(image_bytes, *, prompt_override=None):
     """
     if not image_bytes:
         raise ValidationError("No chart screenshot was provided.")
+    # Exact same screenshot + prompt should not burn Gemini quota twice. Caching
+    # happens after input validation is cheap but before key lookup / HTTP calls.
+    img_hash = _image_hash(image_bytes)
+    cache_key = f"adv_vision_{img_hash}_{hashlib.sha256((prompt_override or _VISION_PROMPT).encode('utf-8')).hexdigest()[:8]}"
+    try:
+        from database import load_memory, save_memory
+        cached = load_memory(cache_key, None)
+        if _cache_fresh(cached):
+            cached = dict(cached)
+            cached["cached"] = True
+            return cached
+    except Exception as e:
+        log.warning("vision cache read failed: %s", e)
+        load_memory = save_memory = None
+
     key = _get_key()
     data_b64, mime = _downscale(image_bytes)
     log.info("Gemini vision: model=%s payload=%d b64 chars",
@@ -464,13 +531,26 @@ def analyze_chart(image_bytes, *, prompt_override=None):
     raw_summary = _extract_text(data)
     instrument = _detect_instrument(raw_summary)
     # Parse the structured CHART_DATA line from raw Gemini output; fall back
-    # to prose-based extraction when the line is missing or malformed.
+    # to prose-based extraction when the line is missing or malformed. Validate
+    # before exposing as PRIMARY chart context; malformed structured output is
+    # ignored rather than trusted.
     chart_data = _parse_chart_data_line(raw_summary)
-    if not chart_data:
+    if not _validate_chart_data(chart_data):
         stripped_prose = _strip_meta_lines(raw_summary)
         chart_data = parse_chart_context(stripped_prose)
-    return {"ok": True,
-            "summary": _strip_meta_lines(raw_summary),
-            "instrument": instrument,  # canonical key or None (e.g. UNKNOWN)
-            "chart_data": chart_data,
-            "model": GEMINI_MODEL}
+    if not _validate_chart_data(chart_data):
+        chart_data = {"usable": False, "source": "invalid",
+                      "note": "chart data failed validation"}
+    result = {"ok": True,
+              "summary": _strip_meta_lines(raw_summary),
+              "instrument": instrument,  # canonical key or None (e.g. UNKNOWN)
+              "chart_data": chart_data,
+              "model": GEMINI_MODEL,
+              "analyzed_at": _now_iso(),
+              "cached": False}
+    try:
+        if save_memory:
+            save_memory(cache_key, result)
+    except Exception as e:
+        log.warning("vision cache write failed: %s", e)
+    return result

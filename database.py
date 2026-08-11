@@ -242,6 +242,40 @@ def init_db():
                     payload     JSONB,
                     created_at  TIMESTAMP DEFAULT NOW()
                 );
+                CREATE TABLE IF NOT EXISTS adv_signals_archive (
+                    id              INTEGER PRIMARY KEY,
+                    signal_num      INTEGER,
+                    verdict         TEXT,
+                    bias            TEXT,
+                    market_condition TEXT,
+                    entry_low       FLOAT,
+                    entry_high      FLOAT,
+                    stop_loss       FLOAT,
+                    target_1        FLOAT,
+                    target_2        FLOAT,
+                    target_3        FLOAT,
+                    invalidation    FLOAT,
+                    reward_risk     TEXT,
+                    confidence_score FLOAT,
+                    confidence_label TEXT,
+                    assessment      TEXT,
+                    payload         JSONB,
+                    created_at      TIMESTAMP,
+                    archived_at     TIMESTAMP DEFAULT NOW()
+                );
+                CREATE TABLE IF NOT EXISTS adv_lessons_archive (
+                    id          INTEGER PRIMARY KEY,
+                    signal_num  INTEGER,
+                    outcome     TEXT,
+                    notes       TEXT,
+                    payload     JSONB,
+                    created_at  TIMESTAMP,
+                    archived_at TIMESTAMP DEFAULT NOW()
+                );
+                -- Correlated subqueries in get_adv_signals join adv_lessons on
+                -- signal_num — this index keeps that lookup fast as rows grow.
+                CREATE INDEX IF NOT EXISTS idx_adv_lessons_signal_num
+                    ON adv_lessons(signal_num);
             """)
         print("[DB] Tables ready.")
     except Exception as e:
@@ -450,3 +484,127 @@ def get_adv_lessons(limit=10):
     except Exception as e:
         print(f"[DB] get_adv_lessons error: {e}")
         return []
+
+def archive_adv_signals(days=90):
+    """Move signals older than ``days`` and their lessons into the *_archive
+    tables so adv_signals stays lean for the dashboard. Preserves data (never
+    drops), idempotent, all in one transaction. Returns the number of signals
+    archived, or 0 on failure (never raises)."""
+    try:
+        with _pool_conn(commit=True) as (conn, cur):
+            # Archive lessons that belong to aging signals first (FK-free, but
+            # keep the pairing exact via the JOIN), then the signals themselves.
+            cur.execute("""
+                INSERT INTO adv_lessons_archive
+                    (id, signal_num, outcome, notes, payload, created_at)
+                SELECT l.id, l.signal_num, l.outcome, l.notes, l.payload, l.created_at
+                FROM adv_lessons l
+                JOIN adv_signals s ON s.signal_num = l.signal_num
+                WHERE s.created_at < NOW() - (%s || ' days')::interval
+                ON CONFLICT (id) DO NOTHING
+            """, (int(days),))
+            cur.execute("""
+                DELETE FROM adv_lessons l
+                USING adv_signals s
+                WHERE l.signal_num = s.signal_num
+                  AND s.created_at < NOW() - (%s || ' days')::interval
+            """, (int(days),))
+            cur.execute("""
+                INSERT INTO adv_signals_archive
+                    (id, signal_num, verdict, bias, market_condition,
+                     entry_low, entry_high, stop_loss, target_1, target_2, target_3,
+                     invalidation, reward_risk, confidence_score, confidence_label,
+                     assessment, payload, created_at)
+                SELECT id, signal_num, verdict, bias, market_condition,
+                       entry_low, entry_high, stop_loss, target_1, target_2, target_3,
+                       invalidation, reward_risk, confidence_score, confidence_label,
+                       assessment, payload, created_at
+                FROM adv_signals
+                WHERE created_at < NOW() - (%s || ' days')::interval
+                ON CONFLICT (id) DO NOTHING
+            """, (int(days),))
+            cur.execute("""
+                DELETE FROM adv_signals
+                WHERE created_at < NOW() - (%s || ' days')::interval
+                RETURNING id
+            """, (int(days),))
+            archived = len(cur.fetchall())
+        return archived
+    except Exception as e:
+        print(f"[DB] archive_adv_signals error: {e}")
+        return 0
+
+# ── Pattern analytics ──────────────────────────────────────────────────────────
+_OUTCOME_KEYS = ("hit_target", "hit_sl", "swept_reversed", "waited_out",
+                 "no_resolution")
+
+
+def _session_for_hour(hour):
+    """UTC hour → trading session (non-overlapping partition for bucketing)."""
+    h = int(hour or 0)
+    if h < 8:
+        return "Asian"
+    if h < 16:
+        return "London"
+    return "New York"
+
+
+def _bucket_outcome(target, key, outcome):
+    """Increment outcome + resolved counts inside one group dict."""
+    bucket = target.setdefault(key, {"resolved": 0})
+    bucket["resolved"] = bucket.get("resolved", 0) + 1
+    bucket[outcome] = bucket.get(outcome, 0) + 1
+
+
+def get_adv_pattern_analysis():
+    """Group resolved signal outcomes by bias, session (UTC hour), and quality
+    band, so the knowledge base can see which setups underperform. Each signal
+    counts once, using its MOST RECENT lesson. Returns:
+      {
+        "by_bias":         {bias: {resolved, hit_target, hit_sl, ...}},
+        "by_session":      {Asian/London/New York: {..same..}},
+        "by_quality_band": {confidence label: {..same..}},
+        "total":           {signals, resolved, wins, losses, win_rate},
+      }
+    Never raises — empty dict on failure."""
+    out = {"by_bias": {}, "by_session": {}, "by_quality_band": {},
+           "total": {"signals": 0, "resolved": 0, "wins": 0,
+                     "losses": 0, "win_rate": None}}
+    try:
+        with _pool_conn() as (conn, cur):
+            cur.execute("""
+                SELECT s.bias, s.confidence_label,
+                       EXTRACT(HOUR FROM s.created_at)::int AS hour,
+                       l.outcome
+                FROM adv_signals s
+                JOIN adv_lessons l ON l.signal_num = s.signal_num
+                WHERE l.id = (
+                    SELECT MAX(l2.id) FROM adv_lessons l2
+                    WHERE l2.signal_num = s.signal_num
+                )
+            """)
+            rows = cur.fetchall()
+    except Exception as e:
+        print(f"[DB] get_adv_pattern_analysis error: {e}")
+        return out
+    if not rows:
+        return out
+    cols = ["bias", "confidence_label", "hour", "outcome"]
+    out["total"]["signals"] = len(rows)
+    for r in rows:
+        row = dict(zip(cols, r))
+        outcome = row.get("outcome") or "no_resolution"
+        out["total"]["resolved"] += 1
+        if outcome == "hit_target":
+            out["total"]["wins"] += 1
+        elif outcome == "hit_sl":
+            out["total"]["losses"] += 1
+        _bucket_outcome(out["by_bias"], row.get("bias") or "unknown", outcome)
+        _bucket_outcome(out["by_quality_band"],
+                        row.get("confidence_label") or "unknown", outcome)
+        _bucket_outcome(out["by_session"], _session_for_hour(row.get("hour")),
+                        outcome)
+    decided = out["total"]["wins"] + out["total"]["losses"]
+    if decided > 0:
+        out["total"]["win_rate"] = round(100.0 * out["total"]["wins"] / decided, 1)
+    return out

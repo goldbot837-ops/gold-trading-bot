@@ -121,4 +121,14 @@ def knowledge_context():
     lines.append("RULES:")
     for a in KNOWLEDGE["assertions"]:
         lines.append(f"- {a}")
+    try:
+        from .journal import pattern_analysis
+        patterns = pattern_analysis()
+        if patterns:
+            lines.append("LEARNED OUTCOME PATTERNS:")
+            lines.append(patterns)
+    except Exception:
+        # Knowledge context is best-effort; DB analytics must never block signal
+        # generation or turn a market analysis into an infrastructure error.
+        pass
     return "\n".join(lines)

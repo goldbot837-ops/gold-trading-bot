@@ -2321,6 +2321,27 @@ def adv_instruments():
     except Exception as e:
         return jsonify({"ok": False, "errors": [{"code":"unknown_error","message":str(e),"details":{}}]}), 500
 
+@app.route("/adv/archive", methods=["POST"])
+def adv_archive():
+    """Archive resolved signals older than N days (default 90) into the
+    *_archive tables so adv_signals stays lean for the dashboard. Returns the
+    number of signals archived. Never crashes the pipeline — failures surface
+    as a 500 with a specific message."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.journal import archive_old_signals
+        data = request.get_json(silent=True) or {}
+        days = int(data.get("days", 90))
+        if days < 1:
+            return jsonify({"ok": False,
+                            "errors": [{"code":"invalid_days",
+                                        "message":"days must be >= 1",
+                                        "details":{}}]}), 400
+        count = archive_old_signals(days=days)
+        return jsonify({"ok": True, "archived": count})
+    except Exception as e:
+        return jsonify({"ok": False, "errors": [{"code":"unknown_error","message":str(e),"details":{}}]}), 500
+
 # force redeploy Mon Jun 29 17:23:26 IST 2026
 
 if __name__=="__main__":

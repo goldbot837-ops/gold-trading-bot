@@ -66,26 +66,84 @@ def record_lesson(signal_num, outcome, notes, *, payload=None):
         return False
 
 
+# Lessons are learned from failures more than wins, so ordering is by outcome,
+# not recency alone: losses surface first, wins last. Recent lessons still win
+# ties (Python sort is stable; get_adv_lessons returns newest-first).
+_OUTCOME_PRIORITY = {"hit_sl": 0, "swept_reversed": 1, "hit_target": 3,
+                     "waited_out": 4, "no_resolution": 5}
+
+
 def lessons_context(limit=8):
-    """Compact prose of recent lessons for the Groq prompt — so the engine
-    reasons with its own track record, not in a vacuum."""
+    """Compact prose of recent lessons for the LLM prompt — outcome-biased so
+    the engine reasons with its failures in the foreground. Returns the last
+    ``limit`` lessons, failures first (hit_sl/swept_reversed marked ⚠️)."""
     try:
-        rows = database.get_adv_lessons(limit=limit)
+        rows = database.get_adv_lessons(limit=limit * 2)  # fetch more to sort
     except Exception as e:
         log.error("lessons_context failed: %s", e)
         return ""
     if not rows:
         return ""
-    lines = ["Recent Advanced Analyzing lessons (learn from these):"]
+    rows.sort(key=lambda r: _OUTCOME_PRIORITY.get(r.get("outcome", ""), 2))
+    rows = rows[:limit]
+    lines = ["Recent Advanced Analyzing lessons (learn especially from failures):"]
     for r in rows:
         sig = r.get("signal_num")
         outcome = r.get("outcome") or "?"
         notes = (r.get("notes") or "").strip()
-        line = f"- signal #{sig}: {outcome}"
+        marker = "⚠️" if outcome in ("hit_sl", "swept_reversed") else "✓"
+        line = f"- {marker} signal #{sig}: {outcome}"
         if notes:
             line += f" — {notes}"
         lines.append(line)
     return "\n".join(lines)
+
+
+def archive_old_signals(days=90):
+    """Move signals older than ``days`` (and their lessons) into the archive
+    tables so adv_signals stays lean for the dashboard. Returns the number of
+    signals archived, or 0 on failure (never crashes the route)."""
+    try:
+        return database.archive_adv_signals(days=days)
+    except Exception as e:
+        log.error("archive_old_signals failed: %s", e)
+        return 0
+
+
+def pattern_analysis():
+    """Compact prose of resolved-outcome patterns for the knowledge base —
+    which bias, session, and quality band underperform. Renders the worst
+    performers first; returns "" when nothing is resolved yet."""
+    try:
+        data = database.get_adv_pattern_analysis()
+    except Exception as e:
+        log.error("pattern_analysis failed: %s", e)
+        return ""
+    total = data.get("total") or {}
+    if not total.get("resolved"):
+        return ""
+    lines = [f"Pattern analysis of {total['resolved']} resolved signals "
+             f"(win rate {total.get('win_rate') or 0}%):"]
+    for title, groups in (("by_bias", "bias"), ("by_session", "session"),
+                          ("by_quality_band", "quality band")):
+        for name, bucket in sorted(
+                (data.get(title) or {}).items(),
+                key=lambda kv: _group_win_rate(kv[1])[0] or 0):
+            win, decided = _group_win_rate(bucket)
+            if not decided:
+                continue
+            flag = " ⚠️ underperforming" if win is not None and win < 50 else ""
+            lines.append(f"- {name} ({bucket.get('resolved')} resolved, "
+                         f"win {win}%){flag}")
+    return "\n".join(lines)
+
+
+def _group_win_rate(bucket):
+    """(win_rate, decided) for one outcome bucket — None rate when undecided."""
+    wins = int(bucket.get("hit_target", 0))
+    losses = int(bucket.get("hit_sl", 0))
+    decided = wins + losses
+    return (round(100.0 * wins / decided, 1) if decided else None, decided)
 
 
 def resolve_signal(signal_num, outcome, notes=None):
