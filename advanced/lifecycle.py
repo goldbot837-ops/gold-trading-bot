@@ -13,6 +13,7 @@ from datetime import datetime
 
 from .config import (
     WAIT_CODE_DATA_UNAVAILABLE,
+    WAIT_CODE_FUNDA_CONFLICT,
     WAIT_CODE_NO_CONFLUENCE,
     WAIT_CODE_QUALITY_FELL,
 )
@@ -24,10 +25,12 @@ def _iso(dt):
     return dt.isoformat() if hasattr(dt, "isoformat") else None
 
 
-def _wait_codes(board, gates):
+def _wait_codes(board, gates, confluence=None):
     codes = []
     if isinstance(gates, dict):
         codes.extend(gates.get("codes") or [])
+    if isinstance(confluence, dict) and confluence.get("wait"):
+        codes.append(WAIT_CODE_FUNDA_CONFLICT)
     if not isinstance(board, dict):
         codes.append(WAIT_CODE_DATA_UNAVAILABLE)
     elif board.get("verdict") == "WAIT":
@@ -44,7 +47,8 @@ def _wait_codes(board, gates):
     return out
 
 
-def enrich_signal(signal, board, snap, gates=None, fundamental=None):
+def enrich_signal(signal, board, snap, gates=None, fundamental=None,
+                  confluence=None):
     """Attach expiry/status/wait-codes to the signal and board in place.
 
     Returns the same signal dict for convenient chaining.
@@ -60,7 +64,7 @@ def enrich_signal(signal, board, snap, gates=None, fundamental=None):
 
     verdict = (signal.get("verdict") or (board or {}).get("verdict") or "WAIT")
     status = "ACTIVE" if verdict == "TRADE" else "WAIT"
-    codes = _wait_codes(board, gates) if status == "WAIT" else []
+    codes = _wait_codes(board, gates, confluence) if status == "WAIT" else []
 
     lifecycle = {
         "status": status,

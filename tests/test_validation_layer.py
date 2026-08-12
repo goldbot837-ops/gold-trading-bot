@@ -463,3 +463,33 @@ def test_button_flow_default_is_intraday_capped():
     out_4h, _ = validate_levels(levels, side="buy", price=100.0,
                                 atr=1.0, decimals=2, tf="4h")
     assert out_4h["target_1"] == 103.00
+
+
+def test_board_levels_button_flow_caps_target_reach_at_source():
+    """Change-3 source fix: board_levels._levels_for with tf=None (button flow)
+    must treat the chart as intraday, capping target reach at 2.5×ATR so a
+    distant key level never becomes the TP1 at the source (previously only the
+    downstream validator caught it)."""
+    from advanced.board_levels import _levels_for
+    # Key level 3×ATR above entry — beyond the 2.5×ATR intraday cap, and there
+    # is no closer structure, so a bare ladder is built from ATR steps.
+    snap = {
+        "key_levels": [{"price": 2408.0, "touches": 3}],
+        "liquidity": {"nearest_above": None, "nearest_below": None},
+        "fvg": {"4h": [], "1h": []},
+        "order_blocks": {"4h": {"bullish": [], "bearish": []},
+                         "1h": {"bullish": [], "bearish": []}},
+    }
+    levels, err = _levels_for(snap, side="buy", price=2405.0, atr=1.0,
+                              decimals=2, tf=None)
+    assert err is None
+    cap = round(2405.0 + 2.5 * 1.0, 2)          # 2407.50
+    # The distant level (2408.0) is NOT the TP1 — the ladder is ATR-stepped.
+    assert levels["target_1"] == round(2405.0 + 1.2 * 1.0, 2)
+    assert levels["target_1"] <= cap
+    assert levels["target_2"] <= cap
+    assert levels["target_3"] <= cap
+    # Same snap on a 4H chart (uncapped reach) WOULD take the key level.
+    levels_4h, _ = _levels_for(snap, side="buy", price=2405.0, atr=1.0,
+                               decimals=2, tf="4h")
+    assert levels_4h["target_1"] == 2408.0

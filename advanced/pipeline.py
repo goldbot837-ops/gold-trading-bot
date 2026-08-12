@@ -32,8 +32,11 @@ from .board_levels import display_decimals
 from .trade_engine import analyze_signal
 from .gates import evaluate_gates
 from .fundamentals import fundamental_context, context_for_prompt
+from .confluence import fundamental_confluence
+from .intraday import hold_horizon_hours
 from .lifecycle import enrich_signal
 from .merge import merge_board as _merge_board
+from .board import _quality_label
 
 log = logging.getLogger("advanced.pipeline")
 
@@ -401,6 +404,32 @@ def _stage_board(ctx):
         board = ctx["board"]
         ctx["partial"]["board"] = board
 
+    # ── Fundamental confluence: event-risk adjustment to trade_quality ────────
+    # Direction-neutral: the calendar carries impact + time, not a directional
+    # stance, so the confluence layer penalises event risk without inventing a
+    # stance.  A high-impact event inside the hold horizon reduces quality
+    # (mild disagreement); an imminent event (≤ FUNDA_IMINENT_HOURS) forces
+    # WAIT (material conflict).  The news_guard blackout gate still handles the
+    # actual blackout window (±2h) as a hard block.
+    if board is not None and board.get("verdict") != "WAIT":
+        tf = (ctx["snap"] or {}).get("chart_timeframe")
+        hh = hold_horizon_hours(tf)
+        conf = fundamental_confluence(
+            ctx.get("fundamental"), hold_horizon_hours=hh)
+        ctx["confluence"] = conf
+        if conf.get("penalty"):
+            q = max(0, board.get("trade_quality", 0) - conf["penalty"])
+            board["trade_quality"] = q
+            board["quality_label"] = _quality_label(q)
+            board["penalties"] = board.get("penalties") or []
+            board["penalties"].extend(conf["reasons"])
+        if conf.get("wait"):
+            board["verdict"] = "WAIT"
+            board["wait_reason"] = "; ".join(conf["reasons"])
+        board["confluence"] = conf
+    else:
+        ctx["confluence"] = None
+
     # Mark the board's price source when the chart is primary.
     if board and chart_meta:
         board["chart_context"] = chart_meta
@@ -459,7 +488,8 @@ def _stage_finalize(ctx):
     # no schema migration. Also replaces the LLM's invented fundamental_reasons
     # with real calendar-derived facts.
     enrich_signal(signal, ctx["board"], ctx["snap"], gates=ctx.get("gates"),
-                  fundamental=ctx.get("fundamental"))
+                  fundamental=ctx.get("fundamental"),
+                  confluence=ctx.get("confluence"))
 
     # 6. Deterministic scoring / "Setup Confidence" (independent checks).
     score_result = score_signal(signal, ctx["snap"])
@@ -479,6 +509,38 @@ def _stage_finalize(ctx):
         "ok": score_result["ok"],
         "checks": score_result["checks"],
     }
+
+    # 6b. Enforce scorer: when a HARD rule is broken (R:R below floor, SL not on
+    # structure, HTF conflict, entry unreachable), the signal must not remain
+    # TRADE — these are knowledge-base rules, not advisory penalties. The
+    # "costs eat R:R" fee/slippage finding is excluded from enforcement: a
+    # 0.65×ATR intraday stop is routinely tighter than the 0.3% round-trip
+    # cost, so that check fails unconditionally on low-ATR instruments (real
+    # gold included) and would downgrade every signal. It stays advisory and
+    # still surfaces in the score payload + assessment for transparency.
+    _hard_failures = [
+        _chk for _chk in score_result.get("checks", [])
+        if not _chk.get("passed") and _chk.get("name") != "costs eat R:R"
+    ]
+    if _hard_failures and signal.get("verdict") == "TRADE":
+        # First hard failure carries a precise, actionable wait reason.
+        _reason = (_hard_failures[0].get("detail")
+                   or "deterministic scoring rejected this setup")
+        signal["verdict"] = "WAIT"
+        signal["bias"] = "neutral"
+        signal["entry_zone"] = None
+        signal["stop_loss"] = None
+        signal["invalidation"] = None
+        signal["target_1"] = None
+        signal["target_2"] = None
+        signal["target_3"] = None
+        signal["reward_risk"] = None
+        signal["wait_reason"] = _reason
+        # Re-enrich so lifecycle gets the updated status / wait_codes.
+        enrich_signal(signal, ctx["board"], ctx["snap"],
+                      gates=ctx.get("gates"),
+                      fundamental=ctx.get("fundamental"),
+                      confluence=ctx.get("confluence"))
 
     # ── Final consistency check (chart / analysis / live-data / signal) ─────
     if ctx["detected_td"] and ctx["detected_td"] != ctx["inst"]["td"]:

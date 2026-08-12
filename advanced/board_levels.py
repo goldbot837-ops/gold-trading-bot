@@ -109,7 +109,7 @@ def _levels_for(snap, side, price, atr, decimals, tf=None):
 
     round_dec = _round_decimals(price, atr, decimals)
 
-    intraday = (tf or "").lower() in ("5m", "15m", "30m", "1h")
+    intraday = (tf or "").lower() in ("5m", "15m", "30m", "1h", "")
     max_tp_dist = 2.5 * atr if intraday else None
 
     key_prices = sorted(lv["price"] for lv in (snap.get("key_levels") or []))

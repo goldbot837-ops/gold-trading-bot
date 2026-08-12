@@ -132,6 +132,21 @@ WAIT_CODE_SESSION_OFF   = "session_off"
 WAIT_CODE_NO_CONFLUENCE = "no_confluence"
 WAIT_CODE_QUALITY_FELL  = "quality_fell"
 WAIT_CODE_DATA_UNAVAILABLE = "data_unavailable"
+WAIT_CODE_FUNDA_CONFLICT = "fundamental_conflict"
+
+# ── Fundamental confluence (confluence.py) ─────────────────────────────────────
+# Direction-neutral: the calendar carries impact + time, not a directional stance,
+# so the confluence layer penalises event risk without inventing "CPI bearish →
+# downgrade buys".  Feed unavailable / no events → neutral (fail-open, zero
+# change to the common case).
+PEN_FUNDA_EVENT_HORIZON = 10   # high-impact event inside the hold horizon
+PEN_FUNDA_EVENT_IMINENT = 18   # event ≤ FUNDA_IMINENT_HOURS out → material conflict
+FUNDA_IMINENT_HOURS     = 3.0  # hours before event → prefer WAIT (pre-blackout zone)
+
+# ── Scorer enforcement (pipeline.py) ───────────────────────────────────────────
+# When score_signal returns ok=False (R:R below floor, structure conflict, etc.)
+# the pipeline now downgrades the merged signal to WAIT — these are hard rules
+# from the knowledge base, not advisory penalties.
 
 # ── Market data (market.py) ───────────────────────────────────────────────────
 CACHE_SECONDS          = _env_int("ADV_CACHE_SECONDS", 150)

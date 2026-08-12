@@ -17,6 +17,7 @@ from advanced.config import (
     WAIT_CODE_NO_CONFLUENCE,
     WAIT_CODE_QUALITY_FELL,
     WAIT_CODE_DATA_UNAVAILABLE,
+    WAIT_CODE_FUNDA_CONFLICT,
     WAIT_CODE_MARKET_CLOSED,
 )
 
@@ -96,6 +97,34 @@ def test_enrich_replaces_fundamental_reasons():
     assert any("CPI m/m" in r for r in reasons)
     assert not any("Gold is strong this week" == r for r in reasons)
     assert signal["fundamental_context"]["status"] == "ok"
+
+
+def test_enrich_confluence_wait_adds_fundamental_conflict_code():
+    """When confluence indicates material conflict, the WAIT signal carries
+    the fundamental_conflict code alongside the board's own wait code."""
+    signal = {"verdict": "WAIT", "bias": "neutral"}
+    confluence = {"penalty": 18, "wait": True, "flags": ["material_conflict"],
+                  "reasons": ["NFP in 1.5h — material conflict"]}
+    enrich_signal(signal, _wait_board(direction=None), {},
+                  confluence=confluence)
+    assert WAIT_CODE_FUNDA_CONFLICT in signal["wait_codes"]
+    assert WAIT_CODE_NO_CONFLUENCE in signal["wait_codes"]
+    # No duplicates.
+    assert signal["wait_codes"].count(WAIT_CODE_FUNDA_CONFLICT) == 1
+
+
+def test_enrich_penalty_only_confluence_keeps_trade_status():
+    """Penalty-only confluence (no material conflict) does not change status —
+    the signal stays ACTIVE (TRADE) with reduced quality."""
+    signal = _trade_signal()
+    board = {"verdict": "TRADE", "direction": "buy", "chart_timeframe": "1h"}
+    confluence = {"penalty": 10, "wait": False, "flags": ["event_risk"],
+                  "reasons": ["CPI at 15:00 UTC"]}
+    enrich_signal(signal, board, {"current_session": "NEW_YORK"},
+                  confluence=confluence)
+    assert signal["status"] == "ACTIVE"
+    assert signal["wait_codes"] == []
+    assert board["status"] == "ACTIVE"
 
 
 # ── status_for ───────────────────────────────────────────────────────────────

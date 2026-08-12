@@ -1,0 +1,117 @@
+"""
+Deterministic technical × fundamental confluence layer.
+
+Direction-neutral by design: the ForexFactory calendar carries event impact
++ time, not a directional stance — the engine cannot know whether CPI will
+beat or miss, so it never invents "fundamentals bearish → downgrade buys".
+Instead, it adjusts the board's confidence honestly:
+
+  * Clean calendar (no high-impact event inside the hold horizon)  → neutral
+    (penalty 0, no flags). The technical read stands uncontested.
+  * High-impact event inside the hold horizon                     → quality
+    penalty (mild disagreement: the event is a binary unknown that
+    competes with the technical thesis).
+  * High-impact event ≤ FUNDA_IMINENT_HOURS away                  → prefer
+    WAIT (material conflict: betting on a technical read through a
+    scheduled binary event).
+
+Fail-open contract (consistent with gates.py and news_guard.py): a missing
+feed, no events, or unparseable event time yields neutral (penalty 0, wait
+False) — a transient data gap can never silently freeze the board into WAIT.
+"""
+from datetime import datetime, timezone, timedelta
+
+from .config import (
+    PEN_FUNDA_EVENT_HORIZON,
+    PEN_FUNDA_EVENT_IMINENT,
+    FUNDA_IMINENT_HOURS,
+)
+
+
+def _parse_event_time(time_str):
+    """Parse the UTC event time string produced by news_guard (format:
+    '%Y-%m-%d %H:%M UTC').  Returns a timezone-aware datetime or None."""
+    if not isinstance(time_str, str):
+        return None
+    try:
+        # news_guard formats as "YYYY-MM-DD HH:MM UTC"
+        dt = datetime.strptime(time_str.strip(), "%Y-%m-%d %H:%M UTC")
+        return dt.replace(tzinfo=timezone.utc)
+    except (ValueError, TypeError):
+        return None
+
+
+def fundamental_confluence(fundamental, *, hold_horizon_hours, now_utc=None):
+    """Deterministic technical × fundamental confluence adjustment.
+
+    Parameters
+    ----------
+    fundamental : dict | None
+        Output of ``fundamental_context()`` — keys ``status``, ``upcoming_events``,
+        etc.  None or unavailable → neutral (fail-open).
+    hold_horizon_hours : int | float
+        The signal's maximum hold horizon in hours (from intraday.py, e.g. 12
+        for a 1h chart).  Used to determine whether a high-impact event falls
+        inside the trade's lifetime.
+    now_utc : datetime | None
+        Injected for tests.  Defaults to ``datetime.now(timezone.utc)``.
+
+    Returns
+    -------
+    dict with keys:
+        penalty   int  — quality points to subtract from the board's
+                         trade_quality.  0 when neutral.
+        wait      bool — True when a high-impact event is imminent and the
+                         signal should prefer WAIT (material conflict).
+        flags     list[str] — short labels for the UI
+        reasons   list[str] — human-readable explanations
+    """
+    if now_utc is None:
+        now_utc = datetime.now(timezone.utc)
+
+    result = {"penalty": 0, "wait": False, "flags": [], "reasons": []}
+
+    # Fail-open: no fundamental context or feed unavailable → neutral.
+    if not isinstance(fundamental, dict):
+        return result
+    if fundamental.get("status") != "ok":
+        return result
+
+    events = fundamental.get("upcoming_events") or []
+    if not events:
+        return result
+
+    horizon_end = now_utc + timedelta(hours=hold_horizon_hours)
+    imminent_end = now_utc + timedelta(hours=FUNDA_IMINENT_HOURS)
+    worst_penalty = 0
+    material_conflict = False
+
+    for ev in events:
+        ev_time = _parse_event_time(ev.get("time"))
+        if ev_time is None:
+            continue
+        # Event beyond the trade's hold horizon → irrelevant.
+        if ev_time > horizon_end:
+            continue
+        title = ev.get("title") or "high-impact event"
+        hours_away = (ev_time - now_utc).total_seconds() / 3600.0
+
+        if ev_time <= imminent_end:
+            # Material conflict: event imminent, prefer WAIT.
+            material_conflict = True
+            worst_penalty = max(worst_penalty, PEN_FUNDA_EVENT_IMINENT)
+            result["flags"].append("material_conflict")
+            result["reasons"].append(
+                f"{title} in {hours_away:.1f}h — material conflict: prefer WAIT "
+                f"(scheduled binary event within trade horizon)")
+        else:
+            # Mild disagreement: event inside horizon but not imminent.
+            worst_penalty = max(worst_penalty, PEN_FUNDA_EVENT_HORIZON)
+            result["flags"].append("event_risk")
+            result["reasons"].append(
+                f"{title} at {ev.get('time')} — high-impact event inside hold "
+                f"horizon (mild disagreement with technical thesis)")
+
+    result["penalty"] = worst_penalty
+    result["wait"] = material_conflict
+    return result

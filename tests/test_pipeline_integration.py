@@ -13,6 +13,7 @@ stable across runs.
 """
 import os
 import sys
+from datetime import datetime, timezone, timedelta
 from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -22,6 +23,7 @@ import pandas as pd
 
 import advanced.pipeline as pipeline
 from advanced.errors import MarketDataError, TradeEngineError
+from advanced.config import WAIT_CODE_FUNDA_CONFLICT, PEN_FUNDA_EVENT_HORIZON
 
 
 # ── Synthetic market fixture (deterministic, mirrors test_board.py) ─────────
@@ -306,3 +308,80 @@ def test_chart_vs_live_divergence_blocks_signal():
         )
     assert result["ok"] is False
     assert result["errors"][0]["code"] == "instrument_mismatch"
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+#  Fundamental confluence — deterministic technical × fundamental (Area 1)
+# ═════════════════════════════════════════════════════════════════════════════
+
+def _funda_event(hours_from_now, title="CPI m/m"):
+    """An upcoming high-impact event ``hours_from_now`` (UTC), matching the
+    ``"%Y-%m-%d %H:%M UTC"`` format news_guard produces."""
+    ev_time = datetime.now(timezone.utc) + timedelta(hours=hours_from_now)
+    return {"status": "ok", "blackout_reason": "",
+            "upcoming_events": [{"title": title,
+                                 "time": ev_time.strftime("%Y-%m-%d %H:%M UTC"),
+                                 "impact": "High"}]}
+
+
+def test_in_horizon_event_reduces_board_quality():
+    """A high-impact event inside the hold horizon (button flow = 12h) reduces
+    the board's trade_quality but leaves the TRADE verdict intact — mild
+    disagreement, not a block."""
+    with patch("advanced.pipeline.fundamental_context",
+               return_value=_funda_event(hours_from_now=5.0)):
+        result, _ = _run()
+    assert result["ok"] is True
+    board = result["board"]
+    assert board["verdict"] == "TRADE"
+    assert board["direction"] == "buy"
+    conf = board["confluence"]
+    assert conf["penalty"] == PEN_FUNDA_EVENT_HORIZON
+    assert conf["wait"] is False
+    assert "event_risk" in conf["flags"]
+    # The penalty reason surfaces on the board card.
+    assert board["penalties"], "penalty reason should surface on the board"
+    # The signal's setup_confidence reflects the reduced board quality.
+    assert result["signal"]["setup_confidence"]["score"] == board["trade_quality"]
+
+
+def test_imminent_event_forces_board_wait():
+    """An event ≤ FUNDA_IMINENT_HOURS out is a material conflict → the board
+    itself flips to WAIT and the signal carries the fundamental_conflict code
+    (pre-blackout zone, distinct from the hard news gate)."""
+    with patch("advanced.pipeline.fundamental_context",
+               return_value=_funda_event(hours_from_now=1.5, title="NFP")):
+        result, _ = _run()
+    assert result["ok"] is True
+    board = result["board"]
+    assert board["verdict"] == "WAIT"
+    assert "NFP" in board["wait_reason"]
+    assert board["confluence"]["wait"] is True
+    signal = result["signal"]
+    assert signal["verdict"] == "WAIT"
+    assert signal["bias"] == "neutral"
+    assert WAIT_CODE_FUNDA_CONFLICT in signal["wait_codes"]
+
+
+def test_scorer_rejection_downgrades_signal_to_wait():
+    """When deterministic scoring reports a hard-rule break, a merged TRADE
+    signal must be downgraded to WAIT with the failed check as the reason —
+    hard knowledge-base rules are enforced, not merely reported."""
+    def _bad_score(*a, **kw):
+        return {"score": 0, "label": "Rejected", "ok": False,
+                "setup_confidence": {"score": 0, "label": "Rejected"},
+                "assessment": "rejected by scoring",
+                "checks": [{"name": "rr_floor", "passed": False,
+                            "detail": "R:R 0.9 below 1.3 floor — rejected"}]}
+    with patch("advanced.pipeline.score_signal", side_effect=_bad_score):
+        result, _ = _run()
+    assert result["ok"] is True
+    signal = result["signal"]
+    assert signal["verdict"] == "WAIT"
+    assert signal["bias"] == "neutral"
+    assert signal["entry_zone"] is None
+    assert signal["target_1"] is None
+    assert signal["target_3"] is None
+    assert "R:R 0.9 below 1.3 floor" in signal["wait_reason"]
+    # The score payload is still surfaced for transparency.
+    assert result["score"]["ok"] is False
