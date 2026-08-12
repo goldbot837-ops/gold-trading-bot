@@ -146,16 +146,26 @@ _SIGNAL_TOOL = {
 }
 
 
-def _system_prompt(instrument="XAU/USD", board_text=None):
+def _system_prompt(instrument="XAU/USD", board_text=None, fundamental_text=None):
     board_section = ""
     if board_text:
         board_section = f"""
 ## Deterministic Signal Board (code-enforced GROUND TRUTH)
 {board_text}
 """
+    fundamental_section = ""
+    if fundamental_text:
+        fundamental_section = f"""
+## Fundamental / news context (REAL calendar — do not invent events)
+{fundamental_text}
+Only the events above are real. Your fundamental_reasons must be grounded in
+this calendar data. When this section lists nothing, say the fundamentals are
+quiet rather than inventing a reason.
+"""
     return f"""You are a professional {instrument} analyst feeding a human-facing
 "Advanced Analyzing" dashboard in a trading bot. You produce ONE honest signal.
 {board_section}
+{fundamental_section}
 Knowledge base you reason over (from the project's trading PDFs):
 {knowledge_context()}
 
@@ -290,7 +300,7 @@ def _validate_signal(sig):
 
 def analyze_signal(snapshot_text=None, *, frames=None, quote=None, live_price=None,
                    vision_findings=None, user_note="", instrument="XAU/USD",
-                   board=None):
+                   board=None, fundamental_text=None):
     """Run the full TRADE analysis and return a validated signal dict.
 
     Parameters (at least one of snapshot_text / frames must be provided):
@@ -301,6 +311,10 @@ def analyze_signal(snapshot_text=None, *, frames=None, quote=None, live_price=No
       user_note : str            optional analyst note
       instrument : str           canonical instrument key, e.g. "XAU/USD"
       board : dict | None        deterministic signal board (ground truth)
+      fundamental_text : str | None  real calendar/news context block (from
+                                 fundamentals.context_for_prompt); when None or
+                                 empty the LLM sees no fundamental data and is
+                                 told not to invent any
 
     Raises ConfigError if no LLM provider key is configured, ProviderError /
     RateLimitError on upstream failure, TradeEngineError on unparseable or
@@ -321,7 +335,8 @@ def analyze_signal(snapshot_text=None, *, frames=None, quote=None, live_price=No
         board_text = board_for_prompt(board)
 
     user_content = _build_user_content(snapshot_text, vision_findings, user_note)
-    system = _system_prompt(instrument=instrument, board_text=board_text)
+    system = _system_prompt(instrument=instrument, board_text=board_text,
+                            fundamental_text=fundamental_text)
     total_chars = len(system) + len(user_content) + 5500  # tool-def overhead
     # Surface the token budget in-prompt so the model never drifts past the
     # provider's output ceiling and truncates the signal tool call.

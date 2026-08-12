@@ -35,7 +35,7 @@ def test_clean_buy_levels_pass_unchanged():
         "reward_risk": "1:2",
     }
     out, issues = validate_levels(levels, side="buy", price=100.0, atr=1.0,
-                                  decimals=2)
+                                  decimals=2, tf="4h")
     assert issues == []
     assert out["stop_loss"] == 97.50
     assert out["target_1"] == 105.00
@@ -51,7 +51,7 @@ def test_clean_sell_levels_pass_unchanged():
         "reward_risk": "1:2",
     }
     out, issues = validate_levels(levels, side="sell", price=100.0, atr=1.0,
-                                  decimals=2)
+                                  decimals=2, tf="4h")
     assert issues == []
     assert out["stop_loss"] == 102.50
     assert out["target_1"] == 97.00
@@ -67,7 +67,7 @@ def test_crossed_sl_sanitized_buy():
         "reward_risk": None,
     }
     out, issues = validate_levels(levels, side="buy", price=100.0, atr=1.0,
-                                  decimals=2)
+                                  decimals=2, tf="4h")
     assert out["stop_loss"] == 98.35          # entry_low - 0.65 ATR
     assert out["stop_loss"] < 99.00
     assert any("SL" in i for i in issues)
@@ -113,7 +113,7 @@ def test_tp_too_far_clipped_buy():
         "reward_risk": None,
     }
     out, issues = validate_levels(levels, side="buy", price=100.0, atr=1.0,
-                                  decimals=2)
+                                  decimals=2, tf="4h")
     assert out["target_1"] == 112.00          # entry_high + 12 ATR
 
 
@@ -326,7 +326,7 @@ def test_merge_board_hallucinated_llm_levels_downgraded_to_wait():
 
 
 def test_merge_board_crossed_llm_sl_sanitized():
-    board = _board()
+    board = _board(chart_timeframe="4h")
     sig = _signal(stop_loss=100.0)            # SL on entry — impossible
     _merge_board(sig, board)
     assert sig["verdict"] == "TRADE"
@@ -400,12 +400,14 @@ def _buy_snap():
 
 
 def test_compute_board_sanitizes_noise_tight_tp1():
-    """A key level 0.5pt above a 2405 gold price is 0.03 ATR from entry — the
-    validator must push TP1 out to the 0.3 ATR floor and report the fix."""
+    """A key level 0.5pt above a 2405 gold price is 0.05 ATR from entry on the
+    button flow (1H ATR=9.2) — the validator must push TP1 out to the 0.3 ATR
+    floor and report the fix."""
     board = compute_board(_buy_snap(), instrument="XAU/USD", decimals=2)
     assert board["verdict"] == "TRADE"
-    # entry_high = market price 2405.0; TP1 raised from 2405.5 to 2405+0.3*18.5
-    assert board["target_1"] == round(2405.0 + 0.3 * 18.5, 2)
+    # Button flow uses 1H ATR (9.2); entry_high = market price 2405.0;
+    # TP1 raised from 2405.5 to 2405+0.3*9.2 = 2407.76.
+    assert board["target_1"] == round(2405.0 + 0.3 * 9.2, 2)
     assert any("TP1 distance" in w for w in board["warnings"])
     # Ordering intact after sanitization: SL < entry < TP1 < TP2 < TP3.
     assert board["stop_loss"] < 2405.0
@@ -431,3 +433,33 @@ def test_compute_board_neutral_when_no_direction():
     board = compute_board(snap, instrument="XAU/USD", decimals=2)
     assert board["verdict"] == "WAIT"
     assert board["direction"] is None
+
+
+# ── Category D: button-flow (tf=None) intraday contract ──────────────────────
+
+def test_button_flow_default_is_intraday_capped():
+    """tf=None (button flow, no chart) must behave like 1H intraday: the
+    2.5×ATR intraday cap applies so chartless analyses never emit multi-day
+    targets. This is the fix for the pre-Phase-A bug where button flow
+    silently used the 4H ATR and skipped the intraday cap entirely."""
+    levels = {
+        "entry_zone": {"low": 99.00, "high": 100.00},
+        "entry_kind": "market", "entry_note": "",
+        "stop_loss": 97.50, "invalidation": 96.00,
+        "target_1": 103.00, "target_2": 107.00, "target_3": 112.00,
+        "reward_risk": None,
+    }
+    cap = 2.5  # 2.5 × ATR(1.0) = 2.5
+    # tf=None should apply the same intraday cap as an explicit "1h"
+    out_none, issues_none = validate_levels(levels, side="buy", price=100.0,
+                                            atr=1.0, decimals=2, tf=None)
+    out_1h, issues_1h = validate_levels(levels, side="buy", price=100.0,
+                                         atr=1.0, decimals=2, tf="1h")
+    assert out_none["target_1"] == out_1h["target_1"] == round(100.0 + cap, 2)
+    assert out_none["target_2"] == out_1h["target_2"] == round(100.0 + cap, 2)
+    assert out_none["target_3"] == out_1h["target_3"] == round(100.0 + cap, 2)
+    assert any("intraday cap" in i for i in issues_none)
+    # tf="4h" should NOT apply the intraday cap (uses 12×ATR ceiling instead)
+    out_4h, _ = validate_levels(levels, side="buy", price=100.0,
+                                atr=1.0, decimals=2, tf="4h")
+    assert out_4h["target_1"] == 103.00

@@ -110,6 +110,29 @@ TAKER_FEE_PCT     = 0.001  # 0.1% per side (matches root config.py)
 SLIPPAGE_PCT      = 0.0005 # 0.05% per side (matches root config.py)
 MAX_ENTRY_SLIP_PCT = 0.005 # entry zone not more than 0.5% from price
 
+# ── Intraday signal lifecycle (intraday.py / gates.py / lifecycle.py) ─────────
+# Per-chart-timeframe hold horizon in hours — the "never multi-day" contract.
+# A 5m setup is actionable for a couple of hours, a 1h setup up to 12h, and the
+# slowest chart the engine accepts (4H) still expires within a single day. The
+# button flow (no chart) uses 1H semantics via DEFAULT_HOLD_HORIZON_HOURS, so a
+# chartless analysis can never turn into a multi-day positional signal.
+HOLD_HORIZON_HOURS = {"5m": 2, "15m": 4, "30m": 6, "1h": 12, "4h": 24}
+DEFAULT_HOLD_HORIZON_HOURS = 12
+
+# Intraday target cap — a target farther than this multiple of ATR is not a
+# same-day reach (validate_levels enforces the same 2.5× ATR clip intraday).
+INTRADAY_TARGET_ATR = 2.5
+
+# Machine-readable WAIT codes — first-class results, not prose, so the UI can
+# distinguish "market closed" from "news blackout" from "no confluence" without
+# parsing text. Stored on the signal and rendered as distinguishable chips.
+WAIT_CODE_MARKET_CLOSED = "market_closed"
+WAIT_CODE_NEWS_BLACKOUT = "news_blackout"
+WAIT_CODE_SESSION_OFF   = "session_off"
+WAIT_CODE_NO_CONFLUENCE = "no_confluence"
+WAIT_CODE_QUALITY_FELL  = "quality_fell"
+WAIT_CODE_DATA_UNAVAILABLE = "data_unavailable"
+
 # ── Market data (market.py) ───────────────────────────────────────────────────
 CACHE_SECONDS          = _env_int("ADV_CACHE_SECONDS", 150)
 RETRY_COOLDOWN_SECONDS = _env_int("ADV_RETRY_COOLDOWN_SECONDS", 60)

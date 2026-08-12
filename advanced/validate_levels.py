@@ -15,9 +15,10 @@ Checks (all derived from the instrument's current price and ATR):
   3. Volatility bounds    — SL distance within [0.05×, 3×] ATR; TP1 distance
                             within [0.3×, 12×] ATR. Closer or wider means
                             noise-stop or off-market target.
-  4. Timeframe reach      — for intraday charts, every target within the
-                            intraday cap (2.5× ATR) so a distant HTF liquidity
-                            pool is never sold as an intraday TP2/TP3.
+  4. Timeframe reach      — for intraday charts (incl. the button-flow default
+                            of 1H), every target within the intraday cap
+                            (2.5× ATR) so a distant HTF liquidity pool is never
+                            sold as an intraday TP2/TP3.
   5. R:R defined          — a tradable direction must carry a numeric R:R at
                             or above the board's floor (MIN_RR, 1.3) after
                             sanitization; sub-floor setups are flagged so the
@@ -30,6 +31,7 @@ import logging
 import math
 
 from .board_levels import MIN_RR
+from .config import INTRADAY_TARGET_ATR as _INTRADAY_CAP_ATR
 
 log = logging.getLogger("advanced.validate_levels")
 
@@ -71,6 +73,8 @@ def validate_levels(levels, *, side, price, atr, decimals, tf=None):
         Rounding precision for price-level output.
     tf : str | None
         Chart timeframe (``"5m"`` / ``"15m"`` / ``"30m"`` / ``"1h"`` / ``None``).
+        ``None`` (button flow, no chart) is treated as the intraday 1H default
+        so chartless analyses get the same 2.5×ATR target cap as 1H charts.
 
     Returns
     -------
@@ -115,7 +119,9 @@ def validate_levels(levels, *, side, price, atr, decimals, tf=None):
     if not price or price <= 0 or not atr or atr <= 0:
         return levels, []
 
-    intraday = (tf or "").lower() in ("5m", "15m", "30m", "1h")
+    # Button flow (tf None/"") is the intraday engine's default entry — treat it
+    # as 1H intraday so chartless analyses get the intraday target cap too.
+    intraday = (tf or "").lower() in ("5m", "15m", "30m", "1h", "")
     # ATR-aware rounding: the caller's decimals may be too coarse for the small
     # ATR-scaled offsets we apply during sanitization (e.g. 0.65×ATR for SL,
     # 1.2×ATR for a displaced TP1). Round to the same granularity as
@@ -255,7 +261,7 @@ def validate_levels(levels, *, side, price, atr, decimals, tf=None):
 
     # ── 4. Timeframe reach (intraday cap) ───────────────────────────────────
     if intraday:
-        cap = 2.5 * atr
+        cap = _INTRADAY_CAP_ATR * atr
         # Rounding the clip can nudge it a fraction of a pip PAST the cap (e.g.
         # round(1.0945+0.002625, 5) = 1.09713 > cap). Never exceed the cap: if
         # the rounded value still overshoots, step it down one display quantum.

@@ -63,12 +63,15 @@ def _chart_atr(snap):
 
     A 30m chart must not build targets from the 4H ATR (~6,500-pt swing on a
     BTC setup). Intraday charts use the 1H ATR scaled by square-root-of-time;
-    4H+ charts and the button flow (no chart_timeframe) keep the 4H-first
-    behavior unchanged.
+    4H+ charts keep the 4H ATR. The button flow (no chart_timeframe) is the
+    intraday engine's default entry, so it uses the 1H ATR — never the 4H ATR,
+    which would hand a chartless analysis multi-day targets.
     """
     a = snap.get("atr") or {}
     a1, a4 = a.get("1h"), a.get("4h")
     tf = (snap.get("chart_timeframe") or "").lower()
+    if not tf:
+        return a1 or a4
     if tf in _ATR_SCALE and a1:
         return a1 * _ATR_SCALE[tf]
     return a4 or a1

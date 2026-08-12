@@ -3418,6 +3418,41 @@ function advSetupStatusSlot(board, signal){
   return "<span class='sboard-meta-chip "+cls+"'><i class='ti ti-flag'></i> Setup: "+advEsc(st)+"</span>";
 }
 
+// ── Lifecycle / expiry / WAIT-code helpers ──────────────────────────────────
+function advShortIST(iso){
+  try{
+    var d=new Date(iso); if(isNaN(d.getTime())) return "—";
+    return d.toLocaleTimeString("en-IN",{timeZone:"Asia/Kolkata",hour:"2-digit",minute:"2-digit",hour12:false});
+  }catch(e){ return "—"; }
+}
+
+// Status pill + expiry line on the board (ACTIVE / WAIT / EXPIRED). Empty when
+// the run predates lifecycle enrichment.
+function advLifecycleLine(d){
+  var st=(d&&d.status)||((d&&d.lifecycle)&&d.lifecycle.status)||"";
+  st=String(st).toUpperCase();
+  if(!st) return "";
+  var cls=st==="ACTIVE"?"active":st==="WAIT"?"waiting":"inactive";
+  var exp=(d&&d.expires_ist)||((d&&d.lifecycle)&&d.lifecycle.expires_ist)||null;
+  return "<div style='margin-top:2px'><span class='sboard-meta-chip "+cls+"'><i class='ti ti-hourglass'></i> "+advEsc(st)+"</span>"+
+    (exp?" <span style='color:var(--text3)'>valid until "+advEsc(advShortIST(exp))+" IST</span>":"")+"</div>";
+}
+
+var _ADV_WAIT_LABELS={
+  market_closed:["Market Closed","br"],
+  news_blackout:["News Blackout","bo"],
+  session_off:["Off-Session","bc"],
+  no_confluence:["No Confluence","bc"],
+  quality_fell:["Quality Fell","bo"],
+  data_unavailable:["Data Unavailable","bc"]
+};
+function advWaitChips(codes){
+  return (codes||[]).filter(Boolean).map(function(c){
+    var l=_ADV_WAIT_LABELS[c]||[String(c).replace(/_/g," "),"bc"];
+    return "<span class='bdg "+l[1]+"' title='why the board stands aside'>"+advEsc(l[0])+"</span>";
+  }).join(" ");
+}
+
 function advClearStatus(){
   var e=document.getElementById("adv-errors"); if(e){e.innerHTML="";e.style.display="none";}
   var w=document.getElementById("adv-warnings"); if(w){w.innerHTML="";w.style.display="none";}
@@ -3457,7 +3492,7 @@ function advShowWarnings(list){
   el.style.display="block";
 }
 
-function advRenderVision(summary,model){
+function advRenderVision(summary){
   var el=document.getElementById("adv-vision"); if(!el) return;
   if(!summary){ el.innerHTML=""; el.style.display="none"; return; }
   var tags=advVisionTags(summary);
@@ -3470,7 +3505,6 @@ function advRenderVision(summary,model){
     (meta.length?"<div class='sboard-vision-meta'>"+meta.join("<span style='opacity:0.4'>&nbsp;|&nbsp;</span>")+"</div>":"")+
     tagsHtml+
     "<div class='sboard-vision-text'>"+advEsc(summary)+"</div>"+
-    (model?"<div style='margin-top:6px;font-size:8px;color:var(--text3)'>Vision model: "+advEsc(model)+"</div>":"")+
     "</div>";
   el.style.display="block";
 }
@@ -3535,7 +3569,9 @@ function advRenderBoard(board, signal, runInfo){
   html+="<div class='sboard-meta'>"+
     (d.timeframe?"<div>TF: "+advEsc(d.timeframe)+"</div>":"")+
     (d.ist_time?"<div>IST: "+advEsc(d.ist_time)+"</div>":"")+
-    "<div style='margin-top:2px'><i class='ti ti-clock'></i> Session: "+advEsc(advSessionLabel(d.current_session))+"</div></div>";
+    "<div style='margin-top:2px'><i class='ti ti-clock'></i> Session: "+advEsc(advSessionLabel(d.current_session))+"</div>"+
+    advLifecycleLine(d)+
+    "</div>";
   html+="</div></div>";
 
   // ── Hero: direction state · quality gauge · why this signal ──────────────
@@ -3585,9 +3621,12 @@ function advRenderBoard(board, signal, runInfo){
 
   // ── Wait reason (WAIT verdict) ───────────────────────────────────────────
   if(isWait){
+    var wChips=advWaitChips(d.wait_codes);
     html+="<div class='sboard-block' style='background:var(--gdim)'>"+
       "<div class='bl' style='color:var(--gold)'><i class='ti ti-hand-stop'></i> Wait Reason</div>"+
-      "<div class='sboard-risk'>"+advEsc(d.wait_reason||"No high-quality setup right now — standing aside.")+"</div></div>";
+      "<div class='sboard-risk'>"+advEsc(d.wait_reason||"No high-quality setup right now — standing aside.")+"</div>"+
+      (wChips?"<div style='margin-top:6px'>"+wChips+"</div>":"")+
+      "</div>";
   }
 
   // ── Trade levels grid (only when directional levels exist) ───────────────
@@ -3675,7 +3714,6 @@ function advRenderBoard(board, signal, runInfo){
 function advBuildDetail(sig){
   if(!sig) return "<div style='font-size:9px;color:var(--text3)'>No LLM narrative for this run.</div>";
   var sc=sig.setup_confidence||{};
-  var meta=sig._meta||{};
   var isWait=(sig.verdict||"").toUpperCase()==="WAIT";
   var html="";
   html+="<div style='display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px'>"+
@@ -3684,10 +3722,6 @@ function advBuildDetail(sig){
   html+=advRow("Setup Confidence",(sc.score!=null?sc.score+" / 100":"--")+
     (sc.label?" <span class='bdg "+(sc.score>=65?"bg":sc.score>=35?"bo":"br")+"'>"+advEsc(sc.label)+"</span>":""));
   if(sc.note) html+="<div style='font-size:8px;color:var(--text3);margin-top:3px'>"+advEsc(sc.note)+"</div>";
-  var mp=[];
-  if(meta.provider)mp.push(advEsc(meta.provider));
-  if(meta.model)mp.push(advEsc(meta.model));
-  html+=advRow("Provider / Model", mp.length?mp.join(" · "):"--");
   if(isWait){
     html+="<div class='adv-warn' style='margin-top:8px'><b style='letter-spacing:1px'>WAIT REASON</b>"+
       "<div style='margin-top:3px'>"+advEsc(sig.wait_reason||"No high-quality setup right now — standing aside.")+"</div></div>";
@@ -3717,11 +3751,10 @@ function advRenderSignal(sig){
   var el=document.getElementById("adv-signal"); if(!el) return;
   if(!sig){ el.innerHTML=""; return; }
   var sc=sig.setup_confidence||{};
-  var meta=sig._meta||{};
   var isWait=(sig.verdict||"").toUpperCase()==="WAIT";
   var html="";
 
-  // Header card — bias / verdict / market condition / confidence / model
+  // Header card — bias / verdict / market condition / confidence
   html+="<div class='card' style='margin-bottom:10px;border-width:1.5px'>";
   html+="<div style='display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px'>"+
     advBiasBadge(sig.bias)+" "+advVerdictBadge(sig.verdict)+
@@ -3730,10 +3763,6 @@ function advRenderSignal(sig){
     (sc.score!=null?sc.score+" / 100":"--")+
     (sc.label?" <span class='bdg "+(sc.score>=65?"bg":sc.score>=35?"bo":"br")+"'>"+advEsc(sc.label)+"</span>":""));
   if(sc.note) html+="<div style='font-size:8px;color:var(--text3);margin-top:3px'>"+advEsc(sc.note)+"</div>";
-  var mp=[];
-  if(meta.provider)mp.push(advEsc(meta.provider));
-  if(meta.model)mp.push(advEsc(meta.model));
-  html+=advRow("Provider / Model", mp.length?mp.join(" · "):"--");
   html+="</div>";
 
   // WAIT — prominent reason, no entry/SL/TP details
@@ -3780,11 +3809,19 @@ function advResolveButtons(num){
     btn("waited_out","Wait","var(--text3)","No move; WAIT was right")+
     btn("no_resolution","None","var(--text3)","Still open / undecided");
 }
+
+function advRevalidate(inst){
+  var sel=document.getElementById("adv-instrument");
+  if(sel&&inst) sel.value=inst;
+  var btn=document.getElementById("adv-run-btn");
+  if(btn) btn.scrollIntoView({behavior:"smooth",block:"center"});
+  runAdvAnalysis();
+}
 function advRenderHistory(signals){
   var t=document.getElementById("adv-history-tbl"); if(!t) return;
   var empty=document.getElementById("adv-history-empty");
   var rows=signals||[];
-  var head="<tr><th>#</th><th>Instrument</th><th>Verdict</th><th>Bias</th><th>Price</th><th>Confidence</th><th>Time</th><th>Outcome</th></tr>";
+  var head="<tr><th>#</th><th>Instrument</th><th>Verdict</th><th>Bias</th><th>Price</th><th>Confidence</th><th>Status</th><th>Time</th><th>Outcome</th></tr>";
   if(!rows.length){
     t.innerHTML=head;
     if(empty)empty.style.display="block";
@@ -3812,12 +3849,23 @@ function advRenderHistory(signals){
     }else{
       outCell="<td style='white-space:nowrap'>"+advResolveButtons(s.signal_num)+"</td>";
     }
+    var lifecycle=(payload&&(payload.lifecycle||{}))||{};
+    var sigStatus=(payload&&payload.status)||lifecycle.status||"";
+    var sigExpires=(payload&&payload.expires_ist)||lifecycle.expires_ist||null;
+    var stCls=String(sigStatus).toUpperCase()==="ACTIVE"?"bg":String(sigStatus).toUpperCase()==="WAIT"?"bo":"bc";
+    var revalidateBtn="<button title='Re-analyze "+advEsc(inst)+" now' onclick='advRevalidate(\""+advEsc(inst)+"\")' "+
+      "style='cursor:pointer;border:none;border-radius:3px;color:#06121a;font-size:8px;font-weight:800;padding:2px 5px;margin-top:3px;background:var(--text3)'>↻</button>";
+    var statusCell=sigStatus?
+      "<td style='white-space:nowrap'><span class='bdg "+stCls+"'>"+advEsc(String(sigStatus).toUpperCase())+"</span>"+
+      (sigExpires?"<div style='font-size:7px;color:var(--text3)'>until "+advEsc(advShortIST(sigExpires))+" IST</div>":"")+
+      revalidateBtn+"</td>":"<td style='white-space:nowrap'>"+revalidateBtn+"</td>";
     html+="<tr><td style='color:var(--text3)'>#"+s.signal_num+"</td>"+
       "<td style='white-space:nowrap'>"+advEsc(inst)+"</td>"+
       "<td><span class='bdg "+vBdg+"'>"+v+"</span></td>"+
       "<td><span class='bdg "+(b==="long"?"bg":b==="short"?"br":"bc")+"'>"+bTxt+"</span></td>"+
       "<td>"+price+"</td>"+
       "<td>"+(s.confidence_label?advEsc(s.confidence_label):"--")+(s.confidence_score!=null?" ("+s.confidence_score+")":"")+"</td>"+
+      statusCell+
       "<td style='color:var(--text3);font-size:8px;white-space:nowrap'>"+(s.created_at?toIST(s.created_at):"--")+"</td>"+
       outCell+"</tr>";
   });
@@ -3921,7 +3969,7 @@ function runAdvAnalysis(){
   if(btn){ btn.disabled=true; btn.innerHTML="<i class='ti ti-loader adv-spin'></i> ANALYZING..."; }
   advClearStatus();
   advRenderSignal(null);
-  advRenderVision(null,null);
+  advRenderVision(null);
   advBoardUnavailable("Fetching live market data…");
 
   function finish(){
@@ -3978,7 +4026,7 @@ function runAdvAnalysis(){
         advRenderBoard(d.board||null,d.signal||null,
           {analysis_id:d.analysis_id, analyzed_at:d.analyzed_at});
         if(d.board) advRenderSignal(null);
-        if(d.vision&&d.vision.summary) advRenderVision(d.vision.summary,(d.vision.model)||null);
+        if(d.vision&&d.vision.summary) advRenderVision(d.vision.summary);
       })
       .catch(function(err){
         if(err&&err.message==="timeout"){
@@ -4011,7 +4059,7 @@ function runAdvAnalysis(){
           advShowErrors(d.errors||[]);
           _chartFailed=true;
         } else if(d.summary){
-          advRenderVision(d.summary,d.model||null);
+          advRenderVision(d.summary);
           visionSummary=d.summary;
           visionInstrument=d.instrument||null;
           visionChartData=(d.chart_data&&d.chart_data.usable)?d.chart_data:null;

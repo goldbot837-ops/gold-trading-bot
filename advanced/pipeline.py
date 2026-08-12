@@ -27,9 +27,12 @@ from .market import market_context, resolve_instrument, supported_instruments, \
 from .scoring import score_signal
 from .snapshot import build_indicator_snapshot, _compact_for_prompt, \
     merge_chart_context
-from .board import compute_board, board_for_prompt
+from .board import compute_board, board_for_prompt, _neutral_board
 from .board_levels import display_decimals
 from .trade_engine import analyze_signal
+from .gates import evaluate_gates
+from .fundamentals import fundamental_context, context_for_prompt
+from .lifecycle import enrich_signal
 from .merge import merge_board as _merge_board
 
 log = logging.getLogger("advanced.pipeline")
@@ -323,6 +326,10 @@ def _stage_market_data(ctx):
     ctx["quote"] = quote
     ctx["warnings"] = warnings
     ctx["decimals"] = display_decimals(_price_now, ctx["decimals"])
+
+    # Real fundamental / news context (fail-open — unavailable feed yields
+    # status="unavailable" with an honest feed_note, never fabricated events).
+    ctx["fundamental"] = fundamental_context()
     return None
 
 
@@ -348,6 +355,10 @@ def _stage_snapshot(ctx):
             ctx["chart_meta"] = chart_meta
             ctx["partial"]["snapshot"] = _partial_snapshot(merged_snap,
                                                            chart=True)
+
+    # 2c. Safety gates (market-hours / news-blackout / session). Fail-open:
+    # a feed failure never blocks — allowed=True with a loud warning.
+    ctx["gates"] = evaluate_gates(ctx["snap"])
     return None
 
 
@@ -375,6 +386,20 @@ def _stage_board(ctx):
 
     board = ctx["board"]
     chart_meta = ctx["chart_meta"]
+
+    # HARD gate enforcement: a closed market / news blackout makes ANY signal
+    # invalid, so the board is forced to a legitimate WAIT (never an error
+    # envelope — a blocked trade looks like a crash to the user, a WAIT with
+    # the real reason is honest). The gate reasons ride in wait_reason.
+    gates = ctx.get("gates") or {}
+    if board is not None and not gates.get("allowed"):
+        reason = "; ".join(gates.get("reasons") or []) or "Market is blocked."
+        ctx["board"] = _neutral_board(
+            reason, ctx["snap"], ctx["instrument_label"], ctx["quote"],
+            ctx["decimals"])
+        ctx["gates_forced"] = True
+        board = ctx["board"]
+        ctx["partial"]["board"] = board
 
     # Mark the board's price source when the chart is primary.
     if board and chart_meta:
@@ -413,6 +438,7 @@ def _stage_llm(ctx):
             user_note=ctx["user_note"],
             instrument=ctx["instrument_label"],
             board=ctx["board"],
+            fundamental_text=context_for_prompt(ctx.get("fundamental")),
         )
         ctx["signal"] = signal
     except AdvError as e:
@@ -427,6 +453,13 @@ def _stage_finalize(ctx):
     signal["instrument"] = ctx["instrument_label"]
     signal["analysis_id"] = ctx["analysis_id"]
     signal["analyzed_at"] = ctx["analyzed_at"]
+
+    # 5b. Intraday lifecycle: status / expiry / hold-horizon / machine-readable
+    # wait_codes on the signal AND the board. Rides inside the payload JSONB —
+    # no schema migration. Also replaces the LLM's invented fundamental_reasons
+    # with real calendar-derived facts.
+    enrich_signal(signal, ctx["board"], ctx["snap"], gates=ctx.get("gates"),
+                  fundamental=ctx.get("fundamental"))
 
     # 6. Deterministic scoring / "Setup Confidence" (independent checks).
     score_result = score_signal(signal, ctx["snap"])
@@ -512,6 +545,13 @@ def _stage_finalize(ctx):
             "summary": ctx["vision_summary"],
             "chart_data": ctx["chart_ctx"],
         } if ctx["vision_summary"] else None,
+        "gates": {
+            "allowed": bool((ctx.get("gates") or {}).get("allowed")),
+            "codes": (ctx.get("gates") or {}).get("codes") or [],
+            "reasons": (ctx.get("gates") or {}).get("reasons") or [],
+            "warnings": (ctx.get("gates") or {}).get("warnings") or [],
+        } if ctx.get("gates") else None,
+        "gates_forced": bool(ctx.get("gates_forced")),
         "analysis_id": ctx["analysis_id"],
         "analyzed_at": ctx["analyzed_at"],
         "journaled": journaled,
@@ -535,6 +575,7 @@ def run_analysis(*, instrument="XAU/USD", vision_summary=None,
     Returns a JSON-safe dict:
       {"ok": True, "board": {...}, "signal": {...}, "score": {...},
        "snapshot": {...}, "warnings": [...], "vision": {...} | None,
+       "gates": {...} | None, "gates_forced": bool,
        "analysis_id": str, "analyzed_at": str, "journaled": bool,
        "signal_num": int | None}
     or, on failure:

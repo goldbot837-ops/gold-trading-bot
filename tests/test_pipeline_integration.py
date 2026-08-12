@@ -55,7 +55,7 @@ def _market_ctx_fixture():
 def _stub_llm(signal):
     """Return a fake LLM provider that yields ``signal`` for the reasoning call."""
     def _fake(snapshot_text, *, frames, quote, vision_findings,
-              user_note, instrument, board):
+              user_note, instrument, board, fundamental_text=None):
         return signal
     return _fake
 
@@ -195,6 +195,7 @@ def test_stage_board_passes_canonical_symbol():
         "chart_instrument_uncertain": False,
         "chart_instrument_unknown": False,
         "chart_ctx": None,
+        "gates": {"allowed": True, "codes": [], "reasons": [], "warnings": []},
     }
     with patch("advanced.pipeline.compute_board", return_value=board) as cb:
         assert pipeline._stage_board(ctx) is None
