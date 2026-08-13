@@ -969,8 +969,14 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
     <!-- PROFESSIONAL SIGNAL TERMINAL PANEL -->
     <div class="pnl" id="pnl-sig">
       <div class="stitle">PROFESSIONAL SIGNAL &amp; MARKET INTELLIGENCE TERMINAL</div>
-      <div style="font-size:9px;color:var(--text3);margin-bottom:10px">
-        Continuous multi-market autonomous signal intelligence, strategy universe competition, and confluence scoring engine. Simulation &amp; Advisory Only.
+      <div style="font-size:9px;color:var(--text3);margin-bottom:8px">
+        Multi-market strategy competition, confluence scoring, and signal intelligence. Simulation &amp; Advisory Only. Free-data path only — no Twelve Data consumed.
+      </div>
+      <div style="margin-bottom:12px">
+        <button class="cbtn" style="padding:5px 14px;font-size:9px" onclick="loadSigTerminal()">
+          <i class="ti ti-refresh"></i> SCAN MARKETS
+        </button>
+        <span style="font-size:8px;color:var(--text3);margin-left:8px">Manual scan — uses free yfinance data only</span>
       </div>
 
       <div class="dashgrid">
@@ -5227,10 +5233,6 @@ function loadAll() {
   var stressPnl = document.getElementById("pnl-stress");
   if(stressPnl && stressPnl.style.display !== "none") {
     loadStressPanel();
-  }
-  var sigPnl = document.getElementById("pnl-sig");
-  if(sigPnl && sigPnl.style.display !== "none") {
-    loadSigTerminal();
   }
 }
 

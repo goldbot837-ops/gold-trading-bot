@@ -370,7 +370,7 @@ def check_staleness(df, interval):
         f"market may be closed or data stale")
 
 
-def fetch_interval(interval="1h", outputsize=80, symbol=SYMBOL):
+def fetch_interval(interval="1h", outputsize=80, symbol=SYMBOL, free_data_only=False):
     """Return (df, source) for the requested interval of an instrument.
 
     Order: shared cache -> Twelve Data (exact) -> yfinance (fallback).
@@ -385,6 +385,24 @@ def fetch_interval(interval="1h", outputsize=80, symbol=SYMBOL):
 
     cached, cached_source = _cache_hit(interval, outputsize, inst["td"])
     if cached is not None:
+        try:
+            from .data_governance import record_api_call
+            from flask import request
+            source_route = request.path if (request and hasattr(request, "path")) else ""
+            user_triggered = source_route in ("/adv/analyze", "/adv/vision")
+            background_triggered = source_route in ("/adv/signal-candidates", "/adv/best-signal", "/adv/market-opportunities", "/adv/chart-data")
+            record_api_call(
+                provider="cache",
+                request_type="advanced_analysis" if user_triggered else "background_poll",
+                instrument=inst["td"],
+                interval=interval,
+                user_triggered=user_triggered,
+                background_triggered=background_triggered,
+                reason="cache hit",
+                source_route=source_route
+            )
+        except Exception:
+            pass
         return cached, cached_source
 
     key = _cache_key(interval, inst["td"])
@@ -402,7 +420,7 @@ def fetch_interval(interval="1h", outputsize=80, symbol=SYMBOL):
     df = source = None
     td_failed = False
     td_reason = None
-    if can_try_td:
+    if can_try_td and not free_data_only:
         try:
             df, source = _td_fetch(interval, outputsize, inst)
             # Success clears the failure marker so the next 401/429 is
@@ -423,6 +441,8 @@ def fetch_interval(interval="1h", outputsize=80, symbol=SYMBOL):
                 })
             except Exception:
                 pass
+    elif free_data_only:
+        log.debug("fetch_interval [FREE-DATA-ONLY] %s %s — skipping Twelve Data", interval, label)
 
     if df is None:
         yf_period, yf_interval = _YF_CFG[interval]
@@ -446,6 +466,26 @@ def fetch_interval(interval="1h", outputsize=80, symbol=SYMBOL):
         raise MarketDataError(f"{label} {interval} returned no usable data.",
                               details={"interval": interval, "source": source})
 
+    # Record API call
+    try:
+        from .data_governance import record_api_call
+        from flask import request
+        source_route = request.path if (request and hasattr(request, "path")) else ""
+        user_triggered = source_route in ("/adv/analyze", "/adv/vision")
+        background_triggered = source_route in ("/adv/signal-candidates", "/adv/best-signal", "/adv/market-opportunities", "/adv/chart-data")
+        record_api_call(
+            provider="twelve_data" if "twelvedata" in str(source) else "yfinance",
+            request_type="advanced_analysis" if user_triggered else "background_poll",
+            instrument=inst["td"],
+            interval=interval,
+            user_triggered=user_triggered,
+            background_triggered=background_triggered,
+            reason=f"fetched fresh data via {source}",
+            source_route=source_route
+        )
+    except Exception:
+        pass
+
     try:
         save_memory(key, {
             "cached_at": _iso(), "records": _to_records(df),
@@ -461,22 +501,46 @@ def get_live_price(symbol=SYMBOL):
     unavailable — the caller must fall back to the last 1h close instead of
     fabricating a price."""
     inst = resolve_instrument(symbol)
+    price_info = None
     if inst["quote_url"]:
         try:
             r = requests.get(inst["quote_url"], timeout=10)
             d = r.json()
             price = float(d["price"])
-            return {"price": price, "source": "gold-api.com", "time": _iso()}
+            price_info = {"price": price, "source": "gold-api.com", "time": _iso()}
         except Exception as e:
             raise MarketDataError(f"Live {inst['label']} quote unavailable: {e}")
-    # No keyless spot URL -> yfinance fast-quote (guarded, short timeout).
+    else:
+        # No keyless spot URL -> yfinance fast-quote (guarded, short timeout).
+        try:
+            import yfinance as yf
+            fast = yf.Ticker(inst["yf"]).fast_info
+            price = float(fast["last_price"])
+            price_info = {"price": price, "source": "yfinance fast", "time": _iso()}
+        except Exception as e:
+            raise MarketDataError(f"Live {inst['label']} quote unavailable: {e}")
+
+    # Record API call
     try:
-        import yfinance as yf
-        fast = yf.Ticker(inst["yf"]).fast_info
-        price = float(fast["last_price"])
-        return {"price": price, "source": "yfinance fast", "time": _iso()}
-    except Exception as e:
-        raise MarketDataError(f"Live {inst['label']} quote unavailable: {e}")
+        from .data_governance import record_api_call
+        from flask import request
+        source_route = request.path if (request and hasattr(request, "path")) else ""
+        user_triggered = source_route in ("/adv/analyze", "/adv/vision")
+        background_triggered = source_route in ("/adv/signal-candidates", "/adv/best-signal", "/adv/market-opportunities", "/adv/chart-data")
+        record_api_call(
+            provider="gold_api" if "gold-api" in price_info["source"] else "yfinance",
+            request_type="live_quote",
+            instrument=inst["td"],
+            interval=None,
+            user_triggered=user_triggered,
+            background_triggered=background_triggered,
+            reason=f"fetched live price from {price_info['source']}",
+            source_route=source_route
+        )
+    except Exception:
+        pass
+
+    return price_info
 
 
 def get_market_context(symbol=SYMBOL):

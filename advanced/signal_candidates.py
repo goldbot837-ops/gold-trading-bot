@@ -49,7 +49,10 @@ def generate_synthetic_df(interval: str, symbol: str) -> pd.DataFrame:
     return df
 
 def get_signal_candidates(instrument: str) -> Dict[str, Any]:
-    """Evaluate strategies and generate potential trading candidates for an instrument."""
+    """Evaluate strategies and generate potential trading candidates for an instrument.
+
+    Uses yfinance/free data only — never consumes Twelve Data credits. For background monitoring and SIG terminal display.
+    """
     global _CANDIDATES_CACHE
 
     # Check cache first
@@ -67,8 +70,8 @@ def get_signal_candidates(instrument: str) -> Dict[str, Any]:
 
         # Try fetching real market data. If it fails or takes too long, fall back to synthetic data.
         try:
-            df_1h, _ = fetch_interval("1h", symbol=instrument)
-            df_5m, _ = fetch_interval("5m", symbol=instrument)
+            df_1h, _ = fetch_interval("1h", symbol=instrument, free_data_only=True)
+            df_5m, _ = fetch_interval("5m", symbol=instrument, free_data_only=True)
         except Exception:
             pass
 
@@ -79,12 +82,12 @@ def get_signal_candidates(instrument: str) -> Dict[str, Any]:
             df_5m = generate_synthetic_df("5m", instrument)
 
         try:
-            df_4h, _ = fetch_interval("4h", symbol=instrument)
+            df_4h, _ = fetch_interval("4h", symbol=instrument, free_data_only=True)
         except Exception:
             df_4h = df_1h
 
         try:
-            df_daily, _ = fetch_interval("1d", symbol=instrument)
+            df_daily, _ = fetch_interval("1d", symbol=instrument, free_data_only=True)
         except Exception:
             df_daily = df_1h
 

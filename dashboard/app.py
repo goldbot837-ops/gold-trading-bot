@@ -3646,6 +3646,30 @@ def adv_signal_explanation_route(candidate_id):
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
+@app.route("/adv/data-governance", methods=["GET"])
+def adv_data_governance_route():
+    """API call observability log — shows which providers were used and whether calls were user-triggered."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.data_governance import get_governance_log
+        limit = int(request.args.get("limit", 50))
+        return jsonify(get_governance_log(limit=limit))
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/instrument-profiles", methods=["GET"])
+def adv_instrument_profiles_list_route():
+    """List all instruments with dedicated analytical profiles."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.instrument_profiles import list_supported_profiles
+        return jsonify(list_supported_profiles())
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+
 if __name__=="__main__":
     from database import init_db
     init_db()  # ensure adv_signals/adv_lessons (and all tables) exist
