@@ -504,6 +504,7 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
             <span class="bdg bg">LIVE</span>
             <button class="cbtn" style="padding:3px 8px;font-size:9px" onclick="toggleChartMode()">SWITCH VIEW</button>
             <button class="cbtn" style="padding:3px 8px;font-size:9px" onclick="showSweepView()">SWEEP+MSS+FVG</button>
+            <button class="cbtn" style="padding:3px 8px;font-size:9px;color:var(--gold);border-color:var(--gold)" onclick="showAdvSmcView()"><i class="ti ti-chart-candle"></i> SMC TERMINAL</button>
           </div>
         </div>
         <div id="bot-chart-view" style="width:100%;height:calc(100% - 42px)">
@@ -512,10 +513,7 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
         </div>
         <iframe id="tv-plain-iframe" src="https://s.tradingview.com/widgetembed/?frameElementId=tv&symbol=OANDA%3AXAUUSD&interval=5&hidesidetoolbar=0&hidetoptoolbar=0&symboledit=1&saveimage=1&toolbarbg=050d1a&theme=dark&style=1&timezone=exchange&withdateranges=1&hideideas=1&locale=en" style="width:100%;height:calc(100% - 42px);border:none;display:none" allowtransparency allowfullscreen></iframe>
 
-        <!-- SWEEP+MSS+FVG view — the 3 SWEEP_MSS_FVG_* strategies' own
-             sweep/MSS/FVG/EMA/RSI/pivot/AVP/fundamental read, straight
-             from strategies/strategy_library.py via /sweep-fvg-chart-data.
-             Hidden by default; shown by showSweepView(). -->
+        <!-- SWEEP+MSS+FVG view -->
         <div id="sweep-chart-view" style="width:100%;height:calc(100% - 42px);display:none">
           <div style="display:flex;gap:4px;align-items:center;padding:4px 8px;flex-wrap:wrap">
             <button class="ni2 on" id="sweep-tier-swing" onclick="loadSweepChart('swing',this)">4H SWING</button>
@@ -527,6 +525,25 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
           <div id="sweep-chart-container" style="width:100%;height:180px"></div>
           <div id="sweep-rsi-container" style="width:100%;height:70px"></div>
           <div id="sweep-info-panel" style="font-size:10px;color:var(--text2);padding:6px 8px;line-height:1.5;overflow:auto;max-height:80px">Loading...</div>
+        </div>
+
+        <!-- ADVANCED SMC TERMINAL VIEW (Phase 4) -->
+        <div id="adv-smc-chart-view" style="width:100%;height:calc(100% - 42px);display:none">
+          <div style="display:flex;gap:4px;align-items:center;padding:4px 8px;flex-wrap:wrap;justify-content:space-between;border-bottom:1px solid var(--border)">
+            <div style="display:flex;gap:4px;align-items:center">
+              <button class="ni2 on" id="adv-tf-1h" onclick="loadAdvSmcChart('1h',this)">1H</button>
+              <button class="ni2" id="adv-tf-4h" onclick="loadAdvSmcChart('4h',this)">4H</button>
+              <button class="ni2" id="adv-tf-15m" onclick="loadAdvSmcChart('15m',this)">15m</button>
+              <span style="font-size:9px;color:var(--text3);margin:0 4px">|</span>
+              <label style="font-size:8.5px;color:var(--cyan);cursor:pointer"><input type="checkbox" id="chk-fvg" checked onchange="toggleAdvOverlays()"> FVG</label>
+              <label style="font-size:8.5px;color:var(--gold);margin-left:4px;cursor:pointer"><input type="checkbox" id="chk-ob" checked onchange="toggleAdvOverlays()"> OB</label>
+              <label style="font-size:8.5px;color:var(--green);margin-left:4px;cursor:pointer"><input type="checkbox" id="chk-liq" checked onchange="toggleAdvOverlays()"> Liquidity</label>
+              <label style="font-size:8.5px;color:var(--purple);margin-left:4px;cursor:pointer"><input type="checkbox" id="chk-ote" checked onchange="toggleAdvOverlays()"> OTE</label>
+            </div>
+            <div id="adv-smc-badge" style="font-size:8.5px;color:var(--gold);font-weight:600"></div>
+          </div>
+          <div style="font-size:8.5px;color:var(--text3);padding:2px 8px">Bands: Green/Red = FVG · Cyan/Orange = Order Blocks · Dashed Lines = Key Liquidity Pools · Gold Box = 62-79% OTE</div>
+          <div id="adv-smc-chart-container" style="width:100%;height:calc(100% - 48px)"></div>
         </div>
       </div>
     </div>
@@ -2417,6 +2434,168 @@ function loadSweepChart(tier, btn) {
       var view = document.getElementById("sweep-chart-view");
       if (view && view.style.display !== "none") loadSweepChart(_sweepTier, null);
     }, 30000);
+  }
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+//  ADVANCED SMC TERMINAL (Phase 4)
+// ═════════════════════════════════════════════════════════════════════════════
+var _advSmcChart = null;
+var _advSmcCandleSeries = null;
+var _advSmcEma8 = null, _advSmcEma21 = null, _advSmcEma50 = null;
+var _advSmcPriceLines = [];
+var _advSmcTf = "1h";
+var _advSmcData = null;
+
+function showAdvSmcView() {
+  document.getElementById("bot-chart-view").style.display = "none";
+  document.getElementById("tv-plain-iframe").style.display = "none";
+  var swView = document.getElementById("sweep-chart-view");
+  if(swView) swView.style.display = "none";
+  document.getElementById("adv-smc-chart-view").style.display = "block";
+  document.getElementById("chart-mode-title").textContent = "XAUUSD · ADVANCED SMC & ICT TERMINAL";
+  loadAdvSmcChart(_advSmcTf, document.getElementById("adv-tf-" + _advSmcTf));
+}
+
+function loadAdvSmcChart(tf, btn) {
+  _advSmcTf = tf || "1h";
+  if (btn) {
+    document.querySelectorAll("#adv-smc-chart-view .ni2").forEach(function(b){ b.classList.remove("on"); });
+    btn.classList.add("on");
+  }
+
+  var container = document.getElementById("adv-smc-chart-container");
+  if (!container || typeof LightweightCharts === "undefined") return;
+
+  if (!_advSmcChart) {
+    _advSmcChart = LightweightCharts.createChart(container, {
+      layout: { background: { color: "transparent" }, textColor: "#8a99a8" },
+      grid: { vertLines: { color: "rgba(255,255,255,.04)" }, horzLines: { color: "rgba(255,255,255,.04)" } },
+      timeScale: { timeVisible: true, secondsVisible: false },
+      width: container.clientWidth, height: container.clientHeight,
+    });
+    _advSmcCandleSeries = _advSmcChart.addSeries(LightweightCharts.CandlestickSeries, {
+      upColor: "#00e696", downColor: "#ff5c5c", borderVisible: false,
+      wickUpColor: "#00e696", wickDownColor: "#ff5c5c",
+    });
+    _advSmcEma8  = _advSmcChart.addSeries(LightweightCharts.LineSeries, { color: "#00bfff", lineWidth: 1, title: "EMA8" });
+    _advSmcEma21 = _advSmcChart.addSeries(LightweightCharts.LineSeries, { color: "#ffd700", lineWidth: 1, title: "EMA21" });
+    _advSmcEma50 = _advSmcChart.addSeries(LightweightCharts.LineSeries, { color: "#b44dff", lineWidth: 1, title: "EMA50" });
+
+    window.addEventListener("resize", function () {
+      if (_advSmcChart && container.clientWidth && container.clientHeight) {
+        _advSmcChart.applyOptions({ width: container.clientWidth, height: container.clientHeight });
+      }
+    });
+    setTimeout(function () {
+      if (_advSmcChart && container.clientWidth && container.clientHeight) {
+        _advSmcChart.applyOptions({ width: container.clientWidth, height: container.clientHeight });
+      }
+    }, 50);
+  }
+
+  fetch("/adv/chart-data?symbol=XAU/USD&timeframe=" + _advSmcTf).then(function(r){ return r.json(); }).then(function(d){
+    if (!d.ok || !d.candles || !d.candles.length) return;
+    _advSmcData = d;
+    _advSmcCandleSeries.setData(d.candles);
+    if(d.ema){
+      _advSmcEma8.setData(d.ema.ema8 || []);
+      _advSmcEma21.setData(d.ema.ema21 || []);
+      _advSmcEma50.setData(d.ema.ema50 || []);
+    }
+    var badge = document.getElementById("adv-smc-badge");
+    if(badge && d.ote && d.ote.current_zone){
+      badge.textContent = "Zone: " + d.ote.current_zone.toUpperCase() + (d.ote.in_ote ? " (IN OTE 62-79%)" : "");
+    }
+    renderAdvOverlays();
+  });
+}
+
+function toggleAdvOverlays() {
+  renderAdvOverlays();
+}
+
+function renderAdvOverlays() {
+  if (!_advSmcCandleSeries || !_advSmcData) return;
+  _advSmcPriceLines.forEach(function(pl){ _advSmcCandleSeries.removePriceLine(pl); });
+  _advSmcPriceLines = [];
+
+  var showFvg = document.getElementById("chk-fvg") ? document.getElementById("chk-fvg").checked : true;
+  var showOb  = document.getElementById("chk-ob")  ? document.getElementById("chk-ob").checked  : true;
+  var showLiq = document.getElementById("chk-liq") ? document.getElementById("chk-liq").checked : true;
+  var showOte = document.getElementById("chk-ote") ? document.getElementById("chk-ote").checked : true;
+
+  // 1. FVG Zones
+  if (showFvg && _advSmcData.fvg_zones) {
+    _advSmcData.fvg_zones.slice(-4).forEach(function(fvg){
+      var isBull = fvg.type === "bullish";
+      var col = isBull ? "#00e696" : "#ff5c5c";
+      _advSmcPriceLines.push(_advSmcCandleSeries.createPriceLine({
+        price: fvg.top, color: col, lineWidth: 1, lineStyle: LightweightCharts.LineStyle.Dashed,
+        axisLabelVisible: true, title: "FVG Top " + fvg.top,
+      }));
+      _advSmcPriceLines.push(_advSmcCandleSeries.createPriceLine({
+        price: fvg.bottom, color: col, lineWidth: 1, lineStyle: LightweightCharts.LineStyle.Dashed,
+        axisLabelVisible: true, title: "FVG Bot " + fvg.bottom,
+      }));
+    });
+  }
+
+  // 2. Order Blocks
+  if (showOb && _advSmcData.order_blocks) {
+    (_advSmcData.order_blocks.bullish || []).slice(-2).forEach(function(ob){
+      _advSmcPriceLines.push(_advSmcCandleSeries.createPriceLine({
+        price: ob.top || ob.high, color: "#00bfff", lineWidth: 1, lineStyle: LightweightCharts.LineStyle.Solid,
+        axisLabelVisible: true, title: "+OB " + (ob.top || ob.high),
+      }));
+    });
+    (_advSmcData.order_blocks.bearish || []).slice(-2).forEach(function(ob){
+      _advSmcPriceLines.push(_advSmcCandleSeries.createPriceLine({
+        price: ob.bottom || ob.low, color: "#ff8c00", lineWidth: 1, lineStyle: LightweightCharts.LineStyle.Solid,
+        axisLabelVisible: true, title: "-OB " + (ob.bottom || ob.low),
+      }));
+    });
+  }
+
+  // 3. Liquidity Levels & Session Range
+  if (showLiq) {
+    if (_advSmcData.session_range && _advSmcData.session_range.high) {
+      _advSmcPriceLines.push(_advSmcCandleSeries.createPriceLine({
+        price: _advSmcData.session_range.high, color: "#00e696", lineWidth: 1, lineStyle: LightweightCharts.LineStyle.Dotted,
+        axisLabelVisible: true, title: "Asian High " + _advSmcData.session_range.high,
+      }));
+      _advSmcPriceLines.push(_advSmcCandleSeries.createPriceLine({
+        price: _advSmcData.session_range.low, color: "#ff5c5c", lineWidth: 1, lineStyle: LightweightCharts.LineStyle.Dotted,
+        axisLabelVisible: true, title: "Asian Low " + _advSmcData.session_range.low,
+      }));
+    }
+    (_advSmcData.key_levels || []).slice(0, 3).forEach(function(kl){
+      _advSmcPriceLines.push(_advSmcCandleSeries.createPriceLine({
+        price: kl.price, color: "#8a99a8", lineWidth: 1, lineStyle: LightweightCharts.LineStyle.SparseDotted,
+        axisLabelVisible: true, title: "Key " + kl.price,
+      }));
+    });
+  }
+
+  // 4. OTE Boundaries
+  if (showOte && _advSmcData.ote && _advSmcData.ote.status === "ok") {
+    var ote = _advSmcData.ote;
+    if (ote.ote_low && ote.ote_high) {
+      _advSmcPriceLines.push(_advSmcCandleSeries.createPriceLine({
+        price: ote.ote_high, color: "#ffd700", lineWidth: 1, lineStyle: LightweightCharts.LineStyle.Solid,
+        axisLabelVisible: true, title: "OTE 79% (" + ote.ote_high + ")",
+      }));
+      _advSmcPriceLines.push(_advSmcCandleSeries.createPriceLine({
+        price: ote.ote_low, color: "#ffd700", lineWidth: 1, lineStyle: LightweightCharts.LineStyle.Solid,
+        axisLabelVisible: true, title: "OTE 62% (" + ote.ote_low + ")",
+      }));
+      if (ote.equilibrium) {
+        _advSmcPriceLines.push(_advSmcCandleSeries.createPriceLine({
+          price: ote.equilibrium, color: "#b44dff", lineWidth: 1, lineStyle: LightweightCharts.LineStyle.Dashed,
+          axisLabelVisible: true, title: "EQ 50% (" + ote.equilibrium + ")",
+        }));
+      }
+    }
   }
 }
 

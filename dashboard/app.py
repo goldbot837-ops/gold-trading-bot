@@ -2321,6 +2321,80 @@ def adv_instruments():
     except Exception as e:
         return jsonify({"ok": False, "errors": [{"code":"unknown_error","message":str(e),"details":{}}]}), 500
 
+@app.route("/adv/chart-data", methods=["GET"])
+def adv_chart_data():
+    """Dedicated real-time SMC chart data endpoint for Advanced Gold Bot terminal.
+    Returns candlesticks (1H/4H/15m), FVGs, Order Blocks, Liquidity Pools,
+    Dealing Range & OTE boundaries, EMA stacks, and Session Ranges.
+    """
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.market import resolve_instrument, get_market_context
+        from advanced.indicators import detect_fvg, detect_order_blocks, key_levels, recent_session_range
+        from advanced.ict import calculate_dealing_range_and_ote
+        import pandas as pd
+
+        sym = request.args.get("symbol", "XAU/USD")
+        tf = request.args.get("timeframe", "1h").lower()
+        if tf not in ("1h", "4h", "15m", "1d"):
+            tf = "1h"
+
+        quote, ctx, err = get_market_context(sym)
+        if err or not ctx:
+            return jsonify({"ok": False, "error": err or "Failed to load market data", "candles": []}), 500
+
+        df = ctx.get(tf)
+        if df is None or df.empty:
+            df = ctx.get("1h")
+        if df is None or df.empty:
+            return jsonify({"ok": False, "error": "No price bars available", "candles": []}), 500
+
+        df = df.tail(150)
+        candles = []
+        ema8_pts, ema21_pts, ema50_pts = [], [], []
+
+        ema8 = df["Close"].ewm(span=8, adjust=False).mean()
+        ema21 = df["Close"].ewm(span=21, adjust=False).mean()
+        ema50 = df["Close"].ewm(span=50, adjust=False).mean()
+
+        for ts, row in df.iterrows():
+            t = int(pd.Timestamp(ts).timestamp())
+            candles.append({
+                "time": t,
+                "open": round(float(row["Open"]), 2),
+                "high": round(float(row["High"]), 2),
+                "low": round(float(row["Low"]), 2),
+                "close": round(float(row["Close"]), 2),
+                "volume": round(float(row.get("Volume", 0)), 2),
+            })
+            ema8_pts.append({"time": t, "value": round(float(ema8.loc[ts]), 2)})
+            ema21_pts.append({"time": t, "value": round(float(ema21.loc[ts]), 2)})
+            ema50_pts.append({"time": t, "value": round(float(ema50.loc[ts]), 2)})
+
+        # SMC Overlays
+        fvgs = detect_fvg(df)
+        obs_bull = detect_order_blocks(df, "bullish")
+        obs_bear = detect_order_blocks(df, "bearish")
+        kl = key_levels(df)
+        s_range = recent_session_range(df, "ASIAN")
+        ote = calculate_dealing_range_and_ote(df)
+
+        return jsonify({
+            "ok": True,
+            "symbol": sym,
+            "timeframe": tf,
+            "candles": candles,
+            "ema": {"ema8": ema8_pts, "ema21": ema21_pts, "ema50": ema50_pts},
+            "fvg_zones": fvgs or [],
+            "order_blocks": {"bullish": obs_bull or [], "bearish": obs_bear or []},
+            "key_levels": kl or [],
+            "session_range": s_range,
+            "ote": ote,
+        })
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e), "errors": [{"code":"unknown_error","message":str(e),"details":{}}]}), 500
+
+
 @app.route("/adv/archive", methods=["POST"])
 def adv_archive():
     """Archive resolved signals older than N days (default 90) into the
