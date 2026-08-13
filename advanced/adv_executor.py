@@ -131,15 +131,20 @@ def evaluate_execution_eligibility(
     except Exception:
         pass
 
-    # 14. Kill Switch & Circuit Breaker Check
+    # 14. Hierarchical Kill Switch & Circuit Breaker Check
     try:
+        from .kill_switch import get_kill_switch_status
+        ks = get_kill_switch_status()
+        if not ks.get("is_execution_allowed"):
+            return False, "KILL_SWITCH_TRIPPED", "Hierarchical kill switch is TRIPPED", ks
+
         from .circuit_breaker import get_circuit_breaker_status
         cb = get_circuit_breaker_status()
         if not cb.get("is_execution_allowed"):
             return False, "CIRCUIT_BREAKER_ACTIVE", f"Circuit breaker active ({cb.get('state')}): {cb.get('reason')}", cb
 
-        ks = load_memory("kill_switch_active", False)
-        if ks:
+        ks_legacy = load_memory("kill_switch_active", False)
+        if ks_legacy:
             return False, "KILL_SWITCH_ACTIVE", "System kill switch is active", {}
     except Exception:
         pass

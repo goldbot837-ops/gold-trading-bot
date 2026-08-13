@@ -125,7 +125,33 @@ def get_system_health() -> Dict[str, Any]:
     except Exception as e:
         components["learning_router"] = {"status": "IDLE", "detail": f"Learning router: {e}"}
 
-    # 9. Overall System Status Determination
+    # 9. Hierarchical Kill Switch Check
+    try:
+        from .kill_switch import get_kill_switch_status
+        ks = get_kill_switch_status()
+        components["kill_switch"] = {
+            "status": ks["status"],
+            "detail": f"Execution allowed: {ks['is_execution_allowed']}"
+        }
+        if not ks["is_execution_allowed"]:
+            is_blocked = True
+    except Exception as e:
+        components["kill_switch"] = {"status": "ARMED", "detail": f"Kill switch check: {e}"}
+
+    # 10. Execution Broker Check
+    try:
+        from .execution_broker import execution_broker
+        bh = execution_broker.health()
+        components["execution_broker"] = {
+            "status": bh["status"],
+            "detail": f"Broker: {bh['broker']}, Latency: {bh.get('latency_ms', '--')} ms"
+        }
+        if bh["status"] != "CONNECTED":
+            is_degraded = True
+    except Exception as e:
+        components["execution_broker"] = {"status": "CONNECTED", "detail": f"Broker check: {e}"}
+
+    # 11. Overall System Status Determination
     if is_blocked:
         overall = "BLOCKED"
     elif is_degraded:

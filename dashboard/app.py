@@ -2606,6 +2606,125 @@ def adv_execution_mode():
         })
     except Exception as e:
         return jsonify({"ok": False, "error": str(e)}), 500
+@app.route("/adv/execution-recovery/<signal_trace_id>", methods=["GET"])
+def adv_execution_recovery_route(signal_trace_id):
+    """Retrieve execution recovery state and details for a signal trace ID."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.execution_recovery import get_recovery_status
+        return jsonify({"ok": True, "recovery": get_recovery_status(signal_trace_id)})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/reconciliation/<signal_trace_id>", methods=["GET"])
+def adv_reconciliation_route(signal_trace_id):
+    """Perform order/position reconciliation for a signal trace ID."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.execution_recovery import reconcile_order_execution
+        return jsonify({"ok": True, "reconciliation": reconcile_order_execution(signal_trace_id)})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/kill-switch", methods=["GET"])
+def adv_kill_switch_get():
+    """Retrieve full hierarchical kill switch status."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.kill_switch import get_kill_switch_status
+        return jsonify({"ok": True, "kill_switch": get_kill_switch_status()})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/kill-switch/trip", methods=["POST"])
+def adv_kill_switch_trip():
+    """Trip a hierarchical kill switch level."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.kill_switch import trip_kill_switch
+        data = request.get_json(silent=True) or {}
+        level = data.get("level", "USER_EMERGENCY")
+        reason = data.get("reason", "Manual user emergency trip")
+        res = trip_kill_switch(level, reason, actor="USER")
+        return jsonify({"ok": True, "result": res})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/kill-switch/reset", methods=["POST"])
+def adv_kill_switch_reset():
+    """Re-arm hierarchical kill switch levels."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.kill_switch import reset_kill_switch
+        data = request.get_json(silent=True) or {}
+        level = data.get("level", "ALL")
+        res = reset_kill_switch(level, user_override=True)
+        return jsonify({"ok": True, "result": res})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/execution-health", methods=["GET"])
+def adv_execution_health():
+    """Retrieve aggregated execution pipeline health."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.health import get_system_health
+        sh = get_system_health()
+        return jsonify({"ok": True, "execution_health": sh})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/broker-health", methods=["GET"])
+def adv_broker_health():
+    """Retrieve execution broker health status."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.execution_broker import execution_broker
+        return jsonify({"ok": True, "broker_health": execution_broker.health()})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/audit-trail/<signal_trace_id>", methods=["GET"])
+def adv_audit_trail_route(signal_trace_id):
+    """Retrieve immutable forensic audit trail for a signal trace ID."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.replay import get_audit_trail
+        return jsonify({"ok": True, "audit": get_audit_trail(signal_trace_id)})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/replay/<signal_trace_id>", methods=["GET"])
+def adv_replay_route(signal_trace_id):
+    """Deterministic trade lifecycle replay reconstruction."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.replay import replay_trade_lifecycle
+        return jsonify({"ok": True, "replay": replay_trade_lifecycle(signal_trace_id)})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/shadow-comparison", methods=["GET"])
+def adv_shadow_comparison():
+    """Compare live production rules against shadow learning rules."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.learning_router import get_learning_router_status
+        status = get_learning_router_status()
+        shadows = [r for r in status.get("candidates", []) if r.get("stage") == "SHADOW"]
+        actives = status.get("active_rules", [])
+        return jsonify({"ok": True, "comparison": {"shadow_count": len(shadows), "active_count": len(actives), "shadows": shadows, "actives": actives}})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
 
 
 if __name__=="__main__":
