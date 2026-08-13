@@ -3353,6 +3353,153 @@ def adv_portfolio_replay_route(signal_trace_id):
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
+# ============================================================
+# PHASE 14 — Production Simulation & Stress Testing Routes
+# ============================================================
+
+@app.route("/adv/replay/status", methods=["GET"])
+def adv_replay_status_route():
+    """Retrieve status of active replay simulation."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.replay_engine import get_replay_status
+        return jsonify(get_replay_status())
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/replay/start", methods=["POST"])
+def adv_replay_start_route():
+    """Start a historical session replay."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.replay_engine import start_replay
+        data = request.json or {}
+        session = data.get("session_name", "XAUUSD_LONDON_FALLBACK")
+        steps = data.get("total_steps", 100)
+        return jsonify(start_replay(session, total_steps=steps))
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/replay/stop", methods=["POST"])
+def adv_replay_stop_route():
+    """Terminate active replay."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.replay_engine import stop_replay
+        return jsonify(stop_replay())
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/stress/scenarios", methods=["GET"])
+def adv_stress_scenarios_route():
+    """List available stress test profiles."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.stress_engine import get_stress_scenarios
+        return jsonify(get_stress_scenarios())
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/stress/run", methods=["POST"])
+def adv_stress_run_route():
+    """Execute a scenario stress simulation."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.stress_engine import run_stress_scenario
+        data = request.json or {}
+        scenario_id = data.get("scenario_id", "EXTREME_VOLATILITY")
+        return jsonify(run_stress_scenario(scenario_id))
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/failure-injection/trigger", methods=["POST"])
+def adv_failure_trigger_route():
+    """Inject or clear a specific infrastructure failure."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.failure_injection import trigger_failure
+        data = request.json or {}
+        failure_id = data.get("failure_id", "broker_disconnect")
+        action = data.get("action", "INJECT")
+        return jsonify(trigger_failure(failure_id, action=action))
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/failure-injection/active", methods=["GET"])
+def adv_failure_active_route():
+    """Retrieve list of active injected failures."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.failure_injection import get_active_failures
+        return jsonify({"ok": True, "active_failures": get_active_failures()})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/risk/certification", methods=["GET"])
+def adv_risk_certification_route():
+    """End-to-end safety check audit report."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.risk_certifier import run_risk_certification_audit
+        return jsonify(run_risk_certification_audit())
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/comparator/shadow-paper", methods=["GET"])
+def adv_comparator_shadow_paper_route():
+    """Compare shadow vs paper parameter sets."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.paper_shadow_comparator import get_shadow_paper_comparison
+        return jsonify(get_shadow_paper_comparison())
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/soak/metrics", methods=["GET"])
+def adv_soak_metrics_route():
+    """Retrieve soak metrics for system memory, database, and event logs."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.soak_monitor import get_soak_monitor_metrics
+        return jsonify(get_soak_monitor_metrics())
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/readiness/status", methods=["GET"])
+def adv_readiness_status_route():
+    """Current readiness certification status."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.readiness_certifier import get_readiness_status
+        return jsonify(get_readiness_status())
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/readiness/authorize", methods=["POST"])
+def adv_readiness_authorize_route():
+    """operator human authorization gate."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.human_authorization import authorize_live_eligibility
+        data = request.json or {}
+        token = data.get("auth_token", "")
+        actor = data.get("actor", "GOVERNANCE_OPERATOR")
+        return jsonify(authorize_live_eligibility(token, actor=actor))
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
 if __name__=="__main__":
     from database import init_db
     init_db()  # ensure adv_signals/adv_lessons (and all tables) exist
