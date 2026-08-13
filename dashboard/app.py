@@ -5,7 +5,13 @@ from flask import Flask, redirect, render_template_string, jsonify, request, ses
 from shared_state import feed, broker
 from database import get_conn
 
-DASHBOARD_HTML = open(os.path.join(os.path.dirname(__file__), "templates", "index.html")).read()
+_DASHBOARD_HTML_PATH = os.path.join(os.path.dirname(__file__), "templates", "index.html")
+
+def _dashboard_html():
+    """Read the dashboard template fresh on each request so file edits take
+    effect without a server restart (Railway redeploy is not needed for HTML-only fixes)."""
+    with open(_DASHBOARD_HTML_PATH, encoding="utf-8") as f:
+        return f.read()
 
 from config import STOP_LOSS_PCT, TAKE_PROFIT_PCT, STARTING_CAPITAL_USD
 from dataclasses import asdict
@@ -132,7 +138,7 @@ def logout():
 @app.route("/")
 def index():
     if not auth(): return redirect("/login")
-    return Response(DASHBOARD_HTML, mimetype="text/html")
+    return Response(_dashboard_html(), mimetype="text/html")
 @app.route("/old-index-disabled")
 def index_old_disabled():
     if not auth(): return redirect("/login")
@@ -282,7 +288,7 @@ def index_old_disabled():
         lessons_raw = params.get("total_lessons", [])
         lessons  = [LV(l) for l in reversed(lessons_raw[-10:])]
         tdkey = os.environ.get('TWELVE_DATA_API_KEY', '')
-        return Response(DASHBOARD_HTML, mimetype="text/html")
+        return Response(_dashboard_html(), mimetype="text/html")
     except Exception as e:
         import traceback
         return f"<pre style='color:white;background:#111;padding:20px'>{traceback.format_exc()}</pre>", 500
