@@ -304,8 +304,8 @@ def test_p14_readiness_checklist_keys():
     res = get_readiness_status()
     checklist = res["checklists"]
     expected_keys = [
-        "kill_switch_armed", "circuit_breaker_armed", 
-        "risk_certifier_audit_passed", "no_injected_failures", 
+        "kill_switch_armed", "circuit_breaker_armed",
+        "risk_certifier_audit_passed", "no_injected_failures",
         "drawdown_gate_normal"
     ]
     for key in expected_keys:
@@ -354,3 +354,84 @@ def test_p14_readiness_conditional_state(monkeypatch):
     res = get_readiness_status()
     assert res["readiness_status"] == CERT_CONDITIONAL
 
+
+# ===========================================================================
+# NEW INDICATORS & STRATEGIES VERIFICATION
+# ===========================================================================
+
+def test_p14_new_indicators_calculates():
+    """Verify new indicators calculate without errors on dummy DataFrame."""
+    import pandas as pd
+    import numpy as np
+    from advanced.indicators import (
+        adx_indicator, stochastic_oscillator,
+        chaikin_money_flow, supertrend_indicator
+    )
+
+    dates = pd.date_range(start="2026-08-01 00:00", periods=50, freq="h")
+    df = pd.DataFrame({
+        "Open": np.linspace(100.0, 150.0, 50) + np.random.normal(0, 1, 50),
+        "High": np.linspace(102.0, 152.0, 50) + np.random.normal(0, 1, 50),
+        "Low": np.linspace(98.0, 148.0, 50) + np.random.normal(0, 1, 50),
+        "Close": np.linspace(101.0, 151.0, 50) + np.random.normal(0, 1, 50),
+        "Volume": np.random.randint(100, 1000, 50)
+    }, index=dates)
+
+    adx_res = adx_indicator(df)
+    assert "adx" in adx_res
+    assert "plus_di" in adx_res
+    assert "minus_di" in adx_res
+    assert not adx_res["adx"].empty
+
+    stoch_res = stochastic_oscillator(df)
+    assert "k" in stoch_res
+    assert "d" in stoch_res
+
+    cmf_res = chaikin_money_flow(df)
+    assert not cmf_res.empty
+
+    st_res = supertrend_indicator(df)
+    assert "supertrend" in st_res
+    assert "trend" in st_res
+
+
+def test_p14_new_strategies_evaluate():
+    """Verify new strategy classes return signal dicts on dummy H1/5m data."""
+    import pandas as pd
+    import numpy as np
+    from strategies.strategy_library import (
+        BollingerBandSqueezeBreakoutStrategy,
+        ATRChannelBreakoutStrategy,
+        MACDDivergenceReversalStrategy,
+        StochasticMeanReversionStrategy
+    )
+
+    dates_1h = pd.date_range(start="2026-08-01 00:00", periods=50, freq="h")
+    df_1h = pd.DataFrame({
+        "Open": np.linspace(100.0, 150.0, 50),
+        "High": np.linspace(102.0, 152.0, 50),
+        "Low": np.linspace(98.0, 148.0, 50),
+        "Close": np.linspace(101.0, 151.0, 50),
+        "Volume": np.random.randint(100, 1000, 50)
+    }, index=dates_1h)
+
+    dates_5m = pd.date_range(start="2026-08-01 00:00", periods=100, freq="5min")
+    df_5m = pd.DataFrame({
+        "Open": np.linspace(100.0, 150.0, 100),
+        "High": np.linspace(102.0, 152.0, 100),
+        "Low": np.linspace(98.0, 148.0, 100),
+        "Close": np.linspace(101.0, 151.0, 100),
+        "Volume": np.random.randint(100, 1000, 100)
+    }, index=dates_5m)
+
+    strats = [
+        BollingerBandSqueezeBreakoutStrategy(),
+        ATRChannelBreakoutStrategy(),
+        MACDDivergenceReversalStrategy(),
+        StochasticMeanReversionStrategy()
+    ]
+
+    for strat in strats:
+        res = strat.get_signal(df_1h, df_5m)
+        assert "signal" in res
+        assert "reason" in res

@@ -67,6 +67,66 @@ _DEFAULT_REGISTRY: List[Dict[str, Any]] = [
         "current_allocation_pct": 35.0,
         "registered_at": "2026-08-13T00:00:00Z",
         "last_updated_at": "2026-08-13T00:00:00Z",
+    },
+    {
+        "strategy_id": "GOLD_BOLLINGER_SQUEEZE",
+        "version": "1.0",
+        "name": "Bollinger Band Squeeze Breakout Strategy",
+        "description": "Volatility compression breakout trade engine",
+        "status": STATE_ACTIVE,
+        "supported_instruments": ["XAU/USD"],
+        "supported_sessions": ["LONDON", "NEW_YORK"],
+        "supported_regimes": ["BREAKOUT", "TRENDING_BULL", "TRENDING_BEAR"],
+        "risk_profile": "AGGRESSIVE",
+        "max_allocation_pct": 20.0,
+        "current_allocation_pct": 15.0,
+        "registered_at": "2026-08-13T00:00:00Z",
+        "last_updated_at": "2026-08-13T00:00:00Z",
+    },
+    {
+        "strategy_id": "GOLD_ATR_BREAKOUT",
+        "version": "1.0",
+        "name": "ATR Channel Breakout Strategy",
+        "description": "Average True Range channel breakout trend follower",
+        "status": STATE_ACTIVE,
+        "supported_instruments": ["XAU/USD"],
+        "supported_sessions": ["LONDON", "NEW_YORK"],
+        "supported_regimes": ["BREAKOUT", "TRENDING_BULL", "TRENDING_BEAR"],
+        "risk_profile": "MODERATE",
+        "max_allocation_pct": 20.0,
+        "current_allocation_pct": 15.0,
+        "registered_at": "2026-08-13T00:00:00Z",
+        "last_updated_at": "2026-08-13T00:00:00Z",
+    },
+    {
+        "strategy_id": "GOLD_MACD_DIVERGENCE",
+        "version": "1.0",
+        "name": "MACD Divergence Reversal Strategy",
+        "description": "MACD momentum divergence reversal engine",
+        "status": STATE_ACTIVE,
+        "supported_instruments": ["XAU/USD"],
+        "supported_sessions": ["LONDON", "NEW_YORK", "ASIAN"],
+        "supported_regimes": ["RANGING", "UNCERTAIN"],
+        "risk_profile": "MODERATE",
+        "max_allocation_pct": 20.0,
+        "current_allocation_pct": 15.0,
+        "registered_at": "2026-08-13T00:00:00Z",
+        "last_updated_at": "2026-08-13T00:00:00Z",
+    },
+    {
+        "strategy_id": "GOLD_STOCHASTIC_REVERSION",
+        "version": "1.0",
+        "name": "Stochastic Mean-Reversion Strategy",
+        "description": "Stochastic oscillator horizontal S&R range fader",
+        "status": STATE_ACTIVE,
+        "supported_instruments": ["XAU/USD"],
+        "supported_sessions": ["LONDON", "NEW_YORK", "ASIAN"],
+        "supported_regimes": ["RANGING"],
+        "risk_profile": "CONSERVATIVE",
+        "max_allocation_pct": 20.0,
+        "current_allocation_pct": 15.0,
+        "registered_at": "2026-08-13T00:00:00Z",
+        "last_updated_at": "2026-08-13T00:00:00Z",
     }
 ]
 
@@ -80,6 +140,16 @@ def _load_registry() -> List[Dict[str, Any]]:
     if not reg:
         reg = _DEFAULT_REGISTRY[:]
         save_memory("adv_strategy_registry", reg)
+    else:
+        # Auto-append missing default strategies to the persistent memory
+        existing_ids = {s.get("strategy_id") for s in reg if s}
+        updated = False
+        for d in _DEFAULT_REGISTRY:
+            if d.get("strategy_id") not in existing_ids:
+                reg.append(d)
+                updated = True
+        if updated:
+            save_memory("adv_strategy_registry", reg)
     return reg
 
 

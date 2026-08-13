@@ -528,3 +528,158 @@ def detect_divergence(closes, indicator, lookback=20):
                                    f"({i_last2[1][1]:.2f} < {i_last2[0][1]:.2f})")}
 
     return {"type": "none", "detail": "no divergence detected"}
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+#  Phase 14 — New indicators: ADX, Stochastic Oscillator, CMF, SuperTrend
+# ══════════════════════════════════════════════════════════════════════════════
+
+def adx_indicator(df, period=14):
+    """
+    Computes ADX, +DI, and -DI series.
+    Wilder's smoothing (EWM with alpha=1/period) is used.
+    """
+    high = df["High"].astype(float)
+    low = df["Low"].astype(float)
+    close = df["Close"].astype(float)
+
+    # DM (Directional Movement)
+    up_move = high.diff()
+    down_move = -low.diff()
+
+    pos_dm = np.where((up_move > down_move) & (up_move > 0), up_move, 0.0)
+    neg_dm = np.where((down_move > up_move) & (down_move > 0), down_move, 0.0)
+
+    pos_dm = pd.Series(pos_dm, index=df.index)
+    neg_dm = pd.Series(neg_dm, index=df.index)
+
+    # True Range (TR)
+    tr = pd.concat([
+        high - low,
+        (high - close.shift()).abs(),
+        (low - close.shift()).abs()
+    ], axis=1).max(axis=1)
+
+    # Wilder's Smoothed values
+    tr_smoothed = tr.ewm(alpha=1/period, adjust=False).mean()
+    pos_dm_smoothed = pos_dm.ewm(alpha=1/period, adjust=False).mean()
+    neg_dm_smoothed = neg_dm.ewm(alpha=1/period, adjust=False).mean()
+
+    # +DI and -DI
+    plus_di = 100 * (pos_dm_smoothed / tr_smoothed.replace(0, 1e-9))
+    minus_di = 100 * (neg_dm_smoothed / tr_smoothed.replace(0, 1e-9))
+
+    # DX and ADX
+    dx = 100 * (plus_di - minus_di).abs() / (plus_di + minus_di).replace(0, 1e-9)
+    adx = dx.ewm(alpha=1/period, adjust=False).mean()
+
+    return {
+        "adx": adx,
+        "plus_di": plus_di,
+        "minus_di": minus_di
+    }
+
+
+def stochastic_oscillator(df, k_period=14, slowing=3, d_period=3):
+    """
+    Computes Slow Stochastic Oscillator %K and %D.
+    """
+    high = df["High"].astype(float)
+    low = df["Low"].astype(float)
+    close = df["Close"].astype(float)
+
+    lowest_low = low.rolling(window=k_period).min()
+    highest_high = high.rolling(window=k_period).max()
+
+    raw_k = 100 * (close - lowest_low) / (highest_high - lowest_low).replace(0, 1e-9)
+
+    # Smooth %K (Slow Stochastic)
+    k_smoothed = raw_k.rolling(window=slowing).mean()
+
+    # %D is SMA of smoothed %K
+    d_line = k_smoothed.rolling(window=d_period).mean()
+
+    return {
+        "k": k_smoothed,
+        "d": d_line
+    }
+
+
+def chaikin_money_flow(df, period=20):
+    """
+    Computes Chaikin Money Flow (CMF).
+    """
+    high = df["High"].astype(float)
+    low = df["Low"].astype(float)
+    close = df["Close"].astype(float)
+    volume = df["Volume"].astype(float)
+
+    mfm = ((close - low) - (high - close)) / (high - low).replace(0, 1e-9)
+    mfv = mfm * volume
+
+    cmf = mfv.rolling(window=period).sum() / volume.rolling(window=period).sum().replace(0, 1e-9)
+    return cmf
+
+
+def supertrend_indicator(df, period=10, multiplier=3):
+    """
+    Computes SuperTrend line and trend direction (+1 for uptrend, -1 for downtrend).
+    """
+    high = df["High"].astype(float)
+    low = df["Low"].astype(float)
+    close = df["Close"].astype(float)
+
+    # ATR matching Wilder's smoothing span
+    tr = pd.concat([
+        high - low,
+        (high - close.shift()).abs(),
+        (low - close.shift()).abs()
+    ], axis=1).max(axis=1)
+    atr = tr.ewm(alpha=1/period, adjust=False).mean()
+
+    hl2 = (high + low) / 2
+    basic_upper = hl2 + multiplier * atr
+    basic_lower = hl2 - multiplier * atr
+
+    final_upper = pd.Series(0.0, index=df.index)
+    final_lower = pd.Series(0.0, index=df.index)
+    trend = pd.Series(1, index=df.index)  # 1 = up, -1 = down
+    supertrend = pd.Series(0.0, index=df.index)
+
+    for i in range(len(df)):
+        if i == 0:
+            final_upper.iloc[i] = basic_upper.iloc[i]
+            final_lower.iloc[i] = basic_lower.iloc[i]
+            supertrend.iloc[i] = basic_lower.iloc[i]
+            continue
+
+        # Final Upper
+        if basic_upper.iloc[i] < final_upper.iloc[i - 1] or close.iloc[i - 1] > final_upper.iloc[i - 1]:
+            final_upper.iloc[i] = basic_upper.iloc[i]
+        else:
+            final_upper.iloc[i] = final_upper.iloc[i - 1]
+
+        # Final Lower
+        if basic_lower.iloc[i] > final_lower.iloc[i - 1] or close.iloc[i - 1] < final_lower.iloc[i - 1]:
+            final_lower.iloc[i] = basic_lower.iloc[i]
+        else:
+            final_lower.iloc[i] = final_lower.iloc[i - 1]
+
+        # Trend and SuperTrend
+        prev_trend = trend.iloc[i - 1]
+        if prev_trend == 1 and close.iloc[i] < final_lower.iloc[i]:
+            trend.iloc[i] = -1
+        elif prev_trend == -1 and close.iloc[i] > final_upper.iloc[i]:
+            trend.iloc[i] = 1
+        else:
+            trend.iloc[i] = prev_trend
+
+        if trend.iloc[i] == 1:
+            supertrend.iloc[i] = final_lower.iloc[i]
+        else:
+            supertrend.iloc[i] = final_upper.iloc[i]
+
+    return {
+        "supertrend": supertrend,
+        "trend": trend
+    }

@@ -2021,6 +2021,245 @@ class SweepMSSFVGScalpStrategy(_SweepMSSFVGConfluenceBase):
         return df_5m
 
 
+# ── New Phase 14 Strategies ──────────────────────────────────────
+
+class BollingerBandSqueezeBreakoutStrategy:
+    """
+    Bollinger Band Squeeze Breakout Strategy.
+    Enters on volatility breakout after compression when ADX confirms trend.
+    """
+    name = "GOLD_BOLLINGER_SQUEEZE"
+    ideal_conditions = {
+        "regime": ["BREAKOUT", "TRENDING_BULL", "TRENDING_BEAR"],
+        "session": ["LONDON", "NEW_YORK"],
+        "min_adx": 20
+    }
+
+    def get_signal(self, df_1h, df_5m, df_4h=None, df_daily=None):
+        try:
+            if df_1h is None or len(df_1h) < 40:
+                return {"signal": "NONE", "reason": "Insufficient H1 data"}
+
+            from advanced.indicators import bollinger_bands, adx_indicator, chaikin_money_flow
+
+            closes = df_1h["Close"]
+            bb = bollinger_bands(closes, period=20, std_dev=2.0)
+            adx_res = adx_indicator(df_1h, period=14)
+            cmf = chaikin_money_flow(df_1h, period=20)
+
+            bandwidth = bb["bandwidth"]
+            recent_avg_bw = bandwidth.rolling(window=20).mean()
+
+            # Squeeze condition: bandwidth is in the bottom 25% of recent 20 bars average
+            is_squeeze = bandwidth.iloc[-1] < (recent_avg_bw.iloc[-1] * 0.85)
+
+            cur_close = float(df_1h["Close"].iloc[-1])
+            upper_band = float(bb["upper"].iloc[-1])
+            lower_band = float(bb["lower"].iloc[-1])
+
+            adx_val = float(adx_res["adx"].iloc[-1])
+            adx_rising = adx_val > float(adx_res["adx"].iloc[-2])
+            cmf_val = float(cmf.iloc[-1]) if not cmf.empty else 0.0
+
+            atr = get_atr(df_1h)
+
+            if is_squeeze:
+                # Long breakout
+                if cur_close > upper_band and adx_rising and cmf_val > 0:
+                    entry = cur_close
+                    sl = entry - 1.5 * atr
+                    tp = entry + 2.5 * atr
+                    return {
+                        "signal": "LONG", "entry": entry, "sl": sl, "tp": tp, "rr": 1.67,
+                        "reason": f"Bollinger Band Squeeze Bullish Breakout (ADX {adx_val:.1f}, CMF {cmf_val:.2f})"
+                    }
+                # Short breakout
+                if cur_close < lower_band and adx_rising and cmf_val < 0:
+                    entry = cur_close
+                    sl = entry + 1.5 * atr
+                    tp = entry - 2.5 * atr
+                    return {
+                        "signal": "SHORT", "entry": entry, "sl": sl, "tp": tp, "rr": 1.67,
+                        "reason": f"Bollinger Band Squeeze Bearish Breakout (ADX {adx_val:.1f}, CMF {cmf_val:.2f})"
+                    }
+
+            return {"signal": "NONE", "reason": "No Bollinger Band Squeeze breakout detected"}
+        except Exception as e:
+            return {"signal": "NONE", "reason": f"Bollinger Squeeze Strategy error: {e}"}
+
+
+class ATRChannelBreakoutStrategy:
+    """
+    ATR Channel Breakout Strategy.
+    Enters on breakout of the 20 EMA +/- 2.0*ATR channel when ADX > 20.
+    """
+    name = "GOLD_ATR_BREAKOUT"
+    ideal_conditions = {
+        "regime": ["BREAKOUT", "TRENDING_BULL", "TRENDING_BEAR"],
+        "session": ["LONDON", "NEW_YORK"]
+    }
+
+    def get_signal(self, df_1h, df_5m, df_4h=None, df_daily=None):
+        try:
+            if df_1h is None or len(df_1h) < 30:
+                return {"signal": "NONE", "reason": "Insufficient H1 data"}
+
+            from advanced.indicators import adx_indicator
+
+            closes = df_1h["Close"]
+            ema20 = closes.ewm(span=20, adjust=False).mean()
+            atr = get_atr(df_1h)
+
+            upper_channel = ema20.iloc[-1] + 2.0 * atr
+            lower_channel = ema20.iloc[-1] - 2.0 * atr
+
+            cur_close = float(df_1h["Close"].iloc[-1])
+            adx_res = adx_indicator(df_1h, period=14)
+            adx_val = float(adx_res["adx"].iloc[-1])
+
+            if adx_val > 20.0:
+                # Long breakout
+                if cur_close > upper_channel:
+                    entry = cur_close
+                    sl = entry - 1.5 * atr
+                    tp = entry + 3.0 * atr
+                    return {
+                        "signal": "LONG", "entry": entry, "sl": sl, "tp": tp, "rr": 2.0,
+                        "reason": f"ATR Channel Bullish Breakout (ADX {adx_val:.1f})"
+                    }
+                # Short breakout
+                if cur_close < lower_channel:
+                    entry = cur_close
+                    sl = entry + 1.5 * atr
+                    tp = entry - 3.0 * atr
+                    return {
+                        "signal": "SHORT", "entry": entry, "sl": sl, "tp": tp, "rr": 2.0,
+                        "reason": f"ATR Channel Bearish Breakout (ADX {adx_val:.1f})"
+                    }
+            return {"signal": "NONE", "reason": "No ATR Channel breakout detected"}
+        except Exception as e:
+            return {"signal": "NONE", "reason": f"ATR Channel Breakout error: {e}"}
+
+
+class MACDDivergenceReversalStrategy:
+    """
+    MACD Divergence Reversal Strategy.
+    Anticipates reversals at extremes using price-MACD divergence and Stochastic.
+    """
+    name = "GOLD_MACD_DIVERGENCE"
+    ideal_conditions = {
+        "regime": ["RANGING", "UNCERTAIN"],
+        "session": ["LONDON", "NEW_YORK", "ASIAN"]
+    }
+
+    def get_signal(self, df_1h, df_5m, df_4h=None, df_daily=None):
+        try:
+            if df_1h is None or len(df_1h) < 40:
+                return {"signal": "NONE", "reason": "Insufficient H1 data"}
+
+            from advanced.indicators import macd_series, stochastic_oscillator, detect_divergence
+
+            closes = df_1h["Close"]
+            macd_line, signal_line, hist = macd_series(closes)
+
+            # Check divergence
+            div_res = detect_divergence(closes, macd_line)
+            stoch = stochastic_oscillator(df_1h)
+
+            k = stoch["k"].iloc[-1]
+            d = stoch["d"].iloc[-1]
+
+            macd_cross_bull = macd_line.iloc[-1] > signal_line.iloc[-1] and macd_line.iloc[-2] <= signal_line.iloc[-2]
+            macd_cross_bear = macd_line.iloc[-1] < signal_line.iloc[-1] and macd_line.iloc[-2] >= signal_line.iloc[-2]
+
+            atr = get_atr(df_1h)
+
+            if div_res["type"] == "bullish" and macd_cross_bull and k < 30:
+                entry = float(df_1h["Close"].iloc[-1])
+                sl = entry - 1.5 * atr
+                tp = entry + 2.5 * atr
+                return {
+                    "signal": "LONG", "entry": entry, "sl": sl, "tp": tp, "rr": 1.67,
+                    "reason": f"Bullish MACD Divergence Reversal (Stoch %K {k:.1f})"
+                }
+            elif div_res["type"] == "bearish" and macd_cross_bear and k > 70:
+                entry = float(df_1h["Close"].iloc[-1])
+                sl = entry + 1.5 * atr
+                tp = entry - 2.5 * atr
+                return {
+                    "signal": "SHORT", "entry": entry, "sl": sl, "tp": tp, "rr": 1.67,
+                    "reason": f"Bearish MACD Divergence Reversal (Stoch %K {k:.1f})"
+                }
+
+            return {"signal": "NONE", "reason": "No MACD Divergence detected"}
+        except Exception as e:
+            return {"signal": "NONE", "reason": f"MACD Divergence error: {e}"}
+
+
+class StochasticMeanReversionStrategy:
+    """
+    Stochastic Mean-Reversion Strategy.
+    Fades horizontal S&R zones when ADX < 20 and Stochastic is extreme.
+    """
+    name = "GOLD_STOCHASTIC_REVERSION"
+    ideal_conditions = {
+        "regime": ["RANGING"],
+        "session": ["LONDON", "NEW_YORK", "ASIAN"]
+    }
+
+    def get_signal(self, df_1h, df_5m, df_4h=None, df_daily=None):
+        try:
+            if df_1h is None or len(df_1h) < 40:
+                return {"signal": "NONE", "reason": "Insufficient H1 data"}
+
+            from advanced.indicators import adx_indicator, stochastic_oscillator, key_levels
+
+            adx_res = adx_indicator(df_1h)
+            adx_val = adx_res["adx"].iloc[-1]
+
+            if adx_val >= 25.0:
+                return {"signal": "NONE", "reason": f"ADX trending too strong ({adx_val:.1f}) for mean reversion"}
+
+            levels = key_levels(df_1h, num=6)
+            if not levels:
+                return {"signal": "NONE", "reason": "No support/resistance levels detected"}
+
+            stoch = stochastic_oscillator(df_1h, k_period=14, slowing=3, d_period=3)
+            k = stoch["k"].iloc[-1]
+            d = stoch["d"].iloc[-1]
+
+            cur_close = float(df_1h["Close"].iloc[-1])
+            atr = get_atr(df_1h)
+
+            # Find closest S&R level
+            closest = min(levels, key=lambda x: abs(x["price"] - cur_close))
+            dist = abs(closest["price"] - cur_close)
+
+            # Reached a key level (within 1.0 * ATR range)
+            if dist < 1.0 * atr:
+                # Support: Stochastic Oversold & Cross UP
+                if closest["price"] < cur_close and k < 20 and k > d:
+                    entry = cur_close
+                    sl = entry - 1.2 * atr
+                    tp = entry + 2.0 * atr
+                    return {
+                        "signal": "LONG", "entry": entry, "sl": sl, "tp": tp, "rr": 1.67,
+                        "reason": f"Stochastic Mean Reversion at Support ${closest['price']:.2f} (Stoch %K {k:.1f})"
+                    }
+                # Resistance: Stochastic Overbought & Cross DOWN
+                if closest["price"] > cur_close and k > 80 and k < d:
+                    entry = cur_close
+                    sl = entry + 1.2 * atr
+                    tp = entry - 2.0 * atr
+                    return {
+                        "signal": "SHORT", "entry": entry, "sl": sl, "tp": tp, "rr": 1.67,
+                        "reason": f"Stochastic Mean Reversion at Resistance ${closest['price']:.2f} (Stoch %K {k:.1f})"
+                    }
+            return {"signal": "NONE", "reason": "Not near key S&R level or Stochastic conditions not met"}
+        except Exception as e:
+            return {"signal": "NONE", "reason": f"Stochastic Mean Reversion error: {e}"}
+
+
 # ── Strategy Registry ────────────────────────────────────────────
 # Strategies 1-37 (the original SMC/ICT institutional set) were removed
 # at the user's explicit request — kept only the newest, most recently
@@ -2041,6 +2280,10 @@ ALL_STRATEGIES = [
     SweepMSSFVGSwingStrategy(),
     SweepMSSFVGDayStrategy(),
     SweepMSSFVGScalpStrategy(),
+    BollingerBandSqueezeBreakoutStrategy(),
+    ATRChannelBreakoutStrategy(),
+    MACDDivergenceReversalStrategy(),
+    StochasticMeanReversionStrategy(),
 ]
 
 STRATEGY_MAP = {s.name: s for s in ALL_STRATEGIES}
