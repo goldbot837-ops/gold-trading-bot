@@ -338,7 +338,43 @@ def _evidence(snap, price, symbol="XAU/USD"):
     if vw is not None:
         ev.append(vw)
 
+    # ── Macro & Intermarket evidence (DXY, SMT) ──────────────────────────────
+    for m_ev in _ev_macro(snap, w=w):
+        ev.append(m_ev)
+
     return ev
+
+
+def _ev_macro(snap, w=None):
+    """Macro & Intermarket evidence (DXY trend, US10Y yields, and SMT divergence).
+    Returns list of evidence dicts.
+    """
+    w = _W if w is None else w
+    macro = snap.get("macro") or {}
+    ev_list = []
+
+    # DXY trend / bias for Gold
+    dxy = macro.get("dxy") or {}
+    dxy_bias = dxy.get("bias_for_gold")
+    if dxy.get("status") == "ok" and dxy_bias in ("bullish", "bearish"):
+        side = "buy" if dxy_bias == "bullish" else "sell"
+        trend_desc = "bearish/falling" if side == "buy" else "bullish/rising"
+        ev_list.append(_ev(
+            "DXY Dollar Trend", side, w.get("macro_dxy", 4),
+            f"DXY {dxy.get('price')} {trend_desc} ({dxy.get('change_pct', 0):+.2f}%) — {side.upper()} tailwind for Gold"
+        ))
+
+    # SMT divergence (Gold vs Silver)
+    smt = macro.get("smt") or {}
+    smt_type = smt.get("type")
+    if smt.get("status") == "ok" and smt_type in ("bullish", "bearish"):
+        side = "buy" if smt_type == "bullish" else "sell"
+        ev_list.append(_ev(
+            "SMT Divergence (XAU/XAG)", side, w.get("macro_smt", 3),
+            smt.get("detail", f"{smt_type} SMT divergence")
+        ))
+
+    return ev_list
 
 
 # ═════════════════════════════════════════════════════════════════════════════

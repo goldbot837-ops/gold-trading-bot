@@ -184,6 +184,14 @@ def build_indicator_snapshot(frames, quote=None, *, live_price=None,
         snap["liquidity"]["nearest_above"] = round(min(above), 2) if above else None
         snap["liquidity"]["nearest_below"] = round(max(below), 2) if below else None
 
+    # ── Macro & Intermarket Context (DXY, US10Y, SMT) ────────────────────
+    try:
+        from advanced.macro import fetch_macro_context
+        snap["macro"] = fetch_macro_context(gold_df=h1)
+    except Exception as e:
+        log.debug("Macro fetch error: %s", e)
+        snap["macro"] = {"status": "unavailable", "summary": "Macro data unavailable"}
+
     return snap
 
 
@@ -203,6 +211,9 @@ def _compact_for_prompt(snap):
     if any("COMEX futures" in str(v) for v in snap["sources"].values()):
         lines.append("⚠ DATA NOTE: OHLC bars from COMEX futures, not spot. "
                      "The futures-spot basis can differ from the live price.")
+
+    if snap.get("macro") and snap["macro"].get("summary"):
+        lines.append(f"macro / intermarket: {snap['macro']['summary']}")
 
     st4 = snap["structure"]["4h"]
     st1 = snap["structure"]["1h"]

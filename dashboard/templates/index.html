@@ -3699,6 +3699,19 @@ function advRenderBoard(board, signal, runInfo){
       "</div>";
   }
 
+  // ── Macro & Intermarket Intelligence (DXY, US10Y, SMT) ───────────────────
+  var mc=d.macro||{};
+  if(mc && (mc.dxy || mc.us10y || mc.summary)){
+    var dxyInfo = mc.dxy && mc.dxy.status==="ok" ? "DXY "+mc.dxy.price+" ("+(mc.dxy.change_pct>=0?"+":"")+mc.dxy.change_pct+"%, "+mc.dxy.trend+")" : "DXY N/A";
+    var tnxInfo = mc.us10y && mc.us10y.status==="ok" ? "US10Y "+mc.us10y.nominal_yield+"% ("+mc.us10y.trend+")" : "US10Y N/A";
+    var smtInfo = mc.smt && mc.smt.status==="ok" && mc.smt.type!=="none" ? "<span class='sboard-ctx-tag' style='color:var(--cyan)'>SMT: "+advEsc(mc.smt.type)+"</span>" : "";
+    var mBiasTag = mc.macro_bias==="bullish" ? "<span class='sboard-ctx-tag pos'>Macro Tailwind</span>" : (mc.macro_bias==="bearish" ? "<span class='sboard-ctx-tag neg'>Macro Headwind</span>" : "<span class='sboard-ctx-tag neu'>Macro Neutral</span>");
+    html+="<div class='sboard-block'><div class='bl'><i class='ti ti-world'></i> Macro & Intermarket</div>"+
+      "<div class='sboard-risk'>"+advEsc(dxyInfo)+" &nbsp;·&nbsp; "+advEsc(tnxInfo)+" "+smtInfo+" "+mBiasTag+"</div>"+
+      (mc.summary?"<div class='sboard-risk' style='margin-top:2px;font-size:7.5px;opacity:.85'>"+advEsc(mc.summary)+"</div>":"")+
+      "</div>";
+  }
+
 
   // ── Penalties ───────────────────────────────────────────────────────────
   var pens=(d.penalties||[]).filter(Boolean);

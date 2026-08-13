@@ -414,6 +414,7 @@ def compute_board(snap, *, instrument="XAU/USD", quote=None,
         "sources": snap.get("sources") or {},
         "data_sources": _data_sources(snap, quote),
         "session_rvol": ((snap.get("volume") or {}).get("1h") or {}).get("session_rvol"),
+        "macro": snap.get("macro") or {},
         "verdict": "TRADE" if tradeable else "WAIT",
         "wait_reason": wait_reason,
     }
@@ -462,6 +463,7 @@ def _neutral_board(reason, snap, instrument, quote, decimals=2):
         "sources": snap.get("sources") or {},
         "data_sources": _data_sources(snap, quote),
         "session_rvol": None,
+        "macro": snap.get("macro") or {},
         "verdict": "WAIT",
         "wait_reason": reason,
     }
@@ -481,6 +483,8 @@ def board_for_prompt(board):
     ]
     if (board.get("data_sources") or {}).get("note"):
         lines.append(f"data note: {board['data_sources']['note']}")
+    if board.get("macro") and board["macro"].get("summary"):
+        lines.append(f"macro / intermarket: {board['macro']['summary']}")
     if board.get("session_rvol"):
         srv = board["session_rvol"]
         if srv.get("sample_sufficient") and srv.get("rvol") is not None:
