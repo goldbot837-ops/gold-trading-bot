@@ -356,6 +356,9 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
     <div class="ni" onclick="sp('adv',this)" title="Advanced Analyzing">
       <i class="ti ti-flask"></i><span>ADV</span>
     </div>
+    <div class="ni" onclick="sp('port',this)" title="Portfolio Intelligence">
+      <i class="ti ti-briefcase"></i><span>PORT</span>
+    </div>
     <div class="ndiv"></div>
     <div class="ni" onclick="sp('ctrl',this)" title="Control">
       <i class="ti ti-settings"></i><span>CTRL</span>
@@ -1138,6 +1141,141 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
       </div>
     </div>
 
+    </div>
+
+    <!-- PORTFOLIO INTELLIGENCE PANEL -->
+    <div class="pnl" id="pnl-port" style="display:none">
+      <div class="stitle">PORTFOLIO INTELLIGENCE CONTROL CENTER</div>
+      <div style="font-size:9px;color:var(--text3);margin-bottom:10px">
+        Evolves GoldBot into a portfolio-level intelligence control plane. Monitors multi-strategy capital allocation,
+        aggregate exposure constraints, cross-strategy correlation risk, dynamic drawdown gates, and scenario simulations.
+      </div>
+
+      <!-- PORTFOLIO HEALTH & EXPOSURE OVERVIEW -->
+      <div class="g2">
+        <div>
+          <div class="card" style="margin-bottom:10px; background:rgba(0,242,254,0.02)">
+            <div class="ct" style="display:flex;justify-content:space-between;align-items:center">
+              <span><i class="ti ti-briefcase" style="color:var(--cyan)"></i> Portfolio Status & Safety Gates</span>
+              <span id="port-health-badge" class="sboard-ctx-tag pos">HEALTHY</span>
+            </div>
+            <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-top:8px;font-size:9px">
+              <div style="background:var(--bg);padding:6px;border-radius:4px;border:1px solid var(--border)">
+                <div style="color:var(--text3);font-size:7px">RISK LEVEL</div>
+                <div id="port-risk-val" style="font-weight:700;color:var(--green)">NORMAL</div>
+              </div>
+              <div style="background:var(--bg);padding:6px;border-radius:4px;border:1px solid var(--border)">
+                <div style="color:var(--text3);font-size:7px">PROTECTION GATE</div>
+                <div id="port-prot-val" style="font-weight:700;color:var(--green)">LEVEL_0_NORMAL</div>
+              </div>
+              <div style="background:var(--bg);padding:6px;border-radius:4px;border:1px solid var(--border)">
+                <div style="color:var(--text3);font-size:7px">DAILY REALIZED PNL</div>
+                <div id="port-realized-pnl" style="font-weight:700;color:var(--text2)">$0.00</div>
+              </div>
+              <div style="background:var(--bg);padding:6px;border-radius:4px;border:1px solid var(--border)">
+                <div style="color:var(--text3);font-size:7px">CONCENTRATION INDEX</div>
+                <div id="port-conc-val" style="font-weight:700;color:var(--cyan)">LOW</div>
+              </div>
+            </div>
+            <div style="margin-top:8px;display:flex;gap:6px">
+              <button class="cbtn" style="padding:4px 8px;font-size:8px" onclick="resetPortProtection()">RESET DRAWDOWN GATE</button>
+              <button class="cbtn rd" style="padding:4px 8px;font-size:8px" onclick="tripPortEmergency()">EMERGENCY HALT</button>
+            </div>
+          </div>
+
+          <!-- PORTFOLIO EXPOSURE BREAKDOWN -->
+          <div class="card" style="margin-bottom:10px">
+            <div class="ct">Exposure Analytics</div>
+            <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px;font-size:9px;margin-bottom:8px">
+              <div class="tstat"><div class="mv tv neu" id="port-gross-exp">0.0R</div><div class="tl">Gross Exp</div></div>
+              <div class="tstat"><div class="mv tv" id="port-net-exp">0.0R</div><div class="tl">Net Exp</div></div>
+              <div class="tstat"><div class="mv tv pos" id="port-long-exp">0.0R</div><div class="tl">Long Exp</div></div>
+              <div class="tstat"><div class="mv tv neg" id="port-short-exp">0.0R</div><div class="tl">Short Exp</div></div>
+            </div>
+            <div style="font-size:9px;color:var(--text2)">
+              <div style="display:flex;justify-content:space-between;margin-bottom:4px">
+                <span>Concentration Score:</span><span id="port-conc-score">0.0%</span>
+              </div>
+              <div style="display:flex;justify-content:space-between">
+                <span>Pair Correlation Score:</span><span id="port-corr-score">0.00</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <!-- STRATEGY ALLOCATION & FIT -->
+          <div class="card" style="margin-bottom:10px">
+            <div class="ct">Strategy Registry & Allocations</div>
+            <div style="overflow-x:auto">
+              <table class="tbl" id="port-strat-tbl" style="min-width:300px;font-size:9.5px">
+                <thead>
+                  <tr><th>Strategy</th><th>State</th><th>Alloc</th><th>Fitness</th><th>Sample</th></tr>
+                </thead>
+                <tbody>
+                  <tr><td colspan="5" style="color:var(--text3);text-align:center">Loading strategies...</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- GOVERNANCE & SIMULATION SECTION -->
+      <div class="g2" style="margin-top:10px">
+        <!-- GOVERNANCE QUEUE -->
+        <div class="card">
+          <div class="ct">Governed Allocation Queue</div>
+          <div style="font-size:8.5px;color:var(--text3);margin-bottom:6px">
+            Proposed adaptations must pass statistical validation (>=20 trades, >=55% win rate) and receive explicit approval.
+          </div>
+          <div style="overflow-y:auto;max-height:220px">
+            <div id="port-gov-queue" style="font-size:9px">
+              <div style="color:var(--text3)">Loading governance review queue...</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- WHAT-IF SIMULATIONS -->
+        <div class="card">
+          <div class="ct" style="display:flex;justify-content:space-between;align-items:center">
+            <span>Portfolio What-If Simulator</span>
+            <span class="sboard-ctx-tag" style="background:var(--bg3);color:var(--cyan);border-color:var(--cyan)">SIMULATION ONLY</span>
+          </div>
+          <div style="font-size:8.5px;color:var(--text3);margin-bottom:8px">
+            Run counterfactual simulations to measure risk/reward trade-offs before deploying code changes.
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px">
+            <button class="cbtn" style="padding:4px 8px;font-size:8px" onclick="runPortSimulation('ALLOCATION_INCREASE')">Simulate +10% Alloc</button>
+            <button class="cbtn" style="padding:4px 8px;font-size:8px" onclick="runPortSimulation('EXPOSURE_CAP')">Simulate 2R Cap</button>
+            <button class="cbtn" style="padding:4px 8px;font-size:8px" onclick="runPortSimulation('STRATEGY_DISABLED')">Disable Top Strategy</button>
+            <button class="cbtn" style="padding:4px 8px;font-size:8px" onclick="runPortSimulation('REGIME_CHANGE')">Regime Shift: Ranging</button>
+          </div>
+          <div id="port-sim-results" style="background:var(--bg3);padding:8px;border-radius:4px;border:1px solid var(--border);font-size:9px;min-height:75px">
+            <div style="color:var(--text3);text-align:center;margin-top:15px">Click any simulation button to run scenarios...</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- PORTFOLIO AUDIT TRAIL -->
+      <div class="card" style="margin-top:10px">
+        <div class="ct">Immutable Portfolio Audit Trail</div>
+        <div style="font-size:8.5px;color:var(--text3);margin-bottom:6px">
+          Append-only cryptographic record of all portfolio level gate decisions, allocation modifications, and manual overrides.
+        </div>
+        <div style="overflow-x:auto">
+          <table class="tbl" id="port-audit-tbl" style="min-width:600px;font-size:9px">
+            <thead>
+              <tr><th>Event ID</th><th>Event Type</th><th>Decision</th><th>Risk State</th><th>Reason</th><th>Time</th></tr>
+            </thead>
+            <tbody>
+              <tr><td colspan="6" style="color:var(--text3);text-align:center">Loading audit events...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
     <!-- CTRL PANEL -->
     <div class="pnl" id="pnl-ctrl">
       <div class="stitle">MISSION CONTROL</div>
@@ -1320,6 +1458,7 @@ function sp(name, el) {
   if (name==="log") { loadTrades(); loadMonitorLog(); }
   if (name==="ctrl") { loadPaused(); loadKSStatus(); }
   if (name==="adv") { loadAdvHealth(); loadAdvHistory(); loadAdvStats("all",null); }
+  if (name==="port") { loadPortfolioPanel(); }
 }
 
 function sb(s, btn) {
@@ -4455,6 +4594,203 @@ function runAdvAnalysis(){
   }
 }
 
+function loadPortfolioPanel() {
+  // 1. Health status
+  fetch("/adv/portfolio-health")
+    .then(function(r){return r.json()})
+    .then(function(d){
+      var badge=document.getElementById("port-health-badge");
+      if(badge){
+        badge.textContent=d.portfolio_health||"UNKNOWN";
+        badge.className="sboard-ctx-tag "+(d.portfolio_health==="PORTFOLIO_HEALTHY"?"pos":"neg");
+      }
+    }).catch(function(){});
+
+  // 2. Risk & realized P&L
+  fetch("/adv/portfolio-risk")
+    .then(function(r){return r.json()})
+    .then(function(d){
+      var rval=document.getElementById("port-risk-val"); if(rval){ rval.textContent=d.risk_level||"NORMAL"; rval.style.color=d.risk_level==="NORMAL"?"var(--green)":"var(--red)"; }
+      var pnl=document.getElementById("port-realized-pnl"); if(pnl){ pnl.textContent=(d.daily_realized_pnl>=0?"+":"")+"$"+(d.daily_realized_pnl||0).toFixed(2); pnl.className=d.daily_realized_pnl>=0?"pos":"neg"; }
+    }).catch(function(){});
+
+  // 3. Exposure Analytics
+  fetch("/adv/portfolio-exposure")
+    .then(function(r){return r.json()})
+    .then(function(d){
+      var g=document.getElementById("port-gross-exp"); if(g){ g.textContent=(d.gross_exposure_r||0).toFixed(1)+"R"; }
+      var n=document.getElementById("port-net-exp"); if(n){ n.textContent=(d.net_exposure_r||0).toFixed(1)+"R"; n.className=d.net_exposure_r>=0?"pos":"neg"; }
+      var l=document.getElementById("port-long-exp"); if(l){ l.textContent=(d.long_exposure_r||0).toFixed(1)+"R"; }
+      var s=document.getElementById("port-short-exp"); if(s){ s.textContent=(d.short_exposure_r||0).toFixed(1)+"R"; }
+    }).catch(function(){});
+
+  // 4. Correlation & Concentration
+  fetch("/adv/correlation")
+    .then(function(r){return r.json()})
+    .then(function(d){
+      var cs=document.getElementById("port-corr-score"); if(cs){ cs.textContent=(d.pair_correlation_score||0).toFixed(2)+" ("+d.correlation_level+")"; }
+    }).catch(function(){});
+
+  fetch("/adv/concentration")
+    .then(function(r){return r.json()})
+    .then(function(d){
+      var cs=document.getElementById("port-conc-score"); if(cs){ cs.textContent=(d.concentration_score||0).toFixed(1)+"%"; }
+      var cv=document.getElementById("port-conc-val"); if(cv){ cv.textContent=d.concentration_level||"LOW"; cv.style.color=d.block_new_exposure?"var(--red)":"var(--cyan)"; }
+    }).catch(function(){});
+
+  // 5. Portfolio Protection
+  fetch("/adv/portfolio-protection")
+    .then(function(r){return r.json()})
+    .then(function(d){
+      var pv=document.getElementById("port-prot-val"); if(pv){ pv.textContent=d.protection_level||"LEVEL_0_NORMAL"; pv.style.color=d.protection_level==="LEVEL_0_NORMAL"?"var(--green)":"var(--gold)"; }
+    }).catch(function(){});
+
+  // 6. Strategy allocations & fitness table
+  fetch("/adv/strategy-orchestration")
+    .then(function(r){return r.json()})
+    .then(function(d){
+      var tbl=document.getElementById("port-strat-tbl"); if(!tbl) return;
+      var tbody=tbl.querySelector("tbody"); if(!tbody) return;
+      tbody.innerHTML="";
+      var list=d.orchestration||[];
+      if(!list.length){
+        tbody.innerHTML="<tr><td colspan='5' style='color:var(--text3);text-align:center'>No active strategies.</td></tr>";
+        return;
+      }
+      list.forEach(function(s){
+        var row=document.createElement("tr");
+        row.innerHTML="<td><b>"+advEsc(s.strategy_id)+"</b></td>"+
+          "<td><span class='sboard-ctx-tag "+(s.status==="ACTIVE"?"pos":"")+"'>"+advEsc(s.status)+"</span></td>"+
+          "<td>"+(s.current_allocation_pct||0).toFixed(1)+"%</td>"+
+          "<td>"+(s.fitness_score_pct||0).toFixed(1)+"%</td>"+
+          "<td>"+(s.regime_compatible?"<span class='pos'>OK</span>":"<span class='neg'>MISMATCH</span>")+"</td>";
+        tbody.appendChild(row);
+      });
+    }).catch(function(){});
+
+  // 7. Governed Allocation Queue
+  fetch("/adv/allocation-governance")
+    .then(function(r){return r.json()})
+    .then(function(d){
+      var list=d.pending_reviews||[];
+      var div=document.getElementById("port-gov-queue"); if(!div) return;
+      if(!list.length){
+        div.innerHTML="<div style='color:var(--text3);text-align:center;padding:15px'>No pending allocation adaptations.</div>";
+        return;
+      }
+      var html="";
+      list.forEach(function(c){
+        html+="<div style='background:var(--bg3);padding:6px;border-radius:4px;border:1px solid var(--border);margin-bottom:6px'>"+
+          "<div style='display:flex;justify-content:space-between;font-weight:700'><span>"+advEsc(c.change_id)+"</span><span style='color:var(--gold)'>"+advEsc(c.status)+"</span></div>"+
+          "<div style='color:var(--text3);font-size:8px;margin:3px 0'>Strategy: "+advEsc(c.strategy_id)+"</div>"+
+          "<div style='display:flex;gap:6px;margin-top:4px'>"+
+            "<button class='cbtn' style='padding:2px 6px;font-size:7.5px' onclick=\"approveAllocChange('"+advEsc(c.change_id)+"')\">Approve</button>"+
+            "<button class='cbtn rd' style='padding:2px 6px;font-size:7.5px' onclick=\"rejectAllocChange('"+advEsc(c.change_id)+"')\">Reject</button>"+
+          "</div>"+
+        "</div>";
+      });
+      div.innerHTML=html;
+    }).catch(function(){});
+
+  // 8. Portfolio Audit events
+  fetch("/adv/portfolio-audit")
+    .then(function(r){return r.json()})
+    .then(function(d){
+      var tbl=document.getElementById("port-audit-tbl"); if(!tbl) return;
+      var tbody=tbl.querySelector("tbody"); if(!tbody) return;
+      tbody.innerHTML="";
+      var list=d.events||[];
+      if(!list.length){
+        tbody.innerHTML="<tr><td colspan='6' style='color:var(--text3);text-align:center'>No audit trail.</td></tr>";
+        return;
+      }
+      list.forEach(function(e){
+        var row=document.createElement("tr");
+        row.innerHTML="<td><code>"+advEsc(e.portfolio_event_id)+"</code></td>"+
+          "<td><b>"+advEsc(e.event_type)+"</b></td>"+
+          "<td><span style='color:var(--cyan)'>"+advEsc(e.decision||"---")+"</span></td>"+
+          "<td>"+advEsc(e.risk_state)+"</td>"+
+          "<td style='font-size:8px;color:var(--text2)'>"+advEsc(e.reason)+"</td>"+
+          "<td>"+toIST(e.timestamp_utc)+"</td>";
+        tbody.appendChild(row);
+      });
+    }).catch(function(){});
+}
+
+function resetPortProtection() {
+  fetch("/adv/portfolio-protection/reset", {method:"POST"})
+    .then(function(r){return r.json()})
+    .then(function(d){
+      if(d.ok) { alert("Portfolio protection reset to LEVEL_0."); loadPortfolioPanel(); }
+      else { alert("Reset failed: "+d.reason); }
+    });
+}
+
+function tripPortEmergency() {
+  fetch("/kill-switch", {
+    method: "POST",
+    headers: {"Content-Type":"application/json"},
+    body: JSON.stringify({level:"SYSTEM",action:"TRIP",reason:"Manual emergency halt from Portfolio Control Center"})
+  })
+    .then(function(r){return r.json()})
+    .then(function(d){
+      alert("EMERGENCY TRIP SIGNAL SENT.");
+      loadKSStatus();
+      loadPortfolioPanel();
+    });
+}
+
+function approveAllocChange(id) {
+  fetch("/adv/allocation-changes/"+encodeURIComponent(id)+"/approve", {method:"POST"})
+    .then(function(r){return r.json()})
+    .then(function(d){
+      if(d.ok) { alert("Allocation change approved."); loadPortfolioPanel(); }
+      else { alert("Approval failed: "+d.reason); }
+    });
+}
+
+function rejectAllocChange(id) {
+  var reason = prompt("Enter rejection reason:");
+  if(reason === null) return;
+  fetch("/adv/allocation-changes/"+encodeURIComponent(id)+"/reject", {
+    method:"POST",
+    headers: {"Content-Type":"application/json"},
+    body: JSON.stringify({reason:reason})
+  })
+    .then(function(r){return r.json()})
+    .then(function(d){
+      if(d.ok) { alert("Allocation change rejected."); loadPortfolioPanel(); }
+      else { alert("Rejection failed: "+d.reason); }
+    });
+}
+
+function runPortSimulation(scenario) {
+  var div=document.getElementById("port-sim-results"); if(!div) return;
+  div.innerHTML="<div style='color:var(--text3);text-align:center;margin-top:15px'><i class='ti ti-loader adv-spin'></i> Running counterfactual simulator...</div>";
+  fetch("/adv/portfolio-simulation")
+    .then(function(r){return r.json()})
+    .then(function(d){
+      var scs=d.scenarios||[];
+      var match=scs.find(function(x){return x.scenario===scenario;});
+      if(!match){
+        div.innerHTML="<div style='color:var(--red);text-align:center;margin-top:15px'>Scenario not found in simulator.</div>";
+        return;
+      }
+      var html="<div style='font-weight:700;color:var(--cyan);margin-bottom:4px'>[SIMULATION ONLY] "+advEsc(match.scenario)+"</div>"+
+        "<div style='margin-bottom:6px'>"+advEsc(match.description)+"</div>"+
+        "<div style='font-size:8.5px;color:var(--text3)'>";
+      Object.keys(match).forEach(function(k){
+        if(k!=="scenario" && k!=="description"){
+          html+="<div><b>"+advEsc(k)+":</b> "+advEsc(match[k])+"</div>";
+        }
+      });
+      html+="</div><div style='margin-top:6px;font-size:7.5px;color:var(--gold)'>"+advEsc(d.disclaimer)+"</div>";
+      div.innerHTML=html;
+    }).catch(function(e){
+      div.innerHTML="<div style='color:var(--red);text-align:center;margin-top:15px'>Simulation request failed: "+e+"</div>";
+    });
+}
+
 function loadAll() {
   loadSummary();
   loadStratPerf();
@@ -4462,6 +4798,10 @@ function loadAll() {
   loadKSStatus();
   loadArbitrationStatus();
   loadTerminalDash();
+  var portPnl = document.getElementById("pnl-port");
+  if(portPnl && portPnl.style.display !== "none") {
+    loadPortfolioPanel();
+  }
 }
 
 buildNetGraph();

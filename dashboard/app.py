@@ -3051,6 +3051,308 @@ def adv_adaptive_health_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
+# ============================================================
+# PHASE 13 — Portfolio Intelligence Routes
+# ============================================================
+
+@app.route("/adv/strategies", methods=["GET"])
+def adv_strategies_route():
+    """Retrieve all registered strategies."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.strategy_registry import get_all_strategies
+        return jsonify(get_all_strategies())
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/strategies/<strategy_id>", methods=["GET"])
+def adv_strategy_detail_route(strategy_id):
+    """Retrieve a single strategy by ID."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.strategy_registry import get_strategy
+        return jsonify(get_strategy(strategy_id))
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/strategy-orchestration", methods=["GET"])
+def adv_strategy_orchestration_route():
+    """Aggregated orchestration view across all active and shadow strategies."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.strategy_registry import get_strategy_orchestration
+        return jsonify(get_strategy_orchestration())
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/portfolio-risk", methods=["GET"])
+def adv_portfolio_risk_route():
+    """Evaluate current portfolio risk level from all open positions."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.portfolio_risk import get_portfolio_risk
+        return jsonify(get_portfolio_risk())
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/portfolio-exposure", methods=["GET"])
+def adv_portfolio_exposure_route():
+    """Gross, net, and directional exposure breakdown."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.portfolio_risk import get_portfolio_exposure
+        return jsonify(get_portfolio_exposure())
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/portfolio-risk-breakdown", methods=["GET"])
+def adv_portfolio_risk_breakdown_route():
+    """Per-strategy, per-instrument risk contribution breakdown."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.portfolio_risk import get_portfolio_risk_breakdown
+        return jsonify(get_portfolio_risk_breakdown())
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/correlation", methods=["GET"])
+def adv_correlation_route():
+    """Directional and strategy correlation across open positions."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.correlation_engine import get_correlation
+        return jsonify(get_correlation())
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/concentration", methods=["GET"])
+def adv_concentration_route():
+    """Concentration risk evaluation with deterministic block signals."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.correlation_engine import get_concentration
+        return jsonify(get_concentration())
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/capital-allocation", methods=["GET"])
+def adv_capital_allocation_route():
+    """Capital allocation recommendations for all active strategies."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.capital_allocator import get_capital_allocation
+        return jsonify(get_capital_allocation())
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/capital-allocation/<strategy_id>", methods=["GET"])
+def adv_capital_allocation_strategy_route(strategy_id):
+    """Capital allocation recommendation for a single strategy."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.capital_allocator import get_capital_allocation_for_strategy
+        return jsonify(get_capital_allocation_for_strategy(strategy_id))
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/strategy-ranking", methods=["GET"])
+def adv_strategy_ranking_route():
+    """Rank all active/shadow strategies using normalized multi-metric scoring."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.strategy_ranking import get_strategy_ranking
+        return jsonify(get_strategy_ranking())
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/signal-conflicts", methods=["GET"])
+def adv_signal_conflicts_route():
+    """Resolve pending multi-strategy signals for the same instrument."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.signal_conflict import get_signal_conflicts
+        return jsonify(get_signal_conflicts())
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/portfolio-decision/<signal_trace_id>", methods=["GET"])
+def adv_portfolio_decision_route(signal_trace_id):
+    """Portfolio-level gate decision for a given signal trace ID."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.portfolio_gate import get_portfolio_decision
+        return jsonify(get_portfolio_decision(signal_trace_id))
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/portfolio-protection", methods=["GET"])
+def adv_portfolio_protection_route():
+    """Evaluate and retrieve current portfolio protection level."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.portfolio_protection import get_portfolio_protection
+        return jsonify(get_portfolio_protection())
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/portfolio-protection/reset", methods=["POST"])
+def adv_portfolio_protection_reset_route():
+    """Operator-initiated reset of portfolio protection level to LEVEL_0."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.portfolio_protection import reset_portfolio_protection
+        actor = request.json.get("actor", "OPERATOR") if request.is_json else "OPERATOR"
+        return jsonify(reset_portfolio_protection(actor=actor))
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/portfolio-attribution", methods=["GET"])
+def adv_portfolio_attribution_route():
+    """Portfolio-level performance attribution breakdown."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.portfolio_attribution import get_portfolio_attribution
+        return jsonify(get_portfolio_attribution())
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/portfolio-simulation", methods=["GET"])
+def adv_portfolio_simulation_route():
+    """SIMULATION_ONLY portfolio what-if scenario analysis."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.portfolio_simulation import get_portfolio_simulation
+        return jsonify(get_portfolio_simulation())
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/allocation-governance", methods=["GET"])
+def adv_allocation_governance_route():
+    """Retrieve governance queue status for pending allocation changes."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.allocation_governance import get_allocation_governance
+        return jsonify(get_allocation_governance())
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/allocation-changes", methods=["GET"])
+def adv_allocation_changes_route():
+    """Retrieve all allocation changes and their lifecycle state."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.allocation_governance import get_allocation_changes
+        return jsonify(get_allocation_changes())
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/allocation-changes/<change_id>/approve", methods=["POST"])
+def adv_allocation_change_approve_route(change_id):
+    """Approve a pending allocation change through governance review."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.allocation_governance import approve_allocation_change
+        actor = request.json.get("actor", "GOVERNANCE_OPERATOR") if request.is_json else "GOVERNANCE_OPERATOR"
+        return jsonify(approve_allocation_change(change_id, actor=actor))
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/allocation-changes/<change_id>/reject", methods=["POST"])
+def adv_allocation_change_reject_route(change_id):
+    """Reject a pending allocation change."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.allocation_governance import reject_allocation_change
+        data = request.json or {}
+        return jsonify(reject_allocation_change(
+            change_id,
+            reason=data.get("reason", "Operator rejection"),
+            actor=data.get("actor", "GOVERNANCE_OPERATOR"),
+        ))
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/allocation-changes/<change_id>/rollback", methods=["POST"])
+def adv_allocation_change_rollback_route(change_id):
+    """Roll back a deployed allocation change to the previous safe allocation."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.allocation_governance import rollback_allocation_change
+        data = request.json or {}
+        return jsonify(rollback_allocation_change(
+            change_id,
+            reason=data.get("reason", "Rollback triggered"),
+            actor=data.get("actor", "OPERATOR"),
+        ))
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/portfolio-health", methods=["GET"])
+def adv_portfolio_health_route():
+    """Canonical portfolio health state aggregated from all subsystems."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.portfolio_health import get_portfolio_health
+        return jsonify(get_portfolio_health())
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/portfolio-audit", methods=["GET"])
+def adv_portfolio_audit_route():
+    """Retrieve recent immutable portfolio audit events."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.portfolio_audit import get_portfolio_audit
+        return jsonify(get_portfolio_audit())
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/portfolio-audit/<signal_trace_id>", methods=["GET"])
+def adv_portfolio_audit_trace_route(signal_trace_id):
+    """Retrieve all audit events for a specific signal trace ID."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.portfolio_audit import get_portfolio_audit_by_trace
+        return jsonify(get_portfolio_audit_by_trace(signal_trace_id))
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/portfolio-replay/<signal_trace_id>", methods=["GET"])
+def adv_portfolio_replay_route(signal_trace_id):
+    """Full forensic replay chain for a signal trace ID."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.portfolio_audit import get_portfolio_replay
+        return jsonify(get_portfolio_replay(signal_trace_id))
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
 if __name__=="__main__":
     from database import init_db
     init_db()  # ensure adv_signals/adv_lessons (and all tables) exist
