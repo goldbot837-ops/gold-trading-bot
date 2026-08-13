@@ -2339,17 +2339,15 @@ def adv_chart_data():
         if tf not in ("1h", "4h", "15m", "1d"):
             tf = "1h"
 
-        quote, ctx, err = get_market_context(sym)
-        if err or not ctx:
-            return jsonify({"ok": False, "error": err or "Failed to load market data", "candles": []}), 500
+        frames, warnings = get_market_context(sym)
+        if not frames:
+            return jsonify({"ok": False, "error": "Failed to load market data", "candles": []}), 500
 
-        df = ctx.get(tf)
-        if df is None or df.empty:
-            df = ctx.get("1h")
-        if df is None or df.empty:
+        frame_obj = frames.get(tf) or frames.get("1h")
+        if not frame_obj or frame_obj.get("df") is None or frame_obj["df"].empty:
             return jsonify({"ok": False, "error": "No price bars available", "candles": []}), 500
 
-        df = df.tail(150)
+        df = frame_obj["df"].tail(150)
         candles = []
         ema8_pts, ema21_pts, ema50_pts = [], [], []
 
