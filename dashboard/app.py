@@ -2727,6 +2727,150 @@ def adv_shadow_comparison():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
+@app.route("/adv/system-state", methods=["GET"])
+def adv_system_state_route():
+    """Retrieve global system situational awareness state."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.system_state import evaluate_system_state
+        return jsonify(evaluate_system_state())
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/recovery", methods=["GET"])
+def adv_recovery_get():
+    """Retrieve autonomous recovery orchestrator status."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.recovery_orchestrator import get_recovery_orchestrator_status
+        return jsonify(get_recovery_orchestrator_status())
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/recovery/<component>/attempt", methods=["POST"])
+def adv_recovery_attempt(component):
+    """Attempt safe component infrastructure recovery."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.recovery_orchestrator import attempt_component_recovery
+        return jsonify(attempt_component_recovery(component, actor="USER_OPERATOR"))
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/execution-conditions", methods=["GET"])
+def adv_execution_conditions_route():
+    """Retrieve current market execution condition metrics."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.execution_conditions import get_execution_conditions
+        return jsonify(get_execution_conditions())
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/execution-quality-trends", methods=["GET"])
+def adv_execution_quality_trends_route():
+    """Retrieve rolling execution quality trends."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.execution_conditions import get_execution_quality_trends
+        return jsonify(get_execution_quality_trends())
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/strategy-health", methods=["GET"])
+def adv_strategy_health_route():
+    """Retrieve strategy operational health and statistical metrics."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.strategy_health import get_strategy_health
+        return jsonify(get_strategy_health())
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/anomalies", methods=["GET"])
+def adv_anomalies_route():
+    """Retrieve trade anomaly detection metrics."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.strategy_health import detect_trade_anomalies
+        return jsonify(detect_trade_anomalies())
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/intervention", methods=["GET"])
+def adv_intervention_route():
+    """Retrieve human intervention gate state."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.intervention import evaluate_intervention_gate
+        return jsonify(evaluate_intervention_gate())
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/heartbeat", methods=["GET"])
+def adv_heartbeat_route():
+    """Retrieve operational heartbeat status across worker and data pipeline."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.intervention import get_operational_heartbeat
+        return jsonify(get_operational_heartbeat())
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/health-history", methods=["GET"])
+def adv_health_history_route():
+    """Retrieve daily system health snapshots."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.decision_explanation import get_health_snapshots
+        return jsonify(get_health_snapshots())
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/shadow-analytics", methods=["GET"])
+def adv_shadow_analytics_route():
+    """Retrieve shadow learning analytics comparison."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.learning_router import get_learning_router_status
+        status = get_learning_router_status()
+        return jsonify({"ok": True, "analytics": status})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/decision/<signal_trace_id>", methods=["GET"])
+def adv_decision_explanation_route(signal_trace_id):
+    """Retrieve deterministic execution decision explanation for a signal trace ID."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.decision_explanation import explain_execution_decision
+        return jsonify(explain_execution_decision(signal_trace_id))
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/config-audit", methods=["GET"])
+def adv_config_audit_route():
+    """Perform a runtime credential-safe configuration audit."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.decision_explanation import audit_production_configuration
+        return jsonify(audit_production_configuration())
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
 if __name__=="__main__":
     from database import init_db
     init_db()  # ensure adv_signals/adv_lessons (and all tables) exist
