@@ -3672,18 +3672,30 @@ function advRenderBoard(board, signal, runInfo){
   html+="<div class='sboard-block'><div class='bl'><i class='ti ti-alert-triangle'></i> Risk Levels</div>"+
     "<div class='sboard-risk'>"+advEsc(rk.summary||"--")+"</div></div>";
 
-  // ── Data sources: live tick vs historical bars (only when providers differ
-  //    so the live-vs-derived split is visible where it actually matters) ──
+  // ── Data sources & Price Universe ────────────────────────────────────────
   var ds=d.data_sources||{};
   var barParts=[];
   if(ds["4h"]) barParts.push("4H "+advSrcName(ds["4h"]));
   if(ds["1h"]) barParts.push("1H "+advSrcName(ds["1h"]));
-  if(ds.mixed || ds.note){
-    var mixTag=ds.mixed?"<span class='sboard-ctx-tag' style='color:var(--gold)' title='Live price and historical bars come from different providers'>mixed providers</span>":"";
-    html+="<div class='sboard-block'><div class='bl'><i class='ti ti-database'></i> Data Sources</div>"+
-      "<div class='sboard-risk'>Price: "+advEsc(advSrcName(ds.price))+
-      (barParts.length?" &nbsp;|&nbsp; Bars: "+advEsc(barParts.join(", ")):"")+" "+mixTag+"</div>"+
-      (ds.note?"<div class='sboard-risk' style='margin-top:4px;opacity:.85'><i class='ti ti-info-circle' style='vertical-align:-1px'></i> "+advEsc(ds.note)+"</div>":"")+
+  var uTag = ds.universe_consistent
+    ? "<span class='sboard-ctx-tag' style='color:var(--green)' title='Price tick and historical bars are in the same spot universe'>Spot Aligned</span>"
+    : (ds.mixed ? "<span class='sboard-ctx-tag' style='color:var(--gold)' title='Live price is spot while historical bars derive from COMEX futures'>Mixed Universe</span>" : "");
+  html+="<div class='sboard-block'><div class='bl'><i class='ti ti-database'></i> Data Universe & Sources</div>"+
+    "<div class='sboard-risk'>Price: "+advEsc(advSrcName(ds.price))+" ("+advEsc(ds.price_type||"spot")+")"+
+    (barParts.length?" &nbsp;|&nbsp; Bars: "+advEsc(barParts.join(", "))+" ("+advEsc(ds.bars_type||"spot")+")":"")+" "+uTag+"</div>"+
+    (ds.note?"<div class='sboard-risk' style='margin-top:4px;opacity:.85'><i class='ti ti-info-circle' style='vertical-align:-1px'></i> "+advEsc(ds.note)+"</div>":"")+
+    "</div>";
+
+  // ── Session-Aware Relative Volume (RVOL) ─────────────────────────────────
+  var srv=d.session_rvol;
+  if(srv){
+    var rvolVal = (srv.sample_sufficient && srv.rvol!=null) ? srv.rvol+"x" : "N/A";
+    var rvolCls = (srv.rvol!=null && srv.rvol>=1.3) ? "pos" : (srv.rvol!=null && srv.rvol<=0.6) ? "neg" : "neu";
+    var rvolInterp = srv.interpretation || "--";
+    var sampStatus = srv.sample_sufficient ? "Sufficient ("+srv.sample_count+" bars)" : "Insufficient sample ("+srv.sample_count+"/5 bars)";
+    html+="<div class='sboard-block'><div class='bl'><i class='ti ti-chart-bar'></i> Session RVOL ("+advEsc(srv.session||"Session")+")</div>"+
+      "<div class='sboard-risk'>RVOL: <b class='"+rvolCls+"'>"+advEsc(rvolVal)+"</b> &nbsp;·&nbsp; "+advEsc(rvolInterp)+"</div>"+
+      "<div class='sboard-risk' style='margin-top:2px;font-size:7.5px;opacity:.75'>Baseline: Historical "+advEsc(srv.session||"")+" session &nbsp;·&nbsp; Sample: "+advEsc(sampStatus)+"</div>"+
       "</div>";
   }
 

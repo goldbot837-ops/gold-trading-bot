@@ -147,42 +147,51 @@ def _ev_bollinger(snap, w=None):
 
 
 def _ev_volume(snap, w=None):
-    """Volume confirmation (1H) — above-average volume on a directional move.
-
-    Evidence only fires when volume is clearly above average (ratio >= 1.3)
-    AND the latest bar moved in that direction; a high-volume inside bar is
-    not directional confirmation.
+    """Volume confirmation (1H) — uses session-aware RVOL when sufficient sample,
+    falling back to 20-bar rolling ratio. Requires directional bar move.
     """
     w = _W if w is None else w
     v = ((snap.get("volume") or {}).get("1h")) or {}
-    ratio, change = v.get("ratio"), v.get("change_pct")
-    if not isinstance(ratio, (int, float)) or not isinstance(change, (int, float)):
+    change = v.get("change_pct")
+    if not isinstance(change, (int, float)):
+        return None
+
+    sess = v.get("session_rvol") or {}
+    if sess.get("sample_sufficient") and isinstance(sess.get("rvol"), (int, float)):
+        ratio = sess["rvol"]
+        session_label = sess.get("session", "session")
+        baseline_desc = f"{session_label} session baseline"
+    else:
+        ratio = v.get("ratio")
+        baseline_desc = "rolling avg"
+
+    if not isinstance(ratio, (int, float)):
         return None
     if ratio < _VOLUME_CONFIRM_RATIO:
         return None
     if change > 0:
         return _ev("Volume confirm (1H)", "buy", w["volume"],
-                   f"volume {ratio}x avg on an up move (+{change}%)")
+                   f"volume {ratio}x {baseline_desc} on an up move (+{change}%)")
     if change < 0:
         return _ev("Volume confirm (1H)", "sell", w["volume"],
-                   f"volume {ratio}x avg on a down move ({change}%)")
+                   f"volume {ratio}x {baseline_desc} on a down move ({change}%)")
     return None
 
 
-def _ev_vwap(snap, w=None):
+def _ev_vwap(snap, w=None, price=None):
     """VWAP position (1H) — price above VWAP is an intraday bullish bias,
     below is bearish. Only meaningful intraday, so this reads the 1H slot."""
     w = _W if w is None else w
     vw = ((snap.get("vwap") or {}).get("1h"))
-    price = snap.get("live_price")
-    if not isinstance(vw, (int, float)) or not isinstance(price, (int, float)):
+    p = price if price is not None else (snap.get("bar_close") if snap.get("bar_close") is not None else snap.get("live_price"))
+    if not isinstance(vw, (int, float)) or not isinstance(p, (int, float)):
         return None
-    if price > vw:
+    if p > vw:
         return _ev("VWAP (1H)", "buy", w["vwap"],
-                   f"price {price} above VWAP {vw}")
-    if price < vw:
+                   f"price {p} above VWAP {vw}")
+    if p < vw:
         return _ev("VWAP (1H)", "sell", w["vwap"],
-                   f"price {price} below VWAP {vw}")
+                   f"price {p} below VWAP {vw}")
     return None
 
 
@@ -220,6 +229,9 @@ def _evidence(snap, price, symbol="XAU/USD"):
     s4 = (snap.get("structure") or {}).get("4h") or {}
     s1 = (snap.get("structure") or {}).get("1h") or {}
     r4, r1 = s4.get("regime"), s1.get("regime")
+    # For spatial bar levels (FVG, OB, Key levels, VWAP), reference the bar
+    # universe price when available to prevent basis offset distortion.
+    spatial_price = snap.get("bar_close") if snap.get("bar_close") is not None else price
 
     # ── 4H SMC structure ────────────────────────────────────────────────────
     if r4 in ("bullish", "bearish"):
@@ -264,12 +276,12 @@ def _evidence(snap, price, symbol="XAU/USD"):
     for iv, wiv in (("4h", w["fvg_4h"]), ("1h", w["fvg_1h"])):
         for z in (snap.get("fvg") or {}).get(iv, []):
             if z.get("side") == "bullish" and isinstance(z.get("top"), (int, float)):
-                if z["top"] < price:
+                if z["top"] < spatial_price:
                     ev.append(_ev(f"FVG retracement ({iv.upper()})", "buy", wiv,
                                   f"price above bullish FVG {z['bottom']}-{z['top']}"))
                     break
             if z.get("side") == "bearish" and isinstance(z.get("bottom"), (int, float)):
-                if z["bottom"] > price:
+                if z["bottom"] > spatial_price:
                     ev.append(_ev(f"FVG retracement ({iv.upper()})", "sell", wiv,
                                   f"price below bearish FVG {z['bottom']}-{z['top']}"))
                     break
@@ -278,12 +290,12 @@ def _evidence(snap, price, symbol="XAU/USD"):
     for iv, wiv in (("4h", w["ob_4h"]), ("1h", w["ob_1h"])):
         obs = ((snap.get("order_blocks") or {}).get(iv) or {})
         for z in (obs.get("bullish") or []):
-            if isinstance(z.get("top"), (int, float)) and z["top"] < price:
+            if isinstance(z.get("top"), (int, float)) and z["top"] < spatial_price:
                 ev.append(_ev(f"Order block ({iv.upper()})", "buy", wiv,
                               f"bullish OB {z['bottom']}-{z['top']} below price"))
                 break
         for z in (obs.get("bearish") or []):
-            if isinstance(z.get("bottom"), (int, float)) and z["bottom"] > price:
+            if isinstance(z.get("bottom"), (int, float)) and z["bottom"] > spatial_price:
                 ev.append(_ev(f"Order block ({iv.upper()})", "sell", wiv,
                               f"bearish OB {z['bottom']}-{z['top']} above price"))
                 break
@@ -291,13 +303,13 @@ def _evidence(snap, price, symbol="XAU/USD"):
     # ── Key-level proximity (0.3 % of price) ────────────────────────────────
     lvls = [lv["price"] for lv in (snap.get("key_levels") or [])]
     if lvls:
-        above = [lv for lv in lvls if lv > price]
-        below = [lv for lv in lvls if lv < price]
+        above = [lv for lv in lvls if lv > spatial_price]
+        below = [lv for lv in lvls if lv < spatial_price]
         near_a = min(above) if above else None
         near_b = max(below) if below else None
         if near_a is not None and near_b is not None:
-            dist_a, dist_b = near_a - price, price - near_b
-            threshold = price * 0.003
+            dist_a, dist_b = near_a - spatial_price, spatial_price - near_b
+            threshold = spatial_price * 0.003
             if dist_a < threshold or dist_b < threshold:
                 if dist_b <= dist_a:
                     ev.append(_ev("Key level support", "buy", w["key"],
@@ -322,7 +334,7 @@ def _evidence(snap, price, symbol="XAU/USD"):
         ev.append(v)
 
     # ── VWAP position (1H) ───────────────────────────────────────────────────
-    vw = _ev_vwap(snap, w=w)
+    vw = _ev_vwap(snap, w=w, price=spatial_price)
     if vw is not None:
         ev.append(vw)
 

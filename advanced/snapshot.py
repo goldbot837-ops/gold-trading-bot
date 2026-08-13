@@ -120,15 +120,18 @@ def build_indicator_snapshot(frames, quote=None, *, live_price=None,
             "squeeze": bool(squeeze),
         }
 
-        # ── Volume ratio (confirmation) ───────────────────────────────────
+        # ── Volume ratio & Session RVOL ───────────────────────────────────
         vol_cur, vol_avg, vol_r = ind.volume_ratio(h1)
+        sess_rvol = ind.session_rvol(h1, min_samples=5)
         change_pct = None
         if len(h1) >= 2:
             c_last, c_prev = float(h1["Close"].iloc[-1]), float(h1["Close"].iloc[-2])
             change_pct = round((c_last - c_prev) / c_prev * 100, 3) if c_prev else None
+        snap["bar_close"] = round(float(closes.iloc[-1]), decimals)
         snap["volume"]["1h"] = {
             "current": vol_cur, "average_20": vol_avg, "ratio": vol_r,
             "change_pct": change_pct,
+            "session_rvol": sess_rvol,
         }
 
         # ── VWAP (intraday fair-value anchor) ─────────────────────────────

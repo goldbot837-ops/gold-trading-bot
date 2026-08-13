@@ -149,13 +149,14 @@ def _why_signal(side, evidence, rr_ok, levels_dict):
 def _data_status(snap, quote):
     """Determine the price data status for the board display."""
     src = snap.get("sources", {})
-    if quote and quote.get("source") == "gold-api.com":
+    q_src = str((quote or {}).get("source") or "").lower()
+    if "gold-api" in q_src:
         return {"label": "LIVE", "detail": "gold-api.com (real-time tick)",
                 "ok": True}
-    if quote and quote.get("source") == "yfinance fast":
+    if "yfinance fast" in q_src or q_src == "yfinance":
         return {"label": "LIVE", "detail": "yfinance fast-quote (live tick)",
                 "ok": True}
-    if any(s == "twelvedata" for s in src.values()):
+    if "twelve" in q_src or any("twelve" in str(s).lower() for s in src.values()):
         return {"label": "REALTIME", "detail": "Twelve Data (1-5 min delay)",
                 "ok": True}
     if any(str(s).startswith("yfinance") for s in src.values()):
@@ -180,25 +181,56 @@ def _data_sources(snap, quote):
     def _prov(s):
         if not s:
             return None
-        return "yfinance" if s == "yfinance fast" else s
+        s_str = str(s).lower()
+        if "twelve data" in s_str:
+            return "twelve data"
+        if "yfinance" in s_str:
+            return "yfinance"
+        if "gold-api" in s_str:
+            return "gold-api.com"
+        return s_str.split("(")[0].strip()
 
     bar_srcs = {s for s in (src.get("4h"), src.get("1h")) if s}
     bar_provs = {_prov(s) for s in bar_srcs}
     price_prov = _prov(price_src)
     mixed = bool(price_prov and bar_provs and price_prov not in bar_provs)
 
-    # Surface the futures-vs-spot discrepancy so the UI is honest about it.
+    # Detect price vs bar universe
+    is_futures_bars = any("COMEX futures" in str(s) for s in bar_srcs)
+    is_spot_price = bool(price_src and ("gold-api" in str(price_src) or "spot" in str(price_src)))
+
     fut_tickers = sorted({s.split("(")[1].split(",")[0].strip()
                           for s in bar_srcs if "COMEX futures" in s and "(" in s})
-    note = (f"Historical bars from COMEX futures ({', '.join(fut_tickers)}); "
-            "live tick is spot. The futures-spot basis can vary.") if fut_tickers else None
 
-    result = {"price": price_src, "4h": src.get("4h"), "1h": src.get("1h"),
-              "mixed": mixed}
+    price_type = "spot" if (is_spot_price or not is_futures_bars) else "futures"
+    bars_type = "futures" if is_futures_bars else "spot"
+    universe_consistent = (price_type == bars_type == "spot") or (price_type == bars_type == "futures" and not mixed)
+    basis_status = "aligned" if universe_consistent else "mixed_basis"
+
+    note = None
+    if is_futures_bars and is_spot_price:
+        note = (f"Historical bars from COMEX futures ({', '.join(fut_tickers) if fut_tickers else 'GC=F'}); "
+                "live tick is spot. The futures-spot basis can vary.")
+    elif not universe_consistent and mixed:
+        note = (f"Price source ({price_src}) and bar sources ({', '.join(sorted(bar_provs))}) "
+                "come from different providers.")
+
+    price_st = _data_status(snap, quote)
+    freshness = "fresh" if price_st.get("ok") else "stale"
+
+    result = {
+        "price": price_src,
+        "4h": src.get("4h"),
+        "1h": src.get("1h"),
+        "mixed": mixed,
+        "price_type": price_type,
+        "bars_type": bars_type,
+        "universe_consistent": universe_consistent,
+        "basis_status": basis_status,
+        "freshness": freshness,
+    }
     if note:
         result["note"] = note
-        result["price_type"] = "spot"
-        result["bars_type"] = "futures"
     return result
 
 
@@ -381,6 +413,7 @@ def compute_board(snap, *, instrument="XAU/USD", quote=None,
         "warnings": warnings,
         "sources": snap.get("sources") or {},
         "data_sources": _data_sources(snap, quote),
+        "session_rvol": ((snap.get("volume") or {}).get("1h") or {}).get("session_rvol"),
         "verdict": "TRADE" if tradeable else "WAIT",
         "wait_reason": wait_reason,
     }
@@ -428,6 +461,7 @@ def _neutral_board(reason, snap, instrument, quote, decimals=2):
         "warnings": [],
         "sources": snap.get("sources") or {},
         "data_sources": _data_sources(snap, quote),
+        "session_rvol": None,
         "verdict": "WAIT",
         "wait_reason": reason,
     }
@@ -447,6 +481,10 @@ def board_for_prompt(board):
     ]
     if (board.get("data_sources") or {}).get("note"):
         lines.append(f"data note: {board['data_sources']['note']}")
+    if board.get("session_rvol"):
+        srv = board["session_rvol"]
+        if srv.get("sample_sufficient") and srv.get("rvol") is not None:
+            lines.append(f"session RVOL ({srv.get('session')}): {srv.get('rvol')}x ({srv.get('interpretation')})")
     if board.get("entry_zone"):
         ez = board["entry_zone"]
         lines.append(f"entry {ez['low']}-{ez['high']} ({board.get('entry_kind')})")

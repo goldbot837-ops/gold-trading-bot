@@ -315,3 +315,143 @@ def test_conflicting_market_scoring_consistency():
                                "stop_loss": 3340, "target_1": 3370}, snap_with_macd)
     assert scorer_res["ok"] is False
     assert any("CONFLICTS" in c["detail"] for c in scorer_res["checks"])
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+#  Phase 1 Intelligence: Spot vs Futures Universe & Session-Aware RVOL Tests
+# ═════════════════════════════════════════════════════════════════════════════
+
+def test_spot_bars_spot_price_universe_consistent():
+    """When both price tick and bars come from spot feeds, universe is consistent."""
+    snap = {
+        "live_price": 2400.0,
+        "sources": {"4h": "Twelve Data (XAU/USD)", "1h": "Twelve Data (XAU/USD)"},
+        "structure": {"4h": {"regime": "bullish"}, "1h": {"regime": "bullish"}},
+        "volume": {"1h": {
+            "session_rvol": {
+                "rvol": 1.4, "session": "LONDON", "sample_count": 10,
+                "sample_sufficient": True, "baseline_type": "session_historical",
+                "interpretation": "Above-average LONDON volume (1.4x baseline)"
+            }
+        }}
+    }
+    quote = {"price": 2400.0, "source": "Twelve Data", "time": "2026-08-13T10:00:00Z"}
+    board = compute_board(snap, quote=quote)
+    ds = board["data_sources"]
+    assert ds["price_type"] == "spot"
+    assert ds["bars_type"] == "spot"
+    assert ds["universe_consistent"] is True
+    assert ds["basis_status"] == "aligned"
+    assert ds["freshness"] == "fresh"
+
+
+def test_futures_bars_spot_price_mixed_universe():
+    """When price tick is spot and bars are COMEX futures, mixed universe is surfaced."""
+    snap = {
+        "live_price": 2400.0,
+        "sources": {"4h": "yfinance COMEX futures (GC=F, 1h)", "1h": "yfinance COMEX futures (GC=F, 1h)"},
+        "structure": {"4h": {"regime": "bullish"}, "1h": {"regime": "bullish"}},
+    }
+    quote = {"price": 2400.0, "source": "gold-api.com", "time": "2026-08-13T10:00:00Z"}
+    board = compute_board(snap, quote=quote)
+    ds = board["data_sources"]
+    assert ds["price_type"] == "spot"
+    assert ds["bars_type"] == "futures"
+    assert ds["universe_consistent"] is False
+    assert ds["basis_status"] == "mixed_basis"
+    assert ds["mixed"] is True
+    assert "COMEX futures" in ds["note"]
+
+
+def test_spatial_comparison_uses_bar_universe_under_mixed_basis():
+    """Spatial evidence (FVG, OB, VWAP) evaluates against bar_close in bar space,
+    avoiding false trigger/failure from spot price vs futures levels."""
+    snap = {
+        "live_price": 4407.0,  # Spot price
+        "bar_close": 4468.0,   # Futures bar close
+        "sources": {"4h": "yfinance COMEX futures (GC=F, 1h)", "1h": "yfinance COMEX futures (GC=F, 1h)"},
+        "structure": {"4h": {"regime": "bullish"}, "1h": {"regime": "bullish"}},
+        "fvg": {
+            "1h": [{"side": "bullish", "top": 4440.0, "bottom": 4430.0}],
+            "4h": []
+        },
+        "vwap": {"1h": 4450.0},
+        "order_blocks": {"4h": {"bullish": [], "bearish": []}, "1h": {"bullish": [], "bearish": []}},
+        "key_levels": [],
+    }
+    quote = {"price": 4407.0, "source": "gold-api.com"}
+    board = compute_board(snap, quote=quote)
+    ev_names = [e["name"] for e in board["evidence"]]
+    # Bar close 4468 is above bullish FVG (4430-4440) and above VWAP 4450 -> spatial evidence passes
+    assert "FVG retracement (1H)" in ev_names
+    assert "VWAP (1H)" in ev_names
+
+
+def test_session_rvol_confirmation_in_evidence():
+    """High session RVOL (>1.3x) with positive price move gives volume confirmation vote."""
+    snap = {
+        "live_price": 2400.0,
+        "sources": {"4h": "Twelve Data", "1h": "Twelve Data"},
+        "structure": {"4h": {"regime": "bullish"}, "1h": {"regime": "bullish"}},
+        "volume": {
+            "1h": {
+                "change_pct": 0.45,
+                "session_rvol": {
+                    "rvol": 1.65, "session": "ASIAN", "sample_count": 15,
+                    "sample_sufficient": True, "baseline_type": "session_historical",
+                    "interpretation": "Above-average ASIAN volume (1.65x baseline)"
+                }
+            }
+        }
+    }
+    board = compute_board(snap)
+    vol_ev = [e for e in board["evidence"] if "Volume confirm" in e["name"]]
+    assert len(vol_ev) == 1
+    assert vol_ev[0]["side"] == "buy"
+    assert "1.65x ASIAN session baseline" in vol_ev[0]["detail"]
+
+
+def test_session_rvol_insufficient_sample_no_fabricated_evidence():
+    """When sample is insufficient, volume evidence does not vote and session_rvol reports insufficient."""
+    snap = {
+        "live_price": 2400.0,
+        "sources": {"4h": "Twelve Data", "1h": "Twelve Data"},
+        "structure": {"4h": {"regime": "bullish"}, "1h": {"regime": "bullish"}},
+        "volume": {
+            "1h": {
+                "change_pct": 0.45,
+                "ratio": 1.0,
+                "session_rvol": {
+                    "rvol": None, "session": "ASIAN", "sample_count": 2,
+                    "sample_sufficient": False, "baseline_type": "session_historical",
+                    "interpretation": "Insufficient ASIAN sample (2/5 bars)"
+                }
+            }
+        }
+    }
+    board = compute_board(snap)
+    assert board["session_rvol"]["sample_sufficient"] is False
+    vol_ev = [e for e in board["evidence"] if "Volume confirm" in e["name"]]
+    assert len(vol_ev) == 0
+
+
+def test_low_rvol_does_not_create_opposing_vote():
+    """Low volume (0.4x) on an up-move should NOT cast a SELL vote."""
+    snap = {
+        "live_price": 2400.0,
+        "sources": {"4h": "Twelve Data", "1h": "Twelve Data"},
+        "structure": {"4h": {"regime": "bullish"}, "1h": {"regime": "bullish"}},
+        "volume": {
+            "1h": {
+                "change_pct": 0.45,
+                "session_rvol": {
+                    "rvol": 0.4, "session": "LONDON", "sample_count": 12,
+                    "sample_sufficient": True, "baseline_type": "session_historical",
+                    "interpretation": "Light LONDON volume (0.4x baseline)"
+                }
+            }
+        }
+    }
+    board = compute_board(snap)
+    vol_ev = [e for e in board["evidence"] if "Volume confirm" in e["name"]]
+    assert len(vol_ev) == 0  # No vote, definitely not an opposing SELL vote

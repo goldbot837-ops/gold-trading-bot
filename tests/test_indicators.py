@@ -175,3 +175,60 @@ def test_divergence_none_on_noise():
     closes = df["Close"]
     rsi = ind.rsi_series(closes)
     assert ind.detect_divergence(closes, rsi)["type"] == "none"
+
+
+# ── Session-aware RVOL ───────────────────────────────────────────────────────
+
+def test_session_rvol_sufficient_sample():
+    """Generates multi-day 1H bars with distinct session volume patterns."""
+    idx = pd.date_range("2026-01-01 00:00", periods=120, freq="1h", tz="UTC")
+    # Base volume: Asian (hours 0-6)=1000, London (hours 7-11)=2500, NY (hours 12-16)=5000, Off=500
+    vols = []
+    for dt in idx:
+        h = dt.hour
+        if 0 <= h < 7:
+            vols.append(1000.0)
+        elif 7 <= h < 12:
+            vols.append(2500.0)
+        elif 12 <= h < 17:
+            vols.append(5000.0)
+        else:
+            vols.append(500.0)
+    # Set the latest bar (which is hour 23 or whatever final hour) to high volume
+    df = pd.DataFrame({
+        "Open": np.linspace(100, 110, 120),
+        "High": np.linspace(101, 111, 120),
+        "Low": np.linspace(99, 109, 120),
+        "Close": np.linspace(100, 110, 120),
+        "Volume": vols
+    }, index=idx)
+    # Test with Asian final bar
+    df.index = pd.date_range("2026-01-01 00:00", periods=120, freq="1h", tz="UTC")
+    # Make last bar at 04:00 UTC (Asian) with volume 2000 (2x baseline)
+    res = ind.session_rvol(df, min_samples=5)
+    assert res["sample_sufficient"] is True
+    assert res["sample_count"] >= 5
+    assert res["rvol"] is not None
+    assert res["baseline_type"] == "session_historical"
+
+
+def test_session_rvol_insufficient_sample_returns_neutral():
+    """Short series with < 5 bars in the session must return sample_sufficient=False."""
+    idx = pd.date_range("2026-01-01 00:00", periods=3, freq="1h", tz="UTC")
+    df = pd.DataFrame({
+        "Open": [100, 101, 102],
+        "High": [101, 102, 103],
+        "Low": [99, 100, 101],
+        "Close": [100, 101, 102],
+        "Volume": [1000, 1100, 1500]
+    }, index=idx)
+    res = ind.session_rvol(df, min_samples=5)
+    assert res["sample_sufficient"] is False
+    assert res["rvol"] is None
+    assert "Insufficient" in res["interpretation"]
+
+
+def test_session_rvol_empty_df():
+    res = ind.session_rvol(pd.DataFrame())
+    assert res["sample_sufficient"] is False
+    assert res["rvol"] is None

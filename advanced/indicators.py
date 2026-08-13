@@ -368,6 +368,105 @@ def volume_ratio(df, period=20):
     return current, avg_val, round(ratio, 2)
 
 
+def session_rvol(df, min_samples=5):
+    """Session-aware Relative Volume (RVOL).
+
+    Compares the latest bar's volume against historical volume for the SAME
+    session (ASIAN / LONDON / NEW_YORK / OFF), using only historical bars strictly
+    prior to the current bar to prevent look-ahead bias.
+
+    Returns dict with:
+        current_vol: float
+        session_avg_vol: float | None
+        rvol: float | None
+        session: str
+        sample_count: int
+        sample_sufficient: bool (sample_count >= min_samples)
+        baseline_type: str ("session_historical")
+        interpretation: str
+    """
+    if df is None or df.empty:
+        return {
+            "current_vol": 0.0,
+            "session_avg_vol": None,
+            "rvol": None,
+            "session": "OFF",
+            "sample_count": 0,
+            "sample_sufficient": False,
+            "baseline_type": "session_historical",
+            "interpretation": "Insufficient data",
+        }
+
+    vol_series = df["Volume"].astype(float)
+    current_vol = float(vol_series.iloc[-1]) if len(vol_series) else 0.0
+
+    idx = df.index
+    utc_idx = idx.tz_convert("UTC") if getattr(idx, "tz", None) else idx.tz_localize("UTC")
+    cur_hour = utc_idx[-1].hour if len(utc_idx) else datetime.now(timezone.utc).hour
+
+    cur_session = "OFF"
+    for name, (lo, hi) in SESSIONS.items():
+        if lo <= cur_hour < hi:
+            cur_session = name
+            break
+
+    if len(df) <= 1:
+        return {
+            "current_vol": current_vol,
+            "session_avg_vol": None,
+            "rvol": None,
+            "session": cur_session,
+            "sample_count": 0,
+            "sample_sufficient": False,
+            "baseline_type": "session_historical",
+            "interpretation": "Insufficient session history (< 1 bar)",
+        }
+
+    hist_hours = utc_idx[:-1].hour
+    lo, hi = SESSIONS.get(cur_session, (0, 24))
+    mask = (hist_hours >= lo) & (hist_hours < hi)
+    hist_session_vols = vol_series.iloc[:-1][mask]
+
+    sample_count = int(len(hist_session_vols))
+    if sample_count < min_samples:
+        return {
+            "current_vol": current_vol,
+            "session_avg_vol": None,
+            "rvol": None,
+            "session": cur_session,
+            "sample_count": sample_count,
+            "sample_sufficient": False,
+            "baseline_type": "session_historical",
+            "interpretation": f"Insufficient {cur_session} sample ({sample_count}/{min_samples} bars)",
+        }
+
+    session_avg = float(hist_session_vols.mean())
+    if session_avg <= 0:
+        rvol = 1.0
+    else:
+        rvol = round(current_vol / session_avg, 2)
+
+    if rvol >= 2.0:
+        interp = f"Heavy {cur_session} volume ({rvol}x baseline)"
+    elif rvol >= 1.3:
+        interp = f"Above-average {cur_session} volume ({rvol}x baseline)"
+    elif rvol <= 0.6:
+        interp = f"Light {cur_session} volume ({rvol}x baseline)"
+    else:
+        interp = f"Normal {cur_session} volume ({rvol}x baseline)"
+
+    return {
+        "current_vol": current_vol,
+        "session_avg_vol": round(session_avg, 1),
+        "rvol": rvol,
+        "session": cur_session,
+        "sample_count": sample_count,
+        "sample_sufficient": True,
+        "baseline_type": "session_historical",
+        "interpretation": interp,
+    }
+
+
 def detect_divergence(closes, indicator, lookback=20):
     """Bullish / bearish divergence between price and an indicator.
 
