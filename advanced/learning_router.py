@@ -55,14 +55,17 @@ def submit_learning_candidate(proposed_rule: str, category: str, sample_size: in
     # Evaluate gate condition
     if sample_size < MIN_SAMPLE_SIZE_GATE:
         state = "VALIDATING"
-        reason = f"Sample size ({sample_size}) below required gate floor ({MIN_SAMPLE_SIZE_GATE} trades). Kept in VALIDATING state."
+        stage = "SHADOW" if sample_size >= 10 else "OBSERVE"
+        reason = f"Sample size ({sample_size}) below required gate floor ({MIN_SAMPLE_SIZE_GATE} trades). Kept in VALIDATING ({stage}) state."
         is_active = False
     elif win_rate_pct < MIN_WINRATE_EDGE_PCT:
         state = "REJECTED"
-        reason = f"Win rate ({win_rate_pct:.1f}%) below minimum required edge ({MIN_WINRATE_EDGE_PCT}%)."
+        stage = "REJECTED"
+        reason = f"Win rate ({win_rate_pct:.1f}%) below minimum edge floor ({MIN_WINRATE_EDGE_PCT}%)."
         is_active = False
     else:
         state = "ACTIVE"
+        stage = "ACTIVE"
         reason = f"Statistically validated with sample size {sample_size} >= {MIN_SAMPLE_SIZE_GATE} and win rate {win_rate_pct:.1f}% >= {MIN_WINRATE_EDGE_PCT}%."
         is_active = True
 
@@ -73,6 +76,7 @@ def submit_learning_candidate(proposed_rule: str, category: str, sample_size: in
         "sample_size": sample_size,
         "win_rate_pct": win_rate_pct,
         "state": state,
+        "stage": stage,
         "reason": reason,
         "is_active": is_active,
         "submitted_at": now_str,

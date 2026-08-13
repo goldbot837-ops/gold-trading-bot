@@ -11,6 +11,7 @@ Supported Staged Modes:
 
 import os
 import logging
+import time
 from datetime import datetime, timezone
 from typing import Dict, Any, Tuple, Optional
 
@@ -102,7 +103,18 @@ def evaluate_execution_eligibility(
     if data_int.get("universe_consistent") is False and contract.source != "unified":
         return False, "MIXED_UNIVERSE_RISK", "Spot vs futures data universe inconsistency detected", {}
 
-    # 12. Signal Expiry
+    # 12. Signal Expiry & Staleness Guard
+    max_age = int(os.environ.get("ADV_MAX_SIGNAL_AGE_SECONDS", "60"))
+    try:
+        sig_ts = datetime.fromisoformat(contract.timestamp)
+        if sig_ts.tzinfo is None:
+            sig_ts = sig_ts.replace(tzinfo=timezone.utc)
+        age_sec = (datetime.now(timezone.utc) - sig_ts).total_seconds()
+        if age_sec > max_age:
+            return False, "STALE_SIGNAL", f"Signal age ({age_sec:.1f}s) exceeds maximum allowed age ({max_age}s)", {"signal_age_sec": age_sec}
+    except Exception:
+        pass
+
     if contract.expiration_ist:
         try:
             exp_dt = datetime.fromisoformat(contract.expiration_ist)
@@ -193,13 +205,21 @@ def dispatch_execution(
     exec_mode = details.get("exec_mode", "PAPER")
     lots = details.get("lots", 0.1)
     entry = contract.entry_low or contract.entry_high
+    trace_id = contract.signal_trace_id or f"sig_trc_{contract.idempotency_key[:12]}"
+    t_start = time.time()
+
+    from .lifecycle import (
+        transition_lifecycle_state,
+        STATE_DISPATCHED, STATE_BROKER_ACK, STATE_OPEN, STATE_FAILED, STATE_REJECTED
+    )
+    transition_lifecycle_state(trace_id, STATE_DISPATCHED, reason="Dispatching to execution engine")
 
     # Dispatch to Paper Broker (`shared_state.broker`)
     try:
         from shared_state import broker
         trade_side = contract.direction  # "BUY" or "SELL"
 
-        if exec_mode == EXEC_MODE_PAPER:
+        if exec_mode in (EXEC_MODE_PAPER, "ASSISTED"):
             if hasattr(broker, "open_position"):
                 sl_pct = abs(entry - contract.stop_loss) / entry if contract.stop_loss else 0.01
                 tp_pct = abs(contract.target_1 - entry) / entry if contract.target_1 else 0.02
@@ -210,14 +230,39 @@ def dispatch_execution(
             else:
                 res = broker.short(contract.instrument, entry, contract.stop_loss, contract.target_1, lots=lots)
 
+            latency_ms = round((time.time() - t_start) * 1000, 2)
+            transition_lifecycle_state(trace_id, STATE_BROKER_ACK, reason="Broker acknowledged order")
+            transition_lifecycle_state(trace_id, STATE_OPEN, reason="Position opened in paper broker")
+
             contract.execution_status = "DISPATCHED"
             contract.execution_reason = f"Executed {exec_mode} trade: {trade_side} {lots} lots @ {entry}"
+
+            # Execution Quality Classification
+            quality = "EXCELLENT" if latency_ms < 150 else ("ACCEPTABLE" if latency_ms < 500 else "DEGRADED")
+
+            # Save Trace Record
+            try:
+                save_memory(f"trc_exec_{trace_id}", {
+                    "signal_trace_id": trace_id,
+                    "signal_id": contract.signal_id,
+                    "instrument": contract.instrument,
+                    "direction": trade_side,
+                    "entry": entry,
+                    "lots": lots,
+                    "exec_mode": exec_mode,
+                    "latency_ms": latency_ms,
+                    "execution_quality": quality,
+                    "dispatched_at": datetime.now(timezone.utc).isoformat()
+                })
+            except Exception as trc_err:
+                log.warning("Trace record save failed: %s", trc_err)
 
             # Save Idempotency Key
             try:
                 keys = load_memory("active_idempotency_keys", {})
                 keys[contract.idempotency_key] = {
                     "signal_id": contract.signal_id,
+                    "signal_trace_id": trace_id,
                     "dispatched_at": datetime.now(timezone.utc).isoformat(),
                     "side": trade_side,
                     "lots": lots
@@ -237,19 +282,25 @@ def dispatch_execution(
                 "stop_loss": contract.stop_loss,
                 "target_1": contract.target_1,
                 "signal_id": contract.signal_id,
+                "signal_trace_id": trace_id,
+                "latency_ms": latency_ms,
+                "execution_quality": quality,
                 "broker_response": str(res)
             }
         else:
+            transition_lifecycle_state(trace_id, STATE_REJECTED, reason="Live broker not configured")
             return {
                 "ok": False,
                 "status": "BLOCKED",
                 "code": "LIVE_BROKER_NOT_CONFIGURED",
                 "reason": "Live broker API credentials not configured in environment",
-                "signal_id": contract.signal_id
+                "signal_id": contract.signal_id,
+                "signal_trace_id": trace_id
             }
 
     except Exception as e:
         log.error("Execution dispatch exception: %s", e)
+        transition_lifecycle_state(trace_id, STATE_FAILED, reason=str(e))
         contract.execution_status = "REJECTED"
         contract.execution_reason = f"Execution exception: {e}"
         return {
@@ -257,5 +308,6 @@ def dispatch_execution(
             "status": "ERROR",
             "code": "DISPATCH_EXCEPTION",
             "reason": str(e),
-            "signal_id": contract.signal_id
+            "signal_id": contract.signal_id,
+            "signal_trace_id": trace_id
         }

@@ -9,7 +9,7 @@ RIGHT NOW?"
 No schema migration is required: lifecycle fields live inside the existing
 ``payload`` JSONB stored by journal.record_signal/database.save_adv_signal.
 """
-from datetime import datetime
+from datetime import datetime, timezone
 
 from .config import (
     WAIT_CODE_DATA_UNAVAILABLE,
@@ -121,3 +121,108 @@ def status_for(signal, now_ist=None):
     except Exception:
         return "ACTIVE"
     return "EXPIRED" if now_ist >= expires else "ACTIVE"
+
+
+# ── Phase 9 Execution Lifecycle State Machine ──────────────────────────────────
+STATE_SIGNAL_CREATED = "SIGNAL_CREATED"
+STATE_VALIDATED = "VALIDATED"
+STATE_REJECTED = "REJECTED"
+STATE_APPROVED = "APPROVED"
+STATE_DISPATCHED = "DISPATCHED"
+STATE_BROKER_ACK = "BROKER_ACK"
+STATE_OPEN = "OPEN"
+STATE_PARTIAL = "PARTIAL"
+STATE_TP1 = "TP1"
+STATE_TP2 = "TP2"
+STATE_TP3 = "TP3"
+STATE_BREAKEVEN = "BREAKEVEN"
+STATE_TRAILING = "TRAILING"
+STATE_SL = "SL"
+STATE_CLOSED = "CLOSED"
+STATE_RECONCILED = "RECONCILED"
+STATE_JOURNALED = "JOURNALED"
+STATE_FAILED = "FAILED"
+
+ALLOWED_TRANSITIONS = {
+    STATE_SIGNAL_CREATED: [STATE_VALIDATED, STATE_REJECTED, STATE_FAILED],
+    STATE_VALIDATED: [STATE_APPROVED, STATE_REJECTED, STATE_FAILED],
+    STATE_APPROVED: [STATE_DISPATCHED, STATE_REJECTED, STATE_FAILED],
+    STATE_DISPATCHED: [STATE_BROKER_ACK, STATE_FAILED, STATE_REJECTED],
+    STATE_BROKER_ACK: [STATE_OPEN, STATE_FAILED, STATE_REJECTED],
+    STATE_OPEN: [STATE_PARTIAL, STATE_TP1, STATE_TP2, STATE_TP3, STATE_BREAKEVEN, STATE_TRAILING, STATE_SL, STATE_CLOSED, STATE_FAILED],
+    STATE_PARTIAL: [STATE_TP2, STATE_TP3, STATE_BREAKEVEN, STATE_TRAILING, STATE_SL, STATE_CLOSED, STATE_FAILED],
+    STATE_TP1: [STATE_TP2, STATE_TP3, STATE_BREAKEVEN, STATE_TRAILING, STATE_SL, STATE_CLOSED, STATE_FAILED],
+    STATE_TP2: [STATE_TP3, STATE_BREAKEVEN, STATE_TRAILING, STATE_SL, STATE_CLOSED, STATE_FAILED],
+    STATE_TP3: [STATE_CLOSED, STATE_FAILED],
+    STATE_BREAKEVEN: [STATE_CLOSED, STATE_SL, STATE_FAILED],
+    STATE_TRAILING: [STATE_CLOSED, STATE_SL, STATE_FAILED],
+    STATE_SL: [STATE_CLOSED, STATE_FAILED],
+    STATE_CLOSED: [STATE_RECONCILED, STATE_JOURNALED, STATE_FAILED],
+    STATE_RECONCILED: [STATE_JOURNALED, STATE_FAILED],
+    STATE_JOURNALED: [],
+    STATE_REJECTED: [],
+    STATE_FAILED: []
+}
+
+
+def transition_lifecycle_state(
+    signal_trace_id: str,
+    new_state: str,
+    reason: str = None,
+    extra_details: dict = None
+) -> dict:
+    """Transition a signal trace ID to a new lifecycle state."""
+    if not signal_trace_id:
+        return {"ok": False, "reason": "Missing signal_trace_id"}
+
+    from database import load_memory, save_memory
+    key = f"trc_state_{signal_trace_id}"
+    record = load_memory(key, default=None)
+
+    current_state = record.get("state", STATE_SIGNAL_CREATED) if record else STATE_SIGNAL_CREATED
+
+    if current_state != new_state:
+        allowed = ALLOWED_TRANSITIONS.get(current_state, [])
+        if new_state not in allowed and new_state != STATE_FAILED and current_state != new_state:
+            err = f"Illegal transition from {current_state} to {new_state}"
+            return {"ok": False, "reason": err, "current_state": current_state}
+
+    ts_now = datetime.now(timezone.utc).isoformat()
+    history = record.get("history", []) if record else []
+    history.append({
+        "from": current_state,
+        "to": new_state,
+        "timestamp": ts_now,
+        "reason": reason
+    })
+
+    updated_record = {
+        "signal_trace_id": signal_trace_id,
+        "state": new_state,
+        "updated_at": ts_now,
+        "history": history,
+        "details": extra_details or {}
+    }
+
+    save_memory(key, updated_record)
+
+    return {
+        "ok": True,
+        "signal_trace_id": signal_trace_id,
+        "previous_state": current_state,
+        "current_state": new_state,
+        "timestamp": ts_now
+    }
+
+
+def get_lifecycle_state(signal_trace_id: str) -> dict:
+    """Retrieve current lifecycle state for a given signal_trace_id."""
+    if not signal_trace_id:
+        return {"state": STATE_SIGNAL_CREATED, "signal_trace_id": "", "history": []}
+
+    from database import load_memory
+    key = f"trc_state_{signal_trace_id}"
+    rec = load_memory(key, default=None)
+    if not rec:
+        return {"state": STATE_SIGNAL_CREATED, "signal_trace_id": signal_trace_id, "history": []}
+    return rec

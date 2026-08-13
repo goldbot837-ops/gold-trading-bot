@@ -2530,6 +2530,84 @@ def adv_events_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
+@app.route("/adv/execution-lifecycle/<signal_trace_id>", methods=["GET"])
+def adv_execution_lifecycle(signal_trace_id):
+    """Retrieve execution lifecycle state and transition history."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.lifecycle import get_lifecycle_state
+        return jsonify({"ok": True, "lifecycle": get_lifecycle_state(signal_trace_id)})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/execution-quality/<signal_trace_id>", methods=["GET"])
+def adv_execution_quality(signal_trace_id):
+    """Retrieve execution latency, slippage, and quality metrics."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from database import load_memory
+        rec = load_memory(f"trc_exec_{signal_trace_id}", default={})
+        return jsonify({"ok": True, "quality": rec})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/position/<signal_trace_id>", methods=["GET"])
+def adv_position_by_trace(signal_trace_id):
+    """Retrieve open position details by signal trace ID."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from shared_state import broker
+        positions = broker.get_open_positions() if hasattr(broker, "get_open_positions") else []
+        matched = [p for p in positions if str(p.get("id")) == str(signal_trace_id) or str(p.get("signal_trace_id")) == str(signal_trace_id)]
+        return jsonify({"ok": True, "positions": matched or positions})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/performance-attribution", methods=["GET"])
+def adv_performance_attribution():
+    """Retrieve performance attribution metrics and MAE/MFE summary."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.attribution import get_performance_attribution_summary
+        return jsonify({"ok": True, "attribution": get_performance_attribution_summary()})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/learning-shadow", methods=["GET"])
+def adv_learning_shadow():
+    """Retrieve shadow learning candidates running hypothetical tracking."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.learning_router import get_learning_router_status
+        status = get_learning_router_status()
+        shadow_rules = [r for r in status.get("candidates", []) if r.get("state") in ("SHADOW", "VALIDATING")]
+        return jsonify({"ok": True, "shadow_rules": shadow_rules})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/execution-mode", methods=["GET"])
+def adv_execution_mode():
+    """Retrieve server-authoritative execution mode configuration."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.adv_executor import get_execution_mode, is_live_execution_enabled
+        mode = get_execution_mode()
+        live_enabled = is_live_execution_enabled()
+        return jsonify({
+            "ok": True,
+            "execution_mode": mode,
+            "live_enabled": live_enabled,
+            "interlock_status": "LOCKED" if not live_enabled else "ARMED"
+        })
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
 if __name__=="__main__":
     from database import init_db
     init_db()  # ensure adv_signals/adv_lessons (and all tables) exist

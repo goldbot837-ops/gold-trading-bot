@@ -46,12 +46,15 @@ class SignalContract:
     execution_reason: Optional[str] = None
     expiration_ist: Optional[str] = None
     idempotency_key: str = ""
+    signal_trace_id: str = ""
     source: str = "unified"              # unified, advanced, classic
 
     def __post_init__(self):
         if not self.idempotency_key:
             raw_key = f"{self.instrument}:{self.direction}:{self.entry_low}:{self.stop_loss}:{self.timestamp[:10]}"
             self.idempotency_key = hashlib.sha256(raw_key.encode("utf-8")).hexdigest()[:16]
+        if not self.signal_trace_id:
+            self.signal_trace_id = f"sig_trc_{self.idempotency_key[:12]}"
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
