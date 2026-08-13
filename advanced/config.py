@@ -59,6 +59,9 @@ EVIDENCE_WEIGHTS = {
     "vwap":       5,
     "macro_dxy":   4,
     "macro_smt":   3,
+    "ict_ote":     4,
+    "ict_sweep":   4,
+    "ict_model":   3,
 }
 
 # Phase-6 regime-adaptive evidence multipliers (item 23). In a trend the SMC

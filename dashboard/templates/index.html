@@ -3712,6 +3712,27 @@ function advRenderBoard(board, signal, runInfo){
       "</div>";
   }
 
+  // ── Precision SMC & ICT Models (OTE, Sweeps, Judas, Silver Bullet) ───────
+  var ict=d.ict||{};
+  if(ict && (ict.ote || ict.sweeps || ict.session_models || ict.summary)){
+    var oteData = ict.ote||{};
+    var oteTag = oteData.current_zone==="discount" ? "<span class='sboard-ctx-tag pos'>Discount (Buy Zone)</span>" : (oteData.current_zone==="premium" ? "<span class='sboard-ctx-tag neg'>Premium (Sell Zone)</span>" : "");
+    if(oteData.in_ote) oteTag += " <span class='sboard-ctx-tag' style='color:var(--gold)'>In 62-79% OTE</span>";
+    var smcParts=[];
+    if(oteData.range_high!=null) smcParts.push("Range: "+oteData.range_low+" – "+oteData.range_high+" (Eq: "+oteData.equilibrium+")");
+    var sw = (ict.sweeps||{}).sweeps||[];
+    var swTag = sw.length ? "<span class='sboard-ctx-tag' style='color:var(--cyan)'>"+advEsc(sw[0].detail)+"</span>" : "";
+    var smod = ict.session_models||{};
+    var modParts=[];
+    if(smod.london_judas && smod.london_judas.detected) modParts.push("<span class='sboard-ctx-tag' style='color:var(--purple)'>"+advEsc(smod.london_judas.detail)+"</span>");
+    if(smod.ny_silver_bullet && smod.ny_silver_bullet.detected) modParts.push("<span class='sboard-ctx-tag' style='color:var(--purple)'>"+advEsc(smod.ny_silver_bullet.detail)+"</span>");
+
+    html+="<div class='sboard-block'><div class='bl'><i class='ti ti-layers-subtract'></i> Precision SMC & ICT Models</div>"+
+      "<div class='sboard-risk'>"+advEsc(smcParts.join(" · "))+" "+oteTag+" "+swTag+" "+modParts.join(" ")+"</div>"+
+      (ict.summary?"<div class='sboard-risk' style='margin-top:2px;font-size:7.5px;opacity:.85'>"+advEsc(ict.summary)+"</div>":"")+
+      "</div>";
+  }
+
 
   // ── Penalties ───────────────────────────────────────────────────────────
   var pens=(d.penalties||[]).filter(Boolean);

@@ -342,7 +342,60 @@ def _evidence(snap, price, symbol="XAU/USD"):
     for m_ev in _ev_macro(snap, w=w):
         ev.append(m_ev)
 
+    # ── Precision SMC / ICT evidence (OTE, Sweeps, Session Models) ───────────
+    for ict_ev in _ev_ict(snap, w=w):
+        ev.append(ict_ev)
+
     return ev
+
+
+def _ev_ict(snap, w=None):
+    """Precision SMC / ICT evidence (OTE discount/premium, liquidity sweeps, and session models)."""
+    w = _W if w is None else w
+    ict = snap.get("ict") or {}
+    ev_list = []
+
+    # 1. OTE & Dealing Range Discount / Premium
+    ote = ict.get("ote") or {}
+    if ote.get("status") == "ok":
+        zone = ote.get("current_zone")
+        in_ote = ote.get("in_ote")
+        if in_ote:
+            if zone == "discount":
+                ev_list.append(_ev("ICT Optimal Trade Entry (OTE)", "buy", w.get("ict_ote", 4),
+                                   f"Price in 62-79% Discount OTE ({ote.get('ote_low')}-{ote.get('ote_high')})"))
+            elif zone == "premium":
+                ev_list.append(_ev("ICT Optimal Trade Entry (OTE)", "sell", w.get("ict_ote", 4),
+                                   f"Price in 62-79% Premium OTE ({ote.get('ote_low')}-{ote.get('ote_high')})"))
+
+    # 2. Liquidity Sweeps
+    sweeps = (ict.get("sweeps") or {}).get("sweeps", [])
+    for sw in sweeps:
+        side = sw.get("side")
+        if side in ("bullish", "buy"):
+            ev_list.append(_ev("ICT Liquidity Sweep", "buy", w.get("ict_sweep", 4),
+                               sw.get("detail", "Liquidity sweep confirmation")))
+            break
+        elif side in ("bearish", "sell"):
+            ev_list.append(_ev("ICT Liquidity Sweep", "sell", w.get("ict_sweep", 4),
+                               sw.get("detail", "Liquidity sweep confirmation")))
+            break
+
+    # 3. Session Models (London Judas / NY Silver Bullet)
+    models = ict.get("session_models") or {}
+    judas = models.get("london_judas") or {}
+    if judas.get("detected") and judas.get("bias") in ("bullish", "bearish", "buy", "sell"):
+        side = "buy" if judas["bias"] in ("bullish", "buy") else "sell"
+        ev_list.append(_ev("London Judas Swing Model", side, w.get("ict_model", 3),
+                           judas.get("detail", "London Judas Swing")))
+
+    sb = models.get("ny_silver_bullet") or {}
+    if sb.get("detected") and sb.get("bias") in ("bullish", "bearish", "buy", "sell"):
+        side = "buy" if sb["bias"] in ("bullish", "buy") else "sell"
+        ev_list.append(_ev("NY Silver Bullet Model", side, w.get("ict_model", 3),
+                           sb.get("detail", "NY Silver Bullet")))
+
+    return ev_list
 
 
 def _ev_macro(snap, w=None):

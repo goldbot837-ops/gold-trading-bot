@@ -192,6 +192,17 @@ def build_indicator_snapshot(frames, quote=None, *, live_price=None,
         log.debug("Macro fetch error: %s", e)
         snap["macro"] = {"status": "unavailable", "summary": "Macro data unavailable"}
 
+    # ── Precision SMC & ICT Context (OTE, Sweeps, Session Models) ────────
+    try:
+        from advanced.ict import analyze_ict_precision
+        h1_regime = (snap["structure"]["1h"] or {}).get("regime", "bullish")
+        atr_1h = (snap.get("atr") or {}).get("1h")
+        snap["ict"] = analyze_ict_precision(h1, session_range=snap.get("session_range"),
+                                            atr=atr_1h, regime=h1_regime, decimals=decimals)
+    except Exception as e:
+        log.debug("ICT precision analysis error: %s", e)
+        snap["ict"] = {"status": "unavailable", "summary": "ICT data unavailable"}
+
     return snap
 
 
@@ -214,6 +225,9 @@ def _compact_for_prompt(snap):
 
     if snap.get("macro") and snap["macro"].get("summary"):
         lines.append(f"macro / intermarket: {snap['macro']['summary']}")
+
+    if snap.get("ict") and snap["ict"].get("summary"):
+        lines.append(f"precision SMC / ICT: {snap['ict']['summary']}")
 
     st4 = snap["structure"]["4h"]
     st1 = snap["structure"]["1h"]
