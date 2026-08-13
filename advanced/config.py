@@ -124,15 +124,20 @@ DEFAULT_HOLD_HORIZON_HOURS = 12
 INTRADAY_TARGET_ATR = 2.5
 
 # Machine-readable WAIT codes — first-class results, not prose, so the UI can
-# distinguish "market closed" from "news blackout" from "no confluence" without
+# distinguish "market closed" from "news blackout" from "no directional confluence" without
 # parsing text. Stored on the signal and rendered as distinguishable chips.
 WAIT_CODE_MARKET_CLOSED = "market_closed"
 WAIT_CODE_NEWS_BLACKOUT = "news_blackout"
 WAIT_CODE_SESSION_OFF   = "session_off"
-WAIT_CODE_NO_CONFLUENCE = "no_confluence"
+WAIT_CODE_NO_CONFLUENCE = "no_directional_confluence"
+WAIT_CODE_LEGACY_NO_CONFLUENCE = "no_confluence"
 WAIT_CODE_QUALITY_FELL  = "quality_fell"
 WAIT_CODE_DATA_UNAVAILABLE = "data_unavailable"
 WAIT_CODE_FUNDA_CONFLICT = "fundamental_conflict"
+
+# Statistical performance minimum sample size (journal/database.py)
+MIN_RESOLVED_SAMPLE_SIZE = 5
+
 
 # ── Fundamental confluence (confluence.py) ─────────────────────────────────────
 # Direction-neutral: the calendar carries impact + time, not a directional stance,

@@ -226,3 +226,36 @@ def test_group_win_rate_rounds():
     win, decided = journal._group_win_rate({"hit_target": 1, "hit_sl": 3})
     assert win == 25.0
     assert decided == 4
+
+
+def test_stats_sample_size_threshold_logic():
+    """Verify that get_adv_stats returns win_rate=None when sample < MIN_RESOLVED_SAMPLE_SIZE."""
+    import database
+    from unittest.mock import MagicMock
+
+    # Case 1: 3 resolved decided trades (< 5) -> sample_sufficient is False, win_rate is None
+    fake_conn = MagicMock()
+    fake_cur = MagicMock()
+    fake_cur.fetchone.return_value = [10]
+    fake_cur.fetchall.return_value = [("hit_target", 2), ("hit_sl", 1), ("waited_out", 4)]
+
+    with patch.object(database, "_pool_conn") as pool_mock:
+        pool_mock.return_value.__enter__.return_value = (fake_conn, fake_cur)
+        res = database.get_adv_stats(period="all")
+        assert res["signals"] == 10
+        assert res["resolved"] == 7  # 2 + 1 + 4
+        assert res["wins"] == 2
+        assert res["losses"] == 1
+        assert res["decided"] == 3
+        assert res["sample_sufficient"] is False
+        assert res["win_rate"] is None
+        assert res["outcomes"]["waited_out"] == 4
+
+    # Case 2: 5 resolved decided trades (>= 5) -> sample_sufficient is True, win_rate is 60.0%
+    fake_cur.fetchall.return_value = [("hit_target", 3), ("hit_sl", 2), ("waited_out", 1)]
+    with patch.object(database, "_pool_conn") as pool_mock:
+        pool_mock.return_value.__enter__.return_value = (fake_conn, fake_cur)
+        res = database.get_adv_stats(period="all")
+        assert res["decided"] == 5
+        assert res["sample_sufficient"] is True
+        assert res["win_rate"] == 60.0

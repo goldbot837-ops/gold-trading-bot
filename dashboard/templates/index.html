@@ -3373,7 +3373,7 @@ function advStrategyGroup(name){
 function advGroupConfluence(supporting, conflicting){
   var sup=supporting||[], con=conflicting||[];
   if(!sup.length&&!con.length){
-    return "<div class='sboard-risk'>No strategy confluence identified from available data.</div>";
+    return "<div class='sboard-risk'>No directional strategy confluence identified from available data.</div>";
   }
   var order=["STRUCTURE","MOMENTUM","IMBALANCE","ZONES","OTHER"];
   var html="<div class='sboard-groups'>";
@@ -3442,9 +3442,11 @@ var _ADV_WAIT_LABELS={
   market_closed:["Market Closed","br"],
   news_blackout:["News Blackout","bo"],
   session_off:["Off-Session","bc"],
-  no_confluence:["No Confluence","bc"],
+  no_directional_confluence:["No Directional Confluence","bc"],
+  no_confluence:["No Directional Confluence","bc"],
   quality_fell:["Quality Fell","bo"],
-  data_unavailable:["Data Unavailable","bc"]
+  data_unavailable:["Data Unavailable","bc"],
+  fundamental_conflict:["Event Risk / News","bo"]
 };
 function advWaitChips(codes){
   return (codes||[]).filter(Boolean).map(function(c){
@@ -3575,10 +3577,12 @@ function advRenderBoard(board, signal, runInfo){
   html+="</div></div>";
 
   // ── Hero: direction state · quality gauge · why this signal ──────────────
+  var dirConf = d.directional_confidence || (isWait ? "NONE" : "MODERATE");
+  var dirConfCls = (dirConf==="HIGH"||dirConf==="VERY HIGH")?"pos":(dirConf==="NONE"||dirConf==="LOW")?"neg":"";
   html+="<div class='sboard-hero'>";
   html+="<div style='text-align:center;flex-shrink:0'>"+
     "<span class='bdg "+col.bdg+" sboard-dir-badge'><i class='ti "+col.icon+"'></i> "+advEsc(state)+"</span>"+
-    "<div style='font-size:7.5px;color:var(--text3);letter-spacing:1px;margin-top:4px'>"+advEsc(d.quality_label||"")+"</div></div>";
+    "<div style='font-size:7.5px;color:var(--text3);letter-spacing:1px;margin-top:4px'>Setup: "+advEsc(d.quality_label||"")+" · <span class='"+dirConfCls+"'>"+advEsc(dirConf)+" Conf</span></div></div>";
   html+=advBoardGauge(q,col.hex,col.var);
   var whyParts=(d.why_signal||"").split("; ").map(function(s){return s.trim();}).filter(Boolean);
   var whyThesis=whyParts[0]||"--";
@@ -3588,8 +3592,8 @@ function advRenderBoard(board, signal, runInfo){
   if(whyEvidence.length){
     html+="<div class='sboard-why-evidence'>"+whyEvidence.map(function(s){return "<span class='sboard-why-ev-chip'>"+advEsc(s)+"</span>";}).join("")+"</div>";
   }
-  html+="<div class='why-note'>Setup quality "+q+"/100 — not a probability of winning."+
-    "<span class='sboard-why-help' title='Trade Quality is a deterministic setup score computed from live market data — NOT a win probability. It reflects how much confluence the current structure shows.'>&#8505;</span></div>";
+  html+="<div class='why-note'>Setup quality "+q+"/100 · Directional confidence: "+advEsc(dirConf)+" — not a probability of winning."+
+    "<span class='sboard-why-help' title='Trade Quality reflects deterministic setup evidence depth; Directional Confidence reflects BUY vs SELL alignment. A high setup score with low or no directional confidence correctly results in WAIT.'>&#8505;</span></div>";
   html+="</div>";
   html+="</div>";
 
@@ -3674,12 +3678,15 @@ function advRenderBoard(board, signal, runInfo){
   var barParts=[];
   if(ds["4h"]) barParts.push("4H "+advSrcName(ds["4h"]));
   if(ds["1h"]) barParts.push("1H "+advSrcName(ds["1h"]));
-  if(ds.mixed){
-    var mixTag="<span class='sboard-ctx-tag' style='color:var(--gold)' title='Live price and historical bars come from different providers'>mixed providers</span>";
+  if(ds.mixed || ds.note){
+    var mixTag=ds.mixed?"<span class='sboard-ctx-tag' style='color:var(--gold)' title='Live price and historical bars come from different providers'>mixed providers</span>":"";
     html+="<div class='sboard-block'><div class='bl'><i class='ti ti-database'></i> Data Sources</div>"+
       "<div class='sboard-risk'>Price: "+advEsc(advSrcName(ds.price))+
-      (barParts.length?" &nbsp;|&nbsp; Bars: "+advEsc(barParts.join(", ")):"")+" "+mixTag+"</div></div>";
+      (barParts.length?" &nbsp;|&nbsp; Bars: "+advEsc(barParts.join(", ")):"")+" "+mixTag+"</div>"+
+      (ds.note?"<div class='sboard-risk' style='margin-top:4px;opacity:.85'><i class='ti ti-info-circle' style='vertical-align:-1px'></i> "+advEsc(ds.note)+"</div>":"")+
+      "</div>";
   }
+
 
   // ── Penalties ───────────────────────────────────────────────────────────
   var pens=(d.penalties||[]).filter(Boolean);
@@ -3928,13 +3935,21 @@ function loadAdvStats(period,btn){
     .then(function(d){
       if(!d||d.ok===false){ el.innerHTML="<div style='font-size:9px;color:var(--text3)'>Stats unavailable.</div>"; return; }
       var s=d.stats||{};
-      var wr=s.win_rate!=null?s.win_rate:"--";
-      var wrColor=(wr!=="--"&&wr>=60)?"var(--green)":(wr!=="--"&&wr<50)?"var(--red)":"var(--gold)";
+      var wrText="--";
+      var wrSub="WIN RATE";
+      var wrColor="var(--text3)";
+      if(s.sample_sufficient && s.win_rate!=null){
+        wrText=s.win_rate+"%";
+        wrColor=s.win_rate>=60?"var(--green)":(s.win_rate<50?"var(--red)":"var(--gold)");
+      } else if((s.resolved>0) || (s.signals>0) || (s.decided>0)){
+        wrText="N/A";
+        wrSub="INSUFFICIENT SAMPLE (< "+(s.min_sample||5)+" DECIDED)";
+      }
       var html="<div style='display:flex;gap:18px;align-items:center;flex-wrap:wrap;margin-bottom:10px'>"+
-        "<div style='text-align:center'><div style='font-family:Orbitron,monospace;font-size:22px;font-weight:900;color:"+wrColor+"'>"+(wr==="--"?"--":wr+"%")+"</div>"+
-        "<div style='font-size:7.5px;color:var(--text3);letter-spacing:1px'>WIN RATE</div></div>"+
-        "<div><div class='adv-statrow'><span class='l'>Signals</span><span class='v'>"+(s.signals||0)+"</span></div>"+
-        "<div class='adv-statrow'><span class='l'>Resolved</span><span class='v'>"+(s.resolved||0)+"</span></div>"+
+        "<div style='text-align:center'><div style='font-family:Orbitron,monospace;font-size:22px;font-weight:900;color:"+wrColor+"'>"+wrText+"</div>"+
+        "<div style='font-size:7.5px;color:var(--text3);letter-spacing:1px'>"+wrSub+"</div></div>"+
+        "<div><div class='adv-statrow'><span class='l'>Total Signals</span><span class='v'>"+(s.signals||0)+"</span></div>"+
+        "<div class='adv-statrow'><span class='l'>Resolved Signals</span><span class='v'>"+(s.resolved||0)+"</span></div>"+
         "<div class='adv-statrow'><span class='l'>Wins (TP hit)</span><span class='v pos'>"+(s.wins||0)+"</span></div>"+
         "<div class='adv-statrow'><span class='l'>Losses (SL hit)</span><span class='v neg'>"+(s.losses||0)+"</span></div></div></div>";
       var oc=s.outcomes||{};

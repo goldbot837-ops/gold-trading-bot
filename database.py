@@ -436,6 +436,11 @@ def get_adv_stats(period="all"):
     win rate, which is therefore conservative and never mixed with Trade
     Quality. Returns a dict (all values 0/None when there is no data or on
     failure — never raises)."""
+    try:
+        from advanced.config import MIN_RESOLVED_SAMPLE_SIZE
+    except Exception:
+        MIN_RESOLVED_SAMPLE_SIZE = 5
+
     window = {
         "today": "NOW() - INTERVAL '24 hours'",
         "week":  "NOW() - INTERVAL '7 days'",
@@ -445,7 +450,10 @@ def get_adv_stats(period="all"):
     out = {
         "period": period or "all",
         "signals": 0, "resolved": 0,
-        "wins": 0, "losses": 0, "win_rate": None,
+        "wins": 0, "losses": 0, "decided": 0,
+        "min_sample": MIN_RESOLVED_SAMPLE_SIZE,
+        "sample_sufficient": False,
+        "win_rate": None,
         "outcomes": {},
     }
     try:
@@ -470,9 +478,14 @@ def get_adv_stats(period="all"):
     losses = int(counts.get("hit_sl", 0))
     out["wins"], out["losses"] = wins, losses
     decided = wins + losses
-    if decided > 0:
+    out["decided"] = decided
+    out["sample_sufficient"] = decided >= MIN_RESOLVED_SAMPLE_SIZE
+    if out["sample_sufficient"] and decided > 0:
         out["win_rate"] = round(100.0 * wins / decided, 1)
+    else:
+        out["win_rate"] = None
     return out
+
 
 def get_adv_lessons(limit=10):
     try:

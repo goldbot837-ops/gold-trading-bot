@@ -36,6 +36,7 @@ import math
 
 from .board_levels import MIN_RR, RR_EXTREME, _levels_for, _round
 from .config import (
+    AGREE_FLOOR as _AGREE_FLOOR,
     PEN_CONFLICT as _PEN_CONFLICT,
     PEN_ENTRY_FAR as _PEN_ENTRY_FAR,
     PEN_RR_EXTREME as _PEN_RR_EXTREME,
@@ -84,6 +85,23 @@ def _quality_label(score):
     return "Low"
 
 
+def _directional_confidence(side, agreement, quality):
+    """Directional confidence measures consensus between BUY vs SELL evidence.
+
+    Distinct from Setup Quality (which measures indicator/structure evidence depth).
+    A setup can have High Setup Quality (68/100) but Low/None Directional Confidence
+    when indicators are deep but directionally split.
+    """
+    if side is None or quality < _WEAK_FLOOR or (agreement is not None and agreement < _AGREE_FLOOR):
+        return "NONE"
+    if agreement is not None:
+        if agreement >= 0.80:
+            return "VERY HIGH" if quality >= _STRONG else "HIGH"
+        if agreement >= 0.65:
+            return "MODERATE"
+    return "LOW"
+
+
 # ═════════════════════════════════════════════════════════════════════════════
 #  Supporting / conflicting lists & risk summary
 # ═════════════════════════════════════════════════════════════════════════════
@@ -111,8 +129,8 @@ def _risk_levels(snap):
 def _why_signal(side, evidence, rr_ok, levels_dict):
     """Concise deterministic 'Why this signal?' line for a chosen side."""
     if side is None:
-        return ("No directional agreement from the evidence — strongest "
-                "defensible setup is NEUTRAL. WAIT.")
+        return ("Evidence exists across timeframes and indicators but does not provide "
+                "sufficient directional agreement — strongest defensible setup is NEUTRAL. WAIT.")
     items = []
     fav = [e for e in evidence if e["side"] == side]
     against = [e for e in evidence if e["side"] is not None and e["side"] != side]
@@ -125,6 +143,7 @@ def _why_signal(side, evidence, rr_ok, levels_dict):
     if not rr_ok and levels_dict:
         items.append("R:R below 1.3 floor — wait for a better entry or skip")
     return "; ".join(items)
+
 
 
 def _data_status(snap, quote):
@@ -178,6 +197,8 @@ def _data_sources(snap, quote):
               "mixed": mixed}
     if note:
         result["note"] = note
+        result["price_type"] = "spot"
+        result["bars_type"] = "futures"
     return result
 
 
@@ -202,11 +223,13 @@ def compute_board(snap, *, instrument="XAU/USD", quote=None,
 
     # ── Evidence & direction ────────────────────────────────────────────────
     evidence = _evidence(snap, price, symbol=symbol)
-    side, _agreement, buy, sell = _vote(evidence)
+    side, agreement, buy, sell = _vote(evidence)
 
     # ── Base quality ────────────────────────────────────────────────────────
     quality = _quality(buy, sell)
     strength, direction_label = _direction_label(side, quality)
+    dir_conf = _directional_confidence(side, agreement, quality)
+    agree_pct = round(agreement * 100, 1) if agreement else 0.0
 
     # ── Structural levels (if directional) ──────────────────────────────────
     atr = _chart_atr(snap)
@@ -252,7 +275,7 @@ def compute_board(snap, *, instrument="XAU/USD", quote=None,
     r1 = ((snap.get("structure") or {}).get("1h") or {}).get("regime")
     if side and r4 in ("bullish", "bearish") and r1 in ("bullish", "bearish"):
         mapped = {"bullish": "buy", "bearish": "sell"}
-        if mapped.get(r4) != mapped.get(r1) and mapped.get(r4) == side:
+        if mapped.get(r4) != mapped.get(r1):
             quality = max(0, quality - _PEN_CONFLICT)
             penalties.append(f"4H and 1H structure conflict ({r4} / {r1})")
 
@@ -329,6 +352,8 @@ def compute_board(snap, *, instrument="XAU/USD", quote=None,
         "current_session": snap.get("current_session"),
         "direction": side,
         "direction_state": direction_label,
+        "directional_confidence": dir_conf,
+        "directional_agreement_pct": agree_pct,
         "strength": strength,
         "trade_quality": quality,
         "quality_label": _quality_label(quality),
@@ -374,6 +399,8 @@ def _neutral_board(reason, snap, instrument, quote, decimals=2):
         "current_session": snap.get("current_session"),
         "direction": None,
         "direction_state": "NEUTRAL",
+        "directional_confidence": "NONE",
+        "directional_agreement_pct": 0.0,
         "strength": "neutral",
         "trade_quality": 0,
         "quality_label": "N/A",
@@ -414,10 +441,12 @@ def board_for_prompt(board):
     """Compact text version of the deterministic board for the LLM prompt."""
     lines = [
         f"DETERMINISTIC SIGNAL BOARD (code-enforced ground truth, {board['instrument']}):",
-        f"direction: {board['direction_state']} (quality {board['trade_quality']}/100)",
+        f"direction: {board['direction_state']} (setup quality {board['trade_quality']}/100, directional confidence {board.get('directional_confidence', 'NONE')})",
         f"price: {board['live_price']}  session: {board.get('current_session')}",
         f"timeframe: {board['timeframe']}",
     ]
+    if (board.get("data_sources") or {}).get("note"):
+        lines.append(f"data note: {board['data_sources']['note']}")
     if board.get("entry_zone"):
         ez = board["entry_zone"]
         lines.append(f"entry {ez['low']}-{ez['high']} ({board.get('entry_kind')})")

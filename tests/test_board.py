@@ -239,3 +239,79 @@ def test_board_for_prompt_handles_dict_confluence():
     assert isinstance(text, str)
     assert "confluence: event_risk" in text
     assert "TypeError" not in text
+
+
+def test_directional_confidence_separation():
+    """Verify Directional Confidence is distinct from Trade Quality."""
+    snap, board = _board_from_trending()
+    assert "directional_confidence" in board
+    assert board["directional_confidence"] in ("LOW", "MODERATE", "HIGH", "VERY HIGH", "NONE")
+    assert "directional_agreement_pct" in board
+    assert isinstance(board["directional_agreement_pct"], (int, float))
+
+
+def test_data_sources_futures_annotation():
+    """Verify COMEX futures bar sources are annotated with note and types."""
+    snap = {
+        "live_price": 3350.0,
+        "sources": {"4h": "yfinance (GC=F, COMEX futures)",
+                    "1h": "yfinance (GC=F, COMEX futures)"},
+    }
+    quote = {"source": "gold-api.com", "price": 3350.0}
+    board = compute_board(snap, quote=quote)
+    ds = board["data_sources"]
+    assert ds["mixed"] is True
+    assert "COMEX futures" in ds["note"]
+    assert ds["price_type"] == "spot"
+    assert ds["bars_type"] == "futures"
+
+
+def test_conflicting_market_scoring_consistency():
+    """Test conflicting-market scenario (Point 5):
+    - 4H structure bearish, 1H structure bullish
+    - Momentum conflicting, RSI neutral, volume weak
+    - Outcome: WAIT when balanced (<55% agreement floor) with deterministic consistent quality.
+    """
+    from advanced.scoring import score_signal
+    # Scenario A: balanced conflict (Sell 28 vs Buy 25 -> 52.8% agreement < 55% floor)
+    snap_balanced = {
+        "live_price": 3350.0,
+        "sources": {"4h": "yfinance", "1h": "yfinance"},
+        "structure": {
+            "4h": {"regime": "bearish", "bias": "short", "swing_high": 3400, "swing_low": 3300},
+            "1h": {"regime": "bullish", "bias": "long", "swing_high": 3370, "swing_low": 3320},
+        },
+        "rsi": {"1h": 50.0},  # neutral
+        "ema": {"1h": {"ema8": 3352, "ema21": 3350, "ema50": 3348}},  # bullish stack (+15 buy)
+        "macd": {"1h": None},  # no macd
+        "bollinger": {"1h": {"pct_b": 0.5, "squeeze": False}},  # neutral
+        "volume": {"1h": {"volume_ratio": 0.9, "change_pct": 0.1}},  # weak volume
+        "vwap": {"1h": {"vwap": 3350.0}},  # neutral
+        "fvg": {"4h": [], "1h": []},
+        "order_blocks": {"4h": {"bullish": [], "bearish": []},
+                         "1h": {"bullish": [], "bearish": []}},
+        "key_levels": [],
+        "liquidity": {"nearest_above": 3380, "nearest_below": 3320},
+        "current_session": "LONDON",
+        "ist_time": "2026-08-12T14:30:00+05:30",
+    }
+    board_balanced = compute_board(snap_balanced)
+    # Sell = 24 (4h struct), Buy = 26 (1h struct 11 + ema 15) -> 26/50 = 52.0% < 55% floor -> WAIT
+    assert board_balanced["direction"] is None
+    assert board_balanced["direction_state"] == "NEUTRAL"
+    assert board_balanced["verdict"] == "WAIT"
+    assert board_balanced["directional_confidence"] == "NONE"
+    assert 0 < board_balanced["trade_quality"] < 100
+    assert "directional agreement" in board_balanced["why_signal"].lower()
+
+    # Scenario B: Direction called (e.g. sell) with 4H vs 1H conflict -> structure penalty applied
+    snap_with_macd = dict(snap_balanced)
+    snap_with_macd["macd"] = {"1h": {"macd": -0.5, "signal": 0.2, "histogram": -0.7}}  # +8 sell
+    board_conflict = compute_board(snap_with_macd)
+    assert any("4H and 1H structure conflict" in p for p in board_conflict["penalties"])
+    # Hard rule verification: scorer detects structure conflict
+    scorer_res = score_signal({"bias": "long", "verdict": "TRADE",
+                               "entry_zone": {"low": 3349, "high": 3351},
+                               "stop_loss": 3340, "target_1": 3370}, snap_with_macd)
+    assert scorer_res["ok"] is False
+    assert any("CONFLICTS" in c["detail"] for c in scorer_res["checks"])
