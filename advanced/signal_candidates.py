@@ -112,7 +112,8 @@ def get_signal_candidates(instrument: str) -> Dict[str, Any]:
                 sig = {"signal": "NONE", "reason": f"Evaluation error: {e}"}
 
             if sig.get("signal") in ("LONG", "SHORT"):
-                cand_id = f"cand_{uuid.uuid4().hex[:8]}"
+                clean_inst = instrument.replace("/", "_")
+                cand_id = f"cand_{clean_inst}_{uuid.uuid4().hex[:8]}"
                 entry = sig.get("entry", float(df_1h["Close"].iloc[-1]))
                 sl = sig.get("sl", entry - 2.0)
                 tp = sig.get("tp", entry + 4.0)

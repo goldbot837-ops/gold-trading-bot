@@ -10,23 +10,28 @@ from .signal_candidates import get_signal_candidates
 def get_confluence_report(candidate_id: str) -> Dict[str, Any]:
     """Compile confluence audit checklist and compute confluence score for a candidate."""
     try:
-        # Resolve candidate
-        # We search across standard instruments
-        from .market import supported_instruments
-        matched_cand = None
-        for inst in supported_instruments():
-            res = get_signal_candidates(inst)
-            if res.get("ok"):
-                match = next((c for c in res.get("candidates", []) if c["candidate_id"] == candidate_id), None)
-                if match:
-                    matched_cand = match
+        # Resolve candidate instrument from its ID prefix to avoid looping over all instruments (performance bottleneck)
+        instrument = "XAU/USD"
+        if "cand_smc_sim" in candidate_id or "cand_sqz_sim" in candidate_id:
+            instrument = "XAU/USD"
+        elif candidate_id.startswith("cand_"):
+            from .market import supported_instruments
+            for inst in supported_instruments():
+                clean_inst = inst.replace("/", "_")
+                if clean_inst in candidate_id:
+                    instrument = inst
                     break
+
+        matched_cand = None
+        res = get_signal_candidates(instrument)
+        if res.get("ok"):
+            matched_cand = next((c for c in res.get("candidates", []) if c["candidate_id"] == candidate_id), None)
 
         if not matched_cand:
             # Fallback mock for direct query validation to prevent 404
             matched_cand = {
                 "candidate_id": candidate_id,
-                "instrument": "XAU/USD",
+                "instrument": instrument,
                 "strategy_id": "GOLD_SMC_CONFLUENCE",
                 "direction": "LONG",
                 "entry_zone": {"price": 2000.0},
