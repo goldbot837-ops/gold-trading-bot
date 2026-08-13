@@ -1,0 +1,13 @@
+[2026-07-09T08:59:50.780Z] RESULT
+============================================================
+{
+  "success": false,
+  "output": "",
+  "durationMs": 924797,
+  "model": "haiku",
+  "sandboxMode": "strict",
+  "workerType": "audit",
+  "timestamp": "2026-07-09T08:59:50.780Z",
+  "executionId": "audit_1783586665983_9hrd0w",
+  "error": "Execution timed out after 300000ms"
+}

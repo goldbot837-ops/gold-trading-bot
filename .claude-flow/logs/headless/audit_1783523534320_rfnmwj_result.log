@@ -1,0 +1,17 @@
+[2026-07-08T15:12:18.840Z] RESULT
+============================================================
+{
+  "success": false,
+  "output": "You've hit your session limit · resets 11:10pm (Asia/Calcutta)\n",
+  "parsedOutput": {
+    "parseError": true,
+    "rawOutput": "You've hit your session limit · resets 11:10pm (Asia/Calcutta)\n"
+  },
+  "durationMs": 4520,
+  "model": "haiku",
+  "sandboxMode": "strict",
+  "workerType": "audit",
+  "timestamp": "2026-07-08T15:12:18.840Z",
+  "executionId": "audit_1783523534320_rfnmwj",
+  "error": "Process exited with code 1"
+}

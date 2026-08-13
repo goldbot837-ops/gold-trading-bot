@@ -1,0 +1,180 @@
+[2026-07-09T11:27:39.794Z] RESULT
+============================================================
+{
+  "success": true,
+  "output": "Here's a comprehensive security analysis report for your trading bot codebase:\n\n```json\n{\n  \"vulnerabilities\": [\n    {\n      \"severity\": \"high\",\n      \"file\": \"dashboard/app.py\",\n      \"line\": 15,\n      \"category\": \"hardcoded-credentials\",\n      \"description\": \"Hardcoded Flask secret key default: 'xauusd-gold-2026'. Session security compromised if DASHBOARD_SECRET env var not set.\",\n      \"impact\": \"Session hijacking, CSRF attacks, cookie tampering\"\n    },\n    {\n      \"severity\": \"high\",\n      \"file\": \"dashboard/app.py\",\n      \"line\": 16,\n      \"category\": \"hardcoded-credentials\",\n      \"description\": \"Hardcoded dashboard password: 'dreamproject'. Allows unauthorized dashboard access if DASHBOARD_PASSWORD not set.\",\n      \"impact\": \"Unauthorized access to manipulate trades and bot settings\"\n    },\n    {\n      \"severity\": \"high\",\n      \"file\": \"dashboard/app.py\",\n      \"line\": 1371,\n      \"category\": \"hardcoded-credentials\",\n      \"description\": \"Hardcoded webhook secret: 'sameer-poc-2026'. Attacker can trigger trades if WEBHOOK_SECRET not set.\",\n      \"impact\": \"Unauthorized trade execution and signal manipulation\"\n    },\n    {\n      \"severity\": \"high\",\n      \"file\": \"dashboard/app.py\",\n      \"line\": 1305,\n      \"category\": \"authentication-bypass\",\n      \"description\": \"/api/debug endpoint lacks authentication. Exposes database host, database name, positions, and memory state.\",\n      \"impact\": \"Information disclosure of trading positions and infrastructure details\"\n    },\n    {\n      \"severity\": \"medium\",\n      \"file\": \"dashboard/app.py\",\n      \"line\": 1129,\n      \"category\": \"authentication-bypass\",\n      \"description\": \"/chart-data endpoint lacks authentication\",\n      \"impact\": \"Unauthorized access to price data and potential API key exposure\"\n    },\n    {\n      \"severity\": \"medium\",\n      \"file\": \"dashboard/app.py\",\n      \"line\": 1144,\n      \"category\": \"authentication-bypass\",\n      \"description\": \"/live-pnl endpoint lacks authentication. Exposes position details, entry prices, stops, and targets.\",\n      \"impact\": \"Information disclosure of active trading positions\"\n    },\n    {\n      \"severity\": \"medium\",\n      \"file\": \"dashboard/app.py\",\n      \"line\": 1220,\n      \"category\": \"authentication-bypass\",\n      \"description\": \"/trade-history endpoint lacks authentication. Exposes all trades with entry/exit prices and P&L.\",\n      \"impact\": \"Information disclosure of trading strategy performance\"\n    },\n    {\n      \"severity\": \"medium\",\n      \"file\": \"dashboard/app.py\",\n      \"line\": 1255,\n      \"category\": \"authentication-bypass\",\n      \"description\": \"/positions-data endpoint lacks authentication. Exposes open positions with pricing and risk parameters.\",\n      \"impact\": \"Information disclosure of real-time position data\"\n    },\n    {\n      \"severity\": \"medium\",\n      \"file\": \"dashboard/app.py\",\n      \"line\": 359,\n      \"category\": \"authentication-bypass\",\n      \"description\": \"Multiple status endpoints lack authentication: /strategy-status, /daily-summary, /trade-manager-status, /agent-performance, /strategy-performance, /monitor-report, etc.\",\n      \"impact\": \"Information disclosure of bot intelligence, strategy parameters, and system state\"\n    },\n    {\n      \"severity\": \"medium\",\n      \"file\": \"dashboard/app.py\",\n      \"line\": 1366,\n      \"category\": \"weak-authentication\",\n      \"description\": \"TradingView webhook uses simple string comparison. No rate limiting enables brute force attacks.\",\n      \"impact\": \"Brute force vulnerability for webhook secret discovery\"\n    },\n    {\n      \"severity\": \"medium\",\n      \"file\": \"database.py\",\n      \"line\": 17,\n      \"category\": \"insecure-tls\",\n      \"description\": \"Database connection uses sslmode='prefer' instead of 'require'. Allows unencrypted fallback.\",\n      \"impact\": \"Credentials and trading data could be intercepted in transit\"\n    },\n    {\n      \"severity\": \"medium\",\n      \"file\": \"engine/mt_broker.py\",\n      \"line\": 68,\n      \"category\": \"sensitive-credentials\",\n      \"description\": \"MetaApi credentials (METAAPI_TOKEN, MT_LOGIN, MT_PASSWORD) stored in plaintext environment variables.\",\n      \"impact\": \"Live trading account compromise if environment variables are exposed or logged\"\n    },\n    {\n      \"severity\": \"low\",\n      \"file\": \"dashboard/app.py\",\n      \"line\": 4,\n      \"category\": \"missing-security-headers\",\n      \"description\": \"No security headers set. Missing CSP, X-Frame-Options, X-Content-Type-Options, HSTS.\",\n      \"impact\": \"Increased vulnerability to XSS, clickjacking, MIME-type confusion\"\n    },\n    {\n      \"severity\": \"low\",\n      \"file\": \"dashboard/app.py\",\n      \"line\": 121,\n      \"category\": \"weak-password-auth\",\n      \"description\": \"Password validation with no rate limiting. Multiple failed attempts can be brute-forced.\",\n      \"impact\": \"Password brute force attacks\"\n    },\n    {\n      \"severity\": \"low\",\n      \"file\": \"dashboard/app.py\",\n      \"line\": 1430,\n      \"category\": \"error-disclosure\",\n      \"description\": \"Exception details returned in JSON responses expose system internals, file paths, and stack traces.\",\n      \"impact\": \"Information disclosure of system architecture\"\n    },\n    {\n      \"severity\": \"low\",\n      \"file\": \"requirements.txt\",\n      \"line\": 1,\n      \"category\": \"insecure-dependencies\",\n      \"description\": \"No version pinning. Dependencies can auto-update to versions with known vulnerabilities.\",\n      \"impact\": \"Uncontrolled exposure to security vulnerabilities in dependencies\"\n    }\n  ],\n  \"riskScore\": 72,\n  \"riskLevel\": \"HIGH\",\n  \"summary\": {\n    \"total_vulnerabilities\": 16,\n    \"critical\": 0,\n    \"high\": 3,\n    \"medium\": 7,\n    \"low\": 6\n  },\n  \"recommendations\": [\n    \"IMMEDIATE:\",\n    \"1. Remove hardcoded credentials - require DASHBOARD_SECRET, DASHBOARD_PASSWORD, WEBHOOK_SECRET via environment\",\n    \"2. Add auth checks to /api/debug, /chart-data, /live-pnl, /trade-history, /positions-data, /daily-summary and other status endpoints\",\n    \"3. Change database SSL from 'prefer' to 'require'\",\n    \"4. Add rate limiting to webhook and login endpoints\",\n    \"\",\n    \"SHORT-TERM:\",\n    \"5. Add security headers (CSP, X-Frame-Options, X-Content-Type-Options, HSTS)\",\n    \"6. Return generic error messages; log exceptions server-side\",\n    \"7. Use secrets management (Railway Secrets/AWS Secrets Manager) for MetaApi credentials\",\n    \"8. Add rate limiting and lockout to password login\",\n    \"\",\n    \"LONG-TERM:\",\n    \"9. Pin all package versions in requirements.txt; use pip-audit regularly\",\n    \"10. Migrate from password auth to API tokens or OAuth2\",\n    \"11. Add comprehensive logging and security event monitoring\",\n    \"12. Implement CSRF token protection for state-changing requests\",\n    \"13. Use HMAC-SHA256 for webhook signature verification\",\n    \"14. Add session timeout and secure session management\"\n  ],\n  \"positive_findings\": [\n    \"✓ All database queries use parameterized queries (SQL injection risk minimal)\",\n    \"✓ No eval(), exec(), or pickle.loads() usage (code injection risk minimal)\",\n    \"✓ Email/Telegram credentials handled properly via environment only\",\n    \"✓ State-changing endpoints (/manual-trade, /close-all, /modify-position) have proper auth\"\n  ]\n}\n```\n\n## Key Findings\n\n**High-Risk Issues:**\n- 3 hardcoded credentials that expose weak defaults if environment variables aren't set\n- 1 unauthenticated debug endpoint exposing infrastructure details\n\n**Medium-Risk Issues:**\n- 7+ endpoints lacking authentication exposing trading positions, history, and strategy details\n- Weak webhook authentication without rate limiting\n- Database TLS not enforced\n- Live trading credentials in plaintext environment variables\n\n**Low-Risk Issues:**\n- Missing security headers\n- Exception details leaked in API responses\n- No dependency version pinning\n\nThe good news: Your code properly uses parameterized SQL queries, avoids dangerous functions like `eval()`, and handles non-critical credentials securely.\n",
+  "parsedOutput": {
+    "vulnerabilities": [
+      {
+        "severity": "high",
+        "file": "dashboard/app.py",
+        "line": 15,
+        "category": "hardcoded-credentials",
+        "description": "Hardcoded Flask secret key default: 'xauusd-gold-2026'. Session security compromised if DASHBOARD_SECRET env var not set.",
+        "impact": "Session hijacking, CSRF attacks, cookie tampering"
+      },
+      {
+        "severity": "high",
+        "file": "dashboard/app.py",
+        "line": 16,
+        "category": "hardcoded-credentials",
+        "description": "Hardcoded dashboard password: 'dreamproject'. Allows unauthorized dashboard access if DASHBOARD_PASSWORD not set.",
+        "impact": "Unauthorized access to manipulate trades and bot settings"
+      },
+      {
+        "severity": "high",
+        "file": "dashboard/app.py",
+        "line": 1371,
+        "category": "hardcoded-credentials",
+        "description": "Hardcoded webhook secret: 'sameer-poc-2026'. Attacker can trigger trades if WEBHOOK_SECRET not set.",
+        "impact": "Unauthorized trade execution and signal manipulation"
+      },
+      {
+        "severity": "high",
+        "file": "dashboard/app.py",
+        "line": 1305,
+        "category": "authentication-bypass",
+        "description": "/api/debug endpoint lacks authentication. Exposes database host, database name, positions, and memory state.",
+        "impact": "Information disclosure of trading positions and infrastructure details"
+      },
+      {
+        "severity": "medium",
+        "file": "dashboard/app.py",
+        "line": 1129,
+        "category": "authentication-bypass",
+        "description": "/chart-data endpoint lacks authentication",
+        "impact": "Unauthorized access to price data and potential API key exposure"
+      },
+      {
+        "severity": "medium",
+        "file": "dashboard/app.py",
+        "line": 1144,
+        "category": "authentication-bypass",
+        "description": "/live-pnl endpoint lacks authentication. Exposes position details, entry prices, stops, and targets.",
+        "impact": "Information disclosure of active trading positions"
+      },
+      {
+        "severity": "medium",
+        "file": "dashboard/app.py",
+        "line": 1220,
+        "category": "authentication-bypass",
+        "description": "/trade-history endpoint lacks authentication. Exposes all trades with entry/exit prices and P&L.",
+        "impact": "Information disclosure of trading strategy performance"
+      },
+      {
+        "severity": "medium",
+        "file": "dashboard/app.py",
+        "line": 1255,
+        "category": "authentication-bypass",
+        "description": "/positions-data endpoint lacks authentication. Exposes open positions with pricing and risk parameters.",
+        "impact": "Information disclosure of real-time position data"
+      },
+      {
+        "severity": "medium",
+        "file": "dashboard/app.py",
+        "line": 359,
+        "category": "authentication-bypass",
+        "description": "Multiple status endpoints lack authentication: /strategy-status, /daily-summary, /trade-manager-status, /agent-performance, /strategy-performance, /monitor-report, etc.",
+        "impact": "Information disclosure of bot intelligence, strategy parameters, and system state"
+      },
+      {
+        "severity": "medium",
+        "file": "dashboard/app.py",
+        "line": 1366,
+        "category": "weak-authentication",
+        "description": "TradingView webhook uses simple string comparison. No rate limiting enables brute force attacks.",
+        "impact": "Brute force vulnerability for webhook secret discovery"
+      },
+      {
+        "severity": "medium",
+        "file": "database.py",
+        "line": 17,
+        "category": "insecure-tls",
+        "description": "Database connection uses sslmode='prefer' instead of 'require'. Allows unencrypted fallback.",
+        "impact": "Credentials and trading data could be intercepted in transit"
+      },
+      {
+        "severity": "medium",
+        "file": "engine/mt_broker.py",
+        "line": 68,
+        "category": "sensitive-credentials",
+        "description": "MetaApi credentials (METAAPI_TOKEN, MT_LOGIN, MT_PASSWORD) stored in plaintext environment variables.",
+        "impact": "Live trading account compromise if environment variables are exposed or logged"
+      },
+      {
+        "severity": "low",
+        "file": "dashboard/app.py",
+        "line": 4,
+        "category": "missing-security-headers",
+        "description": "No security headers set. Missing CSP, X-Frame-Options, X-Content-Type-Options, HSTS.",
+        "impact": "Increased vulnerability to XSS, clickjacking, MIME-type confusion"
+      },
+      {
+        "severity": "low",
+        "file": "dashboard/app.py",
+        "line": 121,
+        "category": "weak-password-auth",
+        "description": "Password validation with no rate limiting. Multiple failed attempts can be brute-forced.",
+        "impact": "Password brute force attacks"
+      },
+      {
+        "severity": "low",
+        "file": "dashboard/app.py",
+        "line": 1430,
+        "category": "error-disclosure",
+        "description": "Exception details returned in JSON responses expose system internals, file paths, and stack traces.",
+        "impact": "Information disclosure of system architecture"
+      },
+      {
+        "severity": "low",
+        "file": "requirements.txt",
+        "line": 1,
+        "category": "insecure-dependencies",
+        "description": "No version pinning. Dependencies can auto-update to versions with known vulnerabilities.",
+        "impact": "Uncontrolled exposure to security vulnerabilities in dependencies"
+      }
+    ],
+    "riskScore": 72,
+    "riskLevel": "HIGH",
+    "summary": {
+      "total_vulnerabilities": 16,
+      "critical": 0,
+      "high": 3,
+      "medium": 7,
+      "low": 6
+    },
+    "recommendations": [
+      "IMMEDIATE:",
+      "1. Remove hardcoded credentials - require DASHBOARD_SECRET, DASHBOARD_PASSWORD, WEBHOOK_SECRET via environment",
+      "2. Add auth checks to /api/debug, /chart-data, /live-pnl, /trade-history, /positions-data, /daily-summary and other status endpoints",
+      "3. Change database SSL from 'prefer' to 'require'",
+      "4. Add rate limiting to webhook and login endpoints",
+      "",
+      "SHORT-TERM:",
+      "5. Add security headers (CSP, X-Frame-Options, X-Content-Type-Options, HSTS)",
+      "6. Return generic error messages; log exceptions server-side",
+      "7. Use secrets management (Railway Secrets/AWS Secrets Manager) for MetaApi credentials",
+      "8. Add rate limiting and lockout to password login",
+      "",
+      "LONG-TERM:",
+      "9. Pin all package versions in requirements.txt; use pip-audit regularly",
+      "10. Migrate from password auth to API tokens or OAuth2",
+      "11. Add comprehensive logging and security event monitoring",
+      "12. Implement CSRF token protection for state-changing requests",
+      "13. Use HMAC-SHA256 for webhook signature verification",
+      "14. Add session timeout and secure session management"
+    ],
+    "positive_findings": [
+      "✓ All database queries use parameterized queries (SQL injection risk minimal)",
+      "✓ No eval(), exec(), or pickle.loads() usage (code injection risk minimal)",
+      "✓ Email/Telegram credentials handled properly via environment only",
+      "✓ State-changing endpoints (/manual-trade, /close-all, /modify-position) have proper auth"
+    ]
+  },
+  "durationMs": 140679,
+  "model": "haiku",
+  "sandboxMode": "strict",
+  "workerType": "audit",
+  "timestamp": "2026-07-09T11:27:39.794Z",
+  "executionId": "audit_1783596319115_805b4k"
+}

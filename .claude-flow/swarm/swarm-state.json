@@ -1,0 +1,44 @@
+{
+  "swarms": {
+    "swarm-1783447238909-t84izf": {
+      "swarmId": "swarm-1783447238909-t84izf",
+      "topology": "hierarchical-mesh",
+      "maxAgents": 15,
+      "status": "terminated",
+      "agents": [],
+      "tasks": [],
+      "config": {
+        "topology": "hierarchical-mesh",
+        "maxAgents": 15,
+        "strategy": "specialized",
+        "communicationProtocol": "message-bus",
+        "autoScaling": true,
+        "consensusMechanism": "majority"
+      },
+      "createdAt": "2026-07-07T18:00:38.909Z",
+      "updatedAt": "2026-07-07T18:03:10.329Z",
+      "pid": 25030,
+      "terminationReason": "host process 25030 exited"
+    },
+    "swarm-1783447390328-9oy0eh": {
+      "swarmId": "swarm-1783447390328-9oy0eh",
+      "topology": "hierarchical",
+      "maxAgents": 8,
+      "status": "running",
+      "agents": [],
+      "tasks": [],
+      "config": {
+        "topology": "hierarchical",
+        "maxAgents": 8,
+        "strategy": "specialized",
+        "communicationProtocol": "message-bus",
+        "autoScaling": true,
+        "consensusMechanism": "majority"
+      },
+      "createdAt": "2026-07-07T18:03:10.328Z",
+      "updatedAt": "2026-07-07T18:03:10.328Z",
+      "pid": 25368
+    }
+  },
+  "version": "3.0.0"
+}

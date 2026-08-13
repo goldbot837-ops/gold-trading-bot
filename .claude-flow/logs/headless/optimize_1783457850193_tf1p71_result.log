@@ -1,0 +1,13 @@
+[2026-07-07T21:22:14.020Z] RESULT
+============================================================
+{
+  "success": false,
+  "output": "",
+  "durationMs": 1483827,
+  "model": "sonnet",
+  "sandboxMode": "permissive",
+  "workerType": "optimize",
+  "timestamp": "2026-07-07T21:22:14.020Z",
+  "executionId": "optimize_1783457850193_tf1p71",
+  "error": "Execution timed out after 600000ms"
+}

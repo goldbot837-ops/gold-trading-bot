@@ -1,0 +1,88 @@
+[2026-07-09T07:09:02.772Z] RESULT
+============================================================
+{
+  "success": true,
+  "output": "## Performance Analysis — Gold Trading Bot\n\nThis is a Flask + vanilla-JS dashboard (no React) backed by Postgres, plus a Python trading loop (`gold_autotrader.py`) that runs ~10 strategies per cycle. Findings below are grouped by your categories, most impactful first.\n\n### 1. N+1 / connection-per-query pattern (biggest win)\n\n`dashboard/app.py` opens a **brand-new `psycopg2.connect()` per query** — 29 separate call sites, no pooling:\n\n```python\n# repeated ~29 times, e.g. dashboard/app.py:365-387 (strategy_status)\nconn = get_conn()\ncur = conn.cursor()\ncur.execute(\"SELECT value FROM bot_memory WHERE key='paused_strategies'\")\n...\ncur.close(); conn.close()\n```\n\nEach connection is a fresh TCP handshake + Postgres auth round-trip to Railway. With the frontend polling every 15s across ~20 endpoints (`index.html:1594-1606`), that's dozens of full connection setups per poll cycle, forever.\n\n**Fix:** use a connection pool (`psycopg2.pool.ThreadedConnectionPool`) initialized once in `database.py`, and have `get_conn()`/routes borrow/return from it:\n\n```python\nfrom psycopg2 import pool\n_pool = pool.ThreadedConnectionPool(2, 20, dsn=database_url, sslmode=\"prefer\")\n\ndef get_conn():\n    return _pool.getconn()\n\ndef put_conn(conn):\n    _pool.putconn(conn)\n```\n\n### 2. Redundant external API calls within a single trading cycle (N+1 equivalent)\n\n`gold_autotrader.py` has no caching on OHLC fetches. `get_h1()`/`get_h1_resilient()`/`fetch_5m_data()` are called **independently by multiple strategies in the same cycle**:\n\n- `run_ema50_trend` → `get_h1_resilient()` + `fetch_5m_data()` (line 1972-1973)\n- `run_hourly_engine` → `get_h1_resilient()` + `fetch_5m_data()` (line 2459-2469)\n- another call at line 2762\n\nEach of those hits yfinance/Twelve Data fresh (`gold_autotrader.py:711-731`, `2526-2571`) — no TTL cache, no memoization. `run_seasonality_bias` (line 2598) is worse: it downloads **8 years of daily data via `yf.download`** every time it runs.\n\n**Fix:** fetch each timeframe once per cycle and pass the DataFrame into every strategy function, or add a simple TTL cache:\n\n```python\nfrom functools import lru_cache\nimport time\n\n_cache = {}\ndef cached_fetch(key, ttl, fn):\n    now = time.time()\n    if key in _cache and now - _cache[key][0] < ttl:\n        return _cache[key][1]\n    val = fn()\n    _cache[key] = (now, val)\n    return val\n\ndf_1h = cached_fetch(\"h1\", 300, get_h1_resilient)   # reused by every strategy this cycle\n```\n\nThis also reduces the yfinance rate-limiting risk the code's own comments already flag (`gold_autotrader.py:2531-2533`).\n\n### 3. Unbounded queries / missing indexes\n\n`database.py:110-122` (`get_all_trades`) does `SELECT * FROM trades ORDER BY created_at DESC` with **no LIMIT** — called every 15s poll (`/trade-history`) and loads the entire trade history into memory and over the wire every time, growing slower as trades accumulate.\n\n`init_db()` (`database.py:35-73`) creates no indexes beyond the implicit PK/UNIQUE. Meanwhile queries like:\n\n```python\n# dashboard/app.py:1007\ncur.execute(\"SELECT pnl FROM trades WHERE close_price IS NOT NULL AND pnl IS NOT NULL AND created_at::date = %s\", (today,))\n```\n\nwrap `created_at` in a function (`::date`), which prevents index use even if one existed.\n\n**Fix:**\n```sql\nCREATE INDEX idx_trades_closed ON trades (created_at) WHERE close_price IS NOT NULL AND pnl IS NOT NULL;\n```\nand change the predicate to a range (`created_at >= %s AND created_at < %s`) instead of `created_at::date = %s`. Add `LIMIT 200` (or paginate) to `get_all_trades()`.\n\n### 4. Memory leak / unbounded growth — `HonestBroker.closed_trades`\n\n`engine/broker.py:47` — `self.closed_trades = []` is **never trimmed**, unlike every agent's memory list (those are all correctly capped at `[-100:]`/`[-500:]` etc. — good pattern, just not applied here). Two consequences:\n\n- **`status_report()`** (`engine/broker.py:248-292`) recomputes `sum(t.pnl for t in self.closed_trades)`, wins, losses **from scratch on every call** — called every 15s by the dashboard's background thread (`dashboard/app.py:60-76`) plus on-demand from `/api/status` and `/daily-summary`. This is O(n) work repeated forever over a list that only grows.\n- **`_save_state()`** (`engine/broker.py:422-448`) serializes the **entire** `closed_trades` list to a local JSON file on **every single trade open/close** (`json.dump({..., \"closed_trades\": [asdict(t) for t in self.closed_trades]})`). As trade count grows, every trade gets slower to record.\n\n**Fix:** maintain running counters (`total_pnl`, `win_count`, `loss_count`) incrementally in `close_position`/`close_partial` instead of recomputing, and stop dumping full trade history to the local JSON fallback file each write (it's already durably persisted to Postgres via `save_trade`).\n\n### 5. Frontend \"re-render\" equivalent — unconditional `innerHTML` rewrites\n\nNo React here, but the same waste shows up in vanilla JS: `index.html` has 54 `innerHTML` assignments driven by a single `setInterval(loadAll, 15000)` (line 1606) that unconditionally re-fetches and re-renders ~20 sections every 15s, regardless of whether the underlying data changed — discarding scroll position/selection in those DOM subtrees and doing needless reflow.\n\n**Fix:** diff the fetched JSON against the last-rendered value and skip the `innerHTML` write when unchanged; or stagger update intervals — e.g. `strategy-library-status`/`tpsl-status`/`agent-performance` change on the order of hours, not every 15s.\n\n### 6. Caching opportunities (summary)\n\n| Data | Currently | Suggestion |\n|---|---|---|\n| OHLC candles (`get_h1`, `get_daily`, 5m) | Re-fetched per strategy per cycle | Fetch once/cycle, share across strategies |\n| `strategy-library-status`, `tpsl-status` | Recomputed from DB every request | Cache 60-300s (data changes per-trade, not per-poll) |\n| `bot_memory` reads (`paused_strategies`, `self_imposed_rules`, etc.) | Fresh connection + query per key, per request | Combine into one query (`WHERE key = ANY(%s)`) or a short-TTL in-process cache |\n\n### 7. Minor cleanup\n\n- `dashboard/app.py:136-288` (`/old-index-disabled`) is ~150 lines of dead code doing redundant DB reads — safe to delete, not reachable from the UI.\n- Nearly every route does `import psycopg2` / `from database import get_conn` inline instead of at module level — harmless (module cache hit) but adds needless per-request overhead and clutter; hoist to top-level imports once pooling is added.\n\n**Priority order:** #1 (connection pooling) and #4 (broker leak/recompute) are the cheapest, highest-impact fixes — both are small, localized changes. #2 (shared OHLC fetch) meaningfully cuts cycle latency and external-API rate-limit risk.\n",
+  "parsedOutput": {
+    "sections": [
+      {
+        "title": "Performance Analysis — Gold Trading Bot",
+        "content": "\nThis is a Flask + vanilla-JS dashboard (no React) backed by Postgres, plus a Python trading loop (`gold_autotrader.py`) that runs ~10 strategies per cycle. Findings below are grouped by your categories, most impactful first.\n\n",
+        "level": 2
+      },
+      {
+        "title": "1. N+1 / connection-per-query pattern (biggest win)",
+        "content": "\n`dashboard/app.py` opens a **brand-new `psycopg2.connect()` per query** — 29 separate call sites, no pooling:\n\n```python\n",
+        "level": 3
+      },
+      {
+        "title": "repeated ~29 times, e.g. dashboard/app.py:365-387 (strategy_status)",
+        "content": "conn = get_conn()\ncur = conn.cursor()\ncur.execute(\"SELECT value FROM bot_memory WHERE key='paused_strategies'\")\n...\ncur.close(); conn.close()\n```\n\nEach connection is a fresh TCP handshake + Postgres auth round-trip to Railway. With the frontend polling every 15s across ~20 endpoints (`index.html:1594-1606`), that's dozens of full connection setups per poll cycle, forever.\n\n**Fix:** use a connection pool (`psycopg2.pool.ThreadedConnectionPool`) initialized once in `database.py`, and have `get_conn()`/routes borrow/return from it:\n\n```python\nfrom psycopg2 import pool\n_pool = pool.ThreadedConnectionPool(2, 20, dsn=database_url, sslmode=\"prefer\")\n\ndef get_conn():\n    return _pool.getconn()\n\ndef put_conn(conn):\n    _pool.putconn(conn)\n```\n\n",
+        "level": 1
+      },
+      {
+        "title": "2. Redundant external API calls within a single trading cycle (N+1 equivalent)",
+        "content": "\n`gold_autotrader.py` has no caching on OHLC fetches. `get_h1()`/`get_h1_resilient()`/`fetch_5m_data()` are called **independently by multiple strategies in the same cycle**:\n\n- `run_ema50_trend` → `get_h1_resilient()` + `fetch_5m_data()` (line 1972-1973)\n- `run_hourly_engine` → `get_h1_resilient()` + `fetch_5m_data()` (line 2459-2469)\n- another call at line 2762\n\nEach of those hits yfinance/Twelve Data fresh (`gold_autotrader.py:711-731`, `2526-2571`) — no TTL cache, no memoization. `run_seasonality_bias` (line 2598) is worse: it downloads **8 years of daily data via `yf.download`** every time it runs.\n\n**Fix:** fetch each timeframe once per cycle and pass the DataFrame into every strategy function, or add a simple TTL cache:\n\n```python\nfrom functools import lru_cache\nimport time\n\n_cache = {}\ndef cached_fetch(key, ttl, fn):\n    now = time.time()\n    if key in _cache and now - _cache[key][0] < ttl:\n        return _cache[key][1]\n    val = fn()\n    _cache[key] = (now, val)\n    return val\n\ndf_1h = cached_fetch(\"h1\", 300, get_h1_resilient)   # reused by every strategy this cycle\n```\n\nThis also reduces the yfinance rate-limiting risk the code's own comments already flag (`gold_autotrader.py:2531-2533`).\n\n",
+        "level": 3
+      },
+      {
+        "title": "3. Unbounded queries / missing indexes",
+        "content": "\n`database.py:110-122` (`get_all_trades`) does `SELECT * FROM trades ORDER BY created_at DESC` with **no LIMIT** — called every 15s poll (`/trade-history`) and loads the entire trade history into memory and over the wire every time, growing slower as trades accumulate.\n\n`init_db()` (`database.py:35-73`) creates no indexes beyond the implicit PK/UNIQUE. Meanwhile queries like:\n\n```python\n",
+        "level": 3
+      },
+      {
+        "title": "dashboard/app.py:1007",
+        "content": "cur.execute(\"SELECT pnl FROM trades WHERE close_price IS NOT NULL AND pnl IS NOT NULL AND created_at::date = %s\", (today,))\n```\n\nwrap `created_at` in a function (`::date`), which prevents index use even if one existed.\n\n**Fix:**\n```sql\nCREATE INDEX idx_trades_closed ON trades (created_at) WHERE close_price IS NOT NULL AND pnl IS NOT NULL;\n```\nand change the predicate to a range (`created_at >= %s AND created_at < %s`) instead of `created_at::date = %s`. Add `LIMIT 200` (or paginate) to `get_all_trades()`.\n\n",
+        "level": 1
+      },
+      {
+        "title": "4. Memory leak / unbounded growth — `HonestBroker.closed_trades`",
+        "content": "\n`engine/broker.py:47` — `self.closed_trades = []` is **never trimmed**, unlike every agent's memory list (those are all correctly capped at `[-100:]`/`[-500:]` etc. — good pattern, just not applied here). Two consequences:\n\n- **`status_report()`** (`engine/broker.py:248-292`) recomputes `sum(t.pnl for t in self.closed_trades)`, wins, losses **from scratch on every call** — called every 15s by the dashboard's background thread (`dashboard/app.py:60-76`) plus on-demand from `/api/status` and `/daily-summary`. This is O(n) work repeated forever over a list that only grows.\n- **`_save_state()`** (`engine/broker.py:422-448`) serializes the **entire** `closed_trades` list to a local JSON file on **every single trade open/close** (`json.dump({..., \"closed_trades\": [asdict(t) for t in self.closed_trades]})`). As trade count grows, every trade gets slower to record.\n\n**Fix:** maintain running counters (`total_pnl`, `win_count`, `loss_count`) incrementally in `close_position`/`close_partial` instead of recomputing, and stop dumping full trade history to the local JSON fallback file each write (it's already durably persisted to Postgres via `save_trade`).\n\n",
+        "level": 3
+      },
+      {
+        "title": "5. Frontend \"re-render\" equivalent — unconditional `innerHTML` rewrites",
+        "content": "\nNo React here, but the same waste shows up in vanilla JS: `index.html` has 54 `innerHTML` assignments driven by a single `setInterval(loadAll, 15000)` (line 1606) that unconditionally re-fetches and re-renders ~20 sections every 15s, regardless of whether the underlying data changed — discarding scroll position/selection in those DOM subtrees and doing needless reflow.\n\n**Fix:** diff the fetched JSON against the last-rendered value and skip the `innerHTML` write when unchanged; or stagger update intervals — e.g. `strategy-library-status`/`tpsl-status`/`agent-performance` change on the order of hours, not every 15s.\n\n",
+        "level": 3
+      },
+      {
+        "title": "6. Caching opportunities (summary)",
+        "content": "\n| Data | Currently | Suggestion |\n|---|---|---|\n| OHLC candles (`get_h1`, `get_daily`, 5m) | Re-fetched per strategy per cycle | Fetch once/cycle, share across strategies |\n| `strategy-library-status`, `tpsl-status` | Recomputed from DB every request | Cache 60-300s (data changes per-trade, not per-poll) |\n| `bot_memory` reads (`paused_strategies`, `self_imposed_rules`, etc.) | Fresh connection + query per key, per request | Combine into one query (`WHERE key = ANY(%s)`) or a short-TTL in-process cache |\n\n",
+        "level": 3
+      },
+      {
+        "title": "7. Minor cleanup",
+        "content": "- `dashboard/app.py:136-288` (`/old-index-disabled`) is ~150 lines of dead code doing redundant DB reads — safe to delete, not reachable from the UI.\n- Nearly every route does `import psycopg2` / `from database import get_conn` inline instead of at module level — harmless (module cache hit) but adds needless per-request overhead and clutter; hoist to top-level imports once pooling is added.\n\n**Priority order:** #1 (connection pooling) and #4 (broker leak/recompute) are the cheapest, highest-impact fixes — both are small, localized changes. #2 (shared OHLC fetch) meaningfully cuts cycle latency and external-API rate-limit risk.",
+        "level": 3
+      }
+    ],
+    "codeBlocks": [
+      {
+        "language": "python",
+        "code": "# repeated ~29 times, e.g. dashboard/app.py:365-387 (strategy_status)\nconn = get_conn()\ncur = conn.cursor()\ncur.execute(\"SELECT value FROM bot_memory WHERE key='paused_strategies'\")\n...\ncur.close(); conn.close()"
+      },
+      {
+        "language": "python",
+        "code": "from psycopg2 import pool\n_pool = pool.ThreadedConnectionPool(2, 20, dsn=database_url, sslmode=\"prefer\")\n\ndef get_conn():\n    return _pool.getconn()\n\ndef put_conn(conn):\n    _pool.putconn(conn)"
+      },
+      {
+        "language": "python",
+        "code": "from functools import lru_cache\nimport time\n\n_cache = {}\ndef cached_fetch(key, ttl, fn):\n    now = time.time()\n    if key in _cache and now - _cache[key][0] < ttl:\n        return _cache[key][1]\n    val = fn()\n    _cache[key] = (now, val)\n    return val\n\ndf_1h = cached_fetch(\"h1\", 300, get_h1_resilient)   # reused by every strategy this cycle"
+      },
+      {
+        "language": "python",
+        "code": "# dashboard/app.py:1007\ncur.execute(\"SELECT pnl FROM trades WHERE close_price IS NOT NULL AND pnl IS NOT NULL AND created_at::date = %s\", (today,))"
+      },
+      {
+        "language": "sql",
+        "code": "CREATE INDEX idx_trades_closed ON trades (created_at) WHERE close_price IS NOT NULL AND pnl IS NOT NULL;"
+      }
+    ]
+  },
+  "durationMs": 226420,
+  "model": "sonnet",
+  "sandboxMode": "permissive",
+  "workerType": "optimize",
+  "timestamp": "2026-07-09T07:09:02.772Z",
+  "executionId": "optimize_1783580716352_619uj9"
+}

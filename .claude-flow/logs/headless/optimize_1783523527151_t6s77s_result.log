@@ -1,0 +1,17 @@
+[2026-07-08T15:12:10.964Z] RESULT
+============================================================
+{
+  "success": false,
+  "output": "You've hit your session limit · resets 11:10pm (Asia/Calcutta)\n",
+  "parsedOutput": {
+    "sections": [],
+    "codeBlocks": []
+  },
+  "durationMs": 3813,
+  "model": "sonnet",
+  "sandboxMode": "permissive",
+  "workerType": "optimize",
+  "timestamp": "2026-07-08T15:12:10.964Z",
+  "executionId": "optimize_1783523527151_t6s77s",
+  "error": "Process exited with code 1"
+}

@@ -1,0 +1,145 @@
+[2026-07-09T11:23:19.565Z] RESULT
+============================================================
+{
+  "success": true,
+  "output": "Here's a comprehensive security analysis of your trading bot codebase:\n\n```json\n{\n  \"vulnerabilities\": [\n    {\n      \"severity\": \"high\",\n      \"file\": \"dashboard/app.py\",\n      \"line\": 15,\n      \"description\": \"Hardcoded default Flask session secret key: 'xauusd-gold-2026'. If DASHBOARD_SECRET env var is not set, the app falls back to a weak default that could be used to forge session tokens.\",\n      \"category\": \"hardcoded-secrets\"\n    },\n    {\n      \"severity\": \"high\",\n      \"file\": \"dashboard/app.py\",\n      \"line\": 16,\n      \"description\": \"Hardcoded default dashboard password: 'dreamproject'. If DASHBOARD_PASSWORD env var is not set, this weak default allows unauthorized access to all trading functions.\",\n      \"category\": \"hardcoded-secrets\"\n    },\n    {\n      \"severity\": \"high\",\n      \"file\": \"dashboard/app.py\",\n      \"line\": 1371,\n      \"description\": \"Hardcoded default webhook secret: 'sameer-poc-2026'. Unauthenticated users can execute trades via /webhook/tv-poc if WEBHOOK_SECRET env var is not set.\",\n      \"category\": \"hardcoded-secrets\"\n    },\n    {\n      \"severity\": \"high\",\n      \"file\": \"dashboard/app.py\",\n      \"line\": 1305,\n      \"description\": \"Endpoint /api/debug exposes sensitive database information (host, database name, connection count) WITHOUT authentication. Information disclosure vulnerability.\",\n      \"category\": \"authentication\"\n    },\n    {\n      \"severity\": \"high\",\n      \"file\": \"dashboard/app.py\",\n      \"line\": 359,\n      \"description\": \"20+ endpoints lack authentication: /strategy-status, /kill-switch, /self-tuning-mode, /paused-strategies, /resume-strategy, /trade-history, /live-pnl, /daily-summary, and others. Allows unauthenticated read/write of bot state.\",\n      \"category\": \"authentication\"\n    },\n    {\n      \"severity\": \"medium\",\n      \"file\": \"dashboard/app.py\",\n      \"line\": 14,\n      \"description\": \"Flask session security not configured. Missing SESSION_COOKIE_SECURE, SESSION_COOKIE_HTTPONLY, and SESSION_COOKIE_SAMESITE. Cookies can be intercepted or stolen.\",\n      \"category\": \"session-security\"\n    },\n    {\n      \"severity\": \"medium\",\n      \"file\": \"dashboard/app.py\",\n      \"line\": 118,\n      \"description\": \"No CSRF protection configured. POST endpoints vulnerable to cross-site request forgery from other websites.\",\n      \"category\": \"csrf-protection\"\n    },\n    {\n      \"severity\": \"medium\",\n      \"file\": \"dashboard/app.py\",\n      \"line\": 121,\n      \"description\": \"Password comparison uses simple string equality (==) instead of constant-time comparison. Vulnerable to timing attacks.\",\n      \"category\": \"authentication\"\n    },\n    {\n      \"severity\": \"medium\",\n      \"file\": \"dashboard/app.py\",\n      \"line\": 118,\n      \"description\": \"No rate limiting on login endpoint. Attackers can brute force password with unlimited attempts.\",\n      \"category\": \"rate-limiting\"\n    },\n    {\n      \"severity\": \"medium\",\n      \"file\": \"dashboard/app.py\",\n      \"line\": 436,\n      \"description\": \"Error messages returned directly to API clients leak internal exception details that could aid attackers.\",\n      \"category\": \"information-disclosure\"\n    },\n    {\n      \"severity\": \"medium\",\n      \"file\": \"database.py\",\n      \"line\": 23,\n      \"description\": \"MT4/5 trading password passed via PGPASSWORD environment variable. Could be logged or exposed in process listings.\",\n      \"category\": \"credentials-handling\"\n    },\n    {\n      \"severity\": \"medium\",\n      \"file\": \"engine/mt_broker.py\",\n      \"line\": 61,\n      \"description\": \"MetaApi token and MT account credentials in environment variables. If exposed, attacker can access real trading account.\",\n      \"category\": \"credentials-handling\"\n    },\n    {\n      \"severity\": \"low\",\n      \"file\": \"requirements.txt\",\n      \"line\": 1,\n      \"description\": \"No version pinning on dependencies. Could install vulnerable versions if not carefully managed.\",\n      \"category\": \"dependency-management\"\n    },\n    {\n      \"severity\": \"low\",\n      \"file\": \"dashboard/app.py\",\n      \"line\": 1375,\n      \"description\": \"Webhook authentication via query parameter (?secret=...) instead of HTTP header. Query params logged in access logs and browser history.\",\n      \"category\": \"authentication\"\n    },\n    {\n      \"severity\": \"low\",\n      \"file\": \"dashboard/app.py\",\n      \"line\": 1588,\n      \"description\": \"No security headers set (X-Content-Type-Options, X-Frame-Options, Strict-Transport-Security, CSP).\",\n      \"category\": \"security-headers\"\n    },\n    {\n      \"severity\": \"informational\",\n      \"file\": \"database.py\",\n      \"line\": 17,\n      \"description\": \"sslmode='prefer' allows unencrypted PostgreSQL connections as fallback. Should be 'require' or 'verify-full' in production.\",\n      \"category\": \"encryption\"\n    }\n  ],\n  \"riskScore\": 72,\n  \"recommendations\": [\n    \"🔴 CRITICAL: Remove all hardcoded default secrets. Enforce that DASHBOARD_SECRET, DASHBOARD_PASSWORD, WEBHOOK_SECRET come from environment variables.\",\n    \"🔴 CRITICAL: Add authentication checks to 20+ unprotected endpoints using 'if not auth(): return redirect(\\\"/login\\\")'\",\n    \"🔴 CRITICAL: Protect /api/debug endpoint or remove from production entirely (exposes database host/name/details)\",\n    \"🟠 HIGH: Implement CSRF protection with Flask-WTF and token validation on all POST endpoints\",\n    \"🟠 HIGH: Configure Flask session security: SESSION_COOKIE_SECURE=True, SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE='Lax'\",\n    \"🟠 HIGH: Use constant-time password comparison: hmac.compare_digest() instead of ==\",\n    \"🟠 HIGH: Add rate limiting to login endpoint (max 5 attempts per 5 minutes)\",\n    \"🟡 MEDIUM: Return generic error messages to clients; log detailed errors server-side only\",\n    \"🟡 MEDIUM: Migrate credentials from environment variables to secrets manager (AWS Secrets Manager, Vault, etc.)\",\n    \"🟡 MEDIUM: Move webhook authentication from query param to HTTP header (X-Webhook-Secret)\",\n    \"🟡 MEDIUM: Enforce SSL/TLS for PostgreSQL: sslmode='require' instead of 'prefer'\",\n    \"🟡 MEDIUM: Pin all dependency versions in requirements.txt; run 'pip-audit' regularly\",\n    \"🟢 LOW: Add security headers (X-Content-Type-Options: nosniff, X-Frame-Options: DENY, HSTS, CSP)\",\n    \"🟢 LOW: Replace print() with logging module to avoid sensitive data in logs\"\n  ]\n}\n```\n\n## Key Findings Summary\n\n| Category | Count | Severity |\n|----------|-------|----------|\n| **Hardcoded Secrets** | 3 | HIGH |\n| **Missing Authentication** | 20+ endpoints | HIGH |\n| **Information Disclosure** | 2 | HIGH |\n| **Session/CSRF Issues** | 2 | MEDIUM |\n| **Credential Handling** | 2 | MEDIUM |\n| **Dependency Risk** | 1 | LOW |\n| **Other Issues** | 3 | LOW-INFO |\n\n## Immediate Actions Required\n\n1. **Hardcoded defaults** in app.py lines 15, 16, 1371 must have strong environment variables set\n2. **20+ unauthenticated endpoints** expose bot state and trading controls\n3. **/api/debug endpoint** leaks database connection details without any auth\n4. **Weak password comparison** vulnerable to timing attacks\n5. **No CSRF protection** on trading actions (buy/sell/close positions)\n\nThe codebase has solid SQL injection protection (uses parameterized queries) and debug mode is properly disabled, but the authentication/authorization layer has critical gaps.\n",
+  "parsedOutput": {
+    "vulnerabilities": [
+      {
+        "severity": "high",
+        "file": "dashboard/app.py",
+        "line": 15,
+        "description": "Hardcoded default Flask session secret key: 'xauusd-gold-2026'. If DASHBOARD_SECRET env var is not set, the app falls back to a weak default that could be used to forge session tokens.",
+        "category": "hardcoded-secrets"
+      },
+      {
+        "severity": "high",
+        "file": "dashboard/app.py",
+        "line": 16,
+        "description": "Hardcoded default dashboard password: 'dreamproject'. If DASHBOARD_PASSWORD env var is not set, this weak default allows unauthorized access to all trading functions.",
+        "category": "hardcoded-secrets"
+      },
+      {
+        "severity": "high",
+        "file": "dashboard/app.py",
+        "line": 1371,
+        "description": "Hardcoded default webhook secret: 'sameer-poc-2026'. Unauthenticated users can execute trades via /webhook/tv-poc if WEBHOOK_SECRET env var is not set.",
+        "category": "hardcoded-secrets"
+      },
+      {
+        "severity": "high",
+        "file": "dashboard/app.py",
+        "line": 1305,
+        "description": "Endpoint /api/debug exposes sensitive database information (host, database name, connection count) WITHOUT authentication. Information disclosure vulnerability.",
+        "category": "authentication"
+      },
+      {
+        "severity": "high",
+        "file": "dashboard/app.py",
+        "line": 359,
+        "description": "20+ endpoints lack authentication: /strategy-status, /kill-switch, /self-tuning-mode, /paused-strategies, /resume-strategy, /trade-history, /live-pnl, /daily-summary, and others. Allows unauthenticated read/write of bot state.",
+        "category": "authentication"
+      },
+      {
+        "severity": "medium",
+        "file": "dashboard/app.py",
+        "line": 14,
+        "description": "Flask session security not configured. Missing SESSION_COOKIE_SECURE, SESSION_COOKIE_HTTPONLY, and SESSION_COOKIE_SAMESITE. Cookies can be intercepted or stolen.",
+        "category": "session-security"
+      },
+      {
+        "severity": "medium",
+        "file": "dashboard/app.py",
+        "line": 118,
+        "description": "No CSRF protection configured. POST endpoints vulnerable to cross-site request forgery from other websites.",
+        "category": "csrf-protection"
+      },
+      {
+        "severity": "medium",
+        "file": "dashboard/app.py",
+        "line": 121,
+        "description": "Password comparison uses simple string equality (==) instead of constant-time comparison. Vulnerable to timing attacks.",
+        "category": "authentication"
+      },
+      {
+        "severity": "medium",
+        "file": "dashboard/app.py",
+        "line": 118,
+        "description": "No rate limiting on login endpoint. Attackers can brute force password with unlimited attempts.",
+        "category": "rate-limiting"
+      },
+      {
+        "severity": "medium",
+        "file": "dashboard/app.py",
+        "line": 436,
+        "description": "Error messages returned directly to API clients leak internal exception details that could aid attackers.",
+        "category": "information-disclosure"
+      },
+      {
+        "severity": "medium",
+        "file": "database.py",
+        "line": 23,
+        "description": "MT4/5 trading password passed via PGPASSWORD environment variable. Could be logged or exposed in process listings.",
+        "category": "credentials-handling"
+      },
+      {
+        "severity": "medium",
+        "file": "engine/mt_broker.py",
+        "line": 61,
+        "description": "MetaApi token and MT account credentials in environment variables. If exposed, attacker can access real trading account.",
+        "category": "credentials-handling"
+      },
+      {
+        "severity": "low",
+        "file": "requirements.txt",
+        "line": 1,
+        "description": "No version pinning on dependencies. Could install vulnerable versions if not carefully managed.",
+        "category": "dependency-management"
+      },
+      {
+        "severity": "low",
+        "file": "dashboard/app.py",
+        "line": 1375,
+        "description": "Webhook authentication via query parameter (?secret=...) instead of HTTP header. Query params logged in access logs and browser history.",
+        "category": "authentication"
+      },
+      {
+        "severity": "low",
+        "file": "dashboard/app.py",
+        "line": 1588,
+        "description": "No security headers set (X-Content-Type-Options, X-Frame-Options, Strict-Transport-Security, CSP).",
+        "category": "security-headers"
+      },
+      {
+        "severity": "informational",
+        "file": "database.py",
+        "line": 17,
+        "description": "sslmode='prefer' allows unencrypted PostgreSQL connections as fallback. Should be 'require' or 'verify-full' in production.",
+        "category": "encryption"
+      }
+    ],
+    "riskScore": 72,
+    "recommendations": [
+      "🔴 CRITICAL: Remove all hardcoded default secrets. Enforce that DASHBOARD_SECRET, DASHBOARD_PASSWORD, WEBHOOK_SECRET come from environment variables.",
+      "🔴 CRITICAL: Add authentication checks to 20+ unprotected endpoints using 'if not auth(): return redirect(\"/login\")'",
+      "🔴 CRITICAL: Protect /api/debug endpoint or remove from production entirely (exposes database host/name/details)",
+      "🟠 HIGH: Implement CSRF protection with Flask-WTF and token validation on all POST endpoints",
+      "🟠 HIGH: Configure Flask session security: SESSION_COOKIE_SECURE=True, SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE='Lax'",
+      "🟠 HIGH: Use constant-time password comparison: hmac.compare_digest() instead of ==",
+      "🟠 HIGH: Add rate limiting to login endpoint (max 5 attempts per 5 minutes)",
+      "🟡 MEDIUM: Return generic error messages to clients; log detailed errors server-side only",
+      "🟡 MEDIUM: Migrate credentials from environment variables to secrets manager (AWS Secrets Manager, Vault, etc.)",
+      "🟡 MEDIUM: Move webhook authentication from query param to HTTP header (X-Webhook-Secret)",
+      "🟡 MEDIUM: Enforce SSL/TLS for PostgreSQL: sslmode='require' instead of 'prefer'",
+      "🟡 MEDIUM: Pin all dependency versions in requirements.txt; run 'pip-audit' regularly",
+      "🟢 LOW: Add security headers (X-Content-Type-Options: nosniff, X-Frame-Options: DENY, HSTS, CSP)",
+      "🟢 LOW: Replace print() with logging module to avoid sensitive data in logs"
+    ]
+  },
+  "durationMs": 152310,
+  "model": "haiku",
+  "sandboxMode": "strict",
+  "workerType": "audit",
+  "timestamp": "2026-07-09T11:23:19.565Z",
+  "executionId": "audit_1783596047255_rn5rxq"
+}

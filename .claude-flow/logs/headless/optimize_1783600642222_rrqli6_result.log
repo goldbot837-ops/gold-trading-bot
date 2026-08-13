@@ -1,0 +1,13 @@
+[2026-07-09T12:53:17.015Z] RESULT
+============================================================
+{
+  "success": false,
+  "output": "",
+  "durationMs": 954793,
+  "model": "sonnet",
+  "sandboxMode": "permissive",
+  "workerType": "optimize",
+  "timestamp": "2026-07-09T12:53:17.015Z",
+  "executionId": "optimize_1783600642222_rrqli6",
+  "error": "Execution timed out after 600000ms"
+}

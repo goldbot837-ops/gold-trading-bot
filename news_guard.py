@@ -155,6 +155,29 @@ def is_market_hours():
         return False, "Daily market open — low liquidity"
     return True, ""
 
+def get_news_feed_health():
+    """Classify news calendar feed health and availability."""
+    events = _fetch_ff_calendar()
+    blackout, blackout_reason = is_news_blackout()
+    ever_ok = _calendar_ever_succeeded()
+
+    if not events and not ever_ok:
+        status = "NEWS_UNAVAILABLE"
+        reason = "News feed unavailable — economic calendar feed could not be reached"
+    elif blackout:
+        status = "NEWS_DEGRADED"
+        reason = blackout_reason
+    else:
+        status = "NEWS_HEALTHY"
+        reason = "Economic news calendar healthy and clear of high-impact events"
+
+    return {
+        "status": status,
+        "is_safe": status in ("NEWS_HEALTHY", "NEWS_DEGRADED"),
+        "reason": reason,
+        "timestamp": datetime.now(timezone.utc).isoformat()
+    }
+
 def safe_to_trade():
     ok, reason = is_market_hours()
     if not ok:

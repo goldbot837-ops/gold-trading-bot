@@ -1,0 +1,108 @@
+[2026-07-09T08:00:40.162Z] RESULT
+============================================================
+{
+  "success": true,
+  "output": "## Codebase Overview\n\nThis isn't a React app — it's a Python trading bot: a background loop (`gold_autotrader.py`) that runs strategies every 5 minutes, a Flask dashboard (`dashboard/app.py`) with vanilla-JS polling (`dashboard/templates/index.html`), and raw `psycopg2` for Postgres (no ORM, so no ORM-style N+1). I mapped your five categories onto their closest real equivalents in this stack. The biggest win by far is #1.\n\n## 1. \"N+1\" pattern — redundant external data fetches per trading cycle\n\nEvery 5 minutes, `run_once()` (`gold_autotrader.py:2293`) fans out to ~9 strategy functions. Several independently re-download the *same* GC=F series from Yahoo Finance instead of sharing one fetch:\n\n```\nget_daily()          → yf.download 1y/1d   — run_once:2337\nget_h1()              → yf.download 60d/1h  — run_once:2375, run_poc:1798\nget_15m()             → yf.download 30d/15m — run_london:1863, run_seasonality_bias:2693\nget_h1_resilient()    → wraps get_h1()      — run_smc_agent:1976, run_hourly_engine:2470, run_ema50_trend:2774\nfetch_5m_data()       → run_smc_agent:1977, run_poc_5m:2198, run_hourly_engine:2480\nrun_hourly_engine()   → two MORE raw yf.download() calls for 4h/daily (2482, 2487)\n```\n\nA single 5-minute tick can trigger 10+ HTTP round-trips to Yahoo Finance for overlapping data — and a comment in the code (`get_h1_resilient`, line ~2541) already notes Yahoo rate-limits cloud IPs, which this pattern makes worse.\n\n**Fix** — cache each timeframe once per cycle:\n\n```python\n_cycle_cache = {}\n\ndef cached_fetch(key, fetcher):\n    if key not in _cycle_cache:\n        _cycle_cache[key] = fetcher()\n    return _cycle_cache[key]\n\ndef run_once():\n    _cycle_cache.clear()          # reset once per tick\n    ...\n    df_h1 = cached_fetch(\"h1\", get_h1)   # every strategy calls this instead of get_h1()\n```\n\nOr more explicitly, fetch daily/H1/15m/5m once at the top of `run_once()` and pass the DataFrames into each `run_*(regime, df_h1, df_5m, ...)` — clearer than a hidden cache, though it's a bigger diff.\n\n## 2. No connection pooling (this codebase's real \"N+1 query\" cost)\n\n`database.py:get_conn()` opens a brand-new TCP+TLS connection to Postgres and tears it down on every single call. `dashboard/app.py` alone calls `get_conn()` **29 times**, and the frontend polls ~40 endpoints every 15 seconds (`loadAll()`, `index.html:1745`) — many of which hit `get_conn()` on every request from every connected browser tab.\n\n```python\n# database.py — current: connect/close per call, no reuse\ndef load_memory(key, default=None):\n    conn = get_conn()      # fresh handshake every time\n    ...\n    conn.close()\n```\n\n**Fix** — use a pool:\n\n```python\nfrom psycopg2 import pool\n\n_pool = None\ndef get_pool():\n    global _pool\n    if _pool is None:\n        _pool = pool.SimpleConnectionPool(1, 10, dsn=_build_dsn())\n    return _pool\n\ndef get_conn():\n    return get_pool().getconn()\n\n# callers: get_pool().putconn(conn) instead of conn.close()\n```\n\nThis is the single highest-leverage infra fix — cuts per-request latency and Postgres connection churn across the whole dashboard.\n\n## 3. Unnecessary full re-renders (vanilla-JS equivalent)\n\n`index.html` has **64 `innerHTML` rebuild sites**, all triggered by `setInterval(loadAll, 15000)` (line 1745), which unconditionally re-fetches and rebuilds every panel regardless of whether the data changed:\n\n```js\nfunction loadAll() {\n  loadSummary(); loadStratPerf(); loadTuneMode();\n  loadKSStatus(); loadArbitrationStatus(); loadTerminalDash();\n}\nsetInterval(loadAll, 15000);\n```\n\nEach of `loadSummary`/etc. does `fetch(...).then(d => el.innerHTML = renderX(d))`, forcing full DOM reconstruction + reflow every 15s even when nothing changed (e.g. between trades, most of these panels are static for minutes).\n\n**Fix** — diff before writing:\n\n```js\nfunction setIfChanged(el, html) {\n  if (el.dataset.lastHtml !== html) {\n    el.innerHTML = html;\n    el.dataset.lastHtml = html;\n  }\n}\n```\n\nBigger win: **collapse the ~40 separate endpoints into one `/dashboard-snapshot` route** that returns everything in one JSON payload — turns 40 HTTP round trips + 40 DB reads into 1, every 15s, per client.\n\n## 4. Memory/storage leak — unbounded list growth\n\nMost self-tuning history lists are trimmed before saving (`variant_outcomes_by_regime` → `[-300:]` at `gold_autotrader.py:162`; `diag_lessons` → `[-200:]` at line 876). One sibling was missed:\n\n```python\n# gold_autotrader.py:516 — record_probe_trade()\nprobe_results = load_memory(\"rule_probe_results\", {})\nif key not in probe_results:\n    probe_results[key] = []\nprobe_results[key].append({\"pnl\": pnl, \"time\": ...})   # never trimmed\nsave_memory(\"rule_probe_results\", probe_results)\n```\n\nThis JSONB blob is deserialized, appended to, and re-serialized on every probe trade forever — it grows without bound and gets slower/heavier to load/save over months.\n\n**Fix**:\n```python\nprobe_results[key] = (probe_results[key] + [{\"pnl\": pnl, \"time\": ...}])[-300:]\n```\n\n## 5. Redundant computation on every dashboard poll\n\n- `/strategy-library-status` (`app.py:963`) recomputes Wilson-score confidence intervals for all 27 strategies from scratch on every request (every 15s × every open tab), even though the underlying `strategy_selector_evolution` memory only changes once per trade close.\n- `/strategy-performance` (`app.py:783`) does a full `SELECT market_conditions, pnl FROM trades WHERE ...` and re-aggregates client-side per request instead of caching.\n- `run_once()`'s `recent_pnls` (`gold_autotrader.py:2330-2331`) calls `get_all_trades()` — a `SELECT * FROM trades ORDER BY created_at DESC` with **no LIMIT** — just to slice `[-20:]` off the end:\n\n```python\nall_trades  = get_all_trades()                       # fetches entire trades table\nrecent_pnls = [t.get(\"pnl\",0) for t in all_trades[-20:] ...]\n```\n\n**Fix**: push the LIMIT into SQL —\n```python\ndef get_recent_pnls(n=20):\n    cur.execute(\"SELECT pnl FROM trades WHERE pnl IS NOT NULL ORDER BY id DESC LIMIT %s\", (n,))\n    return [r[0] for r in cur.fetchall()]\n```\n\nFor the aggregate endpoints, add a simple TTL cache (in-process dict with a timestamp, refreshed only on trade close or every N seconds) instead of recomputing from raw rows on every poll.\n\n## Priority order\n\n1. **Per-cycle data-fetch cache** (#1) — biggest correctness/reliability/cost win, directly reduces Yahoo rate-limit risk mentioned in your own code comments.\n2. **Connection pooling** (#2) — cheap, broad latency win across the whole dashboard.\n3. **Collapse dashboard polling into one snapshot endpoint** (#3) — cuts both DB load and browser overhead 40x.\n4. **Trim `rule_probe_results`** (#4) — one-line fix, prevents slow unbounded blob growth.\n5. **Push LIMITs into SQL / cache aggregates** (#5) — smaller but easy wins.\n",
+  "parsedOutput": {
+    "sections": [
+      {
+        "title": "Codebase Overview",
+        "content": "\nThis isn't a React app — it's a Python trading bot: a background loop (`gold_autotrader.py`) that runs strategies every 5 minutes, a Flask dashboard (`dashboard/app.py`) with vanilla-JS polling (`dashboard/templates/index.html`), and raw `psycopg2` for Postgres (no ORM, so no ORM-style N+1). I mapped your five categories onto their closest real equivalents in this stack. The biggest win by far is #1.\n\n",
+        "level": 2
+      },
+      {
+        "title": "1. \"N+1\" pattern — redundant external data fetches per trading cycle",
+        "content": "\nEvery 5 minutes, `run_once()` (`gold_autotrader.py:2293`) fans out to ~9 strategy functions. Several independently re-download the *same* GC=F series from Yahoo Finance instead of sharing one fetch:\n\n```\nget_daily()          → yf.download 1y/1d   — run_once:2337\nget_h1()              → yf.download 60d/1h  — run_once:2375, run_poc:1798\nget_15m()             → yf.download 30d/15m — run_london:1863, run_seasonality_bias:2693\nget_h1_resilient()    → wraps get_h1()      — run_smc_agent:1976, run_hourly_engine:2470, run_ema50_trend:2774\nfetch_5m_data()       → run_smc_agent:1977, run_poc_5m:2198, run_hourly_engine:2480\nrun_hourly_engine()   → two MORE raw yf.download() calls for 4h/daily (2482, 2487)\n```\n\nA single 5-minute tick can trigger 10+ HTTP round-trips to Yahoo Finance for overlapping data — and a comment in the code (`get_h1_resilient`, line ~2541) already notes Yahoo rate-limits cloud IPs, which this pattern makes worse.\n\n**Fix** — cache each timeframe once per cycle:\n\n```python\n_cycle_cache = {}\n\ndef cached_fetch(key, fetcher):\n    if key not in _cycle_cache:\n        _cycle_cache[key] = fetcher()\n    return _cycle_cache[key]\n\ndef run_once():\n    _cycle_cache.clear()          # reset once per tick\n    ...\n    df_h1 = cached_fetch(\"h1\", get_h1)   # every strategy calls this instead of get_h1()\n```\n\nOr more explicitly, fetch daily/H1/15m/5m once at the top of `run_once()` and pass the DataFrames into each `run_*(regime, df_h1, df_5m, ...)` — clearer than a hidden cache, though it's a bigger diff.\n\n",
+        "level": 2
+      },
+      {
+        "title": "2. No connection pooling (this codebase's real \"N+1 query\" cost)",
+        "content": "\n`database.py:get_conn()` opens a brand-new TCP+TLS connection to Postgres and tears it down on every single call. `dashboard/app.py` alone calls `get_conn()` **29 times**, and the frontend polls ~40 endpoints every 15 seconds (`loadAll()`, `index.html:1745`) — many of which hit `get_conn()` on every request from every connected browser tab.\n\n```python\n",
+        "level": 2
+      },
+      {
+        "title": "database.py — current: connect/close per call, no reuse",
+        "content": "def load_memory(key, default=None):\n    conn = get_conn()      # fresh handshake every time\n    ...\n    conn.close()\n```\n\n**Fix** — use a pool:\n\n```python\nfrom psycopg2 import pool\n\n_pool = None\ndef get_pool():\n    global _pool\n    if _pool is None:\n        _pool = pool.SimpleConnectionPool(1, 10, dsn=_build_dsn())\n    return _pool\n\ndef get_conn():\n    return get_pool().getconn()\n\n",
+        "level": 1
+      },
+      {
+        "title": "callers: get_pool().putconn(conn) instead of conn.close()",
+        "content": "```\n\nThis is the single highest-leverage infra fix — cuts per-request latency and Postgres connection churn across the whole dashboard.\n\n",
+        "level": 1
+      },
+      {
+        "title": "3. Unnecessary full re-renders (vanilla-JS equivalent)",
+        "content": "\n`index.html` has **64 `innerHTML` rebuild sites**, all triggered by `setInterval(loadAll, 15000)` (line 1745), which unconditionally re-fetches and rebuilds every panel regardless of whether the data changed:\n\n```js\nfunction loadAll() {\n  loadSummary(); loadStratPerf(); loadTuneMode();\n  loadKSStatus(); loadArbitrationStatus(); loadTerminalDash();\n}\nsetInterval(loadAll, 15000);\n```\n\nEach of `loadSummary`/etc. does `fetch(...).then(d => el.innerHTML = renderX(d))`, forcing full DOM reconstruction + reflow every 15s even when nothing changed (e.g. between trades, most of these panels are static for minutes).\n\n**Fix** — diff before writing:\n\n```js\nfunction setIfChanged(el, html) {\n  if (el.dataset.lastHtml !== html) {\n    el.innerHTML = html;\n    el.dataset.lastHtml = html;\n  }\n}\n```\n\nBigger win: **collapse the ~40 separate endpoints into one `/dashboard-snapshot` route** that returns everything in one JSON payload — turns 40 HTTP round trips + 40 DB reads into 1, every 15s, per client.\n\n",
+        "level": 2
+      },
+      {
+        "title": "4. Memory/storage leak — unbounded list growth",
+        "content": "\nMost self-tuning history lists are trimmed before saving (`variant_outcomes_by_regime` → `[-300:]` at `gold_autotrader.py:162`; `diag_lessons` → `[-200:]` at line 876). One sibling was missed:\n\n```python\n",
+        "level": 2
+      },
+      {
+        "title": "gold_autotrader.py:516 — record_probe_trade()",
+        "content": "probe_results = load_memory(\"rule_probe_results\", {})\nif key not in probe_results:\n    probe_results[key] = []\nprobe_results[key].append({\"pnl\": pnl, \"time\": ...})   # never trimmed\nsave_memory(\"rule_probe_results\", probe_results)\n```\n\nThis JSONB blob is deserialized, appended to, and re-serialized on every probe trade forever — it grows without bound and gets slower/heavier to load/save over months.\n\n**Fix**:\n```python\nprobe_results[key] = (probe_results[key] + [{\"pnl\": pnl, \"time\": ...}])[-300:]\n```\n\n",
+        "level": 1
+      },
+      {
+        "title": "5. Redundant computation on every dashboard poll",
+        "content": "\n- `/strategy-library-status` (`app.py:963`) recomputes Wilson-score confidence intervals for all 27 strategies from scratch on every request (every 15s × every open tab), even though the underlying `strategy_selector_evolution` memory only changes once per trade close.\n- `/strategy-performance` (`app.py:783`) does a full `SELECT market_conditions, pnl FROM trades WHERE ...` and re-aggregates client-side per request instead of caching.\n- `run_once()`'s `recent_pnls` (`gold_autotrader.py:2330-2331`) calls `get_all_trades()` — a `SELECT * FROM trades ORDER BY created_at DESC` with **no LIMIT** — just to slice `[-20:]` off the end:\n\n```python\nall_trades  = get_all_trades()                       # fetches entire trades table\nrecent_pnls = [t.get(\"pnl\",0) for t in all_trades[-20:] ...]\n```\n\n**Fix**: push the LIMIT into SQL —\n```python\ndef get_recent_pnls(n=20):\n    cur.execute(\"SELECT pnl FROM trades WHERE pnl IS NOT NULL ORDER BY id DESC LIMIT %s\", (n,))\n    return [r[0] for r in cur.fetchall()]\n```\n\nFor the aggregate endpoints, add a simple TTL cache (in-process dict with a timestamp, refreshed only on trade close or every N seconds) instead of recomputing from raw rows on every poll.\n\n",
+        "level": 2
+      },
+      {
+        "title": "Priority order",
+        "content": "1. **Per-cycle data-fetch cache** (#1) — biggest correctness/reliability/cost win, directly reduces Yahoo rate-limit risk mentioned in your own code comments.\n2. **Connection pooling** (#2) — cheap, broad latency win across the whole dashboard.\n3. **Collapse dashboard polling into one snapshot endpoint** (#3) — cuts both DB load and browser overhead 40x.\n4. **Trim `rule_probe_results`** (#4) — one-line fix, prevents slow unbounded blob growth.\n5. **Push LIMITs into SQL / cache aggregates** (#5) — smaller but easy wins.",
+        "level": 2
+      }
+    ],
+    "codeBlocks": [
+      {
+        "language": "text",
+        "code": "get_daily()          → yf.download 1y/1d   — run_once:2337\nget_h1()              → yf.download 60d/1h  — run_once:2375, run_poc:1798\nget_15m()             → yf.download 30d/15m — run_london:1863, run_seasonality_bias:2693\nget_h1_resilient()    → wraps get_h1()      — run_smc_agent:1976, run_hourly_engine:2470, run_ema50_trend:2774\nfetch_5m_data()       → run_smc_agent:1977, run_poc_5m:2198, run_hourly_engine:2480\nrun_hourly_engine()   → two MORE raw yf.download() calls for 4h/daily (2482, 2487)"
+      },
+      {
+        "language": "python",
+        "code": "_cycle_cache = {}\n\ndef cached_fetch(key, fetcher):\n    if key not in _cycle_cache:\n        _cycle_cache[key] = fetcher()\n    return _cycle_cache[key]\n\ndef run_once():\n    _cycle_cache.clear()          # reset once per tick\n    ...\n    df_h1 = cached_fetch(\"h1\", get_h1)   # every strategy calls this instead of get_h1()"
+      },
+      {
+        "language": "python",
+        "code": "# database.py — current: connect/close per call, no reuse\ndef load_memory(key, default=None):\n    conn = get_conn()      # fresh handshake every time\n    ...\n    conn.close()"
+      },
+      {
+        "language": "python",
+        "code": "from psycopg2 import pool\n\n_pool = None\ndef get_pool():\n    global _pool\n    if _pool is None:\n        _pool = pool.SimpleConnectionPool(1, 10, dsn=_build_dsn())\n    return _pool\n\ndef get_conn():\n    return get_pool().getconn()\n\n# callers: get_pool().putconn(conn) instead of conn.close()"
+      },
+      {
+        "language": "js",
+        "code": "function loadAll() {\n  loadSummary(); loadStratPerf(); loadTuneMode();\n  loadKSStatus(); loadArbitrationStatus(); loadTerminalDash();\n}\nsetInterval(loadAll, 15000);"
+      },
+      {
+        "language": "js",
+        "code": "function setIfChanged(el, html) {\n  if (el.dataset.lastHtml !== html) {\n    el.innerHTML = html;\n    el.dataset.lastHtml = html;\n  }\n}"
+      },
+      {
+        "language": "python",
+        "code": "# gold_autotrader.py:516 — record_probe_trade()\nprobe_results = load_memory(\"rule_probe_results\", {})\nif key not in probe_results:\n    probe_results[key] = []\nprobe_results[key].append({\"pnl\": pnl, \"time\": ...})   # never trimmed\nsave_memory(\"rule_probe_results\", probe_results)"
+      },
+      {
+        "language": "python",
+        "code": "probe_results[key] = (probe_results[key] + [{\"pnl\": pnl, \"time\": ...}])[-300:]"
+      },
+      {
+        "language": "python",
+        "code": "all_trades  = get_all_trades()                       # fetches entire trades table\nrecent_pnls = [t.get(\"pnl\",0) for t in all_trades[-20:] ...]"
+      },
+      {
+        "language": "python",
+        "code": "def get_recent_pnls(n=20):\n    cur.execute(\"SELECT pnl FROM trades WHERE pnl IS NOT NULL ORDER BY id DESC LIMIT %s\", (n,))\n    return [r[0] for r in cur.fetchall()]"
+      }
+    ]
+  },
+  "durationMs": 161817,
+  "model": "sonnet",
+  "sandboxMode": "permissive",
+  "workerType": "optimize",
+  "timestamp": "2026-07-09T08:00:40.162Z",
+  "executionId": "optimize_1783583878345_8d5reh"
+}

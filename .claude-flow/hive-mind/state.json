@@ -1,0 +1,21 @@
+{
+  "initialized": true,
+  "topology": "hierarchical-mesh",
+  "workers": [
+    "hive-worker-1783447508498-z38t",
+    "hive-worker-1783493810725-njqe"
+  ],
+  "consensus": {
+    "pending": [],
+    "history": []
+  },
+  "sharedMemory": {},
+  "createdAt": "2026-07-07T18:04:41.691Z",
+  "updatedAt": "2026-07-08T06:56:50.725Z",
+  "consensusStrategy": "byzantine",
+  "queen": {
+    "agentId": "queen-1783447481691",
+    "electedAt": "2026-07-07T18:04:41.691Z",
+    "term": 1
+  }
+}

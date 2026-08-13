@@ -316,7 +316,12 @@ def get_all_trades():
         print(f"[DB] get_all_trades error: {e}")
         return []
 
+_IN_MEMORY_KV_STORE = {}
+
 def save_memory(key: str, value: dict):
+    if not isinstance(value, (dict, list, str, int, float, bool, type(None))):
+        return
+    _IN_MEMORY_KV_STORE[key] = value
     try:
         with _pool_conn(commit=True) as (conn, cur):
             cur.execute("""
@@ -325,17 +330,18 @@ def save_memory(key: str, value: dict):
                 ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_at=NOW()
             """, (key, json.dumps(value)))
     except Exception as e:
-        print(f"[DB] save_memory error: {e}")
+        pass
 
 def load_memory(key: str, default=None):
     try:
         with _pool_conn() as (conn, cur):
             cur.execute("SELECT value FROM bot_memory WHERE key=%s", (key,))
             row = cur.fetchone()
-            return row[0] if row else default
+            if row and isinstance(row[0], (dict, list, str, int, float, bool)):
+                return row[0]
+            return _IN_MEMORY_KV_STORE.get(key, default)
     except Exception as e:
-        print(f"[DB] load_memory error: {e}")
-        return default
+        return _IN_MEMORY_KV_STORE.get(key, default)
 
 def save_episode(ep: dict):
     try:

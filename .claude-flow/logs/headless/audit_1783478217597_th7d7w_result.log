@@ -1,0 +1,13 @@
+[2026-07-08T02:36:57.612Z] RESULT
+============================================================
+{
+  "success": false,
+  "output": "",
+  "durationMs": 15,
+  "model": "haiku",
+  "sandboxMode": "strict",
+  "workerType": "audit",
+  "timestamp": "2026-07-08T02:36:57.612Z",
+  "executionId": "audit_1783478217597_th7d7w",
+  "error": "Process exited with code null"
+}

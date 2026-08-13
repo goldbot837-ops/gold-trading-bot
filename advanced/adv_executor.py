@@ -119,16 +119,25 @@ def evaluate_execution_eligibility(
     except Exception:
         pass
 
-    # 14. Kill Switch Check
+    # 14. Kill Switch & Circuit Breaker Check
     try:
+        from .circuit_breaker import get_circuit_breaker_status
+        cb = get_circuit_breaker_status()
+        if not cb.get("is_execution_allowed"):
+            return False, "CIRCUIT_BREAKER_ACTIVE", f"Circuit breaker active ({cb.get('state')}): {cb.get('reason')}", cb
+
         ks = load_memory("kill_switch_active", False)
         if ks:
             return False, "KILL_SWITCH_ACTIVE", "System kill switch is active", {}
     except Exception:
         pass
 
-    # 15. Mode Verification
+    # 15. Mode Verification & Hard Interlock
     exec_mode = get_execution_mode()
+    if exec_mode == EXEC_MODE_LIVE:
+        env_enabled = os.environ.get("ADV_LIVE_EXECUTION_ENABLED", "false").lower() == "true"
+        if not env_enabled:
+            return False, "HARD_INTERLOCK_BLOCKED", "LIVE execution attempted without explicit ADV_LIVE_EXECUTION_ENABLED=true env variable", {}
 
     # 16. Position Sizing
     size_res = calculate_position_size(

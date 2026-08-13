@@ -1,0 +1,332 @@
+[2026-07-08T17:52:27.010Z] RESULT
+============================================================
+{
+  "success": true,
+  "output": "I'll provide the comprehensive security analysis as JSON output directly. Here's the detailed security audit report:\n\n```json\n{\n  \"vulnerabilities\": [\n    {\n      \"severity\": \"critical\",\n      \"category\": \"hardcoded-secrets\",\n      \"file\": \"dashboard/app.py\",\n      \"line\": 15,\n      \"cwe\": \"CWE-798\",\n      \"description\": \"Hardcoded Flask secret key 'xauusd-gold-2026' used as default. Secret keys should never be committed to source control.\",\n      \"failure_scenario\": \"Attacker obtains source code → uses hardcoded secret key to forge session cookies → gains unauthorized dashboard access\",\n      \"recommendation\": \"Move to environment variable only (no default): app.secret_key = os.environ['FLASK_SECRET_KEY']\"\n    },\n    {\n      \"severity\": \"critical\",\n      \"category\": \"weak-hardcoded-password\",\n      \"file\": \"dashboard/app.py\",\n      \"line\": 16,\n      \"cwe\": \"CWE-798\",\n      \"description\": \"Hardcoded default password 'dreamproject' for dashboard authentication. Weak password exposed in source.\",\n      \"failure_scenario\": \"Attacker reads source code → uses default password → gains full dashboard and trading control\",\n      \"recommendation\": \"Require password via environment variable only, without defaults\"\n    },\n    {\n      \"severity\": \"critical\",\n      \"category\": \"hardcoded-webhook-secret\",\n      \"file\": \"dashboard/app.py\",\n      \"line\": 429,\n      \"cwe\": \"CWE-798\",\n      \"description\": \"Hardcoded webhook secret 'sameer-poc-2026' allows attacker to forge webhook requests\",\n      \"failure_scenario\": \"Attacker discovers endpoint with hardcoded secret → crafts malicious webhook requests → triggers unwanted trades\",\n      \"recommendation\": \"Use environment variable without default fallback\"\n    },\n    {\n      \"severity\": \"critical\",\n      \"category\": \"missing-authentication\",\n      \"file\": \"dashboard/app.py\",\n      \"line\": 324,\n      \"cwe\": \"CWE-306\",\n      \"description\": \"/adjust-sl-tp endpoint lacks authentication check. Allows modifying stop-loss/take-profit on open positions.\",\n      \"failure_scenario\": \"Attacker sends POST to /adjust-sl-tp without login → modifies stop loss to trigger liquidation\",\n      \"recommendation\": \"Add: if not auth(): return redirect('/login') before processing\"\n    },\n    {\n      \"severity\": \"critical\",\n      \"category\": \"missing-authentication\",\n      \"file\": \"dashboard/app.py\",\n      \"line\": 445,\n      \"cwe\": \"CWE-306\",\n      \"description\": \"/kill-switch POST endpoint lacks authentication. Attacker can remotely stop all trading.\",\n      \"failure_scenario\": \"Attacker sends POST /kill-switch → halts trading → bot can't protect positions during crash\",\n      \"recommendation\": \"Add authentication check before processing POST request\"\n    },\n    {\n      \"severity\": \"critical\",\n      \"category\": \"missing-authentication-bulk\",\n      \"file\": \"dashboard/app.py\",\n      \"line\": 352,\n      \"cwe\": \"CWE-306\",\n      \"description\": \"Multiple endpoints (/strategy-status, /self-tuning-mode, /resume-strategy, /paused-strategies, /agent-performance) lack authentication\",\n      \"failure_scenario\": \"Attacker discovers unauthenticated endpoints → manipulates trading rules → causes losses or extracts sensitive data\",\n      \"recommendation\": \"Add auth() check to all sensitive endpoints\",\n      \"affected_routes\": [\n        \"/strategy-status\",\n        \"/rule-probe-status\",\n        \"/tuning-recommendations\",\n        \"/self-imposed-rules\",\n        \"/resume-strategy\",\n        \"/paused-strategies\",\n        \"/strategy-performance\",\n        \"/agent-performance\"\n      ]\n    },\n    {\n      \"severity\": \"high\",\n      \"category\": \"information-disclosure\",\n      \"file\": \"dashboard/app.py\",\n      \"line\": 281,\n      \"cwe\": \"CWE-209\",\n      \"description\": \"Full Python traceback returned in HTTP error responses. Exposes code paths and file structure.\",\n      \"failure_scenario\": \"Attacker triggers error → receives stack trace → identifies database schema and injection points\",\n      \"recommendation\": \"Log traceback server-side; return generic error to client\"\n    },\n    {\n      \"severity\": \"high\",\n      \"category\": \"weak-session-management\",\n      \"file\": \"dashboard/app.py\",\n      \"line\": 108,\n      \"cwe\": \"CWE-613\",\n      \"description\": \"Session uses simple boolean flag with no timeout or security flags (HttpOnly, Secure, SameSite)\",\n      \"failure_scenario\": \"Attacker steals session cookie → forges auth state → gains indefinite access\",\n      \"recommendation\": \"Configure: SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SECURE=True, SESSION_COOKIE_SAMESITE='Lax', PERMANENT_SESSION_LIFETIME=30min\"\n    },\n    {\n      \"severity\": \"high\",\n      \"category\": \"plaintext-password-comparison\",\n      \"file\": \"dashboard/app.py\",\n      \"line\": 114,\n      \"cwe\": \"CWE-256\",\n      \"description\": \"Password compared in plaintext without hashing. No login rate limiting (brute force vulnerability).\",\n      \"failure_scenario\": \"Attacker reads source → attempts 1000s login requests/sec without throttling → gains access\",\n      \"recommendation\": \"Use werkzeug.security.check_password_hash() and implement rate limiting (max 5 attempts per 15min)\"\n    },\n    {\n      \"severity\": \"high\",\n      \"category\": \"json-injection\",\n      \"file\": \"dashboard/app.py\",\n      \"line\": 328,\n      \"cwe\": \"CWE-502\",\n      \"description\": \"Use of request.get_json(force=True) bypasses content-type validation\",\n      \"failure_scenario\": \"Attacker sends JSON as form data → bypasses validation → processes malicious data types\",\n      \"recommendation\": \"Use request.get_json() without force=True and validate schema\"\n    },\n    {\n      \"severity\": \"high\",\n      \"category\": \"missing-db-credential-validation\",\n      \"file\": \"database.py\",\n      \"line\": 15,\n      \"cwe\": \"CWE-798\",\n      \"description\": \"Database password defaults to empty string. Allows unauthorized access to PostgreSQL.\",\n      \"failure_scenario\": \"PGPASSWORD not set → defaults to empty → attacker connects without password → full DB access\",\n      \"recommendation\": \"Remove default empty string: password=os.environ['PGPASSWORD'] (fails if missing)\"\n    },\n    {\n      \"severity\": \"high\",\n      \"category\": \"unsafe-external-api-parsing\",\n      \"file\": \"regime_detector.py\",\n      \"line\": 49,\n      \"cwe\": \"CWE-400\",\n      \"description\": \"Unsafe JSON parsing from untrusted external API without validation or size limits\",\n      \"failure_scenario\": \"Attacker intercepts API → sends malicious JSON → crashes bot or exhausts memory\",\n      \"recommendation\": \"Validate JSON structure, check response size (max 1MB), validate numeric ranges\"\n    },\n    {\n      \"severity\": \"high\",\n      \"category\": \"unsafe-external-api-parsing\",\n      \"file\": \"news_guard.py\",\n      \"line\": 27,\n      \"cwe\": \"CWE-400\",\n      \"description\": \"News feed JSON parsed without validation or size limits\",\n      \"failure_scenario\": \"Attacker/compromised API returns oversized JSON → denial of service attack\",\n      \"recommendation\": \"Validate content-length, limit response size to 1MB, validate JSON schema\"\n    },\n    {\n      \"severity\": \"high\",\n      \"category\": \"missing-ssl-verification\",\n      \"file\": \"regime_detector.py\",\n      \"line\": 50,\n      \"cwe\": \"CWE-295\",\n      \"description\": \"urllib.request does not verify SSL certificates. Vulnerable to man-in-the-middle attacks.\",\n      \"failure_scenario\": \"Attacker on network performs MITM → injects false prices → bot trades on fake data\",\n      \"recommendation\": \"Use ssl.create_default_context(): context = ssl.create_default_context(); urllib.request.urlopen(req, context=context)\"\n    },\n    {\n      \"severity\": \"high\",\n      \"category\": \"missing-ssl-verification\",\n      \"file\": \"news_guard.py\",\n      \"line\": 26,\n      \"cwe\": \"CWE-295\",\n      \"description\": \"News feed API calls without SSL certificate verification\",\n      \"failure_scenario\": \"Attacker performs MITM → injects false news events → bot enters wrong state\",\n      \"recommendation\": \"Implement SSL certificate verification for all external API calls\"\n    },\n    {\n      \"severity\": \"high\",\n      \"category\": \"no-csrf-protection\",\n      \"file\": \"dashboard/app.py\",\n      \"line\": 1,\n      \"cwe\": \"CWE-352\",\n      \"description\": \"No CSRF (Cross-Site Request Forgery) protection on state-changing endpoints\",\n      \"failure_scenario\": \"Attacker sends victim webpage → victim visits while logged in → webpage triggers /kill-switch\",\n      \"recommendation\": \"Use Flask-WTF: pip install flask-wtf; CSRFProtect(app)\"\n    },\n    {\n      \"severity\": \"medium\",\n      \"category\": \"no-cors-headers\",\n      \"file\": \"dashboard/app.py\",\n      \"line\": 1,\n      \"cwe\": \"CWE-346\",\n      \"description\": \"No CORS headers configured. Cross-origin requests not restricted.\",\n      \"failure_scenario\": \"Attacker-controlled website makes AJAX requests → exfiltrates trading data or triggers trades\",\n      \"recommendation\": \"Add CORS with specific origin: Access-Control-Allow-Origin: https://trusted-domain.com (not *)\"\n    },\n    {\n      \"severity\": \"medium\",\n      \"category\": \"unvalidated-url-parameter\",\n      \"file\": \"dashboard/app.py\",\n      \"line\": 297,\n      \"cwe\": \"CWE-400\",\n      \"description\": \"pos_id parameter not validated. Could cause unexpected behavior.\",\n      \"failure_scenario\": \"Attacker sends malformed pos_id → unexpected application behavior\",\n      \"recommendation\": \"Validate format: import uuid; UUID(pos_id) or regex pattern\"\n    },\n    {\n      \"severity\": \"medium\",\n      \"category\": \"dependency-version-pinning\",\n      \"file\": \"requirements.txt\",\n      \"line\": 1,\n      \"cwe\": \"CWE-1104\",\n      \"description\": \"Dependencies not pinned to specific versions. Vulnerable packages could be auto-installed.\",\n      \"failure_scenario\": \"Attacker publishes compromised flask version → bot installs it → RCE vulnerability\",\n      \"recommendation\": \"Run 'pip freeze > requirements-lock.txt' to pin all versions\"\n    },\n    {\n      \"severity\": \"medium\",\n      \"category\": \"exposed-api-key\",\n      \"file\": \"dashboard/app.py\",\n      \"line\": 277,\n      \"cwe\": \"CWE-798\",\n      \"description\": \"API keys (TWELVE_DATA_API_KEY) from environment not validated\",\n      \"failure_scenario\": \"Leaked API key → attacker reuses it → makes unlimited API calls → costs or rate limits\",\n      \"recommendation\": \"Validate API key format; implement key rotation; monitor usage\"\n    },\n    {\n      \"severity\": \"low\",\n      \"category\": \"exception-printing\",\n      \"file\": \"gold_autotrader.py\",\n      \"line\": \"multiple\",\n      \"cwe\": \"CWE-209\",\n      \"description\": \"traceback.print_exc() exposes stack traces in logs\",\n      \"failure_scenario\": \"Logs accessed by attacker → reveals database queries, file paths, endpoints\",\n      \"recommendation\": \"Use logging: logger.exception('Error occurred')\"\n    },\n    {\n      \"severity\": \"low\",\n      \"category\": \"missing-rate-limiting\",\n      \"file\": \"dashboard/app.py\",\n      \"line\": 111,\n      \"cwe\": \"CWE-770\",\n      \"description\": \"Login endpoint has no rate limiting. Brute force attack possible.\",\n      \"failure_scenario\": \"Attacker launches brute force with common passwords → gains access in seconds\",\n      \"recommendation\": \"Use flask-limiter: @limiter.limit('5 per 15 minutes')\"\n    },\n    {\n      \"severity\": \"low\",\n      \"category\": \"missing-security-headers\",\n      \"file\": \"dashboard/app.py\",\n      \"line\": 1,\n      \"cwe\": \"CWE-693\",\n      \"description\": \"Missing security headers: CSP, X-Frame-Options, X-Content-Type-Options, HSTS\",\n      \"failure_scenario\": \"Attacker performs clickjacking or XSS → without CSP/headers to mitigate\",\n      \"recommendation\": \"Add @app.after_request to set: X-Frame-Options: DENY, CSP: default-src 'self', HSTS\"\n    }\n  ],\n  \"riskScore\": 92,\n  \"riskSummary\": \"CRITICAL RISK: Multiple critical vulnerabilities enable unauthorized access, trading manipulation, and financial theft. Hardcoded secrets, missing authentication on critical endpoints, and weak password practices create wide attack surface.\",\n  \"recommendations\": [\n    {\n      \"priority\": \"CRITICAL\",\n      \"action\": \"Remove all hardcoded secrets\",\n      \"details\": \"Delete DASHBOARD_SECRET, DASHBOARD_PASSWORD, WEBHOOK_SECRET defaults. Use env vars with no fallbacks.\"\n    },\n    {\n      \"priority\": \"CRITICAL\",\n      \"action\": \"Add authentication to all sensitive endpoints\",\n      \"details\": \"Add 'if not auth(): return redirect(\\\"/login\\\")' to: /adjust-sl-tp, /kill-switch, /self-tuning-mode, /resume-strategy, /paused-strategies, /strategy-performance, /agent-performance\"\n    },\n    {\n      \"priority\": \"CRITICAL\",\n      \"action\": \"Implement proper password security\",\n      \"details\": \"Use werkzeug.security.generate_password_hash/check_password_hash. Add login rate limiting: 5 attempts per 15min per IP.\"\n    },\n    {\n      \"priority\": \"HIGH\",\n      \"action\": \"Secure Flask session configuration\",\n      \"details\": \"Add SESSION_COOKIE_SECURE=True, SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE='Lax', PERMANENT_SESSION_LIFETIME=1hr\"\n    },\n    {\n      \"priority\": \"HIGH\",\n      \"action\": \"Hide error details from users\",\n      \"details\": \"Replace traceback responses with generic 500 errors. Log full trace server-side only.\"\n    },\n    {\n      \"priority\": \"HIGH\",\n      \"action\": \"Implement SSL certificate verification\",\n      \"details\": \"For all urllib calls: import ssl; context = ssl.create_default_context(); urllib.request.urlopen(req, context=context)\"\n    },\n    {\n      \"priority\": \"HIGH\",\n      \"action\": \"Add CSRF and CORS protection\",\n      \"details\": \"Install flask-wtf. Implement CSRFProtect. Set CORS to trusted origins only.\"\n    },\n    {\n      \"priority\": \"HIGH\",\n      \"action\": \"Validate external API responses\",\n      \"details\": \"Add response size limits (1MB max), validate JSON schema, check expected fields, validate numeric ranges\"\n    },\n    {\n      \"priority\": \"MEDIUM\",\n      \"action\": \"Pin dependency versions\",\n      \"details\": \"Run 'pip freeze' to generate pinned versions. Replace requirements.txt.\"\n    },\n    {\n      \"priority\": \"MEDIUM\",\n      \"action\": \"Add security headers\",\n      \"details\": \"Set: X-Frame-Options: DENY, X-Content-Type-Options: nosniff, CSP: default-src 'self', HSTS\"\n    },\n    {\n      \"priority\": \"MEDIUM\",\n      \"action\": \"Remove traceback.print_exc() calls\",\n      \"details\": \"Replace with Python logging module: logger.exception('Error')\"\n    },\n    {\n      \"priority\": \"MEDIUM\",\n      \"action\": \"Validate all user inputs\",\n      \"details\": \"Validate: pos_id (UUID check), JSON bodies (schema validation), numeric parameters (range checks)\"\n    }\n  ],\n  \"nextSteps\": [\n    \"1. Create .env.example with all required environment variables\",\n    \"2. Update database.py to fail on missing credentials\",\n    \"3. Fix all unauthenticated endpoints (CRITICAL priority)\",\n    \"4. Implement password hashing and rate limiting\",\n    \"5. Add security headers and session config\",\n    \"6. Implement SSL cert verification\",\n    \"7. Pin dependency versions\",\n    \"8. Add comprehensive logging\",\n    \"9. Run OWASP ZAP security scanner\",\n    \"10. Conduct penetration testing before production\"\n  ]\n}\n```\n\n## Key Findings Summary\n\n**Risk Score: 92/100 (CRITICAL)**\n\n### Top 3 Critical Issues:\n\n1. **Hardcoded Secrets** (`dashboard/app.py:15-16, 429`)\n   - Default secret key: `\"xauusd-gold-2026\"`\n   - Default password: `\"dreamproject\"`\n   - Webhook secret: `\"sameer-poc-2026\"`\n   - **Impact**: Trivial unauthorized access to entire trading system\n\n2. **Missing Authentication** (Multiple endpoints)\n   - `/adjust-sl-tp` - modify stop losses without auth\n   - `/kill-switch` - disable trading without auth\n   - `/self-tuning-mode` - toggle trading modes without auth\n   - **Impact**: Anyone can manipulate trading via network\n\n3. **Weak Password & Session Management**\n   - Plaintext password comparison (no hashing)\n   - No login rate limiting\n   - Session is simple boolean flag with no timeouts\n   - **Impact**: Brute force attacks succeed in seconds\n\nWould you like me to create a detailed remediation guide or help fix the highest-priority vulnerabilities?\n",
+  "parsedOutput": {
+    "vulnerabilities": [
+      {
+        "severity": "critical",
+        "category": "hardcoded-secrets",
+        "file": "dashboard/app.py",
+        "line": 15,
+        "cwe": "CWE-798",
+        "description": "Hardcoded Flask secret key 'xauusd-gold-2026' used as default. Secret keys should never be committed to source control.",
+        "failure_scenario": "Attacker obtains source code → uses hardcoded secret key to forge session cookies → gains unauthorized dashboard access",
+        "recommendation": "Move to environment variable only (no default): app.secret_key = os.environ['FLASK_SECRET_KEY']"
+      },
+      {
+        "severity": "critical",
+        "category": "weak-hardcoded-password",
+        "file": "dashboard/app.py",
+        "line": 16,
+        "cwe": "CWE-798",
+        "description": "Hardcoded default password 'dreamproject' for dashboard authentication. Weak password exposed in source.",
+        "failure_scenario": "Attacker reads source code → uses default password → gains full dashboard and trading control",
+        "recommendation": "Require password via environment variable only, without defaults"
+      },
+      {
+        "severity": "critical",
+        "category": "hardcoded-webhook-secret",
+        "file": "dashboard/app.py",
+        "line": 429,
+        "cwe": "CWE-798",
+        "description": "Hardcoded webhook secret 'sameer-poc-2026' allows attacker to forge webhook requests",
+        "failure_scenario": "Attacker discovers endpoint with hardcoded secret → crafts malicious webhook requests → triggers unwanted trades",
+        "recommendation": "Use environment variable without default fallback"
+      },
+      {
+        "severity": "critical",
+        "category": "missing-authentication",
+        "file": "dashboard/app.py",
+        "line": 324,
+        "cwe": "CWE-306",
+        "description": "/adjust-sl-tp endpoint lacks authentication check. Allows modifying stop-loss/take-profit on open positions.",
+        "failure_scenario": "Attacker sends POST to /adjust-sl-tp without login → modifies stop loss to trigger liquidation",
+        "recommendation": "Add: if not auth(): return redirect('/login') before processing"
+      },
+      {
+        "severity": "critical",
+        "category": "missing-authentication",
+        "file": "dashboard/app.py",
+        "line": 445,
+        "cwe": "CWE-306",
+        "description": "/kill-switch POST endpoint lacks authentication. Attacker can remotely stop all trading.",
+        "failure_scenario": "Attacker sends POST /kill-switch → halts trading → bot can't protect positions during crash",
+        "recommendation": "Add authentication check before processing POST request"
+      },
+      {
+        "severity": "critical",
+        "category": "missing-authentication-bulk",
+        "file": "dashboard/app.py",
+        "line": 352,
+        "cwe": "CWE-306",
+        "description": "Multiple endpoints (/strategy-status, /self-tuning-mode, /resume-strategy, /paused-strategies, /agent-performance) lack authentication",
+        "failure_scenario": "Attacker discovers unauthenticated endpoints → manipulates trading rules → causes losses or extracts sensitive data",
+        "recommendation": "Add auth() check to all sensitive endpoints",
+        "affected_routes": [
+          "/strategy-status",
+          "/rule-probe-status",
+          "/tuning-recommendations",
+          "/self-imposed-rules",
+          "/resume-strategy",
+          "/paused-strategies",
+          "/strategy-performance",
+          "/agent-performance"
+        ]
+      },
+      {
+        "severity": "high",
+        "category": "information-disclosure",
+        "file": "dashboard/app.py",
+        "line": 281,
+        "cwe": "CWE-209",
+        "description": "Full Python traceback returned in HTTP error responses. Exposes code paths and file structure.",
+        "failure_scenario": "Attacker triggers error → receives stack trace → identifies database schema and injection points",
+        "recommendation": "Log traceback server-side; return generic error to client"
+      },
+      {
+        "severity": "high",
+        "category": "weak-session-management",
+        "file": "dashboard/app.py",
+        "line": 108,
+        "cwe": "CWE-613",
+        "description": "Session uses simple boolean flag with no timeout or security flags (HttpOnly, Secure, SameSite)",
+        "failure_scenario": "Attacker steals session cookie → forges auth state → gains indefinite access",
+        "recommendation": "Configure: SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SECURE=True, SESSION_COOKIE_SAMESITE='Lax', PERMANENT_SESSION_LIFETIME=30min"
+      },
+      {
+        "severity": "high",
+        "category": "plaintext-password-comparison",
+        "file": "dashboard/app.py",
+        "line": 114,
+        "cwe": "CWE-256",
+        "description": "Password compared in plaintext without hashing. No login rate limiting (brute force vulnerability).",
+        "failure_scenario": "Attacker reads source → attempts 1000s login requests/sec without throttling → gains access",
+        "recommendation": "Use werkzeug.security.check_password_hash() and implement rate limiting (max 5 attempts per 15min)"
+      },
+      {
+        "severity": "high",
+        "category": "json-injection",
+        "file": "dashboard/app.py",
+        "line": 328,
+        "cwe": "CWE-502",
+        "description": "Use of request.get_json(force=True) bypasses content-type validation",
+        "failure_scenario": "Attacker sends JSON as form data → bypasses validation → processes malicious data types",
+        "recommendation": "Use request.get_json() without force=True and validate schema"
+      },
+      {
+        "severity": "high",
+        "category": "missing-db-credential-validation",
+        "file": "database.py",
+        "line": 15,
+        "cwe": "CWE-798",
+        "description": "Database password defaults to empty string. Allows unauthorized access to PostgreSQL.",
+        "failure_scenario": "PGPASSWORD not set → defaults to empty → attacker connects without password → full DB access",
+        "recommendation": "Remove default empty string: password=os.environ['PGPASSWORD'] (fails if missing)"
+      },
+      {
+        "severity": "high",
+        "category": "unsafe-external-api-parsing",
+        "file": "regime_detector.py",
+        "line": 49,
+        "cwe": "CWE-400",
+        "description": "Unsafe JSON parsing from untrusted external API without validation or size limits",
+        "failure_scenario": "Attacker intercepts API → sends malicious JSON → crashes bot or exhausts memory",
+        "recommendation": "Validate JSON structure, check response size (max 1MB), validate numeric ranges"
+      },
+      {
+        "severity": "high",
+        "category": "unsafe-external-api-parsing",
+        "file": "news_guard.py",
+        "line": 27,
+        "cwe": "CWE-400",
+        "description": "News feed JSON parsed without validation or size limits",
+        "failure_scenario": "Attacker/compromised API returns oversized JSON → denial of service attack",
+        "recommendation": "Validate content-length, limit response size to 1MB, validate JSON schema"
+      },
+      {
+        "severity": "high",
+        "category": "missing-ssl-verification",
+        "file": "regime_detector.py",
+        "line": 50,
+        "cwe": "CWE-295",
+        "description": "urllib.request does not verify SSL certificates. Vulnerable to man-in-the-middle attacks.",
+        "failure_scenario": "Attacker on network performs MITM → injects false prices → bot trades on fake data",
+        "recommendation": "Use ssl.create_default_context(): context = ssl.create_default_context(); urllib.request.urlopen(req, context=context)"
+      },
+      {
+        "severity": "high",
+        "category": "missing-ssl-verification",
+        "file": "news_guard.py",
+        "line": 26,
+        "cwe": "CWE-295",
+        "description": "News feed API calls without SSL certificate verification",
+        "failure_scenario": "Attacker performs MITM → injects false news events → bot enters wrong state",
+        "recommendation": "Implement SSL certificate verification for all external API calls"
+      },
+      {
+        "severity": "high",
+        "category": "no-csrf-protection",
+        "file": "dashboard/app.py",
+        "line": 1,
+        "cwe": "CWE-352",
+        "description": "No CSRF (Cross-Site Request Forgery) protection on state-changing endpoints",
+        "failure_scenario": "Attacker sends victim webpage → victim visits while logged in → webpage triggers /kill-switch",
+        "recommendation": "Use Flask-WTF: pip install flask-wtf; CSRFProtect(app)"
+      },
+      {
+        "severity": "medium",
+        "category": "no-cors-headers",
+        "file": "dashboard/app.py",
+        "line": 1,
+        "cwe": "CWE-346",
+        "description": "No CORS headers configured. Cross-origin requests not restricted.",
+        "failure_scenario": "Attacker-controlled website makes AJAX requests → exfiltrates trading data or triggers trades",
+        "recommendation": "Add CORS with specific origin: Access-Control-Allow-Origin: https://trusted-domain.com (not *)"
+      },
+      {
+        "severity": "medium",
+        "category": "unvalidated-url-parameter",
+        "file": "dashboard/app.py",
+        "line": 297,
+        "cwe": "CWE-400",
+        "description": "pos_id parameter not validated. Could cause unexpected behavior.",
+        "failure_scenario": "Attacker sends malformed pos_id → unexpected application behavior",
+        "recommendation": "Validate format: import uuid; UUID(pos_id) or regex pattern"
+      },
+      {
+        "severity": "medium",
+        "category": "dependency-version-pinning",
+        "file": "requirements.txt",
+        "line": 1,
+        "cwe": "CWE-1104",
+        "description": "Dependencies not pinned to specific versions. Vulnerable packages could be auto-installed.",
+        "failure_scenario": "Attacker publishes compromised flask version → bot installs it → RCE vulnerability",
+        "recommendation": "Run 'pip freeze > requirements-lock.txt' to pin all versions"
+      },
+      {
+        "severity": "medium",
+        "category": "exposed-api-key",
+        "file": "dashboard/app.py",
+        "line": 277,
+        "cwe": "CWE-798",
+        "description": "API keys (TWELVE_DATA_API_KEY) from environment not validated",
+        "failure_scenario": "Leaked API key → attacker reuses it → makes unlimited API calls → costs or rate limits",
+        "recommendation": "Validate API key format; implement key rotation; monitor usage"
+      },
+      {
+        "severity": "low",
+        "category": "exception-printing",
+        "file": "gold_autotrader.py",
+        "line": "multiple",
+        "cwe": "CWE-209",
+        "description": "traceback.print_exc() exposes stack traces in logs",
+        "failure_scenario": "Logs accessed by attacker → reveals database queries, file paths, endpoints",
+        "recommendation": "Use logging: logger.exception('Error occurred')"
+      },
+      {
+        "severity": "low",
+        "category": "missing-rate-limiting",
+        "file": "dashboard/app.py",
+        "line": 111,
+        "cwe": "CWE-770",
+        "description": "Login endpoint has no rate limiting. Brute force attack possible.",
+        "failure_scenario": "Attacker launches brute force with common passwords → gains access in seconds",
+        "recommendation": "Use flask-limiter: @limiter.limit('5 per 15 minutes')"
+      },
+      {
+        "severity": "low",
+        "category": "missing-security-headers",
+        "file": "dashboard/app.py",
+        "line": 1,
+        "cwe": "CWE-693",
+        "description": "Missing security headers: CSP, X-Frame-Options, X-Content-Type-Options, HSTS",
+        "failure_scenario": "Attacker performs clickjacking or XSS → without CSP/headers to mitigate",
+        "recommendation": "Add @app.after_request to set: X-Frame-Options: DENY, CSP: default-src 'self', HSTS"
+      }
+    ],
+    "riskScore": 92,
+    "riskSummary": "CRITICAL RISK: Multiple critical vulnerabilities enable unauthorized access, trading manipulation, and financial theft. Hardcoded secrets, missing authentication on critical endpoints, and weak password practices create wide attack surface.",
+    "recommendations": [
+      {
+        "priority": "CRITICAL",
+        "action": "Remove all hardcoded secrets",
+        "details": "Delete DASHBOARD_SECRET, DASHBOARD_PASSWORD, WEBHOOK_SECRET defaults. Use env vars with no fallbacks."
+      },
+      {
+        "priority": "CRITICAL",
+        "action": "Add authentication to all sensitive endpoints",
+        "details": "Add 'if not auth(): return redirect(\"/login\")' to: /adjust-sl-tp, /kill-switch, /self-tuning-mode, /resume-strategy, /paused-strategies, /strategy-performance, /agent-performance"
+      },
+      {
+        "priority": "CRITICAL",
+        "action": "Implement proper password security",
+        "details": "Use werkzeug.security.generate_password_hash/check_password_hash. Add login rate limiting: 5 attempts per 15min per IP."
+      },
+      {
+        "priority": "HIGH",
+        "action": "Secure Flask session configuration",
+        "details": "Add SESSION_COOKIE_SECURE=True, SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE='Lax', PERMANENT_SESSION_LIFETIME=1hr"
+      },
+      {
+        "priority": "HIGH",
+        "action": "Hide error details from users",
+        "details": "Replace traceback responses with generic 500 errors. Log full trace server-side only."
+      },
+      {
+        "priority": "HIGH",
+        "action": "Implement SSL certificate verification",
+        "details": "For all urllib calls: import ssl; context = ssl.create_default_context(); urllib.request.urlopen(req, context=context)"
+      },
+      {
+        "priority": "HIGH",
+        "action": "Add CSRF and CORS protection",
+        "details": "Install flask-wtf. Implement CSRFProtect. Set CORS to trusted origins only."
+      },
+      {
+        "priority": "HIGH",
+        "action": "Validate external API responses",
+        "details": "Add response size limits (1MB max), validate JSON schema, check expected fields, validate numeric ranges"
+      },
+      {
+        "priority": "MEDIUM",
+        "action": "Pin dependency versions",
+        "details": "Run 'pip freeze' to generate pinned versions. Replace requirements.txt."
+      },
+      {
+        "priority": "MEDIUM",
+        "action": "Add security headers",
+        "details": "Set: X-Frame-Options: DENY, X-Content-Type-Options: nosniff, CSP: default-src 'self', HSTS"
+      },
+      {
+        "priority": "MEDIUM",
+        "action": "Remove traceback.print_exc() calls",
+        "details": "Replace with Python logging module: logger.exception('Error')"
+      },
+      {
+        "priority": "MEDIUM",
+        "action": "Validate all user inputs",
+        "details": "Validate: pos_id (UUID check), JSON bodies (schema validation), numeric parameters (range checks)"
+      }
+    ],
+    "nextSteps": [
+      "1. Create .env.example with all required environment variables",
+      "2. Update database.py to fail on missing credentials",
+      "3. Fix all unauthenticated endpoints (CRITICAL priority)",
+      "4. Implement password hashing and rate limiting",
+      "5. Add security headers and session config",
+      "6. Implement SSL cert verification",
+      "7. Pin dependency versions",
+      "8. Add comprehensive logging",
+      "9. Run OWASP ZAP security scanner",
+      "10. Conduct penetration testing before production"
+    ]
+  },
+  "durationMs": 181604,
+  "model": "haiku",
+  "sandboxMode": "strict",
+  "workerType": "audit",
+  "timestamp": "2026-07-08T17:52:27.010Z",
+  "executionId": "audit_1783532965406_ziigr2"
+}

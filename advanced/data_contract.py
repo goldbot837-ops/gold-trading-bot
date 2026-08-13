@@ -57,18 +57,22 @@ class MarketDataContract:
         if not frames.get("1h"): missing.append("1h_candles")
         if not frames.get("4h"): missing.append("4h_candles")
 
+        # Run Dual-Feed Reconciliation
+        from .data_reconciler import reconcile_market_feeds
+        recon = reconcile_market_feeds(symbol, frames, warnings)
+
         return cls(
             instrument=symbol,
             timestamp=datetime.now(timezone.utc).isoformat(),
-            price=live_price,
+            price=recon["primary_price"],
             ohlcv=frames,
             timeframe="1h",
-            source=source_1h,
+            source=recon["primary_source"],
             price_type=price_type,
             bars_type=bars_type,
             universe_consistent=universe_consistent,
-            basis_status=basis_status,
-            freshness=freshness,
+            basis_status=recon["basis_status"],
+            freshness=recon["freshness"],
             missing_data=missing,
-            warnings=list(warnings)
+            warnings=list(warnings) + ([recon["reason"]] if recon["status"] != "ALIGNED" else [])
         )

@@ -1,0 +1,41 @@
+{
+  "swarmId": "swarm-mrayj1iv",
+  "objective": "Upgrade the XAUUSD Gold Trading Bot at ~/trading-bot: 1) Add parallel threading to orchestrator so all agents run simultaneously, 2) Add tick-level price monitor every second for stops/TP, 3) Require 10/15 agent consensus before trades, 4) Add daily trade limit of 3 and 30-min cooling after losses, 5) Fix dashboard agent-performance endpoint to show real evolution data, 6) Add 7 new ICT strategies to strategy_library.py (CISD, Equal High/Low Sweep, BPR, US10Y Yield, COMEX Open, LVN Breakout, Stop Hunt Reversal), 7) Audit and fix all duplicate functions, 8) Verify all agents connected and self-evolving. Push to GitHub when done.",
+  "strategy": "development",
+  "status": "initialized",
+  "agents": 8,
+  "agentPlan": [
+    {
+      "role": "Coordinator",
+      "type": "coordinator",
+      "count": 1,
+      "purpose": "Orchestrate workflow"
+    },
+    {
+      "role": "Architect",
+      "type": "architect",
+      "count": 1,
+      "purpose": "System design"
+    },
+    {
+      "role": "Coder",
+      "type": "coder",
+      "count": 3,
+      "purpose": "Implementation"
+    },
+    {
+      "role": "Tester",
+      "type": "tester",
+      "count": 2,
+      "purpose": "Quality assurance"
+    },
+    {
+      "role": "Reviewer",
+      "type": "reviewer",
+      "count": 1,
+      "purpose": "Code review"
+    }
+  ],
+  "startedAt": "2026-07-07T18:03:10.330Z",
+  "parallel": true
+}

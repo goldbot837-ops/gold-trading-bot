@@ -1,0 +1,13 @@
+[2026-07-09T12:02:32.645Z] RESULT
+============================================================
+{
+  "success": false,
+  "output": "",
+  "durationMs": 925814,
+  "model": "sonnet",
+  "sandboxMode": "permissive",
+  "workerType": "testgaps",
+  "timestamp": "2026-07-09T12:02:32.645Z",
+  "executionId": "testgaps_1783597626831_yeobpp",
+  "error": "Execution timed out after 600000ms"
+}

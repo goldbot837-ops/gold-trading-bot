@@ -1,0 +1,110 @@
+[2026-07-07T18:04:35.063Z] RESULT
+============================================================
+{
+  "success": true,
+  "output": "## Performance Analysis — Trading Bot\n\nContext: this is a Python backend (Flask dashboard + Postgres) with a **vanilla-JS/Jinja frontend, no React** — so I've mapped \"unnecessary re-renders\" to the closest real equivalent (wasteful client polling → full-blob DB reads). Everything below is verified against the actual code, not generic advice.\n\n### 1. Connection-per-call anti-pattern (the real \"N+1\" here)\n\n`database.py` opens and closes a brand-new `psycopg2` connection for **every single call** — no pooling, no reuse:\n\n```python\n# database.py:131-142\ndef load_memory(key: str, default=None):\n    conn = get_conn()          # fresh TCP + TLS + auth handshake\n    cur  = conn.cursor()\n    cur.execute(\"SELECT value FROM bot_memory WHERE key=%s\", (key,))\n    row = cur.fetchone()\n    cur.close()\n    conn.close()                # torn down immediately\n    return row[0] if row else default\n```\n\nThis is called **~150 times** across the codebase, and it compounds badly in two hot paths:\n\n- **`dashboard/app.py:636` `/agent-performance`** — loops over 15 agents and calls `load_memory(source, {})` inside the loop (line 721), i.e. up to **14 separate DB connections for one HTTP request**.\n- **`index()` route (`dashboard/app.py:126-282`)** opens `get_conn()` independently at lines 136, 195, 212, 234 (via `get_all_trades()`), 241 — **5-6 fresh connections to render one page**.\n- The dashboard frontend polls `loadAll()` every **15 seconds** (`index.html:1235`) across ~12 endpoints, each opening its own connection(s) — meaning a single open browser tab generates a steady stream of dozens of new Postgres connections per minute.\n- Every trading cycle, `Orchestrator.run()` fans out to 13 agents, most of which independently `load_memory`/`save_memory` (`agents/*.py`) — **20-40 fresh connections per trading cycle**.\n\n**Fix:** use a connection pool (`psycopg2.pool.SimpleConnectionPool` or `psycopg_pool`) initialized once at import time:\n\n```python\n# database.py\nfrom psycopg2 import pool\n_pool = pool.SimpleConnectionPool(1, 10, dsn=_build_dsn())\n\ndef get_conn():\n    return _pool.getconn()\n\ndef put_conn(conn):\n    _pool.putconn(conn)\n```\n\nThen wrap each function to `putconn()` instead of `close()`. This alone removes the dominant latency cost on every dashboard load and every trading cycle.\n\n### 2. Redundant full-blob JSON load/save\n\n`bot_memory` stores each key as one JSONB blob (`agent_memory`, `open_positions`, etc.). Every read/write pulls and re-serializes the **entire blob**, even to append one record:\n\n```python\n# agents/agent_memory.py:19-32\nmemory = load_memory(AGENT_MEMORY_KEY, {})   # loads ALL agents' history\nmemory[agent_name].append({...})\nmemory[agent_name] = memory[agent_name][-500:]\nsave_memory(AGENT_MEMORY_KEY, memory)         # rewrites ALL agents' history\n```\n\nCombined with the unbounded growth in `gold_autotrader.py:485-489` (`rule_probe_results[key]` is **never trimmed** — the only such list in the file without a `[-N:]` cap), this blob only grows over the bot's lifetime, making every load/save slower over time.\n\n**Fix:** either move to per-record rows (`trades`/`episodes` tables already do this correctly — reuse that pattern for `agent_memory`) or at minimum cap `rule_probe_results[key]` the same way every other sample list is capped (`probe_results[key] = probe_results[key][-100:]`).\n\n### 3. In-process memory leak: `HonestBroker.closed_trades`\n\n```python\n# engine/broker.py:47, 144\nself.closed_trades = []\n...\nself.closed_trades.append(pos)   # never trimmed, never expires\n```\n\nThe bot runs as a long-lived process (`while True` loop in `gold_autotrader.py:2191` / `autotrader.py:81`). `closed_trades` accumulates every closed `Position` (which embeds two `Fill` dataclasses each) for the **entire process lifetime** — weeks/months of uptime. Worse, `status_report()` (`engine/broker.py:194-213`) recomputes over the full list on **every call**:\n\n```python\ntotal_pnl = sum(t.pnl for t in self.closed_trades if t.pnl is not None)\nwins      = [t for t in self.closed_trades if t.pnl and t.pnl > 0]\nlosses    = [t for t in self.closed_trades if t.pnl and t.pnl <= 0]\n```\n\n`status_report()` runs every 15s from the background price-update thread (`dashboard/app.py:61`) **and** on every dashboard page load — so this scan gets slower (and the resident memory bigger) the longer the bot has been running.\n\n**Fix:** maintain running aggregates (`total_pnl`, `win_count`, `loss_count`) incrementally on `close_position()`, and either persist+evict old `closed_trades` to Postgres or cap the in-memory list (e.g. keep last 500, since `trades` table is already the durable source of truth via `save_trade`).\n\n### 4. Redundant yfinance downloads every trading cycle\n\n```python\n# agents/orchestrator.py:56-57\ndf_daily = yf.download(\"GC=F\", period=\"1y\", interval=\"1d\", ...)\ndf_4h    = yf.download(\"GC=F\", period=\"60d\", interval=\"4h\", ...)\n```\n\nThis runs on **every** `Orchestrator.run()` call (every trading cycle via `POC_INTERVAL` in `gold_autotrader.py`), re-fetching a full year of daily bars and 60 days of 4H bars from an external API each time, even though the daily candle only changes once a day and the 4H candle every 4 hours.\n\n**Fix:** cache with a TTL keyed on the current bar's timestamp:\n\n```python\n_daily_cache = {\"df\": None, \"date\": None}\ndef get_daily_cached():\n    today = datetime.now(timezone.utc).date()\n    if _daily_cache[\"date\"] != today:\n        _daily_cache[\"df\"] = yf.download(\"GC=F\", period=\"1y\", interval=\"1d\", auto_adjust=True, progress=False)\n        _daily_cache[\"date\"] = today\n    return _daily_cache[\"df\"]\n```\n\nDo the same for `df_4h` keyed on the current 4H bucket. This cuts external API calls by ~95%+ and removes a network round-trip from the critical trading-decision path.\n\n### 5. Duplicate reads of the same key within one cycle\n\n`paused_strategies` and `open_positions` are each independently `load_memory`'d by multiple agents in the same orchestrator pass (`agents/monitor_agent.py:45`, `agents/risk_agent.py:37`, `agents/strategy_selector_agent.py:41`, `dashboard/app.py:993/1004/1066`, etc.) — same key, same cycle, separate DB round-trips.\n\n**Fix:** load shared state (`open_positions`, `paused_strategies`, `kill_switch`, `circuit_breaker`) **once** at the top of `Orchestrator.run()` / each request handler and pass it down as a parameter, same way `df_daily`/`df_4h` are already deliberately downloaded once and reused (good pattern already in place at `orchestrator.py:52` — just not applied to DB reads).\n\n### 6. Frontend \"re-render\" equivalent: unconditional `innerHTML` rebuilds\n\n`index.html` rebuilds full HTML strings via `innerHTML=` on every 15s poll regardless of whether data changed (e.g. lines 812, 858, 897, 920, 937, 952, 968, 989):\n\n```js\nfetch(\"/agent-performance\").then(r=>r.json()).then(d=>{\n  ... el.innerHTML = html; // always rewrites DOM even if identical\n});\n```\n\n**Fix (low effort, no framework needed):** diff the fetched JSON against a cached copy per-endpoint and skip the `innerHTML` write if unchanged — cheap and avoids layout thrash on tables that rarely change (e.g. `/agent-performance`, `/strategy-library-status`).\n\n---\n\n**Priority order if you want to act on these:** #1 (connection pooling) first — it's a one-file change (`database.py`) that fixes the worst latency/load issue everywhere at once — then #3 (broker leak) since it degrades over uptime, then #4 (yfinance caching) since it touches the live trading decision loop.\n",
+  "parsedOutput": {
+    "sections": [
+      {
+        "title": "Performance Analysis — Trading Bot",
+        "content": "\nContext: this is a Python backend (Flask dashboard + Postgres) with a **vanilla-JS/Jinja frontend, no React** — so I've mapped \"unnecessary re-renders\" to the closest real equivalent (wasteful client polling → full-blob DB reads). Everything below is verified against the actual code, not generic advice.\n\n",
+        "level": 2
+      },
+      {
+        "title": "1. Connection-per-call anti-pattern (the real \"N+1\" here)",
+        "content": "\n`database.py` opens and closes a brand-new `psycopg2` connection for **every single call** — no pooling, no reuse:\n\n```python\n",
+        "level": 3
+      },
+      {
+        "title": "database.py:131-142",
+        "content": "def load_memory(key: str, default=None):\n    conn = get_conn()          # fresh TCP + TLS + auth handshake\n    cur  = conn.cursor()\n    cur.execute(\"SELECT value FROM bot_memory WHERE key=%s\", (key,))\n    row = cur.fetchone()\n    cur.close()\n    conn.close()                # torn down immediately\n    return row[0] if row else default\n```\n\nThis is called **~150 times** across the codebase, and it compounds badly in two hot paths:\n\n- **`dashboard/app.py:636` `/agent-performance`** — loops over 15 agents and calls `load_memory(source, {})` inside the loop (line 721), i.e. up to **14 separate DB connections for one HTTP request**.\n- **`index()` route (`dashboard/app.py:126-282`)** opens `get_conn()` independently at lines 136, 195, 212, 234 (via `get_all_trades()`), 241 — **5-6 fresh connections to render one page**.\n- The dashboard frontend polls `loadAll()` every **15 seconds** (`index.html:1235`) across ~12 endpoints, each opening its own connection(s) — meaning a single open browser tab generates a steady stream of dozens of new Postgres connections per minute.\n- Every trading cycle, `Orchestrator.run()` fans out to 13 agents, most of which independently `load_memory`/`save_memory` (`agents/*.py`) — **20-40 fresh connections per trading cycle**.\n\n**Fix:** use a connection pool (`psycopg2.pool.SimpleConnectionPool` or `psycopg_pool`) initialized once at import time:\n\n```python\n",
+        "level": 1
+      },
+      {
+        "title": "database.py",
+        "content": "from psycopg2 import pool\n_pool = pool.SimpleConnectionPool(1, 10, dsn=_build_dsn())\n\ndef get_conn():\n    return _pool.getconn()\n\ndef put_conn(conn):\n    _pool.putconn(conn)\n```\n\nThen wrap each function to `putconn()` instead of `close()`. This alone removes the dominant latency cost on every dashboard load and every trading cycle.\n\n",
+        "level": 1
+      },
+      {
+        "title": "2. Redundant full-blob JSON load/save",
+        "content": "\n`bot_memory` stores each key as one JSONB blob (`agent_memory`, `open_positions`, etc.). Every read/write pulls and re-serializes the **entire blob**, even to append one record:\n\n```python\n",
+        "level": 3
+      },
+      {
+        "title": "agents/agent_memory.py:19-32",
+        "content": "memory = load_memory(AGENT_MEMORY_KEY, {})   # loads ALL agents' history\nmemory[agent_name].append({...})\nmemory[agent_name] = memory[agent_name][-500:]\nsave_memory(AGENT_MEMORY_KEY, memory)         # rewrites ALL agents' history\n```\n\nCombined with the unbounded growth in `gold_autotrader.py:485-489` (`rule_probe_results[key]` is **never trimmed** — the only such list in the file without a `[-N:]` cap), this blob only grows over the bot's lifetime, making every load/save slower over time.\n\n**Fix:** either move to per-record rows (`trades`/`episodes` tables already do this correctly — reuse that pattern for `agent_memory`) or at minimum cap `rule_probe_results[key]` the same way every other sample list is capped (`probe_results[key] = probe_results[key][-100:]`).\n\n",
+        "level": 1
+      },
+      {
+        "title": "3. In-process memory leak: `HonestBroker.closed_trades`",
+        "content": "\n```python\n",
+        "level": 3
+      },
+      {
+        "title": "engine/broker.py:47, 144",
+        "content": "self.closed_trades = []\n...\nself.closed_trades.append(pos)   # never trimmed, never expires\n```\n\nThe bot runs as a long-lived process (`while True` loop in `gold_autotrader.py:2191` / `autotrader.py:81`). `closed_trades` accumulates every closed `Position` (which embeds two `Fill` dataclasses each) for the **entire process lifetime** — weeks/months of uptime. Worse, `status_report()` (`engine/broker.py:194-213`) recomputes over the full list on **every call**:\n\n```python\ntotal_pnl = sum(t.pnl for t in self.closed_trades if t.pnl is not None)\nwins      = [t for t in self.closed_trades if t.pnl and t.pnl > 0]\nlosses    = [t for t in self.closed_trades if t.pnl and t.pnl <= 0]\n```\n\n`status_report()` runs every 15s from the background price-update thread (`dashboard/app.py:61`) **and** on every dashboard page load — so this scan gets slower (and the resident memory bigger) the longer the bot has been running.\n\n**Fix:** maintain running aggregates (`total_pnl`, `win_count`, `loss_count`) incrementally on `close_position()`, and either persist+evict old `closed_trades` to Postgres or cap the in-memory list (e.g. keep last 500, since `trades` table is already the durable source of truth via `save_trade`).\n\n",
+        "level": 1
+      },
+      {
+        "title": "4. Redundant yfinance downloads every trading cycle",
+        "content": "\n```python\n",
+        "level": 3
+      },
+      {
+        "title": "agents/orchestrator.py:56-57",
+        "content": "df_daily = yf.download(\"GC=F\", period=\"1y\", interval=\"1d\", ...)\ndf_4h    = yf.download(\"GC=F\", period=\"60d\", interval=\"4h\", ...)\n```\n\nThis runs on **every** `Orchestrator.run()` call (every trading cycle via `POC_INTERVAL` in `gold_autotrader.py`), re-fetching a full year of daily bars and 60 days of 4H bars from an external API each time, even though the daily candle only changes once a day and the 4H candle every 4 hours.\n\n**Fix:** cache with a TTL keyed on the current bar's timestamp:\n\n```python\n_daily_cache = {\"df\": None, \"date\": None}\ndef get_daily_cached():\n    today = datetime.now(timezone.utc).date()\n    if _daily_cache[\"date\"] != today:\n        _daily_cache[\"df\"] = yf.download(\"GC=F\", period=\"1y\", interval=\"1d\", auto_adjust=True, progress=False)\n        _daily_cache[\"date\"] = today\n    return _daily_cache[\"df\"]\n```\n\nDo the same for `df_4h` keyed on the current 4H bucket. This cuts external API calls by ~95%+ and removes a network round-trip from the critical trading-decision path.\n\n",
+        "level": 1
+      },
+      {
+        "title": "5. Duplicate reads of the same key within one cycle",
+        "content": "\n`paused_strategies` and `open_positions` are each independently `load_memory`'d by multiple agents in the same orchestrator pass (`agents/monitor_agent.py:45`, `agents/risk_agent.py:37`, `agents/strategy_selector_agent.py:41`, `dashboard/app.py:993/1004/1066`, etc.) — same key, same cycle, separate DB round-trips.\n\n**Fix:** load shared state (`open_positions`, `paused_strategies`, `kill_switch`, `circuit_breaker`) **once** at the top of `Orchestrator.run()` / each request handler and pass it down as a parameter, same way `df_daily`/`df_4h` are already deliberately downloaded once and reused (good pattern already in place at `orchestrator.py:52` — just not applied to DB reads).\n\n",
+        "level": 3
+      },
+      {
+        "title": "6. Frontend \"re-render\" equivalent: unconditional `innerHTML` rebuilds",
+        "content": "`index.html` rebuilds full HTML strings via `innerHTML=` on every 15s poll regardless of whether data changed (e.g. lines 812, 858, 897, 920, 937, 952, 968, 989):\n\n```js\nfetch(\"/agent-performance\").then(r=>r.json()).then(d=>{\n  ... el.innerHTML = html; // always rewrites DOM even if identical\n});\n```\n\n**Fix (low effort, no framework needed):** diff the fetched JSON against a cached copy per-endpoint and skip the `innerHTML` write if unchanged — cheap and avoids layout thrash on tables that rarely change (e.g. `/agent-performance`, `/strategy-library-status`).\n\n---\n\n**Priority order if you want to act on these:** #1 (connection pooling) first — it's a one-file change (`database.py`) that fixes the worst latency/load issue everywhere at once — then #3 (broker leak) since it degrades over uptime, then #4 (yfinance caching) since it touches the live trading decision loop.",
+        "level": 3
+      }
+    ],
+    "codeBlocks": [
+      {
+        "language": "python",
+        "code": "# database.py:131-142\ndef load_memory(key: str, default=None):\n    conn = get_conn()          # fresh TCP + TLS + auth handshake\n    cur  = conn.cursor()\n    cur.execute(\"SELECT value FROM bot_memory WHERE key=%s\", (key,))\n    row = cur.fetchone()\n    cur.close()\n    conn.close()                # torn down immediately\n    return row[0] if row else default"
+      },
+      {
+        "language": "python",
+        "code": "# database.py\nfrom psycopg2 import pool\n_pool = pool.SimpleConnectionPool(1, 10, dsn=_build_dsn())\n\ndef get_conn():\n    return _pool.getconn()\n\ndef put_conn(conn):\n    _pool.putconn(conn)"
+      },
+      {
+        "language": "python",
+        "code": "# agents/agent_memory.py:19-32\nmemory = load_memory(AGENT_MEMORY_KEY, {})   # loads ALL agents' history\nmemory[agent_name].append({...})\nmemory[agent_name] = memory[agent_name][-500:]\nsave_memory(AGENT_MEMORY_KEY, memory)         # rewrites ALL agents' history"
+      },
+      {
+        "language": "python",
+        "code": "# engine/broker.py:47, 144\nself.closed_trades = []\n...\nself.closed_trades.append(pos)   # never trimmed, never expires"
+      },
+      {
+        "language": "python",
+        "code": "total_pnl = sum(t.pnl for t in self.closed_trades if t.pnl is not None)\nwins      = [t for t in self.closed_trades if t.pnl and t.pnl > 0]\nlosses    = [t for t in self.closed_trades if t.pnl and t.pnl <= 0]"
+      },
+      {
+        "language": "python",
+        "code": "# agents/orchestrator.py:56-57\ndf_daily = yf.download(\"GC=F\", period=\"1y\", interval=\"1d\", ...)\ndf_4h    = yf.download(\"GC=F\", period=\"60d\", interval=\"4h\", ...)"
+      },
+      {
+        "language": "python",
+        "code": "_daily_cache = {\"df\": None, \"date\": None}\ndef get_daily_cached():\n    today = datetime.now(timezone.utc).date()\n    if _daily_cache[\"date\"] != today:\n        _daily_cache[\"df\"] = yf.download(\"GC=F\", period=\"1y\", interval=\"1d\", auto_adjust=True, progress=False)\n        _daily_cache[\"date\"] = today\n    return _daily_cache[\"df\"]"
+      },
+      {
+        "language": "js",
+        "code": "fetch(\"/agent-performance\").then(r=>r.json()).then(d=>{\n  ... el.innerHTML = html; // always rewrites DOM even if identical\n});"
+      }
+    ]
+  },
+  "durationMs": 155129,
+  "model": "sonnet",
+  "sandboxMode": "permissive",
+  "workerType": "optimize",
+  "timestamp": "2026-07-07T18:04:35.062Z",
+  "executionId": "optimize_1783447319933_wb8qhl"
+}

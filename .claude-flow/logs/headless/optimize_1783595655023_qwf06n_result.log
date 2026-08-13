@@ -1,0 +1,106 @@
+[2026-07-09T11:19:47.231Z] RESULT
+============================================================
+{
+  "success": true,
+  "output": "This codebase is pure Python (Flask dashboard + vanilla JS polling, no React), so I've mapped \"re-renders\" to the equivalent issue: redundant client-side polling/re-fetching. Here's the full analysis with the most actionable fixes.\n\n## 1. N+1 / Repeated-I/O Patterns\n\n**No connection pooling — every DB call opens a fresh connection** (`database.py:6-29`)\n```python\ndef get_conn():\n    return psycopg2.connect(database_url, sslmode=\"prefer\")\n```\nEvery helper (`save_trade`, `load_memory`, etc.) connects, queries, and closes. With ~30 dashboard routes doing this every poll, each request pays a fresh TCP+TLS handshake to Postgres.\n```python\n# Fix: module-level pool\nfrom psycopg2 import pool\n_pool = pool.ThreadedConnectionPool(2, 10, database_url, sslmode=\"prefer\")\ndef get_conn():\n    return _pool.getconn()\n# ...and pool.putconn(conn) instead of conn.close()\n```\n\n**Same memory key fetched 6x per cycle** (`gold_autotrader.py:114,208,1903,2108,2211,2801`)\n```python\ntuned_by_regime = load_memory(\"tuned_parameters_by_regime\", {})\n```\nCalled independently by `run_london`, `run_poc_5m`, `run_poc_single`, `run_hourly_engine`, `run_ema50_trend`, `run_session_overlap_breakout` every 5-min cycle. Fetch once in `loop()` and pass down.\n\n**Live price fetched via blocking HTTP every second** (`engine/broker.py:230-246`, `shared_state.py:27-50`)\n```python\ndef check_stops(self):\n    for pos_id in list(self.positions.keys()):\n        tick = self.feed.get_price(pos.symbol)   # real HTTP GET, every 1s\n```\n`tick_monitor_loop` runs this every second per open position, never reusing the `gold_price` the dashboard's `update_prices()` thread already caches every 15s — 60x more external calls than needed.\n\n**Regime detector computes the same scaling ratio twice** (`regime_detector.py:63-132`)\n```python\nd1 = get_scaled_data(\"1d\", \"1y\")   # fetches spot price + GLD history → ratio #1\nh4 = get_scaled_data(\"4h\", \"60d\")  # fetches spot price + GLD history → ratio #2 (identical)\n```\n\n**Correlation agent does 4 uncached yfinance downloads per cycle** (`agents/correlation_agent.py:36,74-115`) for DXY/Silver/Oil/VIX — data that only updates hourly.\n\n## 2. Redundant Polling (React-equivalent issue)\n\n**`dashboard/templates/index.html:1733-1745`** — `loadAll()` runs every 15s and fans out via nested helpers that duplicate fetches within the *same* tick:\n```javascript\nfunction loadAll() {\n  loadSummary();  loadKSStatus();  loadArbitrationStatus();\n  loadTerminalDash();  // → internally re-fetches /kill-switch AGAIN (x3 total),\n                        //   /arbitration-status AGAIN, /daily-summary AGAIN (x2 total)\n}\nsetInterval(loadAll, 15000);\n```\nNet effect per tick: `/kill-switch` requested 3x, `/daily-summary` 2x, `/arbitration-status` 2x — each a fresh DB connection for identical data.\n**Fix:** fetch each endpoint once per tick into a shared object, pass results to the render functions instead of each one re-fetching.\n\n**Full table scans recomputed on every poll, no caching** (`dashboard/app.py:658-670, 783-824, 826-866, 1038-1127`)\n```python\n@app.route(\"/strategy-performance\")\ndef strategy_performance():\n    cur.execute(\"SELECT market_conditions, pnl FROM trades WHERE ...\")\n    rows = cur.fetchall()\n    for mc, pnl in rows: ...   # full Python aggregation, every 15s\n```\n`/daily-summary` rebuilds the entire equity curve from every historical closed trade on every request. Since trades close at most every few hours, add a TTL cache:\n```python\n_cache = {}\ndef cached(key, ttl_seconds, compute_fn):\n    entry = _cache.get(key)\n    if entry and time.time() - entry[0] < ttl_seconds:\n        return entry[1]\n    val = compute_fn()\n    _cache[key] = (time.time(), val)\n    return val\n```\n\n## 3. Caching Opportunities\n\n**Evolved thresholds re-fetched from DB every cycle despite changing rarely** — `agents/correlation_agent.py:117-122`, `mtf_agent.py:96-101`, `quality_scorer.py:104-111` all re-read Postgres for values that only change every ~20 trade outcomes. `news_guard.py:14-33` already has the right pattern in this codebase — reuse it:\n```python\n_calendar_cache = []\n_calendar_fetched_at = None\nCACHE_MINUTES = 60\ndef _fetch_ff_calendar():\n    global _calendar_cache, _calendar_fetched_at\n    now = datetime.now(timezone.utc)\n    if _calendar_fetched_at and (now - _calendar_fetched_at).seconds < CACHE_MINUTES * 60:\n        return _calendar_cache\n    ...\n```\nApply this same TTL-cache decorator to the evolution-threshold loads and to `CorrelationAgent`'s yfinance calls.\n\n**Same EMA20/EMA50 recomputed independently by multiple agents on the same DataFrame in one cycle** — `market_agent.py:40-41` and `mtf_agent.py:87-88` (called 3x, once per timeframe) both do:\n```python\nema20 = pd.Series(closes).ewm(span=20, adjust=False).mean().iloc[-1]\nema50 = pd.Series(closes).ewm(span=50, adjust=False).mean().iloc[-1]\n```\nagainst the same `df_1h` inside the same `ThreadPoolExecutor` batch in `orchestrator.py`. Compute EMAs once per timeframe in the orchestrator and pass the values into each agent.\n\n## 4. Memory Leaks\n\n**`engine/broker.py:47,144,215` — `self.closed_trades` grows unbounded for the life of the process**, and is additionally repopulated from the entire DB history on restart (`_restore_closed_trades_from_db`). `status_report()` then iterates this ever-growing list on every call. Cap it or maintain running PnL/win/loss counters incrementally instead of recomputing from the full list.\n\n**Missing `try/finally` around every DB connection** — `database.py` (`load_memory`, `save_trade`, `save_memory`, `save_episode`, `get_all_trades`, `get_episodes`) all close the connection only on the success path:\n```python\ndef load_memory(key: str, default=None):\n    try:\n        conn = get_conn(); cur = conn.cursor()\n        cur.execute(...)               # if this raises, conn is never closed\n        row = cur.fetchone()\n        cur.close(); conn.close()\n        return row[0] if row else default\n    except Exception as e:\n        print(f\"[DB] load_memory error: {e}\")\n        return default\n```\nUnder sustained transient DB errors this leaks a live connection per failure. Fix with `finally`:\n```python\ndef load_memory(key: str, default=None):\n    conn = None\n    try:\n        conn = get_conn(); cur = conn.cursor()\n        cur.execute(\"SELECT value FROM bot_memory WHERE key=%s\", (key,))\n        row = cur.fetchone()\n        return row[0] if row else default\n    except Exception as e:\n        print(f\"[DB] load_memory error: {e}\")\n        return default\n    finally:\n        if conn: conn.close()\n```\n\n**`dashboard/app.py:60-76` — unsynchronized global mutation from a background thread** (`equity_history`, `gold_price`) read concurrently by Flask request threads with no lock — a data race, not a leak, but can produce torn reads.\n\n## 5. Redundant Computations\n\n**`regime_detector.py:79-107` (`compute_adx`)** — recomputes the full ADX EWM chain over ~365 D1 bars and ~360 H4 bars from scratch every 5-minute cycle, even though only one new bar has arrived since the last run. No incremental update.\n\n**`strategies/gold_strategies.py:86-114`** — trailing-stop logic uses a pure Python `for i in range(len(df))` loop with `.iloc[i]` scalar access, one of the slowest pandas patterns, despite the ATR/rolling-max already being vectorized.\n\n**`strategies/strategies.py`** — `SMACrossover` and `BollingerBreakout` both independently compute `df[\"Close\"].rolling(20).mean()`. When `run_backtest.py`/`run_library_backtest.py` sweep all strategies, this rolling window is computed redundantly per strategy object instead of once and shared.\n\n---\n\n### Priority order\n1. **Connection pooling** (`database.py`) — highest leverage, touches every route/agent.\n2. **Dedupe the 15s dashboard poll** (`index.html`) — cuts DB load 2-3x immediately.\n3. **TTL-cache the evolved thresholds + correlation data** — cheap to add, `news_guard.py` already has the pattern to copy.\n4. **Cap `closed_trades`** and add incremental PnL counters in `broker.py`.\n5. **`try/finally` in `database.py`** — quick correctness fix, prevents connection leaks under DB flakiness.\n\nWant me to implement any of these (e.g. the connection pool or the dashboard poll dedup) now?\n",
+  "parsedOutput": {
+    "sections": [
+      {
+        "title": "1. N+1 / Repeated-I/O Patterns",
+        "content": "\n**No connection pooling — every DB call opens a fresh connection** (`database.py:6-29`)\n```python\ndef get_conn():\n    return psycopg2.connect(database_url, sslmode=\"prefer\")\n```\nEvery helper (`save_trade`, `load_memory`, etc.) connects, queries, and closes. With ~30 dashboard routes doing this every poll, each request pays a fresh TCP+TLS handshake to Postgres.\n```python\n",
+        "level": 2
+      },
+      {
+        "title": "Fix: module-level pool",
+        "content": "from psycopg2 import pool\n_pool = pool.ThreadedConnectionPool(2, 10, database_url, sslmode=\"prefer\")\ndef get_conn():\n    return _pool.getconn()\n",
+        "level": 1
+      },
+      {
+        "title": "...and pool.putconn(conn) instead of conn.close()",
+        "content": "```\n\n**Same memory key fetched 6x per cycle** (`gold_autotrader.py:114,208,1903,2108,2211,2801`)\n```python\ntuned_by_regime = load_memory(\"tuned_parameters_by_regime\", {})\n```\nCalled independently by `run_london`, `run_poc_5m`, `run_poc_single`, `run_hourly_engine`, `run_ema50_trend`, `run_session_overlap_breakout` every 5-min cycle. Fetch once in `loop()` and pass down.\n\n**Live price fetched via blocking HTTP every second** (`engine/broker.py:230-246`, `shared_state.py:27-50`)\n```python\ndef check_stops(self):\n    for pos_id in list(self.positions.keys()):\n        tick = self.feed.get_price(pos.symbol)   # real HTTP GET, every 1s\n```\n`tick_monitor_loop` runs this every second per open position, never reusing the `gold_price` the dashboard's `update_prices()` thread already caches every 15s — 60x more external calls than needed.\n\n**Regime detector computes the same scaling ratio twice** (`regime_detector.py:63-132`)\n```python\nd1 = get_scaled_data(\"1d\", \"1y\")   # fetches spot price + GLD history → ratio #1\nh4 = get_scaled_data(\"4h\", \"60d\")  # fetches spot price + GLD history → ratio #2 (identical)\n```\n\n**Correlation agent does 4 uncached yfinance downloads per cycle** (`agents/correlation_agent.py:36,74-115`) for DXY/Silver/Oil/VIX — data that only updates hourly.\n\n",
+        "level": 1
+      },
+      {
+        "title": "2. Redundant Polling (React-equivalent issue)",
+        "content": "\n**`dashboard/templates/index.html:1733-1745`** — `loadAll()` runs every 15s and fans out via nested helpers that duplicate fetches within the *same* tick:\n```javascript\nfunction loadAll() {\n  loadSummary();  loadKSStatus();  loadArbitrationStatus();\n  loadTerminalDash();  // → internally re-fetches /kill-switch AGAIN (x3 total),\n                        //   /arbitration-status AGAIN, /daily-summary AGAIN (x2 total)\n}\nsetInterval(loadAll, 15000);\n```\nNet effect per tick: `/kill-switch` requested 3x, `/daily-summary` 2x, `/arbitration-status` 2x — each a fresh DB connection for identical data.\n**Fix:** fetch each endpoint once per tick into a shared object, pass results to the render functions instead of each one re-fetching.\n\n**Full table scans recomputed on every poll, no caching** (`dashboard/app.py:658-670, 783-824, 826-866, 1038-1127`)\n```python\n@app.route(\"/strategy-performance\")\ndef strategy_performance():\n    cur.execute(\"SELECT market_conditions, pnl FROM trades WHERE ...\")\n    rows = cur.fetchall()\n    for mc, pnl in rows: ...   # full Python aggregation, every 15s\n```\n`/daily-summary` rebuilds the entire equity curve from every historical closed trade on every request. Since trades close at most every few hours, add a TTL cache:\n```python\n_cache = {}\ndef cached(key, ttl_seconds, compute_fn):\n    entry = _cache.get(key)\n    if entry and time.time() - entry[0] < ttl_seconds:\n        return entry[1]\n    val = compute_fn()\n    _cache[key] = (time.time(), val)\n    return val\n```\n\n",
+        "level": 2
+      },
+      {
+        "title": "3. Caching Opportunities",
+        "content": "\n**Evolved thresholds re-fetched from DB every cycle despite changing rarely** — `agents/correlation_agent.py:117-122`, `mtf_agent.py:96-101`, `quality_scorer.py:104-111` all re-read Postgres for values that only change every ~20 trade outcomes. `news_guard.py:14-33` already has the right pattern in this codebase — reuse it:\n```python\n_calendar_cache = []\n_calendar_fetched_at = None\nCACHE_MINUTES = 60\ndef _fetch_ff_calendar():\n    global _calendar_cache, _calendar_fetched_at\n    now = datetime.now(timezone.utc)\n    if _calendar_fetched_at and (now - _calendar_fetched_at).seconds < CACHE_MINUTES * 60:\n        return _calendar_cache\n    ...\n```\nApply this same TTL-cache decorator to the evolution-threshold loads and to `CorrelationAgent`'s yfinance calls.\n\n**Same EMA20/EMA50 recomputed independently by multiple agents on the same DataFrame in one cycle** — `market_agent.py:40-41` and `mtf_agent.py:87-88` (called 3x, once per timeframe) both do:\n```python\nema20 = pd.Series(closes).ewm(span=20, adjust=False).mean().iloc[-1]\nema50 = pd.Series(closes).ewm(span=50, adjust=False).mean().iloc[-1]\n```\nagainst the same `df_1h` inside the same `ThreadPoolExecutor` batch in `orchestrator.py`. Compute EMAs once per timeframe in the orchestrator and pass the values into each agent.\n\n",
+        "level": 2
+      },
+      {
+        "title": "4. Memory Leaks",
+        "content": "\n**`engine/broker.py:47,144,215` — `self.closed_trades` grows unbounded for the life of the process**, and is additionally repopulated from the entire DB history on restart (`_restore_closed_trades_from_db`). `status_report()` then iterates this ever-growing list on every call. Cap it or maintain running PnL/win/loss counters incrementally instead of recomputing from the full list.\n\n**Missing `try/finally` around every DB connection** — `database.py` (`load_memory`, `save_trade`, `save_memory`, `save_episode`, `get_all_trades`, `get_episodes`) all close the connection only on the success path:\n```python\ndef load_memory(key: str, default=None):\n    try:\n        conn = get_conn(); cur = conn.cursor()\n        cur.execute(...)               # if this raises, conn is never closed\n        row = cur.fetchone()\n        cur.close(); conn.close()\n        return row[0] if row else default\n    except Exception as e:\n        print(f\"[DB] load_memory error: {e}\")\n        return default\n```\nUnder sustained transient DB errors this leaks a live connection per failure. Fix with `finally`:\n```python\ndef load_memory(key: str, default=None):\n    conn = None\n    try:\n        conn = get_conn(); cur = conn.cursor()\n        cur.execute(\"SELECT value FROM bot_memory WHERE key=%s\", (key,))\n        row = cur.fetchone()\n        return row[0] if row else default\n    except Exception as e:\n        print(f\"[DB] load_memory error: {e}\")\n        return default\n    finally:\n        if conn: conn.close()\n```\n\n**`dashboard/app.py:60-76` — unsynchronized global mutation from a background thread** (`equity_history`, `gold_price`) read concurrently by Flask request threads with no lock — a data race, not a leak, but can produce torn reads.\n\n",
+        "level": 2
+      },
+      {
+        "title": "5. Redundant Computations",
+        "content": "\n**`regime_detector.py:79-107` (`compute_adx`)** — recomputes the full ADX EWM chain over ~365 D1 bars and ~360 H4 bars from scratch every 5-minute cycle, even though only one new bar has arrived since the last run. No incremental update.\n\n**`strategies/gold_strategies.py:86-114`** — trailing-stop logic uses a pure Python `for i in range(len(df))` loop with `.iloc[i]` scalar access, one of the slowest pandas patterns, despite the ATR/rolling-max already being vectorized.\n\n**`strategies/strategies.py`** — `SMACrossover` and `BollingerBreakout` both independently compute `df[\"Close\"].rolling(20).mean()`. When `run_backtest.py`/`run_library_backtest.py` sweep all strategies, this rolling window is computed redundantly per strategy object instead of once and shared.\n\n---\n\n",
+        "level": 2
+      },
+      {
+        "title": "Priority order",
+        "content": "1. **Connection pooling** (`database.py`) — highest leverage, touches every route/agent.\n2. **Dedupe the 15s dashboard poll** (`index.html`) — cuts DB load 2-3x immediately.\n3. **TTL-cache the evolved thresholds + correlation data** — cheap to add, `news_guard.py` already has the pattern to copy.\n4. **Cap `closed_trades`** and add incremental PnL counters in `broker.py`.\n5. **`try/finally` in `database.py`** — quick correctness fix, prevents connection leaks under DB flakiness.\n\nWant me to implement any of these (e.g. the connection pool or the dashboard poll dedup) now?",
+        "level": 3
+      }
+    ],
+    "codeBlocks": [
+      {
+        "language": "python",
+        "code": "def get_conn():\n    return psycopg2.connect(database_url, sslmode=\"prefer\")"
+      },
+      {
+        "language": "python",
+        "code": "# Fix: module-level pool\nfrom psycopg2 import pool\n_pool = pool.ThreadedConnectionPool(2, 10, database_url, sslmode=\"prefer\")\ndef get_conn():\n    return _pool.getconn()\n# ...and pool.putconn(conn) instead of conn.close()"
+      },
+      {
+        "language": "python",
+        "code": "tuned_by_regime = load_memory(\"tuned_parameters_by_regime\", {})"
+      },
+      {
+        "language": "python",
+        "code": "def check_stops(self):\n    for pos_id in list(self.positions.keys()):\n        tick = self.feed.get_price(pos.symbol)   # real HTTP GET, every 1s"
+      },
+      {
+        "language": "python",
+        "code": "d1 = get_scaled_data(\"1d\", \"1y\")   # fetches spot price + GLD history → ratio #1\nh4 = get_scaled_data(\"4h\", \"60d\")  # fetches spot price + GLD history → ratio #2 (identical)"
+      },
+      {
+        "language": "javascript",
+        "code": "function loadAll() {\n  loadSummary();  loadKSStatus();  loadArbitrationStatus();\n  loadTerminalDash();  // → internally re-fetches /kill-switch AGAIN (x3 total),\n                        //   /arbitration-status AGAIN, /daily-summary AGAIN (x2 total)\n}\nsetInterval(loadAll, 15000);"
+      },
+      {
+        "language": "python",
+        "code": "@app.route(\"/strategy-performance\")\ndef strategy_performance():\n    cur.execute(\"SELECT market_conditions, pnl FROM trades WHERE ...\")\n    rows = cur.fetchall()\n    for mc, pnl in rows: ...   # full Python aggregation, every 15s"
+      },
+      {
+        "language": "python",
+        "code": "_cache = {}\ndef cached(key, ttl_seconds, compute_fn):\n    entry = _cache.get(key)\n    if entry and time.time() - entry[0] < ttl_seconds:\n        return entry[1]\n    val = compute_fn()\n    _cache[key] = (time.time(), val)\n    return val"
+      },
+      {
+        "language": "python",
+        "code": "_calendar_cache = []\n_calendar_fetched_at = None\nCACHE_MINUTES = 60\ndef _fetch_ff_calendar():\n    global _calendar_cache, _calendar_fetched_at\n    now = datetime.now(timezone.utc)\n    if _calendar_fetched_at and (now - _calendar_fetched_at).seconds < CACHE_MINUTES * 60:\n        return _calendar_cache\n    ..."
+      },
+      {
+        "language": "python",
+        "code": "ema20 = pd.Series(closes).ewm(span=20, adjust=False).mean().iloc[-1]\nema50 = pd.Series(closes).ewm(span=50, adjust=False).mean().iloc[-1]"
+      },
+      {
+        "language": "python",
+        "code": "def load_memory(key: str, default=None):\n    try:\n        conn = get_conn(); cur = conn.cursor()\n        cur.execute(...)               # if this raises, conn is never closed\n        row = cur.fetchone()\n        cur.close(); conn.close()\n        return row[0] if row else default\n    except Exception as e:\n        print(f\"[DB] load_memory error: {e}\")\n        return default"
+      },
+      {
+        "language": "python",
+        "code": "def load_memory(key: str, default=None):\n    conn = None\n    try:\n        conn = get_conn(); cur = conn.cursor()\n        cur.execute(\"SELECT value FROM bot_memory WHERE key=%s\", (key,))\n        row = cur.fetchone()\n        return row[0] if row else default\n    except Exception as e:\n        print(f\"[DB] load_memory error: {e}\")\n        return default\n    finally:\n        if conn: conn.close()"
+      }
+    ]
+  },
+  "durationMs": 332208,
+  "model": "sonnet",
+  "sandboxMode": "permissive",
+  "workerType": "optimize",
+  "timestamp": "2026-07-09T11:19:47.231Z",
+  "executionId": "optimize_1783595655023_qwf06n"
+}

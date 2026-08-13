@@ -1,0 +1,83 @@
+[2026-07-09T11:10:14.932Z] RESULT
+============================================================
+{
+  "success": true,
+  "output": "Good — this confirms `cot_agent.py` already has a TTL-cache pattern via `bot_memory`, proving the same fix is straightforward to replicate for the other expensive calls. Now I have a complete picture. Here's the analysis:\n\n## Performance Analysis — trading-bot\n\nThis is a Python trading bot (no React/frontend exists, so I've mapped the requested categories onto what's actually here: Postgres access patterns, market-data fetches, and the agent pipeline).\n\n### 1. No DB connection pooling — the #1 issue\n\n`database.py:6-29` — every single helper (`load_memory`, `save_memory`, `save_trade`, `get_all_trades`, `get_episodes`) calls `get_conn()`, which opens a **brand-new psycopg2 TCP+TLS connection** and closes it immediately after one query.\n\n```python\n# database.py — current pattern, repeated in every function\ndef load_memory(key, default=None):\n    conn = get_conn()          # new connection\n    cur = conn.cursor()\n    cur.execute(\"SELECT value FROM bot_memory WHERE key=%s\", (key,))\n    ...\n    conn.close()                # thrown away\n```\n\nThis function alone is called **~150+ times** across the codebase. Worse, `Orchestrator.run()` (`agents/orchestrator.py`) fans out to 10 agents via `ThreadPoolExecutor`, and nearly every one of them calls `load_memory`/`save_memory` at least once — so a single trading cycle opens dozens of fresh Postgres connections, and `dashboard/app.py` does the same per HTTP request (~30 call sites).\n\n**Fix** — use a module-level connection pool:\n\n```python\n# database.py\nfrom psycopg2 import pool\n_pool = None\n\ndef _get_pool():\n    global _pool\n    if _pool is None:\n        database_url = os.environ.get(\"DATABASE_URL\") or os.environ.get(\"RAILWAY_DATABASE_URL\")\n        _pool = pool.ThreadedConnectionPool(1, 10, database_url, sslmode=\"prefer\")\n    return _pool\n\ndef get_conn():\n    return _get_pool().getconn()\n\ndef put_conn(conn):\n    _get_pool().putconn(conn)\n```\n\nThen wrap each helper's `conn.close()` with `put_conn(conn)` instead. This is a mechanical, low-risk change since every call site already follows the same open/use/close shape.\n\n### 2. No caching for external market data — repeated on every cycle\n\n`agents/orchestrator.py:97-106` downloads a full year of daily bars and 60 days of 4H bars from `yfinance` **on every single `run()` call**:\n\n```python\ndf_daily = yf.download(\"GC=F\", period=\"1y\", interval=\"1d\", ...)\ndf_4h    = yf.download(\"GC=F\", period=\"60d\", interval=\"4h\", ...)\n```\n\n`dashboard/app.py` independently re-downloads the same symbol via `yf.download` in at least 5 more places (lines 721, 730, 2089, 2482, 2610). Daily/4H bars don't change intra-cycle (cycle length is 5 min per `POC_INTERVAL = 60*5` in `gold_autotrader.py:43`), so this is pure waste and adds Yahoo Finance rate-limit risk.\n\n`agents/cot_agent.py:94-107` already solves exactly this problem with a TTL cache in `bot_memory` — reuse that same pattern for `df_daily`/`df_4h`:\n\n```python\ndef get_cached_ohlc(symbol, period, interval, ttl_seconds):\n    key = f\"ohlc_cache_{symbol}_{period}_{interval}\"\n    cached = load_memory(key, None)\n    if cached and (time.time() - cached[\"fetched_at\"]) < ttl_seconds:\n        return pd.read_json(cached[\"data\"])\n    df = yf.download(symbol, period=period, interval=interval, auto_adjust=True, progress=False)\n    save_memory(key, {\"data\": df.to_json(), \"fetched_at\": time.time()})\n    return df\n```\n\nCache daily bars for ~1h and 4H bars for ~15min — both are far longer-lived than the 5-minute cycle that re-fetches them today.\n\n### 3. Redundant same-key reads within one cycle (N+1-shaped)\n\nSeveral `bot_memory` keys are read independently by multiple agents/functions within a *single* orchestrator cycle instead of being fetched once and passed down — e.g. `open_positions` is loaded separately by `risk_agent.py:33`, `monitor_agent.py:25`, `trade_manager_agent.py:68`, and `broker.py:384`; `tuned_parameters_by_regime` is loaded independently 5+ times across `gold_autotrader.py` (lines 208, 1903, 2108, 2211, 2801) in what appears to be the same trade-processing path. Each read is a full round-trip once pooling is added, but it's still redundant work — fetch once per cycle into a local variable and thread it through, the same way `Orchestrator.run()` already does for `df_daily`/`df_4h`.\n\n### 4. Redundant indicator computation across 29 strategies\n\n`agents/orchestrator.py:236-243` tries up to 29 strategies in ranked order until one returns a signal:\n\n```python\nfor candidate in selection[\"ranked\"]:\n    sig = candidate[\"strategy\"].get_signal(df_1h, df_5m, df_4h, df_daily)\n```\n\n`get_atr()` (`strategies/strategy_library.py:15`) recomputes the full EWM true-range series from scratch — it's called independently **37 times** across the strategy file, frequently against the identical `df_5m`/`df_1h` for the same cycle. Same likely applies to other indicator helpers computed per-strategy.\n\n**Fix** — compute ATR (and any other indicators used by ≥2 strategies) once per cycle in the orchestrator and pass the value into `get_signal()`, or memoize with `functools.lru_cache` keyed on `id(df)` + period if threading through every call site is too invasive right now.\n\n### Memory leaks — none found, but worth noting as a pattern to keep\n\nChecked the obvious unbounded-growth candidates: `equity_history` is capped at 200 (`dashboard/app.py:70`), `diagnostic_lessons`/agent memory records are trimmed by `monitor_agent.py:88-96`, and all the per-strategy evolution `samples` lists in `strategy_library.py` are truncated to `samples[-100:]` after every append (8 call sites). This is a good, consistent pattern — just flagging that any *new* JSON list stored via `save_memory` should follow the same cap-on-write convention, since nothing in `database.py` enforces a size limit at the storage layer.\n\n### Priority order\n1. **Connection pooling** (`database.py`) — single change, fixes the highest-frequency cost across the entire app.\n2. **Cache `yf.download` calls** — cheap to add, directly cuts cycle latency and external-API risk.\n3. **Dedupe same-cycle `bot_memory` reads** (`open_positions`, `tuned_parameters_by_regime`) — needs some threading of values through call chains, moderate effort.\n4. **Memoize `get_atr`/shared indicators** — lowest urgency, but easy win once you're touching the strategy-selector loop anyway.\n",
+  "parsedOutput": {
+    "sections": [
+      {
+        "title": "Performance Analysis — trading-bot",
+        "content": "\nThis is a Python trading bot (no React/frontend exists, so I've mapped the requested categories onto what's actually here: Postgres access patterns, market-data fetches, and the agent pipeline).\n\n",
+        "level": 2
+      },
+      {
+        "title": "1. No DB connection pooling — the #1 issue",
+        "content": "\n`database.py:6-29` — every single helper (`load_memory`, `save_memory`, `save_trade`, `get_all_trades`, `get_episodes`) calls `get_conn()`, which opens a **brand-new psycopg2 TCP+TLS connection** and closes it immediately after one query.\n\n```python\n",
+        "level": 3
+      },
+      {
+        "title": "database.py — current pattern, repeated in every function",
+        "content": "def load_memory(key, default=None):\n    conn = get_conn()          # new connection\n    cur = conn.cursor()\n    cur.execute(\"SELECT value FROM bot_memory WHERE key=%s\", (key,))\n    ...\n    conn.close()                # thrown away\n```\n\nThis function alone is called **~150+ times** across the codebase. Worse, `Orchestrator.run()` (`agents/orchestrator.py`) fans out to 10 agents via `ThreadPoolExecutor`, and nearly every one of them calls `load_memory`/`save_memory` at least once — so a single trading cycle opens dozens of fresh Postgres connections, and `dashboard/app.py` does the same per HTTP request (~30 call sites).\n\n**Fix** — use a module-level connection pool:\n\n```python\n",
+        "level": 1
+      },
+      {
+        "title": "database.py",
+        "content": "from psycopg2 import pool\n_pool = None\n\ndef _get_pool():\n    global _pool\n    if _pool is None:\n        database_url = os.environ.get(\"DATABASE_URL\") or os.environ.get(\"RAILWAY_DATABASE_URL\")\n        _pool = pool.ThreadedConnectionPool(1, 10, database_url, sslmode=\"prefer\")\n    return _pool\n\ndef get_conn():\n    return _get_pool().getconn()\n\ndef put_conn(conn):\n    _get_pool().putconn(conn)\n```\n\nThen wrap each helper's `conn.close()` with `put_conn(conn)` instead. This is a mechanical, low-risk change since every call site already follows the same open/use/close shape.\n\n",
+        "level": 1
+      },
+      {
+        "title": "2. No caching for external market data — repeated on every cycle",
+        "content": "\n`agents/orchestrator.py:97-106` downloads a full year of daily bars and 60 days of 4H bars from `yfinance` **on every single `run()` call**:\n\n```python\ndf_daily = yf.download(\"GC=F\", period=\"1y\", interval=\"1d\", ...)\ndf_4h    = yf.download(\"GC=F\", period=\"60d\", interval=\"4h\", ...)\n```\n\n`dashboard/app.py` independently re-downloads the same symbol via `yf.download` in at least 5 more places (lines 721, 730, 2089, 2482, 2610). Daily/4H bars don't change intra-cycle (cycle length is 5 min per `POC_INTERVAL = 60*5` in `gold_autotrader.py:43`), so this is pure waste and adds Yahoo Finance rate-limit risk.\n\n`agents/cot_agent.py:94-107` already solves exactly this problem with a TTL cache in `bot_memory` — reuse that same pattern for `df_daily`/`df_4h`:\n\n```python\ndef get_cached_ohlc(symbol, period, interval, ttl_seconds):\n    key = f\"ohlc_cache_{symbol}_{period}_{interval}\"\n    cached = load_memory(key, None)\n    if cached and (time.time() - cached[\"fetched_at\"]) < ttl_seconds:\n        return pd.read_json(cached[\"data\"])\n    df = yf.download(symbol, period=period, interval=interval, auto_adjust=True, progress=False)\n    save_memory(key, {\"data\": df.to_json(), \"fetched_at\": time.time()})\n    return df\n```\n\nCache daily bars for ~1h and 4H bars for ~15min — both are far longer-lived than the 5-minute cycle that re-fetches them today.\n\n",
+        "level": 3
+      },
+      {
+        "title": "3. Redundant same-key reads within one cycle (N+1-shaped)",
+        "content": "\nSeveral `bot_memory` keys are read independently by multiple agents/functions within a *single* orchestrator cycle instead of being fetched once and passed down — e.g. `open_positions` is loaded separately by `risk_agent.py:33`, `monitor_agent.py:25`, `trade_manager_agent.py:68`, and `broker.py:384`; `tuned_parameters_by_regime` is loaded independently 5+ times across `gold_autotrader.py` (lines 208, 1903, 2108, 2211, 2801) in what appears to be the same trade-processing path. Each read is a full round-trip once pooling is added, but it's still redundant work — fetch once per cycle into a local variable and thread it through, the same way `Orchestrator.run()` already does for `df_daily`/`df_4h`.\n\n",
+        "level": 3
+      },
+      {
+        "title": "4. Redundant indicator computation across 29 strategies",
+        "content": "\n`agents/orchestrator.py:236-243` tries up to 29 strategies in ranked order until one returns a signal:\n\n```python\nfor candidate in selection[\"ranked\"]:\n    sig = candidate[\"strategy\"].get_signal(df_1h, df_5m, df_4h, df_daily)\n```\n\n`get_atr()` (`strategies/strategy_library.py:15`) recomputes the full EWM true-range series from scratch — it's called independently **37 times** across the strategy file, frequently against the identical `df_5m`/`df_1h` for the same cycle. Same likely applies to other indicator helpers computed per-strategy.\n\n**Fix** — compute ATR (and any other indicators used by ≥2 strategies) once per cycle in the orchestrator and pass the value into `get_signal()`, or memoize with `functools.lru_cache` keyed on `id(df)` + period if threading through every call site is too invasive right now.\n\n",
+        "level": 3
+      },
+      {
+        "title": "Memory leaks — none found, but worth noting as a pattern to keep",
+        "content": "\nChecked the obvious unbounded-growth candidates: `equity_history` is capped at 200 (`dashboard/app.py:70`), `diagnostic_lessons`/agent memory records are trimmed by `monitor_agent.py:88-96`, and all the per-strategy evolution `samples` lists in `strategy_library.py` are truncated to `samples[-100:]` after every append (8 call sites). This is a good, consistent pattern — just flagging that any *new* JSON list stored via `save_memory` should follow the same cap-on-write convention, since nothing in `database.py` enforces a size limit at the storage layer.\n\n",
+        "level": 3
+      },
+      {
+        "title": "Priority order",
+        "content": "1. **Connection pooling** (`database.py`) — single change, fixes the highest-frequency cost across the entire app.\n2. **Cache `yf.download` calls** — cheap to add, directly cuts cycle latency and external-API risk.\n3. **Dedupe same-cycle `bot_memory` reads** (`open_positions`, `tuned_parameters_by_regime`) — needs some threading of values through call chains, moderate effort.\n4. **Memoize `get_atr`/shared indicators** — lowest urgency, but easy win once you're touching the strategy-selector loop anyway.",
+        "level": 3
+      }
+    ],
+    "codeBlocks": [
+      {
+        "language": "python",
+        "code": "# database.py — current pattern, repeated in every function\ndef load_memory(key, default=None):\n    conn = get_conn()          # new connection\n    cur = conn.cursor()\n    cur.execute(\"SELECT value FROM bot_memory WHERE key=%s\", (key,))\n    ...\n    conn.close()                # thrown away"
+      },
+      {
+        "language": "python",
+        "code": "# database.py\nfrom psycopg2 import pool\n_pool = None\n\ndef _get_pool():\n    global _pool\n    if _pool is None:\n        database_url = os.environ.get(\"DATABASE_URL\") or os.environ.get(\"RAILWAY_DATABASE_URL\")\n        _pool = pool.ThreadedConnectionPool(1, 10, database_url, sslmode=\"prefer\")\n    return _pool\n\ndef get_conn():\n    return _get_pool().getconn()\n\ndef put_conn(conn):\n    _get_pool().putconn(conn)"
+      },
+      {
+        "language": "python",
+        "code": "df_daily = yf.download(\"GC=F\", period=\"1y\", interval=\"1d\", ...)\ndf_4h    = yf.download(\"GC=F\", period=\"60d\", interval=\"4h\", ...)"
+      },
+      {
+        "language": "python",
+        "code": "def get_cached_ohlc(symbol, period, interval, ttl_seconds):\n    key = f\"ohlc_cache_{symbol}_{period}_{interval}\"\n    cached = load_memory(key, None)\n    if cached and (time.time() - cached[\"fetched_at\"]) < ttl_seconds:\n        return pd.read_json(cached[\"data\"])\n    df = yf.download(symbol, period=period, interval=interval, auto_adjust=True, progress=False)\n    save_memory(key, {\"data\": df.to_json(), \"fetched_at\": time.time()})\n    return df"
+      },
+      {
+        "language": "python",
+        "code": "for candidate in selection[\"ranked\"]:\n    sig = candidate[\"strategy\"].get_signal(df_1h, df_5m, df_4h, df_daily)"
+      }
+    ]
+  },
+  "durationMs": 107157,
+  "model": "sonnet",
+  "sandboxMode": "permissive",
+  "workerType": "optimize",
+  "timestamp": "2026-07-09T11:10:14.932Z",
+  "executionId": "optimize_1783595307775_j391c3"
+}

@@ -1,0 +1,13 @@
+[2026-07-07T22:22:39.170Z] RESULT
+============================================================
+{
+  "success": false,
+  "output": "",
+  "durationMs": 19,
+  "model": "sonnet",
+  "sandboxMode": "permissive",
+  "workerType": "optimize",
+  "timestamp": "2026-07-07T22:22:39.170Z",
+  "executionId": "optimize_1783462959151_azdvx3",
+  "error": "Process exited with code null"
+}

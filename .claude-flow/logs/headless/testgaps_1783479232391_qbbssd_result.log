@@ -1,0 +1,13 @@
+[2026-07-08T02:53:52.436Z] RESULT
+============================================================
+{
+  "success": false,
+  "output": "",
+  "durationMs": 45,
+  "model": "sonnet",
+  "sandboxMode": "permissive",
+  "workerType": "testgaps",
+  "timestamp": "2026-07-08T02:53:52.436Z",
+  "executionId": "testgaps_1783479232391_qbbssd",
+  "error": "Process exited with code null"
+}

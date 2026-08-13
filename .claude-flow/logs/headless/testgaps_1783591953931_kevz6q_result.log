@@ -1,0 +1,13 @@
+[2026-07-09T10:29:30.574Z] RESULT
+============================================================
+{
+  "success": false,
+  "output": "",
+  "durationMs": 1016643,
+  "model": "sonnet",
+  "sandboxMode": "permissive",
+  "workerType": "testgaps",
+  "timestamp": "2026-07-09T10:29:30.574Z",
+  "executionId": "testgaps_1783591953931_kevz6q",
+  "error": "Process exited with code 143"
+}

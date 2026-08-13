@@ -1,0 +1,13 @@
+[2026-07-07T20:42:20.446Z] RESULT
+============================================================
+{
+  "success": false,
+  "output": "",
+  "durationMs": 996887,
+  "model": "haiku",
+  "sandboxMode": "strict",
+  "workerType": "audit",
+  "timestamp": "2026-07-07T20:42:20.446Z",
+  "executionId": "audit_1783455943559_02wbwk",
+  "error": "Process exited with code 143"
+}

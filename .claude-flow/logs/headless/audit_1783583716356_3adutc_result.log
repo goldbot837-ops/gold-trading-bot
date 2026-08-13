@@ -1,0 +1,184 @@
+[2026-07-09T07:57:58.326Z] RESULT
+============================================================
+{
+  "success": true,
+  "output": "## Security Audit Report: Trading Bot Codebase\n\n```json\n{\n  \"audit_date\": \"2026-07-09\",\n  \"audit_scope\": \"Full trading-bot codebase security analysis\",\n  \"vulnerabilities\": [\n    {\n      \"severity\": \"critical\",\n      \"file\": \"dashboard/app.py\",\n      \"line\": 15,\n      \"category\": \"hardcoded-secret\",\n      \"description\": \"Hardcoded default Flask secret key 'xauusd-gold-2026' allows session hijacking\",\n      \"impact\": \"Session hijacking, account takeover, CSRF token bypass\"\n    },\n    {\n      \"severity\": \"critical\",\n      \"file\": \"dashboard/app.py\",\n      \"line\": 16,\n      \"category\": \"hardcoded-credential\",\n      \"description\": \"Hardcoded default dashboard password 'dreamproject' allows unauthorized access\",\n      \"impact\": \"Unauthorized access to trading dashboard, ability to execute trades\"\n    },\n    {\n      \"severity\": \"critical\",\n      \"file\": \"dashboard/app.py\",\n      \"line\": 1320,\n      \"category\": \"hardcoded-secret\",\n      \"description\": \"Hardcoded default webhook secret 'sameer-poc-2026' allows unauthorized webhook access\",\n      \"impact\": \"Unauthorized webhook execution, malicious trade execution\"\n    },\n    {\n      \"severity\": \"critical\",\n      \"file\": \"dashboard/app.py\",\n      \"lines\": [1219, 1255, 1282, 360, 439, 468, 483, 497, 516, 532, 547, 563, 578, 594, 629, 645, 659, 673, 784, 827, 869, 885, 904, 918, 932, 952, 964, 1017, 1030, 1039, 1130],\n      \"category\": \"authorization-bypass\",\n      \"description\": \"At least 31 API endpoints lack authentication checks and are accessible without login\",\n      \"impact\": \"Unauthorized access to all trading data, unauthorized trade execution, complete system compromise\"\n    },\n    {\n      \"severity\": \"high\",\n      \"file\": \"notifier.py\",\n      \"line\": 73,\n      \"category\": \"credential-exposure\",\n      \"description\": \"Telegram bot token exposed in URL construction\",\n      \"impact\": \"Bot token compromise, unauthorized Telegram bot hijacking\"\n    },\n    {\n      \"severity\": \"high\",\n      \"file\": \"requirements.txt\",\n      \"category\": \"insecure-dependencies\",\n      \"description\": \"No dependency version pinning - vulnerable versions will be auto-installed\",\n      \"impact\": \"Known security vulnerabilities in production\"\n    },\n    {\n      \"severity\": \"high\",\n      \"file\": \"database.py\",\n      \"line\": 23,\n      \"category\": \"hardcoded-default\",\n      \"description\": \"Empty string default password for PostgreSQL connection\",\n      \"impact\": \"Unauthenticated database connection if PGPASSWORD not set\"\n    },\n    {\n      \"severity\": \"medium\",\n      \"file\": \"dashboard/app.py\",\n      \"line\": 14,\n      \"category\": \"cookie-security\",\n      \"description\": \"Flask session cookies lack SameSite attribute configuration\",\n      \"impact\": \"CSRF attacks possible even with secret keys\"\n    },\n    {\n      \"severity\": \"medium\",\n      \"file\": \"dashboard/app.py\",\n      \"lines\": [331, 453, 482, 608, 1382, 1414],\n      \"category\": \"csrf-vulnerability\",\n      \"description\": \"Missing CSRF protection on state-modifying POST endpoints\",\n      \"impact\": \"Unauthorized trade execution via CSRF from third-party websites\"\n    },\n    {\n      \"severity\": \"medium\",\n      \"file\": \"dashboard/app.py\",\n      \"lines\": [335, 457, 486],\n      \"category\": \"input-validation\",\n      \"description\": \"Unvalidated JSON input with unsafe float() casting\",\n      \"impact\": \"Input validation bypass, potential DoS via malformed JSON\"\n    },\n    {\n      \"severity\": \"medium\",\n      \"file\": \"dashboard/templates/index.html\",\n      \"line\": 694,\n      \"category\": \"xss-vulnerability\",\n      \"description\": \"Potential DOM-based XSS via innerHTML with string concatenation\",\n      \"impact\": \"XSS attacks if market data is compromised or injected\"\n    },\n    {\n      \"severity\": \"medium\",\n      \"file\": \"dashboard/app.py\",\n      \"line\": 121,\n      \"category\": \"weak-password-policy\",\n      \"description\": \"Password authentication without rate limiting or account lockout\",\n      \"impact\": \"Brute force password attack possible\"\n    },\n    {\n      \"severity\": \"low\",\n      \"file\": \"dashboard/app.py\",\n      \"category\": \"security-headers\",\n      \"description\": \"Missing security headers (CSP, X-Frame-Options, X-Content-Type-Options)\",\n      \"impact\": \"Increased attack surface for browser-based attacks\"\n    }\n  ],\n  \"riskScore\": 92,\n  \"riskAssessment\": \"CRITICAL RISK - Multiple critical vulnerabilities expose the entire trading system to unauthorized access and manipulation\",\n  \"recommendations\": [\n    \"URGENT: Remove all hardcoded credentials. Replace with required environment variables that fail loudly if not set.\",\n    \"URGENT: Add authentication checks to all 31+ unprotected API endpoints using @requires_auth decorator pattern.\",\n    \"URGENT: Pin all dependency versions in requirements.txt. Run pip-audit and safety check for known vulnerabilities.\",\n    \"HIGH: Implement Flask-WTF for CSRF protection with CSRF tokens on all POST/PUT/DELETE endpoints.\",\n    \"HIGH: Fix Telegram token exposure - pass token via headers or POST body, not URL.\",\n    \"HIGH: Add comprehensive input validation on all JSON endpoints - validate types before casting.\",\n    \"MEDIUM: Configure Flask session security (SameSite=Lax, HttpOnly=True, Secure=True).\",\n    \"MEDIUM: Add security headers to responses (Content-Security-Policy, X-Frame-Options: DENY).\",\n    \"MEDIUM: Implement rate limiting on /login endpoint to prevent brute force attacks.\",\n    \"MEDIUM: Add comprehensive audit logging for all security-relevant events.\",\n    \"LOW: Replace innerHTML with textContent or use DOMPurify library in templates.\",\n    \"LOW: Remove default values for critical database connection parameters.\"\n  ],\n  \"complianceImpact\": {\n    \"pci_dss\": \"FAIL - Hardcoded credentials violate PCI-DSS requirement 2\",\n    \"owasp\": \"FAIL - Multiple OWASP Top 10: A01 (Broken Access Control), A02 (Cryptographic Failures), A03 (Injection), A04 (Insecure Design)\",\n    \"sox\": \"FAIL - Inadequate access controls and audit logging for financial trading system\"\n  }\n}\n```\n\n## Key Findings Summary\n\n**Critical Issues (4):**\n- ✗ Hardcoded Flask secret key `'xauusd-gold-2026'` (line 15)\n- ✗ Hardcoded dashboard password `'dreamproject'` (line 16)\n- ✗ Hardcoded webhook secret `'sameer-poc-2026'` (line 1320)\n- ✗ **31+ API endpoints lack authentication** — endpoints like `/trade-history`, `/positions-data`, `/strategy-status` expose sensitive trading data without login checks\n\n**High Severity Issues (3):**\n- Telegram bot token exposed in URL (notifier.py:73)\n- No dependency version pinning (requirements.txt)\n- PostgreSQL connection with empty string password default (database.py:23)\n\n**Medium Severity Issues (5):**\n- Missing session cookie security flags (SameSite, HttpOnly, Secure)\n- Missing CSRF protection on state-modifying endpoints\n- Unsafe JSON input validation\n- Potential DOM-based XSS in templates\n- No rate limiting on login endpoint\n\n**Database Security:** ✓ GOOD — Uses parameterized queries, preventing SQL injection\n\n**Recommendations Priority:**\n1. **Day 1:** Remove hardcoded credentials, add auth to API endpoints\n2. **Day 2:** Pin dependencies, implement CSRF protection\n3. **Day 3:** Add security headers, audit logging, rate limiting\n4. **Before Production:** Security penetration testing\n\nThe application is **NOT production-ready** and poses significant risk to financial trading operations with its current security posture.\n",
+  "parsedOutput": {
+    "audit_date": "2026-07-09",
+    "audit_scope": "Full trading-bot codebase security analysis",
+    "vulnerabilities": [
+      {
+        "severity": "critical",
+        "file": "dashboard/app.py",
+        "line": 15,
+        "category": "hardcoded-secret",
+        "description": "Hardcoded default Flask secret key 'xauusd-gold-2026' allows session hijacking",
+        "impact": "Session hijacking, account takeover, CSRF token bypass"
+      },
+      {
+        "severity": "critical",
+        "file": "dashboard/app.py",
+        "line": 16,
+        "category": "hardcoded-credential",
+        "description": "Hardcoded default dashboard password 'dreamproject' allows unauthorized access",
+        "impact": "Unauthorized access to trading dashboard, ability to execute trades"
+      },
+      {
+        "severity": "critical",
+        "file": "dashboard/app.py",
+        "line": 1320,
+        "category": "hardcoded-secret",
+        "description": "Hardcoded default webhook secret 'sameer-poc-2026' allows unauthorized webhook access",
+        "impact": "Unauthorized webhook execution, malicious trade execution"
+      },
+      {
+        "severity": "critical",
+        "file": "dashboard/app.py",
+        "lines": [
+          1219,
+          1255,
+          1282,
+          360,
+          439,
+          468,
+          483,
+          497,
+          516,
+          532,
+          547,
+          563,
+          578,
+          594,
+          629,
+          645,
+          659,
+          673,
+          784,
+          827,
+          869,
+          885,
+          904,
+          918,
+          932,
+          952,
+          964,
+          1017,
+          1030,
+          1039,
+          1130
+        ],
+        "category": "authorization-bypass",
+        "description": "At least 31 API endpoints lack authentication checks and are accessible without login",
+        "impact": "Unauthorized access to all trading data, unauthorized trade execution, complete system compromise"
+      },
+      {
+        "severity": "high",
+        "file": "notifier.py",
+        "line": 73,
+        "category": "credential-exposure",
+        "description": "Telegram bot token exposed in URL construction",
+        "impact": "Bot token compromise, unauthorized Telegram bot hijacking"
+      },
+      {
+        "severity": "high",
+        "file": "requirements.txt",
+        "category": "insecure-dependencies",
+        "description": "No dependency version pinning - vulnerable versions will be auto-installed",
+        "impact": "Known security vulnerabilities in production"
+      },
+      {
+        "severity": "high",
+        "file": "database.py",
+        "line": 23,
+        "category": "hardcoded-default",
+        "description": "Empty string default password for PostgreSQL connection",
+        "impact": "Unauthenticated database connection if PGPASSWORD not set"
+      },
+      {
+        "severity": "medium",
+        "file": "dashboard/app.py",
+        "line": 14,
+        "category": "cookie-security",
+        "description": "Flask session cookies lack SameSite attribute configuration",
+        "impact": "CSRF attacks possible even with secret keys"
+      },
+      {
+        "severity": "medium",
+        "file": "dashboard/app.py",
+        "lines": [
+          331,
+          453,
+          482,
+          608,
+          1382,
+          1414
+        ],
+        "category": "csrf-vulnerability",
+        "description": "Missing CSRF protection on state-modifying POST endpoints",
+        "impact": "Unauthorized trade execution via CSRF from third-party websites"
+      },
+      {
+        "severity": "medium",
+        "file": "dashboard/app.py",
+        "lines": [
+          335,
+          457,
+          486
+        ],
+        "category": "input-validation",
+        "description": "Unvalidated JSON input with unsafe float() casting",
+        "impact": "Input validation bypass, potential DoS via malformed JSON"
+      },
+      {
+        "severity": "medium",
+        "file": "dashboard/templates/index.html",
+        "line": 694,
+        "category": "xss-vulnerability",
+        "description": "Potential DOM-based XSS via innerHTML with string concatenation",
+        "impact": "XSS attacks if market data is compromised or injected"
+      },
+      {
+        "severity": "medium",
+        "file": "dashboard/app.py",
+        "line": 121,
+        "category": "weak-password-policy",
+        "description": "Password authentication without rate limiting or account lockout",
+        "impact": "Brute force password attack possible"
+      },
+      {
+        "severity": "low",
+        "file": "dashboard/app.py",
+        "category": "security-headers",
+        "description": "Missing security headers (CSP, X-Frame-Options, X-Content-Type-Options)",
+        "impact": "Increased attack surface for browser-based attacks"
+      }
+    ],
+    "riskScore": 92,
+    "riskAssessment": "CRITICAL RISK - Multiple critical vulnerabilities expose the entire trading system to unauthorized access and manipulation",
+    "recommendations": [
+      "URGENT: Remove all hardcoded credentials. Replace with required environment variables that fail loudly if not set.",
+      "URGENT: Add authentication checks to all 31+ unprotected API endpoints using @requires_auth decorator pattern.",
+      "URGENT: Pin all dependency versions in requirements.txt. Run pip-audit and safety check for known vulnerabilities.",
+      "HIGH: Implement Flask-WTF for CSRF protection with CSRF tokens on all POST/PUT/DELETE endpoints.",
+      "HIGH: Fix Telegram token exposure - pass token via headers or POST body, not URL.",
+      "HIGH: Add comprehensive input validation on all JSON endpoints - validate types before casting.",
+      "MEDIUM: Configure Flask session security (SameSite=Lax, HttpOnly=True, Secure=True).",
+      "MEDIUM: Add security headers to responses (Content-Security-Policy, X-Frame-Options: DENY).",
+      "MEDIUM: Implement rate limiting on /login endpoint to prevent brute force attacks.",
+      "MEDIUM: Add comprehensive audit logging for all security-relevant events.",
+      "LOW: Replace innerHTML with textContent or use DOMPurify library in templates.",
+      "LOW: Remove default values for critical database connection parameters."
+    ],
+    "complianceImpact": {
+      "pci_dss": "FAIL - Hardcoded credentials violate PCI-DSS requirement 2",
+      "owasp": "FAIL - Multiple OWASP Top 10: A01 (Broken Access Control), A02 (Cryptographic Failures), A03 (Injection), A04 (Insecure Design)",
+      "sox": "FAIL - Inadequate access controls and audit logging for financial trading system"
+    }
+  },
+  "durationMs": 161970,
+  "model": "haiku",
+  "sandboxMode": "strict",
+  "workerType": "audit",
+  "timestamp": "2026-07-09T07:57:58.326Z",
+  "executionId": "audit_1783583716356_3adutc"
+}

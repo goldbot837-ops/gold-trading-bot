@@ -1,0 +1,157 @@
+[2026-07-07T18:02:08.453Z] RESULT
+============================================================
+{
+  "success": true,
+  "output": "Based on my comprehensive analysis of the trading-bot codebase, I've identified several critical and medium-severity security vulnerabilities. Here's the detailed JSON report:\n\n```json\n{\n  \"vulnerabilities\": [\n    {\n      \"severity\": \"critical\",\n      \"file\": \"dashboard/app.py\",\n      \"line\": [430, 445, 459, 474, 488, 507, 523, 538, 554, 569, 585, 610, 747, 790, 842, 874, 889, 964, 990],\n      \"description\": \"Authentication bypass on 20+ API endpoints. Routes like /kill-switch, /strategy-status, /strategy-performance, /live-pnl, /positions-data, /chart-data, /api/debug, /settings/lot-size, and many others have NO authentication checks and are accessible to anyone.\",\n      \"category\": \"authentication-bypass\"\n    },\n    {\n      \"severity\": \"critical\",\n      \"file\": \"dashboard/app.py\",\n      \"line\": 324,\n      \"description\": \"Unauthenticated endpoint /adjust-sl-tp allows any attacker to modify position stop-loss and take-profit values, potentially causing uncontrolled losses.\",\n      \"category\": \"authentication-bypass\"\n    },\n    {\n      \"severity\": \"critical\",\n      \"file\": \"dashboard/app.py\",\n      \"line\": [15, 16, 1033],\n      \"description\": \"Hardcoded default secrets in source code: DASHBOARD_SECRET='xauusd-gold-2026', DASHBOARD_PASSWORD='dreamproject', WEBHOOK_SECRET='sameer-poc-2026'. These weak defaults are checked into the repository and expose the application if environment variables are not set.\",\n      \"category\": \"hardcoded-credentials\"\n    },\n    {\n      \"severity\": \"high\",\n      \"file\": \"dashboard/app.py\",\n      \"line\": 1032,\n      \"description\": \"Webhook secret validation uses string comparison (secret != expected) which is susceptible to timing attacks. Use constant-time comparison (hmac.compare_digest).\",\n      \"category\": \"weak-cryptography\"\n    },\n    {\n      \"severity\": \"high\",\n      \"file\": \"dashboard/app.py\",\n      \"line\": 878,\n      \"description\": \"User-supplied 'interval' parameter from request.args is passed directly to external API without validation. Could be exploited for parameter injection attacks.\",\n      \"category\": \"input-validation\"\n    },\n    {\n      \"severity\": \"high\",\n      \"file\": \"dashboard/app.py\",\n      \"line\": 1129,\n      \"description\": \"/clear-positions endpoint checks 'session.authenticated' but the auth() function checks 'session.ok'. Inconsistent session key usage creates a logical bypass - users bypassing one check could potentially bypass both.\",\n      \"category\": \"authentication-bypass\"\n    },\n    {\n      \"severity\": \"high\",\n      \"file\": \"dashboard/app.py\",\n      \"line\": 1145,\n      \"description\": \"Flask app listens on 0.0.0.0 (all interfaces) which exposes the application to the entire network if deployed without proper firewall rules.\",\n      \"category\": \"insecure-configuration\"\n    },\n    {\n      \"severity\": \"medium\",\n      \"file\": \"dashboard/app.py\",\n      \"line\": 990,\n      \"description\": \"/api/debug endpoint exposes sensitive internal state including open positions, broker positions, and gold price. While it checks auth(), having a debug endpoint in production is a security risk.\",\n      \"category\": \"information-disclosure\"\n    },\n    {\n      \"severity\": \"medium\",\n      \"file\": \"dashboard/app.py\",\n      \"line\": [280, 887],\n      \"description\": \"Exception error messages are returned directly to users in jsonify({'error': str(e)}). Could leak sensitive information about database structure, API keys, or file paths.\",\n      \"category\": \"information-disclosure\"\n    },\n    {\n      \"severity\": \"medium\",\n      \"file\": \"requirements.txt\",\n      \"line\": 1,\n      \"description\": \"Dependencies specified without version pinning (e.g., 'flask' instead of 'flask==X.Y.Z'). This allows pip to install any version, including vulnerable ones, and makes builds non-reproducible.\",\n      \"category\": \"insecure-dependencies\"\n    },\n    {\n      \"severity\": \"medium\",\n      \"file\": \"dashboard/app.py\",\n      \"line\": 1040,\n      \"description\": \"POST endpoint /webhook/tv-poc accepts JSON without proper Content-Type validation. Could accept requests with incorrect content types.\",\n      \"category\": \"input-validation\"\n    },\n    {\n      \"severity\": \"low\",\n      \"file\": \"dashboard/app.py\",\n      \"line\": 87,\n      \"description\": \"Login form template uses Jinja2 render_template_string which, while safe here, is generally riskier than using dedicated template files. Consider using render_template with external HTML file.\",\n      \"category\": \"code-quality\"\n    },\n    {\n      \"severity\": \"low\",\n      \"file\": \"database.py\",\n      \"line\": 8,\n      \"description\": \"DATABASE_URL connection uses sslmode='require' which is good, but fallback to PGHOST doesn't explicitly set sslmode. Should ensure SSL is always enforced for database connections.\",\n      \"category\": \"insecure-configuration\"\n    }\n  ],\n  \"riskScore\": 89,\n  \"recommendations\": [\n    \"CRITICAL: Add @auth() checks to ALL API endpoints immediately. Use a decorator pattern to enforce authentication globally.\",\n    \"CRITICAL: Remove hardcoded defaults for all secrets (DASHBOARD_SECRET, DASHBOARD_PASSWORD, WEBHOOK_SECRET). Raise exceptions if environment variables are not set.\",\n    \"CRITICAL: Fix /adjust-sl-tp endpoint - add authentication and implement input validation for new_sl and new_tp values (type checking, range validation).\",\n    \"HIGH: Replace string comparison for webhook secrets with hmac.compare_digest() to prevent timing attacks.\",\n    \"HIGH: Add input validation for the 'interval' parameter in /chart-data endpoint - whitelist allowed values only.\",\n    \"HIGH: Fix session key inconsistency between auth() and /clear-positions. Use consistent session key 'ok' everywhere.\",\n    \"HIGH: Restrict Flask app to localhost (127.0.0.1) or specific IP ranges instead of 0.0.0.0. If network exposure is needed, use reverse proxy with authentication.\",\n    \"MEDIUM: Implement proper error handling - never expose exception details to API responses. Log detailed errors server-side only.\",\n    \"MEDIUM: Pin all dependency versions in requirements.txt (e.g., 'flask==2.3.0'). Use 'pip freeze' to generate exact versions.\",\n    \"MEDIUM: Remove or heavily restrict /api/debug endpoint - it's not needed in production.\",\n    \"MEDIUM: Add Content-Type header validation for POST endpoints (require application/json).\",\n    \"MEDIUM: Implement CSRF protection using Flask-WTF or equivalent - all state-changing endpoints need CSRF tokens.\",\n    \"MEDIUM: Add security headers (Content-Security-Policy, X-Frame-Options, X-Content-Type-Options, Strict-Transport-Security).\",\n    \"MEDIUM: Implement rate limiting to prevent brute force attacks on /login endpoint.\",\n    \"LOW: Use render_template() with external HTML files instead of render_template_string() for better security practices.\",\n    \"LOW: Ensure all database connections explicitly set sslmode='require' for encrypted transport.\",\n    \"RECOMMENDED: Implement comprehensive logging and monitoring of authentication failures.\",\n    \"RECOMMENDED: Add unit tests for authentication checks on all endpoints.\",\n    \"RECOMMENDED: Conduct code review focusing on any remaining user input handling.\",\n    \"RECOMMENDED: Use secrets management system (e.g., HashiCorp Vault, AWS Secrets Manager) for production credentials.\"\n  ]\n}\n```\n\n## Summary\n\n**Risk Score: 89/100** (Critical Risk)\n\nThe trading-bot application has **severe authentication vulnerabilities** that make it suitable only for local/trusted network deployment in its current state. Key issues:\n\n1. **20+ unauthenticated API endpoints** - Any attacker can read/modify trading positions, strategies, and settings\n2. **Hardcoded secrets in code** - Weak defaults like \"dreamproject\" and \"sameer-poc-2026\" are in the repository\n3. **Direct position manipulation** - Unauthenticated access to `/adjust-sl-tp` can cause financial losses\n4. **Information disclosure** - Error messages and debug endpoints leak sensitive data\n5. **No CSRF protection** - State-changing operations vulnerable to cross-site attacks\n\n**Immediate actions required before production deployment:**\n- Add authentication to all endpoints\n- Remove hardcoded secrets\n- Implement proper input validation\n- Add security headers\n- Use secrets management for credentials\n",
+  "parsedOutput": {
+    "vulnerabilities": [
+      {
+        "severity": "critical",
+        "file": "dashboard/app.py",
+        "line": [
+          430,
+          445,
+          459,
+          474,
+          488,
+          507,
+          523,
+          538,
+          554,
+          569,
+          585,
+          610,
+          747,
+          790,
+          842,
+          874,
+          889,
+          964,
+          990
+        ],
+        "description": "Authentication bypass on 20+ API endpoints. Routes like /kill-switch, /strategy-status, /strategy-performance, /live-pnl, /positions-data, /chart-data, /api/debug, /settings/lot-size, and many others have NO authentication checks and are accessible to anyone.",
+        "category": "authentication-bypass"
+      },
+      {
+        "severity": "critical",
+        "file": "dashboard/app.py",
+        "line": 324,
+        "description": "Unauthenticated endpoint /adjust-sl-tp allows any attacker to modify position stop-loss and take-profit values, potentially causing uncontrolled losses.",
+        "category": "authentication-bypass"
+      },
+      {
+        "severity": "critical",
+        "file": "dashboard/app.py",
+        "line": [
+          15,
+          16,
+          1033
+        ],
+        "description": "Hardcoded default secrets in source code: DASHBOARD_SECRET='xauusd-gold-2026', DASHBOARD_PASSWORD='dreamproject', WEBHOOK_SECRET='sameer-poc-2026'. These weak defaults are checked into the repository and expose the application if environment variables are not set.",
+        "category": "hardcoded-credentials"
+      },
+      {
+        "severity": "high",
+        "file": "dashboard/app.py",
+        "line": 1032,
+        "description": "Webhook secret validation uses string comparison (secret != expected) which is susceptible to timing attacks. Use constant-time comparison (hmac.compare_digest).",
+        "category": "weak-cryptography"
+      },
+      {
+        "severity": "high",
+        "file": "dashboard/app.py",
+        "line": 878,
+        "description": "User-supplied 'interval' parameter from request.args is passed directly to external API without validation. Could be exploited for parameter injection attacks.",
+        "category": "input-validation"
+      },
+      {
+        "severity": "high",
+        "file": "dashboard/app.py",
+        "line": 1129,
+        "description": "/clear-positions endpoint checks 'session.authenticated' but the auth() function checks 'session.ok'. Inconsistent session key usage creates a logical bypass - users bypassing one check could potentially bypass both.",
+        "category": "authentication-bypass"
+      },
+      {
+        "severity": "high",
+        "file": "dashboard/app.py",
+        "line": 1145,
+        "description": "Flask app listens on 0.0.0.0 (all interfaces) which exposes the application to the entire network if deployed without proper firewall rules.",
+        "category": "insecure-configuration"
+      },
+      {
+        "severity": "medium",
+        "file": "dashboard/app.py",
+        "line": 990,
+        "description": "/api/debug endpoint exposes sensitive internal state including open positions, broker positions, and gold price. While it checks auth(), having a debug endpoint in production is a security risk.",
+        "category": "information-disclosure"
+      },
+      {
+        "severity": "medium",
+        "file": "dashboard/app.py",
+        "line": [
+          280,
+          887
+        ],
+        "description": "Exception error messages are returned directly to users in jsonify({'error': str(e)}). Could leak sensitive information about database structure, API keys, or file paths.",
+        "category": "information-disclosure"
+      },
+      {
+        "severity": "medium",
+        "file": "requirements.txt",
+        "line": 1,
+        "description": "Dependencies specified without version pinning (e.g., 'flask' instead of 'flask==X.Y.Z'). This allows pip to install any version, including vulnerable ones, and makes builds non-reproducible.",
+        "category": "insecure-dependencies"
+      },
+      {
+        "severity": "medium",
+        "file": "dashboard/app.py",
+        "line": 1040,
+        "description": "POST endpoint /webhook/tv-poc accepts JSON without proper Content-Type validation. Could accept requests with incorrect content types.",
+        "category": "input-validation"
+      },
+      {
+        "severity": "low",
+        "file": "dashboard/app.py",
+        "line": 87,
+        "description": "Login form template uses Jinja2 render_template_string which, while safe here, is generally riskier than using dedicated template files. Consider using render_template with external HTML file.",
+        "category": "code-quality"
+      },
+      {
+        "severity": "low",
+        "file": "database.py",
+        "line": 8,
+        "description": "DATABASE_URL connection uses sslmode='require' which is good, but fallback to PGHOST doesn't explicitly set sslmode. Should ensure SSL is always enforced for database connections.",
+        "category": "insecure-configuration"
+      }
+    ],
+    "riskScore": 89,
+    "recommendations": [
+      "CRITICAL: Add @auth() checks to ALL API endpoints immediately. Use a decorator pattern to enforce authentication globally.",
+      "CRITICAL: Remove hardcoded defaults for all secrets (DASHBOARD_SECRET, DASHBOARD_PASSWORD, WEBHOOK_SECRET). Raise exceptions if environment variables are not set.",
+      "CRITICAL: Fix /adjust-sl-tp endpoint - add authentication and implement input validation for new_sl and new_tp values (type checking, range validation).",
+      "HIGH: Replace string comparison for webhook secrets with hmac.compare_digest() to prevent timing attacks.",
+      "HIGH: Add input validation for the 'interval' parameter in /chart-data endpoint - whitelist allowed values only.",
+      "HIGH: Fix session key inconsistency between auth() and /clear-positions. Use consistent session key 'ok' everywhere.",
+      "HIGH: Restrict Flask app to localhost (127.0.0.1) or specific IP ranges instead of 0.0.0.0. If network exposure is needed, use reverse proxy with authentication.",
+      "MEDIUM: Implement proper error handling - never expose exception details to API responses. Log detailed errors server-side only.",
+      "MEDIUM: Pin all dependency versions in requirements.txt (e.g., 'flask==2.3.0'). Use 'pip freeze' to generate exact versions.",
+      "MEDIUM: Remove or heavily restrict /api/debug endpoint - it's not needed in production.",
+      "MEDIUM: Add Content-Type header validation for POST endpoints (require application/json).",
+      "MEDIUM: Implement CSRF protection using Flask-WTF or equivalent - all state-changing endpoints need CSRF tokens.",
+      "MEDIUM: Add security headers (Content-Security-Policy, X-Frame-Options, X-Content-Type-Options, Strict-Transport-Security).",
+      "MEDIUM: Implement rate limiting to prevent brute force attacks on /login endpoint.",
+      "LOW: Use render_template() with external HTML files instead of render_template_string() for better security practices.",
+      "LOW: Ensure all database connections explicitly set sslmode='require' for encrypted transport.",
+      "RECOMMENDED: Implement comprehensive logging and monitoring of authentication failures.",
+      "RECOMMENDED: Add unit tests for authentication checks on all endpoints.",
+      "RECOMMENDED: Conduct code review focusing on any remaining user input handling.",
+      "RECOMMENDED: Use secrets management system (e.g., HashiCorp Vault, AWS Secrets Manager) for production credentials."
+    ]
+  },
+  "durationMs": 128519,
+  "model": "haiku",
+  "sandboxMode": "strict",
+  "workerType": "audit",
+  "timestamp": "2026-07-07T18:02:08.453Z",
+  "executionId": "audit_1783447199934_y5gt4g"
+}

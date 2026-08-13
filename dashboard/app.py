@@ -2452,22 +2452,83 @@ def adv_execution_status():
     try:
         from advanced.adv_executor import get_execution_mode
         from advanced.position_manager import reconcile_broker_positions
+        from advanced.circuit_breaker import get_circuit_breaker_status
+        from advanced.watchdog import get_watchdog_status
         from database import load_memory
 
         recon = reconcile_broker_positions()
         keys = load_memory("active_idempotency_keys", {})
         mode = get_execution_mode()
+        cb = get_circuit_breaker_status()
+        wd = get_watchdog_status()
 
         return jsonify({
             "ok": True,
             "mode": mode,
             "reconciliation": recon,
+            "circuit_breaker": cb,
+            "watchdog": wd,
             "active_keys_count": len(keys)
         })
     except Exception as e:
         return jsonify({"ok": False, "errors": [{"code":"status_error","message":str(e),"details":{}}]}), 500
 
-# force redeploy Mon Jun 29 17:23:26 IST 2026
+
+@app.route("/adv/watchdog", methods=["GET"])
+def adv_watchdog_route():
+    """Get Railway worker watchdog liveness and heartbeat status."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.watchdog import get_watchdog_status
+        return jsonify({"ok": True, "watchdog": get_watchdog_status()})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/circuit-breaker", methods=["GET"])
+def adv_circuit_breaker_route():
+    """Get standalone circuit breaker state."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.circuit_breaker import get_circuit_breaker_status
+        return jsonify({"ok": True, "circuit_breaker": get_circuit_breaker_status()})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/circuit-breaker/reset", methods=["POST"])
+def adv_circuit_breaker_reset_route():
+    """User override to re-arm the standalone circuit breaker."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.circuit_breaker import reset_circuit_breaker
+        res = reset_circuit_breaker(user_override=True)
+        return jsonify({"ok": True, "circuit_breaker": res})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/learning-router", methods=["GET"])
+def adv_learning_router_route():
+    """Get statistical self-evolution gate rules and candidate status."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.learning_router import get_learning_router_status
+        return jsonify({"ok": True, "learning_router": get_learning_router_status()})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/events", methods=["GET"])
+def adv_events_route():
+    """Get recent observability events."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.observability import get_recent_events
+        return jsonify({"ok": True, "observability": get_recent_events()})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
 
 if __name__=="__main__":
     from database import init_db

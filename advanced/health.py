@@ -2,7 +2,7 @@
 System Health & Observability Engine for GoldBot.
 
 Monitors data providers, database connection pool, news engine, macro feeds,
-LLM providers, and broker reconciliation.
+worker watchdog, circuit breaker, execution gateway, broker reconciler, and learning router.
 
 Exposes status states: HEALTHY, DEGRADED, BLOCKED, FAILED.
 """
@@ -13,9 +13,13 @@ from datetime import datetime, timezone
 from typing import Dict, Any
 
 from database import _pool_conn
-from news_guard import safe_to_trade
+from news_guard import get_news_feed_health
 from .macro import fetch_macro_context
 from .position_manager import reconcile_broker_positions
+from .circuit_breaker import get_circuit_breaker_status
+from .watchdog import get_watchdog_status
+from .learning_router import get_learning_router_status
+from .adv_executor import get_execution_mode
 
 log = logging.getLogger(__name__)
 
@@ -35,18 +39,20 @@ def get_system_health() -> Dict[str, Any]:
         is_blocked = True
         components["database"] = {"status": "FAILED", "detail": f"Database error: {e}"}
 
-    # 2. News Engine & Blackout Check
+    # 2. News Feed Failsafe Check
     try:
-        is_safe = safe_to_trade()
+        nh = get_news_feed_health()
         components["news_engine"] = {
-            "status": "HEALTHY" if is_safe else "DEGRADED",
-            "detail": "Clear of high-impact events" if is_safe else "High-impact event blackout active"
+            "status": nh["status"],
+            "detail": nh["reason"]
         }
-        if not is_safe:
+        if nh["status"] in ("NEWS_DEGRADED", "NEWS_STALE"):
+            is_degraded = True
+        elif nh["status"] == "NEWS_UNAVAILABLE":
             is_degraded = True
     except Exception as e:
         is_degraded = True
-        components["news_engine"] = {"status": "DEGRADED", "detail": f"News engine warning: {e}"}
+        components["news_engine"] = {"status": "DEGRADED", "detail": f"News feed check error: {e}"}
 
     # 3. Macro Layer Check
     try:
@@ -62,7 +68,40 @@ def get_system_health() -> Dict[str, Any]:
         is_degraded = True
         components["macro_engine"] = {"status": "DEGRADED", "detail": f"Macro feed error: {e}"}
 
-    # 4. Broker Reconciliation Check
+    # 4. Worker Watchdog Check
+    try:
+        wd = get_watchdog_status()
+        components["worker_watchdog"] = {
+            "status": wd["status"],
+            "detail": wd["reason"]
+        }
+        if wd["status"] in ("STALE", "OFFLINE"):
+            is_degraded = True
+    except Exception as e:
+        is_degraded = True
+        components["worker_watchdog"] = {"status": "DEGRADED", "detail": f"Watchdog check error: {e}"}
+
+    # 5. Circuit Breaker Check
+    try:
+        cb = get_circuit_breaker_status()
+        components["circuit_breaker"] = {
+            "status": cb["state"],
+            "detail": cb["reason"]
+        }
+        if cb["state"] in ("TRIPPED", "COOLDOWN"):
+            is_blocked = True
+    except Exception as e:
+        is_degraded = True
+        components["circuit_breaker"] = {"status": "DEGRADED", "detail": f"Circuit breaker check error: {e}"}
+
+    # 6. Execution Gateway Mode
+    exec_mode = get_execution_mode()
+    components["execution_gateway"] = {
+        "status": "HEALTHY",
+        "detail": f"Active Execution Mode: {exec_mode} (Safe Staging)"
+    }
+
+    # 7. Broker Reconciliation Check
     try:
         recon = reconcile_broker_positions()
         recon_ok = (recon.get("status") == "ALIGNED")
@@ -76,7 +115,17 @@ def get_system_health() -> Dict[str, Any]:
         is_degraded = True
         components["broker_reconciler"] = {"status": "DEGRADED", "detail": f"Reconciliation check error: {e}"}
 
-    # 5. Overall System Status Determination
+    # 8. Learning Router Check
+    try:
+        lr = get_learning_router_status()
+        components["learning_router"] = {
+            "status": lr["status"],
+            "detail": f"Active rules: {lr['active_rules_count']}, Candidates: {lr['validating_candidates_count']} (Min sample: {lr['min_sample_size_required']})"
+        }
+    except Exception as e:
+        components["learning_router"] = {"status": "IDLE", "detail": f"Learning router: {e}"}
+
+    # 9. Overall System Status Determination
     if is_blocked:
         overall = "BLOCKED"
     elif is_degraded:

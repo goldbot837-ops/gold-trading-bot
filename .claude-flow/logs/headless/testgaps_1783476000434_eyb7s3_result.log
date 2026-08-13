@@ -1,0 +1,17 @@
+[2026-07-08T02:19:20.536Z] RESULT
+============================================================
+{
+  "success": false,
+  "output": "Background tasks still running after 600s; terminating. Set CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0 to wait indefinitely.\n",
+  "parsedOutput": {
+    "sections": [],
+    "codeBlocks": []
+  },
+  "durationMs": 1160102,
+  "model": "sonnet",
+  "sandboxMode": "permissive",
+  "workerType": "testgaps",
+  "timestamp": "2026-07-08T02:19:20.536Z",
+  "executionId": "testgaps_1783476000434_eyb7s3",
+  "error": "Execution timed out after 600000ms"
+}

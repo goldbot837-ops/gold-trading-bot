@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "computedAt": 1784606643492,
+  "entries": [
+    {
+      "id": "mem-0",
+      "content": "- [XAUUSD volatility caveat](feedback_xauusd_volatility.md) — gold is trappy/stop-hunty; widen stops, distrust single-signal breakouts, flag liquidity-pool levels\n",
+      "summary": "- [XAUUSD volatility caveat](feedback_xauusd_volatility.md) — gold is trappy/stop-hunty; widen stops",
+      "category": "memory",
+      "confidence": 0.5,
+      "words": [
+        "xauusd",
+        "volatility",
+        "caveat",
+        "feedback",
+        "xauusd",
+        "volatility",
+        "gold",
+        "trappy",
+        "stop",
+        "hunty",
+        "widen",
+        "stops",
+        "distrust",
+        "single",
+        "signal",
+        "breakouts",
+        "flag",
+        "liquidity",
+        "pool",
+        "levels"
+      ]
+    }
+  ]
+}
