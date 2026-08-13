@@ -3752,10 +3752,32 @@ function advBoardGauge(q,colorHex,colorVar){
     "<div class='sboard-gauge-label'>SETUP QUALITY</div></div></div>";
 }
 
-function advLevelBox(label,val,sub,cls){
-  return "<div class='sboard-lv'><div class='l'>"+label+"</div>"+
-    "<div class='v"+(cls?" "+cls:"")+"'>"+(val!=null?val:"--")+"</div>"+
-    (sub?"<div class='s'>"+sub+"</div>":"")+"</div>";
+function advTriggerPaperExecution(symbol){
+  var feedbackEl = document.getElementById("adv-exec-feedback");
+  if(feedbackEl){
+    feedbackEl.innerHTML = "<span style='color:var(--gold)'><i class='ti ti-loader spin'></i> Evaluating 17 Hard Guards & dispatching to paper broker...</span>";
+  }
+  fetch("/adv/execute-paper", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({instrument: symbol})
+  })
+  .then(function(r){ return r.json(); })
+  .then(function(res){
+    if(feedbackEl){
+      if(res.ok && res.execution && res.execution.status === "DISPATCHED"){
+        feedbackEl.innerHTML = "<span style='color:var(--green);font-weight:700;'><i class='ti ti-circle-check'></i> DISPATCHED: "+advEsc(res.execution.reason||"Order placed successfully")+"</span>";
+      } else {
+        var errReason = (res.execution && res.execution.reason) || (res.errors && res.errors[0] && res.errors[0].message) || "Execution blocked by safety gateway";
+        feedbackEl.innerHTML = "<span style='color:var(--red);font-weight:700;'><i class='ti ti-alert-triangle'></i> REJECTED: "+advEsc(errReason)+"</span>";
+      }
+    }
+  })
+  .catch(function(e){
+    if(feedbackEl){
+      feedbackEl.innerHTML = "<span style='color:var(--red)'><i class='ti ti-alert-circle'></i> Execution request failed: "+advEsc(e.message)+"</span>";
+    }
+  });
 }
 
 function advRenderBoard(board, signal, runInfo){
@@ -3945,6 +3967,22 @@ function advRenderBoard(board, signal, runInfo){
       "</div>";
   }
 
+  // ── Execution Safety Gateway & Position Control ─────────────────────────
+  var isTrade = (d.verdict||"").toUpperCase() === "TRADE";
+  var execState = isTrade ? "<span class='sboard-ctx-tag pos'>VALIDATED & APPROVED</span>" : "<span class='sboard-ctx-tag neg'>BLOCKED / REJECTED</span>";
+  html += "<div class='sboard-block' style='background:rgba(0,242,254,0.03);border-top:1px solid var(--border)'>"+
+    "<div class='bl' style='color:var(--cyan);display:flex;justify-content:space-between;align-items:center'>"+
+    "<span><i class='ti ti-shield-check'></i> Execution Safety Gateway & Position Control</span>"+
+    "<span>"+execState+"</span>"+
+    "</div>"+
+    "<div class='sboard-risk'>Execution Mode: <b>PAPER (Safe Mode)</b> &nbsp;·&nbsp; 17 Hard Safety Guards: <b>Active</b></div>"+
+    "<div id='adv-exec-feedback' style='margin-top:6px;font-size:9px;'></div>"+
+    "<div style='margin-top:8px;display:flex;gap:10px;align-items:center'>"+
+    "<button class='btn btn-primary btn-sm' onclick='advTriggerPaperExecution(\""+advEsc(d.instrument||"XAU/USD")+"\")' "+(isTrade?"":"disabled title='Execution blocked by referee'")+" style='background:linear-gradient(135deg,var(--cyan),var(--purple));border:none;padding:6px 16px;font-weight:700;'>"+
+    "<i class='ti ti-rocket'></i> Execute Signal (Paper)</button>"+
+    "<span style='font-size:8px;color:var(--text3)'>Dispatches trade to paper broker with exact SL/TP coordinates</span>"+
+    "</div>"+
+    "</div>";
 
   // ── Penalties ───────────────────────────────────────────────────────────
   var pens=(d.penalties||[]).filter(Boolean);
