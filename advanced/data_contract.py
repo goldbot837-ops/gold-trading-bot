@@ -42,7 +42,8 @@ class MarketDataContract:
         if live_price == 0.0:
             df_1h = frame_1h.get("df")
             if df_1h is not None and not df_1h.empty:
-                live_price = float(df_1h["close"].iloc[-1])
+                col = "Close" if "Close" in df_1h.columns else "close"
+                live_price = float(df_1h[col].iloc[-1])
 
         # Basis determination
         is_mixed = "gold-api.com" in source_1h or "futures" in source_1h

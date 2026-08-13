@@ -60,7 +60,7 @@ def orchestrate_signal(symbol: str = "XAU/USD", chart_bytes: bytes = None) -> Tu
 
     # 7. LLM Reasoning Authority (Qualitative only, NEVER level override)
     from .merge import merge_board
-    llm_signal = merge_board(board, llm_decision=None)
+    llm_signal = merge_board({}, board)
 
     # 8. Assemble Canonical Signal Contract
     contract = SignalContract.from_board_payload(board=board, signal=llm_signal, source="unified")

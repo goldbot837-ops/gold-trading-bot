@@ -28,10 +28,19 @@ def get_agent_consensus(symbol: str = "XAU/USD") -> Dict[str, Any]:
         if hasattr(orch, "analyze_symbol"):
             res = orch.analyze_symbol(symbol)
         elif hasattr(orch, "market_agent"):
-            # Minimal agent poll
-            mkt = orch.market_agent.analyze(symbol) if hasattr(orch.market_agent, "analyze") else {}
-            news = orch.news_agent.analyze() if hasattr(orch.news_agent, "analyze") else {}
-            risk = orch.risk_agent.analyze() if hasattr(orch.risk_agent, "analyze") else {}
+            # Minimal agent poll with robust exception wrapping
+            try:
+                mkt = orch.market_agent.analyze(symbol) if hasattr(orch.market_agent, "analyze") else {}
+            except Exception:
+                mkt = {}
+            try:
+                news = orch.news_agent.analyze() if hasattr(orch.news_agent, "analyze") else {}
+            except Exception:
+                news = {}
+            try:
+                risk = orch.risk_agent.analyze() if hasattr(orch.risk_agent, "analyze") else {}
+            except Exception:
+                risk = {}
             res = {
                 "decision": "WAIT",
                 "consensus_bias": mkt.get("bias", "NEUTRAL"),
