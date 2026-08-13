@@ -172,3 +172,70 @@ def test_compact_prompt_survives_sparse_snapshot():
                                 "current_session": "NEW_YORK",
                                 "ist_time": "2026-01-01T12:00:00+05:30"})
     assert isinstance(text, str)
+
+
+def test_compact_prompt_survives_insufficient_structure():
+    """Regression: when swing detection returns {regime: 'insufficient'} the
+    up_legs/down_legs keys are absent. _compact_for_prompt must use .get()
+    instead of direct indexing so the snapshot text builder doesn't crash
+    with KeyError and block every pipeline run that hits an under-swing
+    instrument (real markets do this on calm / sideways sessions)."""
+    text = _compact_for_prompt({"live_price": 100.0, "sources": {},
+                                "structure": {
+                                    "4h": {"regime": "insufficient",
+                                           "detail": "need >=2 swing points"},
+                                    "1h": {"regime": "insufficient",
+                                           "detail": "need >=2 swing points"}},
+                                "atr": {"4h": None, "1h": None},
+                                "rsi": {"1h": None},
+                                "ema": {"1h": {"ema8": None, "ema21": None,
+                                               "ema50": None}},
+                                "fvg": {"4h": [], "1h": []},
+                                "order_blocks": {"4h": {"bullish": [], "bearish": []},
+                                                 "1h": {"bullish": [], "bearish": []}},
+                                "session_range": None, "key_levels": [],
+                                "liquidity": {"nearest_above": None,
+                                              "nearest_below": None},
+                                "macd": {"1h": None}, "bollinger": {"1h": None},
+                                "volume": {"1h": None}, "vwap": {"1h": None},
+                                "rsi_divergence": {"1h": None},
+                                "current_session": "NEW_YORK",
+                                "ist_time": "2026-01-01T12:00:00+05:30"})
+    assert isinstance(text, str)
+    # The structure lines should still mention "insufficient" so the LLM
+    # knows the technical read is thin, and not crash on up_legs lookup.
+    assert "insufficient" in text.lower()
+
+
+def test_board_for_prompt_handles_dict_confluence():
+    """Regression: confluence was reshaped from a list-of-evidence to a
+    single dict in f6112a4 but board_for_prompt was still indexed as if it
+    were a list, raising TypeError on every pipeline run that reached the
+    LLM stage. Must render the dict's flags + wait state."""
+    from advanced.board import board_for_prompt
+    board = {
+        "instrument": "XAU/USD",
+        "live_price": 3400.0,
+        "direction": "buy", "direction_state": "BUY",
+        "trade_quality": 75, "quality_label": "STRONG",
+        "verdict": "TRADE", "wait_reason": "",
+        "timeframe": "1h",
+        "current_session": "NEW_YORK",
+        "entry_zone": {"low": 3395, "high": 3405},
+        "stop_loss": 3390,
+        "invalidation": 3388,
+        "target_1": 3415, "target_2": 3420, "target_3": 3425,
+        "reward_risk": "1:2.5",
+        "conflicting_strategies": [],
+        "penalties": [],
+        "why_signal": "Strong 4H structure; EMA stack aligned.",
+        "evidence": [{"name": "4H SMC structure", "side": "buy",
+                      "weight": 24, "detail": "4 bullish"}],
+        "confluence": {"penalty": 0, "wait": False,
+                       "flags": ["event_risk"],
+                       "reasons": ["CPI at 16:00 UTC — high-impact event"]},
+    }
+    text = board_for_prompt(board)
+    assert isinstance(text, str)
+    assert "confluence: event_risk" in text
+    assert "TypeError" not in text

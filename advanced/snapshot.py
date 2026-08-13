@@ -203,10 +203,17 @@ def _compact_for_prompt(snap):
 
     st4 = snap["structure"]["4h"]
     st1 = snap["structure"]["1h"]
+    # ``st4`` / ``st1`` may be ``{"regime": "insufficient", ...}`` from
+    # ``detect_structure`` when swing detection found fewer than 2 pivots — in
+    # that case up_legs / down_legs are absent and direct indexing raised
+    # KeyError, crashing snapshot_text before the LLM could even read the
+    # snapshot. Use .get() so the prompt degrades gracefully to "n/a".
     lines.append(f"4H structure: {st4['regime'] if st4 else 'n/a'} "
-                 f"(up={st4['up_legs'] if st4 else '?'}, down={st4['down_legs'] if st4 else '?'})")
+                 f"(up={st4.get('up_legs') if st4 else '?'}, "
+                 f"down={st4.get('down_legs') if st4 else '?'})")
     lines.append(f"1H structure: {st1['regime'] if st1 else 'n/a'} "
-                 f"(up={st1['up_legs'] if st1 else '?'}, down={st1['down_legs'] if st1 else '?'})")
+                 f"(up={st1.get('up_legs') if st1 else '?'}, "
+                 f"down={st1.get('down_legs') if st1 else '?'})")
 
     if snap["atr"]["4h"] is not None:
         lines.append(f"ATR: 4H={snap['atr']['4h']} 1H={snap['atr']['1h']}")

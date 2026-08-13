@@ -427,8 +427,22 @@ def board_for_prompt(board):
         if board.get(key): lines.append(f"TP{i}: {board[key]}")
     if board.get("reward_risk"):  lines.append(f"R:R: {board['reward_risk']}")
     if board.get("confluence"):
-        lines.append("confluence: " + ", ".join(
-            e["name"] for e in board["confluence"]))
+        # confluence is a dict (confluence.fundamental_confluence output) with
+        # {penalty, wait, flags[], reasons[]}. Earlier revisions expected a
+        # list of evidence items — that shape was retired when the confluence
+        # module was introduced in f6112a4, but the renderer was not updated
+        # and crashed any analysis that reached the LLM stage. Render the
+        # flags + reasons so the prompt carries the actual event-risk state.
+        _cf = board["confluence"]
+        if isinstance(_cf, dict):
+            _cf_parts = list(_cf.get("flags") or [])
+            if _cf.get("wait"):
+                _cf_parts.append("WAIT")
+            lines.append("confluence: " + ", ".join(_cf_parts) if _cf_parts else "confluence: neutral")
+        else:
+            # Defensive: legacy list-of-dicts shape (should not occur now).
+            lines.append("confluence: " + ", ".join(
+                e.get("name", "?") for e in _cf if isinstance(e, dict)))
     if board.get("conflicting_strategies"):
         lines.append("conflicts: " + ", ".join(board["conflicting_strategies"]))
     if board.get("penalties"):
