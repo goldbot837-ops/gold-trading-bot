@@ -99,6 +99,38 @@ def lessons_context(limit=8):
     return "\n".join(lines)
 
 
+def record_post_mortem(signal_num: int, trade_record: dict) -> bool:
+    """Generate a structured post-trade post-mortem and persist to adv_lessons."""
+    try:
+        pnl = float(trade_record.get("pnl") or 0.0)
+        close_reason = str(trade_record.get("close_reason") or "closed")
+
+        if "tp" in close_reason.lower() or pnl > 0:
+            outcome = "hit_target"
+            notes = f"Trade closed with profit (+${pnl:.2f}) via {close_reason}"
+        elif "sl" in close_reason.lower() or pnl < 0:
+            outcome = "hit_sl"
+            notes = f"Trade closed with loss (-${abs(pnl):.2f}) via {close_reason}"
+        else:
+            outcome = "no_resolution"
+            notes = f"Trade closed neutral (${pnl:.2f}) via {close_reason}"
+
+        payload = {
+            "pnl": pnl,
+            "close_reason": close_reason,
+            "duration_hrs": trade_record.get("duration_hrs"),
+            "open_price": trade_record.get("open_price"),
+            "close_price": trade_record.get("close_price"),
+            "trade_id": trade_record.get("trade_id")
+        }
+
+        return record_lesson(signal_num=signal_num, outcome=outcome, notes=notes, payload=payload)
+    except Exception as e:
+        log.error("record_post_mortem failed: %s", e)
+        return False
+
+
+
 def archive_old_signals(days=90):
     """Move signals older than ``days`` (and their lessons) into the archive
     tables so adv_signals stays lean for the dashboard. Returns the number of

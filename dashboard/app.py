@@ -2409,10 +2409,63 @@ def adv_archive():
                             "errors": [{"code":"invalid_days",
                                         "message":"days must be >= 1",
                                         "details":{}}]}), 400
-        count = archive_old_signals(days=days)
-        return jsonify({"ok": True, "archived": count})
+        n = archive_old_signals(days=days)
+        return jsonify({"ok": True, "archived": n, "days": days})
     except Exception as e:
-        return jsonify({"ok": False, "errors": [{"code":"unknown_error","message":str(e),"details":{}}]}), 500
+        return jsonify({"ok": False,
+                        "errors": [{"code":"archive_failed",
+                                    "message":str(e),
+                                    "details":{}}]}), 500
+
+
+@app.route("/adv/execute-paper", methods=["POST"])
+def adv_execute_paper():
+    """Evaluate 17 Hard Execution Conditions and dispatch a Paper/Live order."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.signal_orchestrator import orchestrate_signal
+        from advanced.adv_executor import dispatch_execution
+
+        data = request.get_json(silent=True) or {}
+        sym = data.get("instrument", "XAU/USD")
+
+        # 1. Orchestrate canonical signal contract
+        contract, raw = orchestrate_signal(symbol=sym)
+
+        # 2. Dispatch execution through safety gateway
+        exec_res = dispatch_execution(contract=contract)
+
+        return jsonify({
+            "ok": exec_res.get("ok", False),
+            "execution": exec_res,
+            "contract": contract.to_dict(),
+            "signal_id": contract.signal_id
+        })
+    except Exception as e:
+        return jsonify({"ok": False, "errors": [{"code":"execution_error","message":str(e),"details":{}}]}), 500
+
+
+@app.route("/adv/execution-status", methods=["GET"])
+def adv_execution_status():
+    """Get active execution mode, idempotency keys, and reconciliation status."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.adv_executor import get_execution_mode
+        from advanced.position_manager import reconcile_broker_positions
+        from database import load_memory
+
+        recon = reconcile_broker_positions()
+        keys = load_memory("active_idempotency_keys", {})
+        mode = get_execution_mode()
+
+        return jsonify({
+            "ok": True,
+            "mode": mode,
+            "reconciliation": recon,
+            "active_keys_count": len(keys)
+        })
+    except Exception as e:
+        return jsonify({"ok": False, "errors": [{"code":"status_error","message":str(e),"details":{}}]}), 500
 
 # force redeploy Mon Jun 29 17:23:26 IST 2026
 
