@@ -362,6 +362,9 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
     <div class="ni" onclick="sp('stress',this)" title="Stress & Readiness Center">
       <i class="ti ti-shield-alert"></i><span>STRS</span>
     </div>
+    <div class="ni" onclick="sp('sig',this)" title="Professional Signal Terminal">
+      <i class="ti ti-target"></i><span>SIG</span>
+    </div>
     <div class="ndiv"></div>
     <div class="ni" onclick="sp('ctrl',this)" title="Control">
       <i class="ti ti-settings"></i><span>CTRL</span>
@@ -959,6 +962,60 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
             Advisory only — external alerts received via webhook, does not place trades.
           </div>
           <div id="ts-tv-alerts" style="font-size:9px;color:var(--text3);overflow:auto;max-height:220px">Loading...</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- PROFESSIONAL SIGNAL TERMINAL PANEL -->
+    <div class="pnl" id="pnl-sig">
+      <div class="stitle">PROFESSIONAL SIGNAL &amp; MARKET INTELLIGENCE TERMINAL</div>
+      <div style="font-size:9px;color:var(--text3);margin-bottom:10px">
+        Continuous multi-market autonomous signal intelligence, strategy universe competition, and confluence scoring engine. Simulation &amp; Advisory Only.
+      </div>
+
+      <div class="dashgrid">
+        <!-- Best Current Opportunity -->
+        <div class="tpanel">
+          <div class="phdr"><i class="ti ti-target"></i><b>Best Current Opportunity</b></div>
+          <div id="sig-best-opp" style="font-size:10px;color:var(--text3)">
+            Loading best opportunity...
+          </div>
+        </div>
+
+        <!-- Strategy Competition -->
+        <div class="tpanel">
+          <div class="phdr"><i class="ti ti-trophy"></i><b>Strategy Competition</b></div>
+          <table class="tbl" id="sig-competition-tbl">
+            <thead>
+              <tr><th>Strategy ID</th><th>Score</th></tr>
+            </thead>
+            <tbody>
+              <tr><td colspan="2">Loading leaderboards...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="dashgrid" style="margin-top:10px">
+        <!-- Market Opportunity Board -->
+        <div class="tpanel">
+          <div class="phdr"><i class="ti ti-list"></i><b>Market Opportunity Board</b></div>
+          <table class="tbl" id="sig-market-tbl">
+            <thead>
+              <tr><th>Instrument</th><th>Direction</th><th>Score</th></tr>
+            </thead>
+            <tbody>
+              <tr><td colspan="3">Loading opportunities...</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <!-- Signal Explanation -->
+        <div class="tpanel">
+          <div class="phdr"><i class="ti ti-help"></i><b>Confluence &amp; Rationale</b></div>
+          <div id="sig-explanation" style="font-size:9px;color:var(--text3)">
+            Select a candidate to view explanation.
+          </div>
         </div>
       </div>
     </div>
@@ -1605,6 +1662,7 @@ function sp(name, el) {
   if (name==="adv") { loadAdvHealth(); loadAdvHistory(); loadAdvStats("all",null); }
   if (name==="port") { loadPortfolioPanel(); }
   if (name==="stress") { loadStressPanel(); }
+  if (name==="sig") { loadSigTerminal(); }
 }
 
 function sb(s, btn) {
@@ -5076,6 +5134,89 @@ function authorizeLiveStaging() {
     });
 }
 
+function loadSigTerminal() {
+  // Fetch best signal
+  fetch("/adv/best-signal?instrument=XAU/USD")
+    .then(function(r){return r.json()})
+    .then(function(d){
+      var div = document.getElementById("sig-best-opp");
+      if(!div) return;
+      if(!d.ok){
+        div.innerHTML = "<div style='color:var(--red)'>No active opportunities found.</div>";
+        return;
+      }
+      var tps = (d.targets || []).map(function(t,i){ return "<div><b>TP" + (i+1) + ":</b> " + t + "</div>"; }).join("");
+      div.innerHTML = "<div>" +
+        "<div style='font-size:14px;color:var(--green);font-weight:bold;margin-bottom:8px'>" + advEsc(d.instrument) + " &middot; " + advEsc(d.direction) + "</div>" +
+        "<div style='margin-bottom:6px'><b>Setup:</b> " + advEsc(d.setup) + "</div>" +
+        "<div style='margin-bottom:6px'><b>Entry Zone:</b> " + (d.entry_zone ? d.entry_zone.range_low + " - " + d.entry_zone.range_high : "--") + "</div>" +
+        "<div style='margin-bottom:6px'><b>Stop Loss:</b> " + advEsc(d.stop_loss) + "</div>" +
+        "<div style='margin-bottom:8px'>" + tps + "</div>" +
+        "<div style='margin-top:4px'><b>R:R:</b> 1:" + advEsc(d.risk_reward) + " &middot; <b>Confidence:</b> " + advEsc(d.confidence_pct) + "% &middot; <b>Grade:</b> " + advEsc(d.setup_grade) + "</div>" +
+        "</div>";
+
+      // Fetch explanations
+      fetch("/adv/signal-explanation/cand_smc_sim")
+        .then(function(r){return r.json()})
+        .then(function(exp){
+          var expDiv = document.getElementById("sig-explanation");
+          if(expDiv && exp.ok) {
+            var items = (exp.explanation || []).map(function(item){ return "<li>" + advEsc(item) + "</li>"; }).join("");
+            var bypass = (exp.competing_setups || []).map(function(item){
+              return "<div><b>" + advEsc(item.strategy_id) + ":</b> " + advEsc(item.status) + "</div>";
+            }).join("");
+            expDiv.innerHTML = "<div>" +
+              "<div style='font-weight:bold;margin-bottom:4px'>Why this signal?</div>" +
+              "<ul>" + items + "</ul>" +
+              "<div style='font-weight:bold;margin-top:8px;margin-bottom:4px'>Why not other strategies?</div>" +
+              bypass +
+              "</div>";
+          }
+        }).catch(function(){});
+    }).catch(function(e){
+      var div = document.getElementById("sig-best-opp");
+      if(div) div.innerHTML = "<div style='color:var(--red)'>Error: " + e + "</div>";
+    });
+
+  // Fetch strategy competition
+  fetch("/adv/strategy-competition?instrument=XAU/USD")
+    .then(function(r){return r.json()})
+    .then(function(d){
+      var tbody = document.querySelector("#sig-competition-tbl tbody");
+      if(!tbody) return;
+      if(!d.ok || !d.competitors || !d.competitors.length){
+        tbody.innerHTML = "<tr><td colspan='2'>No strategies competed.</td></tr>";
+        return;
+      }
+      tbody.innerHTML = d.competitors.map(function(c){
+        return "<tr>" +
+          "<td>" + advEsc(c.strategy_id) + "</td>" +
+          "<td class='pos'>" + advEsc(c.score) + "</td>" +
+          "</tr>";
+      }).join("");
+    }).catch(function(){});
+
+  // Fetch market opportunities
+  fetch("/adv/market-opportunities")
+    .then(function(r){return r.json()})
+    .then(function(d){
+      var tbody = document.querySelector("#sig-market-tbl tbody");
+      if(!tbody) return;
+      if(!d.ok || !d.opportunities || !d.opportunities.length){
+        tbody.innerHTML = "<tr><td colspan='3'>No market opportunities available.</td></tr>";
+        return;
+      }
+      tbody.innerHTML = d.opportunities.map(function(o){
+        var dirClass = o.direction === "LONG" ? "pos" : "neg";
+        return "<tr>" +
+          "<td>" + advEsc(o.instrument) + "</td>" +
+          "<td class='" + dirClass + "'>" + advEsc(o.direction) + "</td>" +
+          "<td class='pos'>" + advEsc(o.score_pct) + "%</td>" +
+          "</tr>";
+      }).join("");
+    }).catch(function(){});
+}
+
 function loadAll() {
   loadSummary();
   loadStratPerf();
@@ -5090,6 +5231,10 @@ function loadAll() {
   var stressPnl = document.getElementById("pnl-stress");
   if(stressPnl && stressPnl.style.display !== "none") {
     loadStressPanel();
+  }
+  var sigPnl = document.getElementById("pnl-sig");
+  if(sigPnl && sigPnl.style.display !== "none") {
+    loadSigTerminal();
   }
 }
 

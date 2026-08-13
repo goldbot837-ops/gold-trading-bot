@@ -3500,6 +3500,146 @@ def adv_readiness_authorize_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
+# ============================================================
+# PHASE 15 — MULTI-MARKET SIGNAL INTELLIGENCE ENDPOINTS
+# ============================================================
+
+@app.route("/adv/market-intelligence", methods=["GET"])
+def adv_market_intelligence_route():
+    """Get market intelligence report for an instrument."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.market_intelligence import get_market_intelligence
+        inst = request.args.get("instrument", "XAU/USD")
+        return jsonify(get_market_intelligence(inst))
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/strategy-universe", methods=["GET"])
+def adv_strategy_universe_route():
+    """Get active strategy catalog universe."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.strategy_universe import get_strategy_universe
+        return jsonify(get_strategy_universe())
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/signal-candidates", methods=["GET"])
+def adv_signal_candidates_route():
+    """Get setup candidates generated for an instrument."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.signal_candidates import get_signal_candidates
+        inst = request.args.get("instrument", "XAU/USD")
+        return jsonify(get_signal_candidates(inst))
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/strategy-competition", methods=["GET"])
+def adv_strategy_competition_route():
+    """Rank competing strategy candidates for an instrument."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.strategy_competition import rank_strategy_candidates
+        inst = request.args.get("instrument", "XAU/USD")
+        return jsonify(rank_strategy_candidates(inst))
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/confluence/<candidate_id>", methods=["GET"])
+def adv_confluence_route(candidate_id):
+    """Get detailed confluence report for a setup candidate."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.confluence_engine import get_confluence_report
+        return jsonify(get_confluence_report(candidate_id))
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/best-signal", methods=["GET"])
+def adv_best_signal_route():
+    """Get synthesized best active opportunity signal."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.signal_synthesis import get_best_signal
+        inst = request.args.get("instrument", "XAU/USD")
+        return jsonify(get_best_signal(inst))
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/instrument-profile/<path:instrument>", methods=["GET"])
+def adv_instrument_profile_route(instrument):
+    """Get custom weighting intelligence profile for an instrument."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.instrument_profiles import get_instrument_profile
+        return jsonify(get_instrument_profile(instrument))
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/signal-quality/<candidate_id>", methods=["GET"])
+def adv_signal_quality_route(candidate_id):
+    """Get deterministic signal quality score and grade."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.signal_quality import get_signal_quality
+        return jsonify(get_signal_quality(candidate_id))
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/trade-levels/<candidate_id>", methods=["GET"])
+def adv_trade_levels_route(candidate_id):
+    """Get dynamic trade levels (entry, sl, tp) based on swings."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.trade_levels import get_trade_levels
+        return jsonify(get_trade_levels(candidate_id))
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/signal-monitor/<candidate_id>", methods=["GET"])
+def adv_signal_monitor_route(candidate_id):
+    """Get lifecycle transition status of a signal."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.signal_monitor import get_signal_monitor_status
+        return jsonify(get_signal_monitor_status(candidate_id))
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/market-opportunities", methods=["GET"])
+def adv_market_opportunities_route():
+    """Rank opportunities across all supported instruments."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.market_opportunities import get_market_opportunities
+        return jsonify(get_market_opportunities())
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/signal-explanation/<candidate_id>", methods=["GET"])
+def adv_signal_explanation_route(candidate_id):
+    """Get explainability report for a candidate."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.signal_explanation import get_signal_explanation
+        return jsonify(get_signal_explanation(candidate_id))
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
 if __name__=="__main__":
     from database import init_db
     init_db()  # ensure adv_signals/adv_lessons (and all tables) exist
