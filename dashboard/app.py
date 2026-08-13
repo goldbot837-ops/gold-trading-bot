@@ -2871,6 +2871,186 @@ def adv_config_audit_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
+@app.route("/adv/market-regime", methods=["GET"])
+def adv_market_regime_route():
+    """Retrieve current XAUUSD market regime classification."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.regime import detect_market_regime
+        return jsonify(detect_market_regime("XAU/USD"))
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/strategy-fitness", methods=["GET"])
+def adv_strategy_fitness_route():
+    """Retrieve component strategy fitness metrics across market regimes."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.strategy_fitness import evaluate_strategy_fitness
+        return jsonify(evaluate_strategy_fitness())
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/execution-fitness", methods=["GET"])
+def adv_execution_fitness_route():
+    """Retrieve advisory execution fitness metrics."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.execution_fitness import evaluate_execution_fitness
+        return jsonify(evaluate_execution_fitness("XAU/USD"))
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/adaptive-decision", methods=["GET"])
+def adv_adaptive_decision_route():
+    """Retrieve deterministic adaptive recommendation."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.adaptive_decision import get_adaptive_decision
+        return jsonify(get_adaptive_decision("XAU/USD"))
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/counterfactual/<signal_trace_id>", methods=["GET"])
+def adv_counterfactual_route(signal_trace_id):
+    """Retrieve SIMULATION_ONLY counterfactual analysis for a signal trace ID."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.counterfactual import simulate_counterfactual
+        return jsonify(simulate_counterfactual(signal_trace_id))
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/adaptive-attribution", methods=["GET"])
+def adv_adaptive_attribution_route():
+    """Retrieve performance attribution comparison (ACTIVE vs SHADOW)."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.adaptive_attribution import get_adaptive_attribution
+        return jsonify(get_adaptive_attribution())
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/adaptive-shadow", methods=["GET"])
+def adv_adaptive_shadow_route():
+    """Retrieve shadow learning optimization candidates."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.adaptive_shadow import get_adaptive_shadow_status
+        return jsonify(get_adaptive_shadow_status())
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/adaptations", methods=["GET"])
+def adv_adaptations_route():
+    """Retrieve all proposed adaptations."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.adaptive_shadow import get_adaptations
+        return jsonify(get_adaptations())
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/adaptations/<adaptation_id>/approve", methods=["POST"])
+def adv_adaptation_approve_route(adaptation_id):
+    """Approve a pending parameter adaptation."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.adaptive_shadow import approve_adaptation
+        return jsonify(approve_adaptation(adaptation_id, actor="OPERATOR"))
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/adaptations/<adaptation_id>/reject", methods=["POST"])
+def adv_adaptation_reject_route(adaptation_id):
+    """Reject a pending parameter adaptation."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.adaptive_shadow import reject_adaptation
+        data = request.get_json(silent=True) or {}
+        reason = data.get("reason", "Operator rejection")
+        return jsonify(reject_adaptation(adaptation_id, reason=reason, actor="OPERATOR"))
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/adaptations/<adaptation_id>/rollback", methods=["POST"])
+def adv_adaptation_rollback_route(adaptation_id):
+    """Trigger controlled rollback of a parameter adaptation."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.parameter_manager import rollback_adaptation
+        data = request.get_json(silent=True) or {}
+        reason = data.get("reason", "Manual operator rollback")
+        return jsonify(rollback_adaptation(adaptation_id, reason=reason, actor="OPERATOR"))
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/parameter-sets", methods=["GET"])
+def adv_parameter_sets_route():
+    """Retrieve versioned production parameter sets."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.parameter_manager import get_parameter_sets
+        return jsonify(get_parameter_sets())
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/parameter-sets/active", methods=["GET"])
+def adv_active_parameter_set_route():
+    """Retrieve currently active production parameter set."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.parameter_manager import get_active_parameter_set
+        return jsonify(get_active_parameter_set())
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/adaptation-governance", methods=["GET"])
+def adv_adaptation_governance_route():
+    """Retrieve governance queue status for parameter adaptations."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.adaptive_shadow import get_adaptation_governance
+        return jsonify(get_adaptation_governance())
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/adaptation-audit/<adaptation_id>", methods=["GET"])
+def adv_adaptation_audit_route(adaptation_id):
+    """Retrieve immutable audit event sequence for an adaptation ID."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.adaptive_attribution import get_adaptation_audit
+        return jsonify(get_adaptation_audit(adaptation_id))
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/adv/adaptive-health", methods=["GET"])
+def adv_adaptive_health_route():
+    """Retrieve aggregated adaptive intelligence health status."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.adaptive_attribution import get_adaptive_health
+        return jsonify(get_adaptive_health())
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
 if __name__=="__main__":
     from database import init_db
     init_db()  # ensure adv_signals/adv_lessons (and all tables) exist
