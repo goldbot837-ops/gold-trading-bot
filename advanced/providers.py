@@ -414,8 +414,14 @@ def chat_completion(system, user, *, tools=None, tool_choice=None,
                 active_body.pop("tools", None)
                 active_body.pop("tool_choice", None)
                 schema_str = json.dumps(tools[0]["function"]["parameters"])
+                json_instructions = (
+                    "\n\nCRITICAL INSTRUCTION: You are an AI trading analyst. You MUST output your final trading signal "
+                    "as a raw JSON object. DO NOT wrap it in markdown block quotes. "
+                    "DO NOT output the schema itself — you must POPULATE the schema with your actual analysis values! "
+                    f"Your JSON object must strictly follow this structure:\n{schema_str}"
+                )
                 active_body["messages"] = [
-                    {"role": "system", "content": system + "\n\nYOU MUST RETURN A VALID JSON OBJECT MATCHING THIS EXACT SCHEMA:\n" + schema_str},
+                    {"role": "system", "content": system + json_instructions},
                     {"role": "user", "content": user},
                 ]
                 active_body["response_format"] = {"type": "json_object"}
