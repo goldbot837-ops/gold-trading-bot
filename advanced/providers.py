@@ -35,6 +35,7 @@ rotating a key in Railway → redeploy takes effect with zero code changes, and
 no key is ever embedded, logged, or committed.
 """
 import logging
+import json
 import os
 import re
 import threading
@@ -67,7 +68,7 @@ PROVIDER_CHAIN = [
         "endpoint": "https://integrate.api.nvidia.com/v1/chat/completions",
         "key_env": "NVIDIA_API_KEY",
         "model_env": "NVIDIA_MODEL",
-        "default_model": "meta/llama-3.1-70b-instruct",
+        "default_model": "meta/llama-3.1-8b-instruct",
     },
     {
         "name": "grok",
@@ -407,7 +408,28 @@ def chat_completion(system, user, *, tools=None, tool_choice=None,
             continue
         attempt_start = time.monotonic()
         try:
-            data = _post(p, {**body, "model": p["model"]})
+            active_body = dict(body)
+            is_8b = "8b" in p["model"].lower()
+            if is_8b and tools:
+                active_body.pop("tools", None)
+                active_body.pop("tool_choice", None)
+                schema_str = json.dumps(tools[0]["function"]["parameters"])
+                active_body["messages"] = [
+                    {"role": "system", "content": system + "\n\nYOU MUST RETURN A VALID JSON OBJECT MATCHING THIS EXACT SCHEMA:\n" + schema_str},
+                    {"role": "user", "content": user},
+                ]
+                active_body["response_format"] = {"type": "json_object"}
+
+            data = _post(p, {**active_body, "model": p["model"]})
+
+            if is_8b and tools:
+                raw_json = data.get("choices", [{}])[0].get("message", {}).get("content", "")
+                data["choices"][0]["message"]["tool_calls"] = [{
+                    "function": {
+                        "name": "produce_signal",
+                        "arguments": raw_json
+                    }
+                }]
             elapsed_ms = round((time.monotonic() - attempt_start) * 1000)
             usage = data.get("usage") or {}
             _note_success(p["name"], elapsed_ms, usage)
