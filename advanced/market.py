@@ -309,7 +309,10 @@ def _td_fetch(interval, outputsize, inst):
         df = df.set_index("timestamp").sort_index()
         for col in ["open", "high", "low", "close"]:
             df[col] = pd.to_numeric(df[col])
-        df["volume"] = pd.to_numeric(df.get("volume", 0), errors="coerce").fillna(0)
+        if "volume" in df.columns:
+            df["volume"] = pd.to_numeric(df["volume"], errors="coerce").fillna(0)
+        else:
+            df["volume"] = 0.0
         df.columns = [c.capitalize() for c in df.columns]
         df = df.dropna(subset=["Open", "High", "Low", "Close"])
         clean, _ = validate_ohlc(df, f"adv {interval} (Twelve Data)")
