@@ -539,6 +539,30 @@ def _stage_llm(ctx):
     return None
 
 
+def clean_nan_values(obj):
+    import math
+    if isinstance(obj, float):
+        if math.isnan(obj) or math.isinf(obj):
+            return None
+        return obj
+    name = obj.__class__.__name__
+    if name in ("float64", "float32", "float16"):
+        try:
+            val = float(obj)
+            if math.isnan(val) or math.isinf(val):
+                return None
+            return val
+        except Exception:
+            pass
+    elif isinstance(obj, dict):
+        return {k: clean_nan_values(v) for k, v in obj.items()}
+    elif isinstance(obj, list):
+        return [clean_nan_values(x) for x in obj]
+    elif isinstance(obj, tuple):
+        return tuple(clean_nan_values(x) for x in obj)
+    return obj
+
+
 def _stage_finalize(ctx):
     """Merge board → scoring → consistency checks → journaling → output."""
     # 5. Merge: enforce deterministic board as ground truth on the LLM signal.
@@ -659,19 +683,6 @@ def _stage_finalize(ctx):
                                              ctx["instrument_label"]),
                 code="instrument_mismatch"), partial=ctx["partial"])
 
-    # 7. Journaling (never crashes the pipeline; result flagged).
-    signal_num, journaled = None, False
-    if ctx["journal_signal"]:
-        try:
-            signal_num, journaled = journal.record_signal(signal)
-        except Exception as e:
-            log.error("journaling failed: %s", e)
-            ctx["errors"].append({
-                "code": "journal_error",
-                "message": "Signal produced but could not be saved.",
-                "details": {"error": str(e)},
-            })
-
     # Surface chart-vs-live divergence as a visible warning.
     warnings = list(ctx["warnings"] or [])
     if ctx["chart_meta"] and ctx["chart_meta"].get("divergence_pct") is not None:
@@ -714,9 +725,30 @@ def _stage_finalize(ctx):
         "gates_forced": bool(ctx.get("gates_forced")),
         "analysis_id": ctx["analysis_id"],
         "analyzed_at": ctx["analyzed_at"],
-        "journaled": journaled,
-        "signal_num": signal_num,
     }
+
+    # Clean any NaN / Infinity values prior to journaling and output returning
+    out = clean_nan_values(out)
+    board = out["board"]
+    signal = out["signal"]
+    warnings = out["warnings"]
+
+    # 7. Journaling (never crashes the pipeline; result flagged).
+    signal_num, journaled = None, False
+    if ctx["journal_signal"]:
+        try:
+            signal_num, journaled = journal.record_signal(signal)
+        except Exception as e:
+            log.error("journaling failed: %s", e)
+            ctx["errors"].append({
+                "code": "journal_error",
+                "message": "Signal produced but could not be saved.",
+                "details": {"error": str(e)},
+            })
+
+    out["journaled"] = journaled
+    out["signal_num"] = signal_num
+
     if ctx["errors"]:
         out["errors"] = ctx["errors"]
     ctx["result"] = out
