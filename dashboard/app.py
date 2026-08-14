@@ -2228,7 +2228,7 @@ def _adv_rate_limit():
     return None
 
 
-@app.route("/adv/analyze", methods=["POST"])
+@app.route("/pro/analyze", methods=["POST"])
 def adv_analyze():
     """Run a full Advanced Analyzing cycle (market data → indicator
     snapshot → deterministic Signal Board → Groq/Grok TRADE reasoning →
@@ -2273,7 +2273,7 @@ def adv_analyze():
     except Exception as e:
         return jsonify({"ok": False, "errors": [{"code":"unknown_error","message":str(e),"details":{}}]}), 500
 
-@app.route("/adv/vision", methods=["POST"])
+@app.route("/pro/vision", methods=["POST"])
 def adv_vision():
     """Chart-screenshot analysis (Gemini vision) without forcing a full
     TRADE cycle. Multipart upload field: `chart`."""
@@ -2290,7 +2290,7 @@ def adv_vision():
     except Exception as e:
         return jsonify({"ok": False, "errors": [{"code":"unknown_error","message":str(e),"details":{}}]}), 500
 
-@app.route("/adv/history", methods=["GET"])
+@app.route("/pro/history", methods=["GET"])
 def adv_history():
     """Recent Advanced Analyzing signals, newest first. `limit` query param
     is clamped to 1..100 (default 20)."""
@@ -2310,7 +2310,7 @@ def adv_history():
     except Exception as e:
         return jsonify({"ok": False, "errors": [{"code":"unknown_error","message":str(e),"details":{}}]}), 500
 
-@app.route("/adv/resolve", methods=["POST"])
+@app.route("/pro/resolve", methods=["POST"])
 def adv_resolve():
     """Record what happened to a past signal (user-driven outcome entry).
     Body: {signal_num, outcome, notes}."""
@@ -2330,7 +2330,7 @@ def adv_resolve():
     except Exception as e:
         return jsonify({"ok": False, "errors": [{"code":"unknown_error","message":str(e),"details":{}}]}), 500
 
-@app.route("/adv/health", methods=["GET"])
+@app.route("/pro/health", methods=["GET"])
 def adv_health():
     """Provider configuration summary: {name: (configured_bool, model)}.
     Never exposes key material."""
@@ -2342,7 +2342,7 @@ def adv_health():
     except Exception as e:
         return jsonify({"ok": False, "errors": [{"code":"unknown_error","message":str(e),"details":{}}]}), 500
 
-@app.route("/adv/stats", methods=["GET"])
+@app.route("/pro/stats", methods=["GET"])
 def adv_stats():
     """Period view of resolved Advanced Analyzing performance (win rate).
     `period` query param: today | week | month | all (default all)."""
@@ -2360,7 +2360,7 @@ def adv_stats():
     except Exception as e:
         return jsonify({"ok": False, "errors": [{"code":"unknown_error","message":str(e),"details":{}}]}), 500
 
-@app.route("/adv/instruments", methods=["GET"])
+@app.route("/pro/instruments", methods=["GET"])
 def adv_instruments():
     """Supported Advanced Analyzing instruments for the UI dropdown."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -2370,7 +2370,7 @@ def adv_instruments():
     except Exception as e:
         return jsonify({"ok": False, "errors": [{"code":"unknown_error","message":str(e),"details":{}}]}), 500
 
-@app.route("/adv/chart-data", methods=["GET"])
+@app.route("/pro/chart-data", methods=["GET"])
 def adv_chart_data():
     """Dedicated real-time SMC chart data endpoint for Advanced Gold Bot terminal.
     Returns candlesticks (1H/4H/15m), FVGs, Order Blocks, Liquidity Pools,
@@ -2443,7 +2443,7 @@ def adv_chart_data():
         return jsonify({"ok": False, "error": str(e), "errors": [{"code":"unknown_error","message":str(e),"details":{}}]}), 500
 
 
-@app.route("/adv/archive", methods=["POST"])
+@app.route("/pro/archive", methods=["POST"])
 def adv_archive():
     """Archive resolved signals older than N days (default 90) into the
     *_archive tables so adv_signals stays lean for the dashboard. Returns the
@@ -2468,7 +2468,7 @@ def adv_archive():
                                     "details":{}}]}), 500
 
 
-@app.route("/adv/execute-paper", methods=["POST"])
+@app.route("/pro/execute-paper", methods=["POST"])
 def adv_execute_paper():
     """Evaluate 17 Hard Execution Conditions and dispatch a Paper/Live order."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -2495,7 +2495,7 @@ def adv_execute_paper():
         return jsonify({"ok": False, "errors": [{"code":"execution_error","message":str(e),"details":{}}]}), 500
 
 
-@app.route("/adv/execution-status", methods=["GET"])
+@app.route("/pro/execution-status", methods=["GET"])
 def adv_execution_status():
     """Get active execution mode, idempotency keys, and reconciliation status."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -2524,7 +2524,7 @@ def adv_execution_status():
         return jsonify({"ok": False, "errors": [{"code":"status_error","message":str(e),"details":{}}]}), 500
 
 
-@app.route("/adv/watchdog", methods=["GET"])
+@app.route("/pro/watchdog", methods=["GET"])
 def adv_watchdog_route():
     """Get Railway worker watchdog liveness and heartbeat status."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -2535,7 +2535,7 @@ def adv_watchdog_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/circuit-breaker", methods=["GET"])
+@app.route("/pro/circuit-breaker", methods=["GET"])
 def adv_circuit_breaker_route():
     """Get standalone circuit breaker state."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -2546,7 +2546,7 @@ def adv_circuit_breaker_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/circuit-breaker/reset", methods=["POST"])
+@app.route("/pro/circuit-breaker/reset", methods=["POST"])
 def adv_circuit_breaker_reset_route():
     """User override to re-arm the standalone circuit breaker."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -2558,7 +2558,7 @@ def adv_circuit_breaker_reset_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/learning-router", methods=["GET"])
+@app.route("/pro/learning-router", methods=["GET"])
 def adv_learning_router_route():
     """Get statistical self-evolution gate rules and candidate status."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -2569,7 +2569,7 @@ def adv_learning_router_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/events", methods=["GET"])
+@app.route("/pro/events", methods=["GET"])
 def adv_events_route():
     """Get recent observability events."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -2580,7 +2580,7 @@ def adv_events_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/execution-lifecycle/<signal_trace_id>", methods=["GET"])
+@app.route("/pro/execution-lifecycle/<signal_trace_id>", methods=["GET"])
 def adv_execution_lifecycle(signal_trace_id):
     """Retrieve execution lifecycle state and transition history."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -2591,7 +2591,7 @@ def adv_execution_lifecycle(signal_trace_id):
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/execution-quality/<signal_trace_id>", methods=["GET"])
+@app.route("/pro/execution-quality/<signal_trace_id>", methods=["GET"])
 def adv_execution_quality(signal_trace_id):
     """Retrieve execution latency, slippage, and quality metrics."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -2603,7 +2603,7 @@ def adv_execution_quality(signal_trace_id):
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/position/<signal_trace_id>", methods=["GET"])
+@app.route("/pro/position/<signal_trace_id>", methods=["GET"])
 def adv_position_by_trace(signal_trace_id):
     """Retrieve open position details by signal trace ID."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -2616,7 +2616,7 @@ def adv_position_by_trace(signal_trace_id):
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/performance-attribution", methods=["GET"])
+@app.route("/pro/performance-attribution", methods=["GET"])
 def adv_performance_attribution():
     """Retrieve performance attribution metrics and MAE/MFE summary."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -2627,7 +2627,7 @@ def adv_performance_attribution():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/learning-shadow", methods=["GET"])
+@app.route("/pro/learning-shadow", methods=["GET"])
 def adv_learning_shadow():
     """Retrieve shadow learning candidates running hypothetical tracking."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -2640,7 +2640,7 @@ def adv_learning_shadow():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/execution-mode", methods=["GET"])
+@app.route("/pro/execution-mode", methods=["GET"])
 def adv_execution_mode():
     """Retrieve server-authoritative execution mode configuration."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -2656,7 +2656,7 @@ def adv_execution_mode():
         })
     except Exception as e:
         return jsonify({"ok": False, "error": str(e)}), 500
-@app.route("/adv/execution-recovery/<signal_trace_id>", methods=["GET"])
+@app.route("/pro/execution-recovery/<signal_trace_id>", methods=["GET"])
 def adv_execution_recovery_route(signal_trace_id):
     """Retrieve execution recovery state and details for a signal trace ID."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -2667,7 +2667,7 @@ def adv_execution_recovery_route(signal_trace_id):
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/reconciliation/<signal_trace_id>", methods=["GET"])
+@app.route("/pro/reconciliation/<signal_trace_id>", methods=["GET"])
 def adv_reconciliation_route(signal_trace_id):
     """Perform order/position reconciliation for a signal trace ID."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -2678,7 +2678,7 @@ def adv_reconciliation_route(signal_trace_id):
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/kill-switch", methods=["GET"])
+@app.route("/pro/kill-switch", methods=["GET"])
 def adv_kill_switch_get():
     """Retrieve full hierarchical kill switch status."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -2689,7 +2689,7 @@ def adv_kill_switch_get():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/kill-switch/trip", methods=["POST"])
+@app.route("/pro/kill-switch/trip", methods=["POST"])
 def adv_kill_switch_trip():
     """Trip a hierarchical kill switch level."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -2704,7 +2704,7 @@ def adv_kill_switch_trip():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/kill-switch/reset", methods=["POST"])
+@app.route("/pro/kill-switch/reset", methods=["POST"])
 def adv_kill_switch_reset():
     """Re-arm hierarchical kill switch levels."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -2718,7 +2718,7 @@ def adv_kill_switch_reset():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/execution-health", methods=["GET"])
+@app.route("/pro/execution-health", methods=["GET"])
 def adv_execution_health():
     """Retrieve aggregated execution pipeline health."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -2730,7 +2730,7 @@ def adv_execution_health():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/broker-health", methods=["GET"])
+@app.route("/pro/broker-health", methods=["GET"])
 def adv_broker_health():
     """Retrieve execution broker health status."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -2741,7 +2741,7 @@ def adv_broker_health():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/audit-trail/<signal_trace_id>", methods=["GET"])
+@app.route("/pro/audit-trail/<signal_trace_id>", methods=["GET"])
 def adv_audit_trail_route(signal_trace_id):
     """Retrieve immutable forensic audit trail for a signal trace ID."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -2752,7 +2752,7 @@ def adv_audit_trail_route(signal_trace_id):
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/replay/<signal_trace_id>", methods=["GET"])
+@app.route("/pro/replay/<signal_trace_id>", methods=["GET"])
 def adv_replay_route(signal_trace_id):
     """Deterministic trade lifecycle replay reconstruction."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -2763,7 +2763,7 @@ def adv_replay_route(signal_trace_id):
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/shadow-comparison", methods=["GET"])
+@app.route("/pro/shadow-comparison", methods=["GET"])
 def adv_shadow_comparison():
     """Compare live production rules against shadow learning rules."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -2777,7 +2777,7 @@ def adv_shadow_comparison():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/system-state", methods=["GET"])
+@app.route("/pro/system-state", methods=["GET"])
 def adv_system_state_route():
     """Retrieve global system situational awareness state."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -2788,7 +2788,7 @@ def adv_system_state_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/recovery", methods=["GET"])
+@app.route("/pro/recovery", methods=["GET"])
 def adv_recovery_get():
     """Retrieve autonomous recovery orchestrator status."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -2799,7 +2799,7 @@ def adv_recovery_get():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/recovery/<component>/attempt", methods=["POST"])
+@app.route("/pro/recovery/<component>/attempt", methods=["POST"])
 def adv_recovery_attempt(component):
     """Attempt safe component infrastructure recovery."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -2810,7 +2810,7 @@ def adv_recovery_attempt(component):
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/execution-conditions", methods=["GET"])
+@app.route("/pro/execution-conditions", methods=["GET"])
 def adv_execution_conditions_route():
     """Retrieve current market execution condition metrics."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -2821,7 +2821,7 @@ def adv_execution_conditions_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/execution-quality-trends", methods=["GET"])
+@app.route("/pro/execution-quality-trends", methods=["GET"])
 def adv_execution_quality_trends_route():
     """Retrieve rolling execution quality trends."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -2832,7 +2832,7 @@ def adv_execution_quality_trends_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/strategy-health", methods=["GET"])
+@app.route("/pro/strategy-health", methods=["GET"])
 def adv_strategy_health_route():
     """Retrieve strategy operational health and statistical metrics."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -2843,7 +2843,7 @@ def adv_strategy_health_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/anomalies", methods=["GET"])
+@app.route("/pro/anomalies", methods=["GET"])
 def adv_anomalies_route():
     """Retrieve trade anomaly detection metrics."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -2854,7 +2854,7 @@ def adv_anomalies_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/intervention", methods=["GET"])
+@app.route("/pro/intervention", methods=["GET"])
 def adv_intervention_route():
     """Retrieve human intervention gate state."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -2865,7 +2865,7 @@ def adv_intervention_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/heartbeat", methods=["GET"])
+@app.route("/pro/heartbeat", methods=["GET"])
 def adv_heartbeat_route():
     """Retrieve operational heartbeat status across worker and data pipeline."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -2876,7 +2876,7 @@ def adv_heartbeat_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/health-history", methods=["GET"])
+@app.route("/pro/health-history", methods=["GET"])
 def adv_health_history_route():
     """Retrieve daily system health snapshots."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -2887,7 +2887,7 @@ def adv_health_history_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/shadow-analytics", methods=["GET"])
+@app.route("/pro/shadow-analytics", methods=["GET"])
 def adv_shadow_analytics_route():
     """Retrieve shadow learning analytics comparison."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -2899,7 +2899,7 @@ def adv_shadow_analytics_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/decision/<signal_trace_id>", methods=["GET"])
+@app.route("/pro/decision/<signal_trace_id>", methods=["GET"])
 def adv_decision_explanation_route(signal_trace_id):
     """Retrieve deterministic execution decision explanation for a signal trace ID."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -2910,7 +2910,7 @@ def adv_decision_explanation_route(signal_trace_id):
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/config-audit", methods=["GET"])
+@app.route("/pro/config-audit", methods=["GET"])
 def adv_config_audit_route():
     """Perform a runtime credential-safe configuration audit."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -2921,7 +2921,7 @@ def adv_config_audit_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/market-regime", methods=["GET"])
+@app.route("/pro/market-regime", methods=["GET"])
 def adv_market_regime_route():
     """Retrieve current XAUUSD market regime classification."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -2932,7 +2932,7 @@ def adv_market_regime_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/strategy-fitness", methods=["GET"])
+@app.route("/pro/strategy-fitness", methods=["GET"])
 def adv_strategy_fitness_route():
     """Retrieve component strategy fitness metrics across market regimes."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -2943,7 +2943,7 @@ def adv_strategy_fitness_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/execution-fitness", methods=["GET"])
+@app.route("/pro/execution-fitness", methods=["GET"])
 def adv_execution_fitness_route():
     """Retrieve advisory execution fitness metrics."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -2954,7 +2954,7 @@ def adv_execution_fitness_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/adaptive-decision", methods=["GET"])
+@app.route("/pro/adaptive-decision", methods=["GET"])
 def adv_adaptive_decision_route():
     """Retrieve deterministic adaptive recommendation."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -2965,7 +2965,7 @@ def adv_adaptive_decision_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/counterfactual/<signal_trace_id>", methods=["GET"])
+@app.route("/pro/counterfactual/<signal_trace_id>", methods=["GET"])
 def adv_counterfactual_route(signal_trace_id):
     """Retrieve SIMULATION_ONLY counterfactual analysis for a signal trace ID."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -2976,7 +2976,7 @@ def adv_counterfactual_route(signal_trace_id):
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/adaptive-attribution", methods=["GET"])
+@app.route("/pro/adaptive-attribution", methods=["GET"])
 def adv_adaptive_attribution_route():
     """Retrieve performance attribution comparison (ACTIVE vs SHADOW)."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -2987,7 +2987,7 @@ def adv_adaptive_attribution_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/adaptive-shadow", methods=["GET"])
+@app.route("/pro/adaptive-shadow", methods=["GET"])
 def adv_adaptive_shadow_route():
     """Retrieve shadow learning optimization candidates."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -2998,7 +2998,7 @@ def adv_adaptive_shadow_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/adaptations", methods=["GET"])
+@app.route("/pro/adaptations", methods=["GET"])
 def adv_adaptations_route():
     """Retrieve all proposed adaptations."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -3009,7 +3009,7 @@ def adv_adaptations_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/adaptations/<adaptation_id>/approve", methods=["POST"])
+@app.route("/pro/adaptations/<adaptation_id>/approve", methods=["POST"])
 def adv_adaptation_approve_route(adaptation_id):
     """Approve a pending parameter adaptation."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -3020,7 +3020,7 @@ def adv_adaptation_approve_route(adaptation_id):
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/adaptations/<adaptation_id>/reject", methods=["POST"])
+@app.route("/pro/adaptations/<adaptation_id>/reject", methods=["POST"])
 def adv_adaptation_reject_route(adaptation_id):
     """Reject a pending parameter adaptation."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -3033,7 +3033,7 @@ def adv_adaptation_reject_route(adaptation_id):
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/adaptations/<adaptation_id>/rollback", methods=["POST"])
+@app.route("/pro/adaptations/<adaptation_id>/rollback", methods=["POST"])
 def adv_adaptation_rollback_route(adaptation_id):
     """Trigger controlled rollback of a parameter adaptation."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -3046,7 +3046,7 @@ def adv_adaptation_rollback_route(adaptation_id):
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/parameter-sets", methods=["GET"])
+@app.route("/pro/parameter-sets", methods=["GET"])
 def adv_parameter_sets_route():
     """Retrieve versioned production parameter sets."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -3057,7 +3057,7 @@ def adv_parameter_sets_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/parameter-sets/active", methods=["GET"])
+@app.route("/pro/parameter-sets/active", methods=["GET"])
 def adv_active_parameter_set_route():
     """Retrieve currently active production parameter set."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -3068,7 +3068,7 @@ def adv_active_parameter_set_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/adaptation-governance", methods=["GET"])
+@app.route("/pro/adaptation-governance", methods=["GET"])
 def adv_adaptation_governance_route():
     """Retrieve governance queue status for parameter adaptations."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -3079,7 +3079,7 @@ def adv_adaptation_governance_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/adaptation-audit/<adaptation_id>", methods=["GET"])
+@app.route("/pro/adaptation-audit/<adaptation_id>", methods=["GET"])
 def adv_adaptation_audit_route(adaptation_id):
     """Retrieve immutable audit event sequence for an adaptation ID."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -3090,7 +3090,7 @@ def adv_adaptation_audit_route(adaptation_id):
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/adaptive-health", methods=["GET"])
+@app.route("/pro/adaptive-health", methods=["GET"])
 def adv_adaptive_health_route():
     """Retrieve aggregated adaptive intelligence health status."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -3105,7 +3105,7 @@ def adv_adaptive_health_route():
 # PHASE 13 — Portfolio Intelligence Routes
 # ============================================================
 
-@app.route("/adv/strategies", methods=["GET"])
+@app.route("/pro/strategies", methods=["GET"])
 def adv_strategies_route():
     """Retrieve all registered strategies."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -3116,7 +3116,7 @@ def adv_strategies_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/strategies/<strategy_id>", methods=["GET"])
+@app.route("/pro/strategies/<strategy_id>", methods=["GET"])
 def adv_strategy_detail_route(strategy_id):
     """Retrieve a single strategy by ID."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -3127,7 +3127,7 @@ def adv_strategy_detail_route(strategy_id):
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/strategy-orchestration", methods=["GET"])
+@app.route("/pro/strategy-orchestration", methods=["GET"])
 def adv_strategy_orchestration_route():
     """Aggregated orchestration view across all active and shadow strategies."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -3138,7 +3138,7 @@ def adv_strategy_orchestration_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/portfolio-risk", methods=["GET"])
+@app.route("/pro/portfolio-risk", methods=["GET"])
 def adv_portfolio_risk_route():
     """Evaluate current portfolio risk level from all open positions."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -3149,7 +3149,7 @@ def adv_portfolio_risk_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/portfolio-exposure", methods=["GET"])
+@app.route("/pro/portfolio-exposure", methods=["GET"])
 def adv_portfolio_exposure_route():
     """Gross, net, and directional exposure breakdown."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -3160,7 +3160,7 @@ def adv_portfolio_exposure_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/portfolio-risk-breakdown", methods=["GET"])
+@app.route("/pro/portfolio-risk-breakdown", methods=["GET"])
 def adv_portfolio_risk_breakdown_route():
     """Per-strategy, per-instrument risk contribution breakdown."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -3171,7 +3171,7 @@ def adv_portfolio_risk_breakdown_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/correlation", methods=["GET"])
+@app.route("/pro/correlation", methods=["GET"])
 def adv_correlation_route():
     """Directional and strategy correlation across open positions."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -3182,7 +3182,7 @@ def adv_correlation_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/concentration", methods=["GET"])
+@app.route("/pro/concentration", methods=["GET"])
 def adv_concentration_route():
     """Concentration risk evaluation with deterministic block signals."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -3193,7 +3193,7 @@ def adv_concentration_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/capital-allocation", methods=["GET"])
+@app.route("/pro/capital-allocation", methods=["GET"])
 def adv_capital_allocation_route():
     """Capital allocation recommendations for all active strategies."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -3204,7 +3204,7 @@ def adv_capital_allocation_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/capital-allocation/<strategy_id>", methods=["GET"])
+@app.route("/pro/capital-allocation/<strategy_id>", methods=["GET"])
 def adv_capital_allocation_strategy_route(strategy_id):
     """Capital allocation recommendation for a single strategy."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -3215,7 +3215,7 @@ def adv_capital_allocation_strategy_route(strategy_id):
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/strategy-ranking", methods=["GET"])
+@app.route("/pro/strategy-ranking", methods=["GET"])
 def adv_strategy_ranking_route():
     """Rank all active/shadow strategies using normalized multi-metric scoring."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -3226,7 +3226,7 @@ def adv_strategy_ranking_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/signal-conflicts", methods=["GET"])
+@app.route("/pro/signal-conflicts", methods=["GET"])
 def adv_signal_conflicts_route():
     """Resolve pending multi-strategy signals for the same instrument."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -3237,7 +3237,7 @@ def adv_signal_conflicts_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/portfolio-decision/<signal_trace_id>", methods=["GET"])
+@app.route("/pro/portfolio-decision/<signal_trace_id>", methods=["GET"])
 def adv_portfolio_decision_route(signal_trace_id):
     """Portfolio-level gate decision for a given signal trace ID."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -3248,7 +3248,7 @@ def adv_portfolio_decision_route(signal_trace_id):
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/portfolio-protection", methods=["GET"])
+@app.route("/pro/portfolio-protection", methods=["GET"])
 def adv_portfolio_protection_route():
     """Evaluate and retrieve current portfolio protection level."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -3259,7 +3259,7 @@ def adv_portfolio_protection_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/portfolio-protection/reset", methods=["POST"])
+@app.route("/pro/portfolio-protection/reset", methods=["POST"])
 def adv_portfolio_protection_reset_route():
     """Operator-initiated reset of portfolio protection level to LEVEL_0."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -3271,7 +3271,7 @@ def adv_portfolio_protection_reset_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/portfolio-attribution", methods=["GET"])
+@app.route("/pro/portfolio-attribution", methods=["GET"])
 def adv_portfolio_attribution_route():
     """Portfolio-level performance attribution breakdown."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -3282,7 +3282,7 @@ def adv_portfolio_attribution_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/portfolio-simulation", methods=["GET"])
+@app.route("/pro/portfolio-simulation", methods=["GET"])
 def adv_portfolio_simulation_route():
     """SIMULATION_ONLY portfolio what-if scenario analysis."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -3293,7 +3293,7 @@ def adv_portfolio_simulation_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/allocation-governance", methods=["GET"])
+@app.route("/pro/allocation-governance", methods=["GET"])
 def adv_allocation_governance_route():
     """Retrieve governance queue status for pending allocation changes."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -3304,7 +3304,7 @@ def adv_allocation_governance_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/allocation-changes", methods=["GET"])
+@app.route("/pro/allocation-changes", methods=["GET"])
 def adv_allocation_changes_route():
     """Retrieve all allocation changes and their lifecycle state."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -3315,7 +3315,7 @@ def adv_allocation_changes_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/allocation-changes/<change_id>/approve", methods=["POST"])
+@app.route("/pro/allocation-changes/<change_id>/approve", methods=["POST"])
 def adv_allocation_change_approve_route(change_id):
     """Approve a pending allocation change through governance review."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -3327,7 +3327,7 @@ def adv_allocation_change_approve_route(change_id):
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/allocation-changes/<change_id>/reject", methods=["POST"])
+@app.route("/pro/allocation-changes/<change_id>/reject", methods=["POST"])
 def adv_allocation_change_reject_route(change_id):
     """Reject a pending allocation change."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -3343,7 +3343,7 @@ def adv_allocation_change_reject_route(change_id):
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/allocation-changes/<change_id>/rollback", methods=["POST"])
+@app.route("/pro/allocation-changes/<change_id>/rollback", methods=["POST"])
 def adv_allocation_change_rollback_route(change_id):
     """Roll back a deployed allocation change to the previous safe allocation."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -3359,7 +3359,7 @@ def adv_allocation_change_rollback_route(change_id):
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/portfolio-health", methods=["GET"])
+@app.route("/pro/portfolio-health", methods=["GET"])
 def adv_portfolio_health_route():
     """Canonical portfolio health state aggregated from all subsystems."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -3370,7 +3370,7 @@ def adv_portfolio_health_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/portfolio-audit", methods=["GET"])
+@app.route("/pro/portfolio-audit", methods=["GET"])
 def adv_portfolio_audit_route():
     """Retrieve recent immutable portfolio audit events."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -3381,7 +3381,7 @@ def adv_portfolio_audit_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/portfolio-audit/<signal_trace_id>", methods=["GET"])
+@app.route("/pro/portfolio-audit/<signal_trace_id>", methods=["GET"])
 def adv_portfolio_audit_trace_route(signal_trace_id):
     """Retrieve all audit events for a specific signal trace ID."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -3392,7 +3392,7 @@ def adv_portfolio_audit_trace_route(signal_trace_id):
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/portfolio-replay/<signal_trace_id>", methods=["GET"])
+@app.route("/pro/portfolio-replay/<signal_trace_id>", methods=["GET"])
 def adv_portfolio_replay_route(signal_trace_id):
     """Full forensic replay chain for a signal trace ID."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -3407,7 +3407,7 @@ def adv_portfolio_replay_route(signal_trace_id):
 # PHASE 14 — Production Simulation & Stress Testing Routes
 # ============================================================
 
-@app.route("/adv/replay/status", methods=["GET"])
+@app.route("/pro/replay/status", methods=["GET"])
 def adv_replay_status_route():
     """Retrieve status of active replay simulation."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -3418,7 +3418,7 @@ def adv_replay_status_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/replay/start", methods=["POST"])
+@app.route("/pro/replay/start", methods=["POST"])
 def adv_replay_start_route():
     """Start a historical session replay."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -3432,7 +3432,7 @@ def adv_replay_start_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/replay/stop", methods=["POST"])
+@app.route("/pro/replay/stop", methods=["POST"])
 def adv_replay_stop_route():
     """Terminate active replay."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -3443,7 +3443,7 @@ def adv_replay_stop_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/stress/scenarios", methods=["GET"])
+@app.route("/pro/stress/scenarios", methods=["GET"])
 def adv_stress_scenarios_route():
     """List available stress test profiles."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -3454,7 +3454,7 @@ def adv_stress_scenarios_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/stress/run", methods=["POST"])
+@app.route("/pro/stress/run", methods=["POST"])
 def adv_stress_run_route():
     """Execute a scenario stress simulation."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -3467,7 +3467,7 @@ def adv_stress_run_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/failure-injection/trigger", methods=["POST"])
+@app.route("/pro/failure-injection/trigger", methods=["POST"])
 def adv_failure_trigger_route():
     """Inject or clear a specific infrastructure failure."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -3481,7 +3481,7 @@ def adv_failure_trigger_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/failure-injection/active", methods=["GET"])
+@app.route("/pro/failure-injection/active", methods=["GET"])
 def adv_failure_active_route():
     """Retrieve list of active injected failures."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -3492,7 +3492,7 @@ def adv_failure_active_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/risk/certification", methods=["GET"])
+@app.route("/pro/risk/certification", methods=["GET"])
 def adv_risk_certification_route():
     """End-to-end safety check audit report."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -3503,7 +3503,7 @@ def adv_risk_certification_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/comparator/shadow-paper", methods=["GET"])
+@app.route("/pro/comparator/shadow-paper", methods=["GET"])
 def adv_comparator_shadow_paper_route():
     """Compare shadow vs paper parameter sets."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -3514,7 +3514,7 @@ def adv_comparator_shadow_paper_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/soak/metrics", methods=["GET"])
+@app.route("/pro/soak/metrics", methods=["GET"])
 def adv_soak_metrics_route():
     """Retrieve soak metrics for system memory, database, and event logs."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -3525,7 +3525,7 @@ def adv_soak_metrics_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/readiness/status", methods=["GET"])
+@app.route("/pro/readiness/status", methods=["GET"])
 def adv_readiness_status_route():
     """Current readiness certification status."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -3536,7 +3536,7 @@ def adv_readiness_status_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/readiness/authorize", methods=["POST"])
+@app.route("/pro/readiness/authorize", methods=["POST"])
 def adv_readiness_authorize_route():
     """operator human authorization gate."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -3554,7 +3554,7 @@ def adv_readiness_authorize_route():
 # PHASE 15 — MULTI-MARKET SIGNAL INTELLIGENCE ENDPOINTS
 # ============================================================
 
-@app.route("/adv/market-intelligence", methods=["GET"])
+@app.route("/pro/market-intelligence", methods=["GET"])
 def adv_market_intelligence_route():
     """Get market intelligence report for an instrument."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -3566,7 +3566,7 @@ def adv_market_intelligence_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/strategy-universe", methods=["GET"])
+@app.route("/pro/strategy-universe", methods=["GET"])
 def adv_strategy_universe_route():
     """Get active strategy catalog universe."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -3577,7 +3577,7 @@ def adv_strategy_universe_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/signal-candidates", methods=["GET"])
+@app.route("/pro/signal-candidates", methods=["GET"])
 def adv_signal_candidates_route():
     """Get setup candidates generated for an instrument."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -3589,7 +3589,7 @@ def adv_signal_candidates_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/strategy-competition", methods=["GET"])
+@app.route("/pro/strategy-competition", methods=["GET"])
 def adv_strategy_competition_route():
     """Rank competing strategy candidates for an instrument."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -3601,7 +3601,7 @@ def adv_strategy_competition_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/confluence/<candidate_id>", methods=["GET"])
+@app.route("/pro/confluence/<candidate_id>", methods=["GET"])
 def adv_confluence_route(candidate_id):
     """Get detailed confluence report for a setup candidate."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -3612,7 +3612,7 @@ def adv_confluence_route(candidate_id):
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/best-signal", methods=["GET"])
+@app.route("/pro/best-signal", methods=["GET"])
 def adv_best_signal_route():
     """Get synthesized best active opportunity signal."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -3624,7 +3624,7 @@ def adv_best_signal_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/instrument-profile/<path:instrument>", methods=["GET"])
+@app.route("/pro/instrument-profile/<path:instrument>", methods=["GET"])
 def adv_instrument_profile_route(instrument):
     """Get custom weighting intelligence profile for an instrument."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -3635,7 +3635,7 @@ def adv_instrument_profile_route(instrument):
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/signal-quality/<candidate_id>", methods=["GET"])
+@app.route("/pro/signal-quality/<candidate_id>", methods=["GET"])
 def adv_signal_quality_route(candidate_id):
     """Get deterministic signal quality score and grade."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -3646,7 +3646,7 @@ def adv_signal_quality_route(candidate_id):
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/trade-levels/<candidate_id>", methods=["GET"])
+@app.route("/pro/trade-levels/<candidate_id>", methods=["GET"])
 def adv_trade_levels_route(candidate_id):
     """Get dynamic trade levels (entry, sl, tp) based on swings."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -3657,7 +3657,7 @@ def adv_trade_levels_route(candidate_id):
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/signal-monitor/<candidate_id>", methods=["GET"])
+@app.route("/pro/signal-monitor/<candidate_id>", methods=["GET"])
 def adv_signal_monitor_route(candidate_id):
     """Get lifecycle transition status of a signal."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -3668,7 +3668,7 @@ def adv_signal_monitor_route(candidate_id):
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/market-opportunities", methods=["GET"])
+@app.route("/pro/market-opportunities", methods=["GET"])
 def adv_market_opportunities_route():
     """Rank opportunities across all supported instruments."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -3679,7 +3679,7 @@ def adv_market_opportunities_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/signal-explanation/<candidate_id>", methods=["GET"])
+@app.route("/pro/signal-explanation/<candidate_id>", methods=["GET"])
 def adv_signal_explanation_route(candidate_id):
     """Get explainability report for a candidate."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -3690,7 +3690,7 @@ def adv_signal_explanation_route(candidate_id):
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/data-governance", methods=["GET"])
+@app.route("/pro/data-governance", methods=["GET"])
 def adv_data_governance_route():
     """API call observability log — shows which providers were used and whether calls were user-triggered."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
@@ -3702,7 +3702,7 @@ def adv_data_governance_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/adv/instrument-profiles", methods=["GET"])
+@app.route("/pro/instrument-profiles", methods=["GET"])
 def adv_instrument_profiles_list_route():
     """List all instruments with dedicated analytical profiles."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401

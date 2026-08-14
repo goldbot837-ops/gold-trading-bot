@@ -42,7 +42,7 @@ def record_api_call(
         user_triggered:      True only when user explicitly pressed RUN ADVANCED ANALYSIS
         background_triggered: True when called by automatic background polling
         reason:              Human-readable reason for the call
-        source_route:        Flask route that triggered this, e.g. '/adv/analyze'
+        source_route:        Flask route that triggered this, e.g. '/pro/analyze'
     """
     entry = {
         "provider": provider,
@@ -73,7 +73,7 @@ def record_api_call(
 
 def get_governance_log(limit: int = 50) -> Dict[str, Any]:
     """
-    Return recent API call audit entries for the /adv/data-governance endpoint.
+    Return recent API call audit entries for the /pro/data-governance endpoint.
     Never exposes credentials or secret values.
     """
     try:

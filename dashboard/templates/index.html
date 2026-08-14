@@ -2909,7 +2909,7 @@ function loadAdvSmcChart(tf, btn) {
     }, 50);
   }
 
-  fetch("/adv/chart-data?symbol=XAU/USD&timeframe=" + _advSmcTf).then(function(r){ return r.json(); }).then(function(d){
+  fetch("/pro/chart-data?symbol=XAU/USD&timeframe=" + _advSmcTf).then(function(r){ return r.json(); }).then(function(d){
     if (!d.ok || !d.candles || !d.candles.length) return;
     _advSmcData = d;
     _advSmcCandleSeries.setData(d.candles);
@@ -3871,7 +3871,7 @@ function modifyPosition() {
   .catch(function(){});
 }
 
-// ── ADVANCED ANALYZING — /adv/analyze · /adv/vision · /adv/history · /adv/health ──
+// ── ADVANCED ANALYZING — /pro/analyze · /pro/vision · /pro/history · /pro/health ──
 function advEsc(s){return String(s==null?"":s).replace(/[&<>"]/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c];});}
 
 function advRow(lab,val){return "<div class='adv-row'><span class='lab'>"+lab+"</span><span class='val'>"+val+"</span></div>";}
@@ -4135,7 +4135,7 @@ function advBoardGauge(q,colorHex,colorVar){
 }
 
 function advResetCircuitBreaker(){
-  fetch("/adv/circuit-breaker/reset", {method: "POST"})
+  fetch("/pro/circuit-breaker/reset", {method: "POST"})
   .then(function(r){ return r.json(); })
   .then(function(res){
     if(res.ok){
@@ -4152,7 +4152,7 @@ function advTriggerPaperExecution(symbol){
   if(feedbackEl){
     feedbackEl.innerHTML = "<span style='color:var(--gold)'><i class='ti ti-loader spin'></i> Evaluating 17 Hard Guards & dispatching to paper broker...</span>";
   }
-  fetch("/adv/execute-paper", {
+  fetch("/pro/execute-paper", {
     method: "POST",
     headers: {"Content-Type": "application/json"},
     body: JSON.stringify({instrument: symbol})
@@ -4553,7 +4553,7 @@ function advRenderHistory(signals){
     else if(s.entry_low!=null) price="$"+s.entry_low+(s.entry_high!=null&&s.entry_high!==s.entry_low?"&ndash;$"+s.entry_high:"");
     var inst=(payload&&payload.instrument)||"--";
     // Outcome cell: resolved rows show a badge; unresolved rows get resolve
-    // buttons (the self-learning loop's entry point — see /adv/resolve).
+    // buttons (the self-learning loop's entry point — see /pro/resolve).
     var outCell;
     if(s.outcome){
       var o=_ADV_OUTCOME_LABEL[s.outcome]||[advEsc(s.outcome),"bc"];
@@ -4585,7 +4585,7 @@ function advRenderHistory(signals){
 }
 
 function resolveAdvSignal(signalNum, outcome){
-  fetch("/adv/resolve",{method:"POST",headers:{"Content-Type":"application/json"},
+  fetch("/pro/resolve",{method:"POST",headers:{"Content-Type":"application/json"},
     body:JSON.stringify({signal_num:signalNum, outcome:outcome, notes:""})})
     .then(function(r){return r.json()})
     .then(function(d){
@@ -4597,12 +4597,12 @@ function resolveAdvSignal(signalNum, outcome){
       loadAdvStats("all",null);
     })
     .catch(function(){
-      advShowErrors([{code:"resolve_network",message:"Could not reach /adv/resolve — outcome for #"+signalNum+" not recorded.",details:{}}]);
+      advShowErrors([{code:"resolve_network",message:"Could not reach /pro/resolve — outcome for #"+signalNum+" not recorded.",details:{}}]);
     });
 }
 
 function loadAdvHealth(){
-  fetch("/adv/health").then(function(r){return r.json()}).then(function(d){
+  fetch("/pro/health").then(function(r){return r.json()}).then(function(d){
     var el=document.getElementById("adv-providers"); if(!el) return;
     if(d&&d.ok===false){ el.innerHTML="<span style='color:var(--red)'>"+advEsc((d.errors&&d.errors[0]&&d.errors[0].message)||"Provider health unavailable")+"</span>"; return; }
     var p=(d&&d.providers)||{};
@@ -4622,7 +4622,7 @@ function loadAdvHealth(){
 }
 
 function loadAdvHistory(){
-  fetch("/adv/history?limit=20").then(function(r){return r.json()}).then(function(d){
+  fetch("/pro/history?limit=20").then(function(r){return r.json()}).then(function(d){
     if(d&&d.ok===false){ return; }
     advRenderHistory((d&&d.signals)||[]);
   }).catch(function(){});
@@ -4635,7 +4635,7 @@ function loadAdvStats(period,btn){
   }
   var el=document.getElementById("adv-stats"); if(!el) return;
   el.innerHTML="<div style='font-size:9px;color:var(--text3)'>Loading…</div>";
-  fetch("/adv/stats?period="+encodeURIComponent(period||"all"))
+  fetch("/pro/stats?period="+encodeURIComponent(period||"all"))
     .then(function(r){return r.json()})
     .then(function(d){
       if(!d||d.ok===false){ el.innerHTML="<div style='font-size:9px;color:var(--text3)'>Stats unavailable.</div>"; return; }
@@ -4714,7 +4714,7 @@ function runAdvAnalysis(){
     // Client-side guard: a total LLM outage must not hang the panel for minutes.
     // Race the fetch against a 120s timer so the user gets a clear timeout error.
     Promise.race([
-      fetch("/adv/analyze",{method:"POST",headers:{"Content-Type":"application/json"},
+      fetch("/pro/analyze",{method:"POST",headers:{"Content-Type":"application/json"},
         body:JSON.stringify(body)}),
       new Promise(function(_,rej){ setTimeout(function(){ rej(new Error("timeout")); }, 120000); })
     ])
@@ -4722,7 +4722,7 @@ function runAdvAnalysis(){
       .then(function(res){
         var d=res.data;
         if(!d){
-          advShowFatal("Empty or non-JSON response from /adv/analyze (HTTP "+res.status+").");
+          advShowFatal("Empty or non-JSON response from /pro/analyze (HTTP "+res.status+").");
           advBoardUnavailable("No response from the analysis server.");
           return;
         }
@@ -4754,7 +4754,7 @@ function runAdvAnalysis(){
           advBoardUnavailable("Analysis timed out — the LLM providers may be unavailable.");
           return;
         }
-        advShowFatal("Could not reach /adv/analyze — check that the dashboard server is running.");
+        advShowFatal("Could not reach /pro/analyze — check that the dashboard server is running.");
         advBoardUnavailable("Dashboard server unreachable.");
       })
       .then(finish);
@@ -4763,14 +4763,14 @@ function runAdvAnalysis(){
   if(file){
     var fd=new FormData();
     fd.append("chart",file);
-    fetch("/adv/vision",{method:"POST",body:fd})
+    fetch("/pro/vision",{method:"POST",body:fd})
       .then(parseResp)
       .then(function(res){
         var d=res.data;
         var visionSummary=null, visionInstrument=null, visionChartData=null;
         var _chartFailed=false;
         if(!d){
-          advShowFatal("Empty or non-JSON response from /adv/vision (HTTP "+res.status+").");
+          advShowFatal("Empty or non-JSON response from /pro/vision (HTTP "+res.status+").");
           _chartFailed=true;
         } else if(!res.ok_http){
           advShowErrors((d.errors&&d.errors.length)?d.errors:[{code:"http_"+res.status,message:"Vision request failed with HTTP "+res.status+".",details:{}}]);
@@ -4806,7 +4806,7 @@ function runAdvAnalysis(){
         doAnalyze(visionSummary,visionInstrument,visionChartData);
       })
       .catch(function(){
-        advShowFatal("Could not reach /adv/vision — the chart screenshot was not analyzed.");
+        advShowFatal("Could not reach /pro/vision — the chart screenshot was not analyzed.");
         advBoardUnavailable("The uploaded chart could not be analyzed. Please upload a clearer chart.");
       });
   } else {
@@ -4816,7 +4816,7 @@ function runAdvAnalysis(){
 
 function loadPortfolioPanel() {
   // 1. Health status
-  fetch("/adv/portfolio-health")
+  fetch("/pro/portfolio-health")
     .then(function(r){return r.json()})
     .then(function(d){
       var badge=document.getElementById("port-health-badge");
@@ -4827,7 +4827,7 @@ function loadPortfolioPanel() {
     }).catch(function(){});
 
   // 2. Risk & realized P&L
-  fetch("/adv/portfolio-risk")
+  fetch("/pro/portfolio-risk")
     .then(function(r){return r.json()})
     .then(function(d){
       var rval=document.getElementById("port-risk-val"); if(rval){ rval.textContent=d.risk_level||"NORMAL"; rval.style.color=d.risk_level==="NORMAL"?"var(--green)":"var(--red)"; }
@@ -4835,7 +4835,7 @@ function loadPortfolioPanel() {
     }).catch(function(){});
 
   // 3. Exposure Analytics
-  fetch("/adv/portfolio-exposure")
+  fetch("/pro/portfolio-exposure")
     .then(function(r){return r.json()})
     .then(function(d){
       var g=document.getElementById("port-gross-exp"); if(g){ g.textContent=(d.gross_exposure_r||0).toFixed(1)+"R"; }
@@ -4845,13 +4845,13 @@ function loadPortfolioPanel() {
     }).catch(function(){});
 
   // 4. Correlation & Concentration
-  fetch("/adv/correlation")
+  fetch("/pro/correlation")
     .then(function(r){return r.json()})
     .then(function(d){
       var cs=document.getElementById("port-corr-score"); if(cs){ cs.textContent=(d.pair_correlation_score||0).toFixed(2)+" ("+d.correlation_level+")"; }
     }).catch(function(){});
 
-  fetch("/adv/concentration")
+  fetch("/pro/concentration")
     .then(function(r){return r.json()})
     .then(function(d){
       var cs=document.getElementById("port-conc-score"); if(cs){ cs.textContent=(d.concentration_score||0).toFixed(1)+"%"; }
@@ -4859,14 +4859,14 @@ function loadPortfolioPanel() {
     }).catch(function(){});
 
   // 5. Portfolio Protection
-  fetch("/adv/portfolio-protection")
+  fetch("/pro/portfolio-protection")
     .then(function(r){return r.json()})
     .then(function(d){
       var pv=document.getElementById("port-prot-val"); if(pv){ pv.textContent=d.protection_level||"LEVEL_0_NORMAL"; pv.style.color=d.protection_level==="LEVEL_0_NORMAL"?"var(--green)":"var(--gold)"; }
     }).catch(function(){});
 
   // 6. Strategy allocations & fitness table
-  fetch("/adv/strategy-orchestration")
+  fetch("/pro/strategy-orchestration")
     .then(function(r){return r.json()})
     .then(function(d){
       var tbl=document.getElementById("port-strat-tbl"); if(!tbl) return;
@@ -4889,7 +4889,7 @@ function loadPortfolioPanel() {
     }).catch(function(){});
 
   // 7. Governed Allocation Queue
-  fetch("/adv/allocation-governance")
+  fetch("/pro/allocation-governance")
     .then(function(r){return r.json()})
     .then(function(d){
       var list=d.pending_reviews||[];
@@ -4913,7 +4913,7 @@ function loadPortfolioPanel() {
     }).catch(function(){});
 
   // 8. Portfolio Audit events
-  fetch("/adv/portfolio-audit")
+  fetch("/pro/portfolio-audit")
     .then(function(r){return r.json()})
     .then(function(d){
       var tbl=document.getElementById("port-audit-tbl"); if(!tbl) return;
@@ -4938,7 +4938,7 @@ function loadPortfolioPanel() {
 }
 
 function resetPortProtection() {
-  fetch("/adv/portfolio-protection/reset", {method:"POST"})
+  fetch("/pro/portfolio-protection/reset", {method:"POST"})
     .then(function(r){return r.json()})
     .then(function(d){
       if(d.ok) { alert("Portfolio protection reset to LEVEL_0."); loadPortfolioPanel(); }
@@ -4961,7 +4961,7 @@ function tripPortEmergency() {
 }
 
 function approveAllocChange(id) {
-  fetch("/adv/allocation-changes/"+encodeURIComponent(id)+"/approve", {method:"POST"})
+  fetch("/pro/allocation-changes/"+encodeURIComponent(id)+"/approve", {method:"POST"})
     .then(function(r){return r.json()})
     .then(function(d){
       if(d.ok) { alert("Allocation change approved."); loadPortfolioPanel(); }
@@ -4972,7 +4972,7 @@ function approveAllocChange(id) {
 function rejectAllocChange(id) {
   var reason = prompt("Enter rejection reason:");
   if(reason === null) return;
-  fetch("/adv/allocation-changes/"+encodeURIComponent(id)+"/reject", {
+  fetch("/pro/allocation-changes/"+encodeURIComponent(id)+"/reject", {
     method:"POST",
     headers: {"Content-Type":"application/json"},
     body: JSON.stringify({reason:reason})
@@ -4987,7 +4987,7 @@ function rejectAllocChange(id) {
 function runPortSimulation(scenario) {
   var div=document.getElementById("port-sim-results"); if(!div) return;
   div.innerHTML="<div style='color:var(--text3);text-align:center;margin-top:15px'><i class='ti ti-loader adv-spin'></i> Running counterfactual simulator...</div>";
-  fetch("/adv/portfolio-simulation")
+  fetch("/pro/portfolio-simulation")
     .then(function(r){return r.json()})
     .then(function(d){
       var scs=d.scenarios||[];
@@ -5013,7 +5013,7 @@ function runPortSimulation(scenario) {
 
 function loadStressPanel() {
   // 1. Readiness status & checklist
-  fetch("/adv/readiness/status")
+  fetch("/pro/readiness/status")
     .then(function(r){return r.json()})
     .then(function(d){
       var badge=document.getElementById("stress-cert-badge");
@@ -5040,7 +5040,7 @@ function loadStressPanel() {
     }).catch(function(){});
 
   // 2. Active injected failures
-  fetch("/adv/failure-injection/active")
+  fetch("/pro/failure-injection/active")
     .then(function(r){return r.json()})
     .then(function(d){
       var list=d.active_failures||[];
@@ -5070,7 +5070,7 @@ function loadStressPanel() {
     }).catch(function(){});
 
   // 3. Stability & Soak monitor metrics
-  fetch("/adv/soak/metrics")
+  fetch("/pro/soak/metrics")
     .then(function(r){return r.json()})
     .then(function(d){
       var progress=d.soak_durations||{};
@@ -5089,12 +5089,12 @@ function loadStressPanel() {
 }
 
 function toggleInjectedFailure(failure_id) {
-  fetch("/adv/failure-injection/active")
+  fetch("/pro/failure-injection/active")
     .then(function(r){return r.json()})
     .then(function(d){
       var list=d.active_failures||[];
       var action=list.indexOf(failure_id)!==-1?"CLEAR":"INJECT";
-      fetch("/adv/failure-injection/trigger", {
+      fetch("/pro/failure-injection/trigger", {
         method:"POST",
         headers:{"Content-Type":"application/json"},
         body:JSON.stringify({failure_id:failure_id,action:action})
@@ -5109,7 +5109,7 @@ function toggleInjectedFailure(failure_id) {
 function runStressScenario(scenario_id) {
   var consoleEl=document.getElementById("stress-console");
   if(consoleEl){ consoleEl.textContent="Executing stress scenario '"+scenario_id+"'..."; }
-  fetch("/adv/stress/run", {
+  fetch("/pro/stress/run", {
     method:"POST",
     headers:{"Content-Type":"application/json"},
     body:JSON.stringify({scenario_id:scenario_id})
@@ -5132,7 +5132,7 @@ function runStressScenario(scenario_id) {
 function authorizeLiveStaging() {
   var token=document.getElementById("operator-token").value;
   if(!token){ alert("Please enter authorization token."); return; }
-  fetch("/adv/readiness/authorize", {
+  fetch("/pro/readiness/authorize", {
     method:"POST",
     headers:{"Content-Type":"application/json"},
     body:JSON.stringify({auth_token:token,actor:"GOVERNANCE_OPERATOR"})
@@ -5152,7 +5152,7 @@ function authorizeLiveStaging() {
 
 function loadSigTerminal() {
   // Fetch best signal
-  fetch("/adv/best-signal?instrument=XAU/USD")
+  fetch("/pro/best-signal?instrument=XAU/USD")
     .then(function(r){return r.json()})
     .then(function(d){
       var div = document.getElementById("sig-best-opp");
@@ -5172,7 +5172,7 @@ function loadSigTerminal() {
         "</div>";
 
       // Fetch explanations
-      fetch("/adv/signal-explanation/cand_smc_sim")
+      fetch("/pro/signal-explanation/cand_smc_sim")
         .then(function(r){return r.json()})
         .then(function(exp){
           var expDiv = document.getElementById("sig-explanation");
@@ -5195,7 +5195,7 @@ function loadSigTerminal() {
     });
 
   // Fetch strategy competition
-  fetch("/adv/strategy-competition?instrument=XAU/USD")
+  fetch("/pro/strategy-competition?instrument=XAU/USD")
     .then(function(r){return r.json()})
     .then(function(d){
       var tbody = document.querySelector("#sig-competition-tbl tbody");
@@ -5213,7 +5213,7 @@ function loadSigTerminal() {
     }).catch(function(){});
 
   // Fetch market opportunities
-  fetch("/adv/market-opportunities")
+  fetch("/pro/market-opportunities")
     .then(function(r){return r.json()})
     .then(function(d){
       var tbody = document.querySelector("#sig-market-tbl tbody");

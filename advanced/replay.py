@@ -4,7 +4,7 @@ Forensic Immutable Audit Trail & Deterministic Replay Engine for GoldBot v3.0.
 Records append-only event logs for every signal trace ID from market snapshot,
 referee decision, risk sizing, circuit breaker check, order dispatch, broker ACK,
 position lifecycle, to post-trade journaling and performance attribution.
-Provides deterministic reconstruction via GET /adv/replay/<signal_trace_id>.
+Provides deterministic reconstruction via GET /pro/replay/<signal_trace_id>.
 """
 
 import logging

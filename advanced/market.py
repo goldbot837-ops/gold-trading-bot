@@ -415,8 +415,8 @@ def fetch_interval(interval="1h", outputsize=80, symbol=SYMBOL, free_data_only=F
             from .data_governance import record_api_call
             from flask import request
             source_route = request.path if (request and hasattr(request, "path")) else ""
-            user_triggered = source_route in ("/adv/analyze", "/adv/vision")
-            background_triggered = source_route in ("/adv/signal-candidates", "/adv/best-signal", "/adv/market-opportunities", "/adv/chart-data")
+            user_triggered = source_route in ("/pro/analyze", "/pro/vision")
+            background_triggered = source_route in ("/pro/signal-candidates", "/pro/best-signal", "/pro/market-opportunities", "/pro/chart-data")
             record_api_call(
                 provider="cache",
                 request_type="advanced_analysis" if user_triggered else "background_poll",
@@ -492,8 +492,8 @@ def fetch_interval(interval="1h", outputsize=80, symbol=SYMBOL, free_data_only=F
         from .data_governance import record_api_call
         from flask import request
         source_route = request.path if (request and hasattr(request, "path")) else ""
-        user_triggered = source_route in ("/adv/analyze", "/adv/vision")
-        background_triggered = source_route in ("/adv/signal-candidates", "/adv/best-signal", "/adv/market-opportunities", "/adv/chart-data")
+        user_triggered = source_route in ("/pro/analyze", "/pro/vision")
+        background_triggered = source_route in ("/pro/signal-candidates", "/pro/best-signal", "/pro/market-opportunities", "/pro/chart-data")
         record_api_call(
             provider="twelve_data" if "twelvedata" in str(source) else "yfinance",
             request_type="advanced_analysis" if user_triggered else "background_poll",
@@ -546,8 +546,8 @@ def get_live_price(symbol=SYMBOL):
         from .data_governance import record_api_call
         from flask import request
         source_route = request.path if (request and hasattr(request, "path")) else ""
-        user_triggered = source_route in ("/adv/analyze", "/adv/vision")
-        background_triggered = source_route in ("/adv/signal-candidates", "/adv/best-signal", "/adv/market-opportunities", "/adv/chart-data")
+        user_triggered = source_route in ("/pro/analyze", "/pro/vision")
+        background_triggered = source_route in ("/pro/signal-candidates", "/pro/best-signal", "/pro/market-opportunities", "/pro/chart-data")
         record_api_call(
             provider="gold_api" if "gold-api" in price_info["source"] else "yfinance",
             request_type="live_quote",

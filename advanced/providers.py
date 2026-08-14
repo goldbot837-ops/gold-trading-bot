@@ -28,7 +28,7 @@ Observability:
   * Token usage (prompt / completion / total) is logged and accumulated per
     provider in the health state.
   * ``provider_health()`` exposes per-provider call / error counts, last status
-    and timestamps for the ``/adv/health`` endpoint — never key material.
+    and timestamps for the ``/pro/health`` endpoint — never key material.
 
 Keys are read from the environment AT CALL TIME (not import time) so that
 rotating a key in Railway → redeploy takes effect with zero code changes, and
@@ -233,7 +233,7 @@ def _circuit_open(name):
 
 
 def provider_health():
-    """Per-provider health snapshot for the ``/adv/health`` endpoint.
+    """Per-provider health snapshot for the ``/pro/health`` endpoint.
 
     Includes call counts, error rates, last timestamps and accumulated token
     usage — never API key material. Providers without a configured key are

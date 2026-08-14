@@ -388,7 +388,7 @@ def test_scorer_rejection_downgrades_signal_to_wait():
 
 
 def test_adv_chart_data_endpoint():
-    """Verify GET /adv/chart-data returns real candles, SMC overlays, and indicators."""
+    """Verify GET /pro/chart-data returns real candles, SMC overlays, and indicators."""
     from dashboard.app import app
     h1 = _trending(n=60, freq="1h")
     frames = {"1h": {"df": h1, "source": "test", "stale": False}, "4h": {"df": h1, "source": "test", "stale": False}}
@@ -397,7 +397,7 @@ def test_adv_chart_data_endpoint():
         with client.session_transaction() as sess:
             sess["ok"] = True
         with patch("advanced.market.get_market_context", return_value=(frames, [])):
-            resp = client.get("/adv/chart-data?symbol=XAU/USD&timeframe=1h")
+            resp = client.get("/pro/chart-data?symbol=XAU/USD&timeframe=1h")
             assert resp.status_code == 200
             data = resp.get_json()
             assert data["ok"] is True
