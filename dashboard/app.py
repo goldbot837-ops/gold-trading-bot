@@ -3714,9 +3714,15 @@ def adv_instrument_profiles_list_route():
 
 
 
-if __name__=="__main__":
+# Ensure DB tables exist on startup — runs both under Gunicorn (module import)
+# and when executed directly via `python dashboard/app.py`.
+try:
     from database import init_db
-    init_db()  # ensure adv_signals/adv_lessons (and all tables) exist
+    init_db()
+except Exception as _init_err:
+    print(f"[Dashboard] init_db warning: {_init_err}")
+
+if __name__=="__main__":
     port = int(os.environ.get("PORT", 5000))
     print(f"\n  Gold Trading Dashboard → http://0.0.0.0:{port}\n")
-    app.run(host="0.0.0.0", port=port, debug=False)
+    app.run(host="0.0.0.0", port=port, debug=False, threaded=True)
