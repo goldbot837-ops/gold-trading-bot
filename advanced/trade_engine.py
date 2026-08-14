@@ -162,10 +162,31 @@ Only the events above are real. Your fundamental_reasons must be grounded in
 this calendar data. When this section lists nothing, say the fundamentals are
 quiet rather than inventing a reason.
 """
+
+    profile_section = ""
+    try:
+        from .instrument_profiles import get_instrument_profile
+        profile = get_instrument_profile(instrument)
+        if profile and profile.get("ok"):
+            profile_section = f"""
+## Instrument Profile & Execution Environment
+Asset Class: {profile.get("asset_class")}
+Session Focus: {profile.get("primary_session")}
+Volatility Profile: {profile.get("volatility_profile")}
+Liquidity Profile: {profile.get("liquidity_profile")}
+Trend Behavior: {profile.get("trend_behavior")}
+Mean Reversion: {profile.get("mean_reversion_behavior")}
+News Sensitivity: {profile.get("news_sensitivity")}
+Profile Description: {profile.get("description")}
+"""
+    except Exception:
+        pass
+
     return f"""You are a professional {instrument} analyst feeding a human-facing
 "Advanced Analyzing" dashboard in a trading bot. You produce ONE honest signal.
 {board_section}
 {fundamental_section}
+{profile_section}
 Knowledge base you reason over (from the project's trading PDFs):
 {knowledge_context()}
 

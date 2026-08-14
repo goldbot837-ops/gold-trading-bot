@@ -9,15 +9,16 @@ from .signal_candidates import get_signal_candidates
 from .strategy_fitness import evaluate_strategy_fitness
 from .regime import detect_market_regime
 
-def rank_strategy_candidates(instrument: str) -> Dict[str, Any]:
+def rank_strategy_candidates(instrument: str, free_data_only: bool = False) -> Dict[str, Any]:
     """Compete and rank all applicable setup candidates for a given instrument."""
     try:
+        # Since candidates are fetched from get_signal_candidates, it already uses free_data_only=True internally.
         cand_res = get_signal_candidates(instrument)
         if not cand_res.get("ok"):
             return {"ok": False, "reason": cand_res.get("reason", "Failed to load candidates")}
 
         candidates = cand_res.get("candidates", [])
-        regime_res = detect_market_regime(instrument)
+        regime_res = detect_market_regime(instrument, free_data_only=free_data_only)
         current_regime = regime_res.get("regime", "RANGING")
 
         ranked_list = []

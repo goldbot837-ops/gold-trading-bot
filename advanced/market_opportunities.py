@@ -17,7 +17,7 @@ def get_market_opportunities() -> Dict[str, Any]:
 
         def process_instrument(inst: str):
             try:
-                res = rank_strategy_candidates(inst)
+                res = rank_strategy_candidates(inst, free_data_only=True)
                 if res.get("ok") and res.get("winner"):
                     winner = res["winner"]
                     return {

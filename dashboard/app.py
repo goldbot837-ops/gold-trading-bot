@@ -699,7 +699,7 @@ def smc_status():
             return jsonify({"error": "Insufficient daily data"})
         pdh, pdl = levels
 
-        df_5m = fetch_5m_data()
+        df_5m = fetch_5m_data(free_data_only=True)
         today = strat._todays_bars(df_5m)
         if today is None or len(today) < 5:
             return jsonify({"pdh": pdh, "pdl": pdl, "sweep": None, "reclaim": None, "confirmation": None,
@@ -1110,8 +1110,8 @@ def news_engine_status():
     try:
         from agents.news_engine import NewsEngineAgent
         from gold_autotrader import get_h1_resilient, fetch_5m_data
-        df_1h = get_h1_resilient()
-        df_5m = fetch_5m_data()
+        df_1h = get_h1_resilient(free_data_only=True)
+        df_5m = fetch_5m_data(free_data_only=True)
         report = NewsEngineAgent().full_report(df_1h, df_5m)
         return jsonify(report)
     except Exception as e:
@@ -1134,8 +1134,8 @@ def trade_signal():
         import yfinance as yf
         import pandas as pd
 
-        df_1h = get_h1_resilient()
-        df_5m = fetch_5m_data()
+        df_1h = get_h1_resilient(free_data_only=True)
+        df_5m = fetch_5m_data(free_data_only=True)
         df_4h = yf.download("GC=F", period="60d", interval="4h", auto_adjust=True, progress=False)
         df_daily = yf.download("GC=F", period="1y", interval="1d", auto_adjust=True, progress=False)
         for df in [df_4h, df_daily]:
@@ -1449,7 +1449,7 @@ def chart_data():
         import yfinance as yf
         import pandas as pd
 
-        df = fetch_5m_data()
+        df = fetch_5m_data(free_data_only=True)
         if df is None or df.empty:
             return jsonify({"candles": [], "ema20": [], "ema50": [], "ema200": [], "vwap": [], "pdh": None, "pdl": None,
                             "avp_poc": None, "avp_vah": None, "avp_val": None, "sr_zones": [], "markers": [], "error": "No price data available"})
@@ -1646,7 +1646,7 @@ def sweep_fvg_chart_data():
             df = get_15m()
         else:
             from strategies.poc_5m_candle_strategy import fetch_5m_data
-            df = fetch_5m_data()
+            df = fetch_5m_data(free_data_only=True)
 
         empty = {"tier": tier, "strategy_name": strat.name, "candles": [], "ema_fast": [], "ema_slow": [],
                   "rsi": [], "sweep": None, "mss": None, "fvg": None, "pivots": None, "avp": None,
@@ -2265,6 +2265,12 @@ def adv_history():
     is clamped to 1..100 (default 20)."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
     try:
+        try:
+            from advanced.outcome_tracker import auto_resolve_signals
+            auto_resolve_signals()
+        except Exception as err:
+            app.logger.warning(f"auto_resolve_signals failed: {err}")
+
         from database import get_adv_signals
         limit = request.args.get("limit", default=20, type=int)
         limit = max(1, min(limit, 100))
@@ -2311,6 +2317,12 @@ def adv_stats():
     `period` query param: today | week | month | all (default all)."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
     try:
+        try:
+            from advanced.outcome_tracker import auto_resolve_signals
+            auto_resolve_signals()
+        except Exception as err:
+            app.logger.warning(f"auto_resolve_signals failed: {err}")
+
         from advanced.journal import stats
         period = request.args.get("period", default="all")
         return jsonify({"ok": True, "stats": stats(period=period)})
@@ -2345,7 +2357,8 @@ def adv_chart_data():
         if tf not in ("1h", "4h", "15m", "1d"):
             tf = "1h"
 
-        frames, warnings = get_market_context(sym)
+        # Chart data should use free data only to protect Twelve Data API credits
+        frames, warnings = get_market_context(sym, free_data_only=True)
         if not frames:
             return jsonify({"ok": False, "error": "Failed to load market data", "candles": []}), 500
 

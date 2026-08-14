@@ -4309,9 +4309,21 @@ function advRenderBoard(board, signal, runInfo){
   var uTag = ds.universe_consistent
     ? "<span class='sboard-ctx-tag' style='color:var(--green)' title='Price tick and historical bars are in the same spot universe'>Spot Aligned</span>"
     : (ds.mixed ? "<span class='sboard-ctx-tag' style='color:var(--gold)' title='Live price is spot while historical bars derive from COMEX futures'>Mixed Universe</span>" : "");
+  var fresh = d.data_freshness || {};
+  var freshHtml = "";
+  if(fresh.provider) {
+    var ageMin = fresh.data_age_seconds != null ? (fresh.data_age_seconds / 60).toFixed(1) : null;
+    var stateColor = fresh.freshness_state === "FRESH" ? "var(--green)" : "var(--gold)";
+    freshHtml = "<div class='sboard-risk' style='margin-top:4px;opacity:.85'><i class='ti ti-activity' style='vertical-align:-1px'></i> "+
+      "<b>Feed:</b> "+advEsc(fresh.provider.toUpperCase())+" &nbsp;·&nbsp; "+
+      "<b>Age:</b> "+(ageMin != null ? ageMin+" min" : "N/A")+" &nbsp;·&nbsp; "+
+      "<span class='sboard-ctx-tag' style='color:"+stateColor+"'>"+advEsc(fresh.freshness_state)+"</span></div>";
+  }
+
   html+="<div class='sboard-block'><div class='bl'><i class='ti ti-database'></i> Data Universe & Sources</div>"+
     "<div class='sboard-risk'>Price: "+advEsc(advSrcName(ds.price))+" ("+advEsc(ds.price_type||"spot")+")"+
     (barParts.length?" &nbsp;|&nbsp; Bars: "+advEsc(barParts.join(", "))+" ("+advEsc(ds.bars_type||"spot")+")":"")+" "+uTag+"</div>"+
+    freshHtml+
     (ds.note?"<div class='sboard-risk' style='margin-top:4px;opacity:.85'><i class='ti ti-info-circle' style='vertical-align:-1px'></i> "+advEsc(ds.note)+"</div>":"")+
     "</div>";
 
@@ -4494,7 +4506,9 @@ function advRenderSignal(sig){
 
 var _ADV_OUTCOME_LABEL={hit_target:["TP Hit","bg"],hit_sl:["SL Hit","br"],
   swept_reversed:["Swept & Reversed","bo"],waited_out:["Waited Out","bc"],
-  no_resolution:["No Resolution","bc"]};
+  no_resolution:["No Resolution","bc"],target_partial:["Partial TP","bo"],
+  stop_hit:["SL Hit","br"],expired:["Expired","bc"],
+  invalidated:["Invalidated","br"],inconclusive:["Inconclusive","bc"]};
 function advResolveButtons(num){
   var dark="#06121a";
   var btn=function(out,label,color,title){

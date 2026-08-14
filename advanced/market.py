@@ -241,10 +241,20 @@ def _retry_on_transient(max_retries, what, fn):
     raise last
 
 
+def _sanitize_secrets(text: str) -> str:
+    if not text:
+        return text
+    for key_env in ["TWELVE_DATA_API_KEY", "GROQ_API_KEY", "GEMINI_API_KEY"]:
+        val = os.environ.get(key_env, "")
+        if val and val in text:
+            text = text.replace(val, f"[{key_env}_REDACTED]")
+    return text
+
+
 def _td_fetch(interval, outputsize, inst):
     """Fetch exact spot/level OHLC from Twelve Data. Raises MarketDataError on
     any failure — never silently degrades."""
-    api_key = os.environ.get("TWELVE_DATA_API_KEY", "")
+    api_key = os.environ.get("TWELVE_DATA_API_KEY", "").strip().strip("'\"")
     if not api_key:
         raise ConfigError("TWELVE_DATA_API_KEY is not set — "
                           "Advanced market data cannot be fetched.",
@@ -260,11 +270,24 @@ def _td_fetch(interval, outputsize, inst):
                 timeout=15))
         data = resp.json()
     except requests.RequestException as e:
-        raise MarketDataError(f"Twelve Data {interval} request failed after "
-                              f"{TD_MAX_RETRIES} attempts: {e}",
+        raise MarketDataError(_sanitize_secrets(f"Twelve Data {interval} request failed after "
+                              f"{TD_MAX_RETRIES} attempts: {e}"),
                               details={"interval": interval, "symbol": inst["label"]})
     if not isinstance(data, dict) or "values" not in data:
         msg = data.get("message", "no values") if isinstance(data, dict) else str(data)
+        safe_msg = _sanitize_secrets(str(msg))
+
+        if isinstance(data, dict):
+            code_str = str(data.get("code") or "")
+            msg_lower = str(data.get("message") or "").lower()
+            if code_str == "429" or "api speed limit" in msg_lower or "rate limit" in msg_lower:
+                from .errors import RateLimitError
+                raise RateLimitError(
+                    f"Twelve Data API rate limit exceeded: {safe_msg}",
+                    provider="twelve_data",
+                    details={"interval": interval, "symbol": inst["label"]}
+                )
+
         # 401 from Twelve Data means the API key is invalid or expired — a
         # permanent config error that should never be retried silently.
         if isinstance(data, dict) and (
@@ -272,10 +295,10 @@ def _td_fetch(interval, outputsize, inst):
             or "apikey parameter is incorrect" in str(data.get("message", "")).lower()
         ):
             raise ConfigError(
-                f"Twelve Data API key is invalid or expired: {msg}",
+                f"Twelve Data API key is invalid or expired: {safe_msg}",
                 details={"interval": interval, "symbol": inst["label"],
                           "status_code": getattr(resp, "status_code", None)})
-        raise MarketDataError(f"Twelve Data {interval} rejected: {msg}",
+        raise MarketDataError(f"Twelve Data {interval} rejected: {safe_msg}",
                               details={"interval": interval, "symbol": inst["label"]})
     try:
         df = pd.DataFrame(data["values"])
@@ -297,7 +320,7 @@ def _td_fetch(interval, outputsize, inst):
     except MarketDataError:
         raise
     except Exception as e:
-        raise MarketDataError(f"Twelve Data {interval} parse failed: {e}",
+        raise MarketDataError(_sanitize_secrets(f"Twelve Data {interval} parse failed: {e}"),
                               details={"interval": interval})
 
 
@@ -418,22 +441,36 @@ def fetch_interval(interval="1h", outputsize=80, symbol=SYMBOL, free_data_only=F
     can_try_td = not (last_attempt and (_utcnow() - last_attempt).total_seconds() < RETRY_COOLDOWN_SECONDS)
 
     df = source = None
-    td_failed = False
-    td_reason = None
-    if can_try_td and not free_data_only:
+    if free_data_only:
+        log.debug("fetch_interval [FREE-DATA-ONLY] %s %s — skipping Twelve Data", interval, label)
+        yf_period, yf_interval = _YF_CFG[interval]
+        df, source = _yf_fetch(interval, yf_period, yf_interval, inst)
+        if source == "yfinance" and inst["yf"].endswith("=F"):
+            source = f"yfinance ({inst['yf']}, COMEX futures)"
+    else:
+        # Explicit Advanced Analysis: Twelve Data is REQUIRED.
+        if not can_try_td:
+            last_err = last.get("last_td_error") or "recently failed"
+            if "apikey" in str(last_err).lower() or "api key" in str(last_err).lower():
+                raise ConfigError(
+                    f"Twelve Data is on cooldown after a credential failure: {last_err}. "
+                    f"Advanced Analysis requires Twelve Data and cannot fall back to yfinance.",
+                    details={"interval": interval, "last_error": last_err}
+                )
+            raise MarketDataError(
+                f"Twelve Data is on cooldown after a recent error: {last_err}. "
+                f"Advanced Analysis requires Twelve Data and cannot fall back to yfinance.",
+                details={"interval": interval, "last_error": last_err}
+            )
         try:
             df, source = _td_fetch(interval, outputsize, inst)
-            # Success clears the failure marker so the next 401/429 is
-            # diagnosed fresh; the timestamp still enforces the 60s cooldown.
             try:
                 save_memory(fail_key, {
                     "last_td_attempt": _iso(), "last_td_error": None,
                 })
             except Exception:
                 pass
-        except (MarketDataError, ConfigError) as e:
-            df, source = None, None
-            td_failed = True
+        except Exception as e:
             td_reason = getattr(e, "message", str(e))
             try:
                 save_memory(fail_key, {
@@ -441,25 +478,6 @@ def fetch_interval(interval="1h", outputsize=80, symbol=SYMBOL, free_data_only=F
                 })
             except Exception:
                 pass
-    elif free_data_only:
-        log.debug("fetch_interval [FREE-DATA-ONLY] %s %s — skipping Twelve Data", interval, label)
-
-    if df is None:
-        yf_period, yf_interval = _YF_CFG[interval]
-        try:
-            df, source = _yf_fetch(interval, yf_period, yf_interval, inst)
-            # Surface the spot-vs-futures discrepancy for instruments where
-            # yfinance delivers futures (GC=F, SI=F) while the live tick is
-            # spot — only a label change, no data or logic impact.
-            if source == "yfinance" and inst["yf"].endswith("=F"):
-                source = f"yfinance ({inst['yf']}, COMEX futures)"
-        except MarketDataError as e:
-            if td_failed:
-                raise MarketDataError(
-                    f"All providers failed for {label} {interval} — Twelve Data "
-                    f"({td_reason}) AND yfinance both errored, so no signal can be "
-                    f"reasoned on this timeframe. Original: {e}",
-                    details={"interval": interval, "twelve_data": td_reason})
             raise
 
     if df is None or getattr(df, "empty", True):
@@ -543,7 +561,7 @@ def get_live_price(symbol=SYMBOL):
     return price_info
 
 
-def get_market_context(symbol=SYMBOL):
+def get_market_context(symbol=SYMBOL, free_data_only=False):
     """Fetch the multi-timeframe stack the Advanced engine reasons over.
 
     4h and 1h are non-negotiable (structure + bias); 1d is best-effort and, if
@@ -553,8 +571,12 @@ def get_market_context(symbol=SYMBOL):
     warnings = []
     for iv in ("4h", "1h", "1d"):
         try:
-            df, src = fetch_interval(iv, outputsize=160 if iv != "1h" else 200,
-                                     symbol=symbol)
+            if free_data_only:
+                df, src = fetch_interval(iv, outputsize=160 if iv != "1h" else 200,
+                                         symbol=symbol, free_data_only=free_data_only)
+            else:
+                df, src = fetch_interval(iv, outputsize=160 if iv != "1h" else 200,
+                                         symbol=symbol)
             stale, stale_detail = check_staleness(df, iv)
             if stale and stale_detail:
                 warnings.append(stale_detail)
@@ -593,13 +615,13 @@ def _td_warnings(frames, symbol=SYMBOL):
     return out
 
 
-def market_context(symbol=SYMBOL):
+def market_context(symbol=SYMBOL, free_data_only=False):
     """Multi-timeframe context + live quote.
 
     Returns (frames, quote, warnings). quote is a dict or None; when the live
     tick fails it is None and the failure lands in warnings (the engine falls
     back to the last 1h close rather than inventing a price)."""
-    frames, warnings = get_market_context(symbol=symbol)
+    frames, warnings = get_market_context(symbol=symbol, free_data_only=free_data_only)
     warnings.extend(_td_warnings(frames, symbol=symbol))
     quote = None
     try:

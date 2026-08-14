@@ -776,8 +776,8 @@ def _check_reentry_market_strength(direction: str) -> bool:
             return False
 
         df_daily = get_daily()
-        df_1h = get_h1_resilient()
-        df_5m = fetch_5m_data()
+        df_1h = get_h1_resilient(free_data_only=True)
+        df_5m = fetch_5m_data(free_data_only=True)
         df_4h = None
         if not df_1h.empty:
             try:
@@ -890,7 +890,7 @@ def check_ema_retest_exits():
         if not ema_positions:
             return closed
 
-        df_1h = get_h1_resilient()
+        df_1h = get_h1_resilient(free_data_only=True)
         if df_1h.empty or len(df_1h) < 60:
             return closed
         ema50 = df_1h["Close"].ewm(span=50, adjust=False).mean()
@@ -1968,8 +1968,8 @@ def run_smc_agent(regime):
         # fetch). get_h1_resilient() already exists for EMA50_TREND;
         # fetch_5m_data() already exists for POC_5M — reusing both here
         # instead of leaving this one path as the only unprotected fetch.
-        df_1h = get_h1_resilient()
-        df_5m = fetch_5m_data()
+        df_1h = get_h1_resilient(free_data_only=True)
+        df_5m = fetch_5m_data(free_data_only=True)
 
         if len(df_1h) < 50 or len(df_5m) < 20:
             print(f"  [SMC_AGENT] Not enough data (1H={len(df_1h)} bars, 5M={len(df_5m)} bars)")
@@ -2155,7 +2155,17 @@ def run_once():
         traceback.print_exc()
 
 
-def get_h1_resilient() -> pd.DataFrame:
+def _sanitize_secrets(text: str) -> str:
+    if not text:
+        return text
+    for key_env in ["TWELVE_DATA_API_KEY", "GROQ_API_KEY", "GEMINI_API_KEY"]:
+        val = os.environ.get(key_env, "")
+        if val and val in text:
+            text = text.replace(val, f"[{key_env}_REDACTED]")
+    return text
+
+
+def get_h1_resilient(free_data_only: bool = False) -> pd.DataFrame:
     """
     Fetch 1H XAUUSD candles without depending on a single data source.
     Tries yfinance first (GC=F futures), then Twelve Data (if an API key is
@@ -2170,9 +2180,13 @@ def get_h1_resilient() -> pd.DataFrame:
             return df
         print(f"  [EMA50] yfinance returned {len(df)} bars — trying Twelve Data fallback")
     except Exception as e:
-        print(f"  [EMA50] yfinance error: {e} — trying Twelve Data fallback")
+        print(f"  [EMA50] yfinance error: {_sanitize_secrets(str(e))} — trying Twelve Data fallback")
 
-    api_key = os.environ.get("TWELVE_DATA_API_KEY", "")
+    if free_data_only:
+        print("  [EMA50] free_data_only=True — skipping Twelve Data fallback")
+        return pd.DataFrame()
+
+    api_key = os.environ.get("TWELVE_DATA_API_KEY", "").strip().strip("'\"")
     if not api_key:
         print("  [EMA50] No TWELVE_DATA_API_KEY set — cannot use fallback data source")
         return pd.DataFrame()
@@ -2186,7 +2200,7 @@ def get_h1_resilient() -> pd.DataFrame:
         )
         data = resp.json()
         if "values" not in data:
-            print(f"  [EMA50] Twelve Data error: {data.get('message', data)}")
+            print(f"  [EMA50] Twelve Data error: {_sanitize_secrets(str(data.get('message', data)))}")
             return pd.DataFrame()
         df = pd.DataFrame(data["values"])
         df = df.rename(columns={"datetime": "timestamp"})
@@ -2200,7 +2214,7 @@ def get_h1_resilient() -> pd.DataFrame:
         print(f"  [EMA50] Twelve Data fallback: {len(df)} H1 bars")
         return df
     except Exception as e:
-        print(f"  [EMA50] Twelve Data fallback failed: {e}")
+        print(f"  [EMA50] Twelve Data fallback failed: {_sanitize_secrets(str(e))}")
         return pd.DataFrame()
 
 

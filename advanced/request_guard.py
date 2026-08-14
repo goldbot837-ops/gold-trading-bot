@@ -139,14 +139,14 @@ class RequestDedupe:
         if runner:
             try:
                 result = fn()
-            finally:
                 with self._lock:
                     slot["result"] = result
                     slot["done"] = True
                     slot["ts"] = self._clock()
                     self._slots[key] = slot
+                return result, False
+            finally:
                 event.set()
-            return result, False
 
         # Waiter: fresh cached result, else wait for the runner.
         if slot["done"]:

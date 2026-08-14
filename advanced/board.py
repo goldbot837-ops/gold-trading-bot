@@ -239,7 +239,8 @@ def _data_sources(snap, quote):
 # ═════════════════════════════════════════════════════════════════════════════
 
 def compute_board(snap, *, instrument="XAU/USD", quote=None,
-                  decimals=2, warnings=None, symbol="XAU/USD"):
+                  decimals=2, warnings=None, symbol="XAU/USD",
+                  instrument_adapted=False, strategy_winner=None):
     """Build the full deterministic Signal Board from a snapshot.
 
     Returns a JSON-safe dict with every board field. Never raises — missing
@@ -254,7 +255,7 @@ def compute_board(snap, *, instrument="XAU/USD", quote=None,
                               snap, instrument, quote, decimals)
 
     # ── Evidence & direction ────────────────────────────────────────────────
-    evidence = _evidence(snap, price, symbol=symbol)
+    evidence = _evidence(snap, price, symbol=symbol, instrument_adapted=instrument_adapted, strategy_winner=strategy_winner)
     side, agreement, buy, sell = _vote(evidence)
 
     # ── Base quality ────────────────────────────────────────────────────────
@@ -373,6 +374,13 @@ def compute_board(snap, *, instrument="XAU/USD", quote=None,
     if r1 and r1 != "insufficient": tf_parts.append(f"1H ({r1})")
     timeframe = " / ".join(tf_parts) if tf_parts else "no timeframe data"
 
+    # Determine Multi-Timeframe Structure State
+    mtf_state = "TRENDING"
+    if r4 == "ranging" or r1 == "ranging":
+        mtf_state = "CONSOLIDATION"
+    elif r4 in ("bullish", "bearish") and r1 in ("bullish", "bearish") and r4 != r1:
+        mtf_state = "RETRACEMENT"
+
     return {
         "instrument": instrument,
         "live_price": _round(price, decimals),
@@ -418,6 +426,8 @@ def compute_board(snap, *, instrument="XAU/USD", quote=None,
         "ict": snap.get("ict") or {},
         "verdict": "TRADE" if tradeable else "WAIT",
         "wait_reason": wait_reason,
+        "multi_timeframe_state": mtf_state,
+        "data_freshness": snap.get("data_freshness"),
     }
 
 
@@ -522,5 +532,11 @@ def board_for_prompt(board):
         lines.append("conflicts: " + ", ".join(board["conflicting_strategies"]))
     if board.get("penalties"):
         lines.append("penalties: " + "; ".join(board["penalties"]))
+    if board.get("strategy_winner"):
+        w = board["strategy_winner"]
+        lines.append(f"strategy competition winner: {w['strategy_id']} ({w['direction']} setup, score {w['score']}/100)")
+        lines.append(f"strategy winner reason: {w['reason']}")
+    if board.get("multi_timeframe_state"):
+        lines.append(f"multi-timeframe structure state: {board['multi_timeframe_state']}")
     lines.append(f"why: {board['why_signal']}")
     return "\n".join(lines)

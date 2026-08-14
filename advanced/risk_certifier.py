@@ -36,10 +36,14 @@ def run_risk_certification_audit() -> Dict[str, Any]:
     # Check 3: Verify execution mode is locked
     try:
         from .adv_executor import get_execution_mode
+        from database import load_memory
         mode = get_execution_mode()
+        has_auth = load_memory("adv_human_live_authorized", False)
         if mode == "LIVE":
-            # Real-money mode checks
-            failed_checks.append("Execution mode is set to LIVE without explicit governance approval")
+            if has_auth:
+                passed_checks.append("Execution mode is set to LIVE with explicit operator authorization")
+            else:
+                failed_checks.append("Execution mode is set to LIVE without explicit operator authorization")
         else:
             passed_checks.append(f"Execution mode staging locked safely in {mode} mode")
     except Exception as e:

@@ -270,7 +270,9 @@ def test_p14_modules_do_not_enable_live():
 def test_p14_risk_certification_failure_scenario(monkeypatch):
     """Risk certifier fails if get_execution_mode returns LIVE."""
     from advanced import adv_executor
+    import database
     monkeypatch.setattr(adv_executor, "get_execution_mode", lambda: "LIVE")
+    monkeypatch.setattr(database, "load_memory", lambda key, default=None: False)
     res = run_risk_certification_audit()
     assert res["is_certified"] is False
     assert any("LIVE" in err for err in res["failed_audits"])

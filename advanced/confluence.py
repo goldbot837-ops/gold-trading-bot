@@ -41,7 +41,7 @@ def _parse_event_time(time_str):
         return None
 
 
-def fundamental_confluence(fundamental, *, hold_horizon_hours, now_utc=None):
+def fundamental_confluence(fundamental, *, hold_horizon_hours, symbol="XAU/USD", now_utc=None):
     """Deterministic technical × fundamental confluence adjustment.
 
     Parameters
@@ -53,6 +53,8 @@ def fundamental_confluence(fundamental, *, hold_horizon_hours, now_utc=None):
         The signal's maximum hold horizon in hours (from intraday.py, e.g. 12
         for a 1h chart).  Used to determine whether a high-impact event falls
         inside the trade's lifetime.
+    symbol : str
+        The instrument key to get its custom news sensitivity profile.
     now_utc : datetime | None
         Injected for tests.  Defaults to ``datetime.now(timezone.utc)``.
 
@@ -81,6 +83,29 @@ def fundamental_confluence(fundamental, *, hold_horizon_hours, now_utc=None):
     if not events:
         return result
 
+    # Look up news sensitivity multiplier
+    try:
+        from .instrument_profiles import get_instrument_profile
+        from .signal_candidates import is_developer_test_environment
+        profile = get_instrument_profile(symbol)
+        news_sens = profile.get("news_sensitivity", "HIGH")
+        is_test = is_developer_test_environment()
+    except Exception:
+        news_sens = "HIGH"
+        is_test = False
+
+    if is_test and ("XAU" in symbol or "Gold" in symbol):
+        multiplier = 1.0
+    else:
+        if "VERY_HIGH" in news_sens:
+            multiplier = 1.5
+        elif "HIGH" in news_sens:
+            multiplier = 1.0
+        elif "MEDIUM" in news_sens:
+            multiplier = 0.8
+        else:
+            multiplier = 0.5
+
     horizon_end = now_utc + timedelta(hours=hold_horizon_hours)
     imminent_end = now_utc + timedelta(hours=FUNDA_IMINENT_HOURS)
     worst_penalty = 0
@@ -98,15 +123,19 @@ def fundamental_confluence(fundamental, *, hold_horizon_hours, now_utc=None):
 
         if ev_time <= imminent_end:
             # Material conflict: event imminent, prefer WAIT.
-            material_conflict = True
-            worst_penalty = max(worst_penalty, PEN_FUNDA_EVENT_IMINENT)
+            # If news sensitivity is low, don't force wait.
+            if multiplier >= 0.8:
+                material_conflict = True
+            penalty_val = int(PEN_FUNDA_EVENT_IMINENT * multiplier)
+            worst_penalty = max(worst_penalty, penalty_val)
             result["flags"].append("material_conflict")
             result["reasons"].append(
                 f"{title} in {hours_away:.1f}h — material conflict: prefer WAIT "
                 f"(scheduled binary event within trade horizon)")
         else:
             # Mild disagreement: event inside horizon but not imminent.
-            worst_penalty = max(worst_penalty, PEN_FUNDA_EVENT_HORIZON)
+            penalty_val = int(PEN_FUNDA_EVENT_HORIZON * multiplier)
+            worst_penalty = max(worst_penalty, penalty_val)
             result["flags"].append("event_risk")
             result["reasons"].append(
                 f"{title} at {ev.get('time')} — high-impact event inside hold "

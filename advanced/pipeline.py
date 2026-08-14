@@ -37,6 +37,7 @@ from .intraday import hold_horizon_hours
 from .lifecycle import enrich_signal
 from .merge import merge_board as _merge_board
 from .board import _quality_label
+from .replay import append_audit_event
 
 log = logging.getLogger("advanced.pipeline")
 
@@ -333,6 +334,52 @@ def _stage_market_data(ctx):
     # Real fundamental / news context (fail-open — unavailable feed yields
     # status="unavailable" with an honest feed_note, never fabricated events).
     ctx["fundamental"] = fundamental_context()
+
+    # Enforce data freshness check
+    try:
+        from .signal_candidates import is_developer_test_environment
+        h1_df = frames.get("1h", {}).get("df")
+        if h1_df is not None and not h1_df.empty:
+            last_time = h1_df.index[-1]
+            if hasattr(last_time, "to_pydatetime"):
+                last_dt = last_time.to_pydatetime()
+            else:
+                last_dt = last_time
+                
+            if last_dt.tzinfo is None:
+                last_dt = last_dt.replace(tzinfo=timezone.utc)
+            else:
+                last_dt = last_dt.astimezone(timezone.utc)
+                
+            now_utc = datetime.now(timezone.utc)
+            age = (now_utc - last_dt).total_seconds()
+            
+            is_weekday = now_utc.weekday() < 5
+            
+            freshness_state = "STALE" if age > 43200 else "FRESH"
+            
+            # If weekday, reject data older than 12 hours (43200 seconds) in production
+            if age > 43200 and is_weekday and not is_developer_test_environment():
+                return error_envelope(
+                    AdvError(
+                        f"Market data for {ctx['inst']['td']} is stale by {age / 3600:.1f} hours. "
+                        "Analysis rejected during weekday trading to protect signal quality.",
+                        code="stale_market_data",
+                        details={"age_seconds": age, "last_timestamp": last_dt.isoformat()}
+                    ),
+                    partial={"stage": "market_data"}
+                )
+                
+            ctx["data_freshness"] = {
+                "provider": quote.get("source", "unknown") if isinstance(quote, dict) else "unknown",
+                "last_timestamp_utc": last_dt.isoformat(),
+                "data_age_seconds": int(age),
+                "freshness_state": freshness_state,
+                "is_weekday": is_weekday
+            }
+    except Exception as e:
+        log.warning("Data freshness check encountered an exception: %s", e)
+
     return None
 
 
@@ -370,11 +417,28 @@ def _stage_board(ctx):
     from .merge import chart_divergence_guard, level_scale_guard
 
     try:
+        from .strategy_competition import rank_strategy_candidates
+        comp_res = rank_strategy_candidates(ctx["inst"]["td"])
+        if comp_res.get("ok") and comp_res.get("winner"):
+            ctx["strategy_winner"] = comp_res["winner"]
+        else:
+            ctx["strategy_winner"] = None
+    except Exception as e:
+        log.warning("Failed to evaluate strategy competition winner: %s", e)
+        ctx["strategy_winner"] = None
+
+    try:
+        if ctx.get("snap"):
+            ctx["snap"]["data_freshness"] = ctx.get("data_freshness")
         board = compute_board(
             ctx["snap"], instrument=ctx["instrument_label"],
             quote=ctx["quote"], decimals=ctx["decimals"],
             warnings=ctx["warnings"] or [],
-            symbol=ctx["inst"]["td"])
+            symbol=ctx["inst"]["td"],
+            instrument_adapted=True,
+            strategy_winner=ctx.get("strategy_winner"))
+        if board and ctx.get("strategy_winner"):
+            board["strategy_winner"] = ctx["strategy_winner"]
         ctx["board"] = board
         ctx["partial"]["board"] = board
     except Exception as e:
@@ -415,7 +479,7 @@ def _stage_board(ctx):
         tf = (ctx["snap"] or {}).get("chart_timeframe")
         hh = hold_horizon_hours(tf)
         conf = fundamental_confluence(
-            ctx.get("fundamental"), hold_horizon_hours=hh)
+            ctx.get("fundamental"), hold_horizon_hours=hh, symbol=ctx["inst"]["td"])
         ctx["confluence"] = conf
         if conf.get("penalty"):
             q = max(0, board.get("trade_quality", 0) - conf["penalty"])
@@ -520,7 +584,7 @@ def _stage_finalize(ctx):
     # still surfaces in the score payload + assessment for transparency.
     _hard_failures = [
         _chk for _chk in score_result.get("checks", [])
-        if not _chk.get("passed") and _chk.get("name") != "costs eat R:R"
+        if not _chk.get("passed") and _chk.get("name") not in ("costs eat R:R", "session alignment")
     ]
     if _hard_failures and signal.get("verdict") == "TRADE":
         # First hard failure carries a precise, actionable wait reason.
@@ -541,6 +605,40 @@ def _stage_finalize(ctx):
                       gates=ctx.get("gates"),
                       fundamental=ctx.get("fundamental"),
                       confluence=ctx.get("confluence"))
+
+    # Compile full signal trace dictionary
+    trace = {
+        "signal_trace_id": ctx["analysis_id"],
+        "user_request": {
+            "instrument": ctx["instrument"],
+            "user_note": ctx["user_note"],
+            "has_chart": bool(ctx["vision_summary"])
+        },
+        "instrument_resolution": {
+            "resolved_symbol": ctx["inst"]["td"],
+            "decimals": ctx["decimals"],
+            "label": ctx["instrument_label"],
+            "uncertain": ctx["chart_instrument_uncertain"],
+            "unknown": ctx["chart_instrument_unknown"]
+        },
+        "market_profile": ctx["inst"],
+        "data_freshness": ctx.get("data_freshness"),
+        "indicators_snapshot": ctx["snap"],
+        "strategy_competition": {
+            "winner": ctx.get("strategy_winner"),
+        },
+        "evidence": ctx["board"].get("evidence") if ctx.get("board") else [],
+        "scoring": score_result,
+        "timestamp_utc": ctx["analyzed_at"]
+    }
+    
+    signal["signal_trace_id"] = ctx["analysis_id"]
+    signal["data_freshness"] = ctx.get("data_freshness")
+    signal["trace"] = trace
+    
+    if ctx["board"]:
+        ctx["board"]["signal_trace_id"] = ctx["analysis_id"]
+        ctx["board"]["data_freshness"] = ctx.get("data_freshness")
 
     # ── Final consistency check (chart / analysis / live-data / signal) ─────
     if ctx["detected_td"] and ctx["detected_td"] != ctx["inst"]["td"]:
@@ -656,13 +754,75 @@ def run_analysis(*, instrument="XAU/USD", vision_summary=None,
         "analyzed_at": datetime.now(timezone.utc).isoformat(),
         "_supported": ", ".join(sorted(supported_instruments())),
     }
-    for stage in (
-        _stage_chart_context, _stage_instrument, _stage_market_data,
-        _stage_snapshot, _stage_board, _stage_llm, _stage_finalize,
-    ):
-        outcome = stage(ctx)
+    # Initialize immutable audit trail and record the initial request event
+    analysis_id = ctx["analysis_id"]
+    append_audit_event(analysis_id, "USER_REQUEST", {
+        "instrument": instrument,
+        "user_note": user_note,
+        "has_chart": bool(vision_summary)
+    })
+    
+    stages = [
+        ("_stage_chart_context", _stage_chart_context),
+        ("_stage_instrument", _stage_instrument),
+        ("_stage_market_data", _stage_market_data),
+        ("_stage_snapshot", _stage_snapshot),
+        ("_stage_board", _stage_board),
+        ("_stage_llm", _stage_llm),
+        ("_stage_finalize", _stage_finalize),
+    ]
+    
+    for stage_name, stage_fn in stages:
+        outcome = stage_fn(ctx)
         if outcome is not None:
+            append_audit_event(analysis_id, "STAGE_FAILURE", {
+                "stage": stage_name,
+                "outcome": outcome,
+                "errors": ctx.get("errors", [])
+            }, severity="ERROR")
             return outcome
+            
+        # Log successful completion of stage
+        if stage_name == "_stage_chart_context":
+            if ctx.get("chart_ctx"):
+                append_audit_event(analysis_id, "CHART_CONTEXT", {
+                    "readable": ctx["chart_readable"],
+                    "meta": ctx.get("chart_ctx")
+                })
+        elif stage_name == "_stage_instrument":
+            append_audit_event(analysis_id, "INSTRUMENT_RESOLVED", {
+                "resolved_symbol": ctx["inst"]["td"],
+                "decimals": ctx["decimals"],
+                "label": ctx["instrument_label"],
+                "uncertain": ctx["chart_instrument_uncertain"],
+                "unknown": ctx["chart_instrument_unknown"]
+            })
+        elif stage_name == "_stage_market_data":
+            append_audit_event(analysis_id, "MARKET_DATA_FETCHED", {
+                "provider": ctx.get("data_freshness", {}).get("provider", "unknown"),
+                "data_freshness": ctx.get("data_freshness"),
+                "market_profile": ctx["inst"]
+            })
+        elif stage_name == "_stage_snapshot":
+            append_audit_event(analysis_id, "INDICATORS_SNAPSHOT", {
+                "snapshot": ctx.get("partial", {}).get("snapshot")
+            })
+        elif stage_name == "_stage_board":
+            append_audit_event(analysis_id, "DETERMINISTIC_BOARD", {
+                "verdict": ctx["board"].get("verdict") if ctx.get("board") else None,
+                "trade_quality": ctx["board"].get("trade_quality") if ctx.get("board") else None,
+                "strategy_winner": ctx.get("strategy_winner"),
+                "evidence": ctx["board"].get("evidence") if ctx.get("board") else []
+            })
+        elif stage_name == "_stage_llm":
+            append_audit_event(analysis_id, "LLM_REASONING", {
+                "raw_signal": ctx.get("signal")
+            })
+        elif stage_name == "_stage_finalize":
+            append_audit_event(analysis_id, "FINAL_SIGNAL", {
+                "signal": ctx.get("result")
+            })
+            
     return ctx["result"]
 
 

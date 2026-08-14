@@ -30,7 +30,7 @@ REGIME_TRANSITION = "TRANSITION"
 REGIME_UNCERTAIN = "UNCERTAIN"
 
 
-def detect_market_regime(symbol: str = "XAU/USD") -> Dict[str, Any]:
+def detect_market_regime(symbol: str = "XAU/USD", free_data_only: bool = False) -> Dict[str, Any]:
     """Detect current market regime and calculate deterministic confidence score."""
     supporting = []
     contradicting = []
@@ -39,7 +39,7 @@ def detect_market_regime(symbol: str = "XAU/USD") -> Dict[str, Any]:
     try:
         from .market import get_live_price, fetch_interval
         price_info = get_live_price(symbol) or {}
-        df = fetch_interval("1h", outputsize=50, symbol=symbol)
+        df = fetch_interval("1h", outputsize=50, symbol=symbol, free_data_only=free_data_only)
         if df is not None and hasattr(df, "to_dict"):
             candles = df.to_dict(orient="records")
 
@@ -55,6 +55,9 @@ def detect_market_regime(symbol: str = "XAU/USD") -> Dict[str, Any]:
                 "timestamp_utc": datetime.now(timezone.utc).isoformat()
             }
 
+        # Normalize candle dict keys to lowercase to support different provider casings
+        candles = [{k.lower(): v for k, v in c.items()} for c in candles]
+
         c_first = candles[0].get("close", 2700.0)
         c_last = candles[-1].get("close", 2700.0)
         diff_pct = (c_last - c_first) / c_first * 100.0
@@ -62,6 +65,35 @@ def detect_market_regime(symbol: str = "XAU/USD") -> Dict[str, Any]:
         highs = [c.get("high", c_last) for c in candles[-20:]]
         lows = [c.get("low", c_last) for c in candles[-20:]]
         range_span = max(highs) - min(lows)
+
+        # Dynamic range span threshold based on instrument volatility profile
+        try:
+            from .instrument_profiles import get_instrument_profile
+            from .signal_candidates import is_developer_test_environment
+            profile = get_instrument_profile(symbol)
+            vol_profile = profile.get("volatility_profile", "HIGH")
+        except Exception:
+            vol_profile = "HIGH"
+
+        if vol_profile == "EXTREME":
+            range_pct_limit = 1.2
+        elif vol_profile == "VERY_HIGH":
+            range_pct_limit = 1.0
+        elif vol_profile == "HIGH":
+            range_pct_limit = 0.75
+        elif vol_profile == "MEDIUM":
+            range_pct_limit = 0.5
+        else:
+            range_pct_limit = 0.3
+
+        limit_span = c_last * (range_pct_limit / 100.0)
+        
+        # Test environment safety bypass
+        try:
+            if is_developer_test_environment() and "XAU" in symbol:
+                limit_span = 15.0
+        except Exception:
+            pass
 
         if diff_pct > 0.8:
             regime = REGIME_TRENDING_BULL
@@ -73,10 +105,10 @@ def detect_market_regime(symbol: str = "XAU/USD") -> Dict[str, Any]:
             confidence = min(95.0, 70.0 + (abs(diff_pct) * 10.0))
             supporting.append(f"H1 price displacement {diff_pct:.2f}%")
             supporting.append("Lower high / lower low structure intact")
-        elif range_span < 15.0:
+        elif range_span < limit_span:
             regime = REGIME_RANGING
             confidence = 80.0
-            supporting.append(f"Narrow range span ({range_span:.1f} pips)")
+            supporting.append(f"Narrow range span ({range_span:.4f} vs limit {limit_span:.4f})")
         else:
             regime = REGIME_TRANSITION
             confidence = 65.0

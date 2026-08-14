@@ -162,17 +162,17 @@ def test_fetch_interval_cache_hit_skips_td():
     assert src == "cache"
 
 
-def test_fetch_interval_falls_back_to_yf_when_td_fails():
-    """When Twelve Data raises, yfinance is used as fallback."""
+def test_fetch_interval_fails_closed_when_td_fails():
+    """When Twelve Data raises, fetch_interval fails closed when free_data_only=False."""
     empty_fail = {"last_td_attempt": mkt._iso(), "last_td_error": "test-fail"}
     with patch("advanced.market.load_memory", return_value=empty_fail), \
          patch("advanced.market.save_memory"), \
          patch("advanced.market._td_fetch",
                side_effect=MarketDataError("TD down")), \
          patch("advanced.market._yf_fetch") as yf_mock:
-        yf_mock.return_value = (_fake_df(n=10), "yfinance")
-        result, src = mkt.fetch_interval("1h", 80, "XAU/USD")
-    assert src.startswith("yfinance")
+        with pytest.raises(MarketDataError, match="Twelve Data is on cooldown"):
+            mkt.fetch_interval("1h", 80, "XAU/USD", free_data_only=False)
+        yf_mock.assert_not_called()
 
 
 def test_fetch_interval_raises_when_all_fail():
@@ -181,7 +181,7 @@ def test_fetch_interval_raises_when_all_fail():
          patch("advanced.market._yf_fetch",
                side_effect=MarketDataError("YF down")), \
          patch("advanced.market.load_memory", return_value={}):
-        with pytest.raises(MarketDataError, match="All providers failed"):
+        with pytest.raises(MarketDataError, match="TD down"):
             mkt.fetch_interval("1h", 80, "XAU/USD")
 
 

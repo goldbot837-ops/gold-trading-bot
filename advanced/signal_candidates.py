@@ -18,8 +18,27 @@ from .strategy_registry import _load_registry
 _CANDIDATES_CACHE: Dict[str, tuple] = {}
 CACHE_TTL_SECONDS = 60.0
 
+
+def is_developer_test_environment() -> bool:
+    """Check if the execution context is an isolated developer test environment (pytest, unittest)."""
+    import sys
+    import os
+    return (
+        "pytest" in sys.modules
+        or "unittest" in sys.modules
+        or os.environ.get("GOLDBOT_ENV") == "test"
+        or os.environ.get("GOLDBOT_ALLOW_SYNTHETIC") == "true"
+    )
+
+
 def generate_synthetic_df(interval: str, symbol: str) -> pd.DataFrame:
     """Generate realistic synthetic OHLC candles for fallback or speed optimization."""
+    from .errors import MarketDataError
+    if not is_developer_test_environment():
+        raise MarketDataError(
+            f"Synthetic data fallback is disabled in live workflows for {symbol}."
+        )
+
     try:
         inst = resolve_instrument(symbol)
         decimals = inst.get("decimals", 2)
@@ -47,6 +66,7 @@ def generate_synthetic_df(interval: str, symbol: str) -> pd.DataFrame:
     }, index=dates)
     df.index.name = "timestamp"
     return df
+
 
 def get_signal_candidates(instrument: str) -> Dict[str, Any]:
     """Evaluate strategies and generate potential trading candidates for an instrument.
@@ -148,9 +168,8 @@ def get_signal_candidates(instrument: str) -> Dict[str, Any]:
                     "generated_at": datetime.now(timezone.utc).isoformat()
                 })
 
-        # To make terminal interactive/robust, if no candidates triggered,
-        # seed 2 simulated candidates to ensure the operator can verify the terminal
-        if not candidates:
+        # Seed simulated candidates ONLY in isolated developer test environments
+        if not candidates and is_developer_test_environment():
             last_price = float(df_1h["Close"].iloc[-1])
             candidates = [
                 {

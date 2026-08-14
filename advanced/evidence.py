@@ -96,6 +96,54 @@ def _rsi_thresholds(symbol=None):
     return os_, ob
 
 
+def _instrument_adapted_weights(base_weights: dict, symbol: str) -> dict:
+    """Scale evidence weights according to the instrument's custom profile weighting."""
+    try:
+        from .instrument_profiles import get_instrument_profile
+        profile = get_instrument_profile(symbol)
+        if not profile or not profile.get("ok") or "weights" not in profile:
+            return base_weights
+
+        p_weights = profile["weights"]
+        
+        # Map our standard buckets from the profile weights
+        smc_ict = p_weights.get("SMC_ICT", 0.20)
+        liquidity = p_weights.get("LIQUIDITY", 0.20)
+        momentum = p_weights.get("MOMENTUM", 0.20)
+        volatility = p_weights.get("VOLATILITY", 0.20)
+        
+        # Macro can be represented by MACRO, DXY_YIELD, or CORRELATION in profiles
+        macro = p_weights.get("MACRO")
+        if macro is None:
+            macro = p_weights.get("DXY_YIELD")
+        if macro is None:
+            macro = p_weights.get("CORRELATION")
+        if macro is None:
+            macro = 0.20
+
+        # Source to bucket mapping
+        mapping = {
+            "struct_4h": smc_ict, "struct_1h": smc_ict, "fvg_4h": smc_ict, "fvg_1h": smc_ict,
+            "ob_4h": smc_ict, "ob_1h": smc_ict, "ict_ote": smc_ict, "ict_sweep": smc_ict, "ict_model": smc_ict,
+            "key": liquidity, "macro_smt": liquidity,
+            "ema": momentum, "macd": momentum, "vwap": momentum, "volume": momentum,
+            "bb_squeeze": volatility, "rsi": volatility,
+            "macro_dxy": macro,
+            "strategy_winner": max(smc_ict, liquidity, momentum, volatility)
+        }
+
+        adapted = {}
+        for k, v in base_weights.items():
+            weight_multiplier = mapping.get(k, 0.20)
+            # Scale weight: profile weights average to 0.20 (sum to 1.0),
+            # so multiply by 5.0 to keep average centered near base weights.
+            adapted[k] = round(v * (weight_multiplier * 5.0), 2)
+        return adapted
+    except Exception:
+        return base_weights
+
+
+
 # ═════════════════════════════════════════════════════════════════════════════
 #  Per-source collectors (each returns one evidence dict or None)
 # ═════════════════════════════════════════════════════════════════════════════
@@ -216,14 +264,21 @@ def _ev_rsi_divergence(snap, w=None):
 #  Evidence collection
 # ═════════════════════════════════════════════════════════════════════════════
 
-def _evidence(snap, price, symbol="XAU/USD"):
+def _evidence(snap, price, symbol="XAU/USD", instrument_adapted=False, strategy_winner=None):
     """Collect all independent evidence from the deterministic snapshot.
 
     Returns a list of evidence dicts — only items with real data are included.
     Weights are regime-adaptive (item 23) and RSI extremes use the
     per-instrument thresholds (item 24).
     """
-    w = _adaptive_weights(_dominant_regime(snap))
+    base_w = _adaptive_weights(_dominant_regime(snap))
+    if strategy_winner and isinstance(strategy_winner, dict):
+        score = strategy_winner.get("score", 70.0)
+        base_w["strategy_winner"] = round(15.0 * (score / 75.0), 2)
+    else:
+        base_w["strategy_winner"] = 15.0
+
+    w = _instrument_adapted_weights(base_w, symbol) if instrument_adapted else base_w
     os_, ob = _rsi_thresholds(symbol)
     ev = []
     s4 = (snap.get("structure") or {}).get("4h") or {}
@@ -345,6 +400,21 @@ def _evidence(snap, price, symbol="XAU/USD"):
     # ── Precision SMC / ICT evidence (OTE, Sweeps, Session Models) ───────────
     for ict_ev in _ev_ict(snap, w=w):
         ev.append(ict_ev)
+
+    # ── Strategy Competition Winner ──────────────────────────────────────────
+    if strategy_winner and isinstance(strategy_winner, dict):
+        strat_id = strategy_winner.get("strategy_id")
+        direction = strategy_winner.get("direction")
+        score = strategy_winner.get("score", 70.0)
+        side_map = {"LONG": "buy", "SHORT": "sell"}
+        strat_side = side_map.get(direction)
+        if strat_side:
+            ev.append(_ev(
+                f"Strategy winner ({strat_id})",
+                strat_side,
+                w.get("strategy_winner", 15.0),
+                f"{direction} setup (score {score:.1f}/100)"
+            ))
 
     return ev
 

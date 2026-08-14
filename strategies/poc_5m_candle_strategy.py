@@ -64,7 +64,17 @@ def _records_to_df(records):
     return df
 
 
-def fetch_5m_data() -> pd.DataFrame:
+def _sanitize_secrets(text: str) -> str:
+    if not text:
+        return text
+    for key_env in ["TWELVE_DATA_API_KEY", "GROQ_API_KEY", "GEMINI_API_KEY"]:
+        val = os.environ.get(key_env, "")
+        if val and val in text:
+            text = text.replace(val, f"[{key_env}_REDACTED]")
+    return text
+
+
+def fetch_5m_data(free_data_only: bool = False) -> pd.DataFrame:
     """Fetch real-time 5min XAUUSD candles — Twelve Data (true spot pair)
     primary, yfinance (GC=F futures) fallback. Cached in bot_memory for
     CACHE_SECONDS and shared across both Railway services; a failed
@@ -85,9 +95,9 @@ def fetch_5m_data() -> pd.DataFrame:
             return df
 
     last_td_attempt = _parse_iso(cached.get("last_td_attempt"))
-    can_try_td = not (last_td_attempt and (now - last_td_attempt).total_seconds() < RETRY_COOLDOWN_SECONDS)
+    can_try_td = not free_data_only and not (last_td_attempt and (now - last_td_attempt).total_seconds() < RETRY_COOLDOWN_SECONDS)
 
-    api_key = os.environ.get("TWELVE_DATA_API_KEY", "")
+    api_key = os.environ.get("TWELVE_DATA_API_KEY", "").strip().strip("'\"")
     if api_key and can_try_td:
         try:
             url = "https://api.twelvedata.com/time_series"
@@ -121,9 +131,9 @@ def fetch_5m_data() -> pd.DataFrame:
                 except Exception:
                     pass
                 return df
-            print(f"  [POC_5M] Twelve Data error: {data.get('message', data)} — falling back to yfinance")
+            print(f"  [POC_5M] Twelve Data error: {_sanitize_secrets(str(data.get('message', data)))} — falling back to yfinance")
         except Exception as e:
-            print(f"  [POC_5M] Twelve Data error: {e} — falling back to yfinance")
+            print(f"  [POC_5M] Twelve Data error: {_sanitize_secrets(str(e))} — falling back to yfinance")
         try:
             save_memory("td_5m_cache", {**cached, "last_td_attempt": now.isoformat()})
         except Exception:

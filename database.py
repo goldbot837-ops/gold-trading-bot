@@ -480,8 +480,8 @@ def get_adv_stats(period="all"):
         return out
     out["outcomes"] = counts
     out["resolved"] = sum(counts.values())
-    wins  = int(counts.get("hit_target", 0))
-    losses = int(counts.get("hit_sl", 0))
+    wins  = int(counts.get("hit_target", 0)) + int(counts.get("target_partial", 0))
+    losses = int(counts.get("hit_sl", 0)) + int(counts.get("stop_hit", 0))
     out["wins"], out["losses"] = wins, losses
     decided = wins + losses
     out["decided"] = decided
@@ -614,9 +614,9 @@ def get_adv_pattern_analysis():
         row = dict(zip(cols, r))
         outcome = row.get("outcome") or "no_resolution"
         out["total"]["resolved"] += 1
-        if outcome == "hit_target":
+        if outcome in ("hit_target", "target_partial"):
             out["total"]["wins"] += 1
-        elif outcome == "hit_sl":
+        elif outcome in ("hit_sl", "stop_hit"):
             out["total"]["losses"] += 1
         _bucket_outcome(out["by_bias"], row.get("bias") or "unknown", outcome)
         _bucket_outcome(out["by_quality_band"],

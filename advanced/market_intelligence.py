@@ -19,7 +19,7 @@ def get_market_intelligence(instrument: str) -> Dict[str, Any]:
         # Load dataframes
         df_1h = None
         try:
-            df_1h, _ = fetch_interval("1h", symbol=instrument)
+            df_1h, _ = fetch_interval("1h", symbol=instrument, free_data_only=True)
         except Exception:
             pass
 
@@ -31,7 +31,7 @@ def get_market_intelligence(instrument: str) -> Dict[str, Any]:
             last_price = float(df_1h["Close"].iloc[-1])
             volume = float(df_1h["Volume"].iloc[-1])
 
-        regime_res = detect_market_regime(instrument)
+        regime_res = detect_market_regime(instrument, free_data_only=True)
         exec_res = get_execution_conditions(instrument)
 
         # Session state
