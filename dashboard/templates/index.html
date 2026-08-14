@@ -4716,7 +4716,7 @@ function runAdvAnalysis(){
     Promise.race([
       fetch("/pro/analyze",{method:"POST",headers:{"Content-Type":"application/json"},
         body:JSON.stringify(body)}),
-      new Promise(function(_,rej){ setTimeout(function(){ rej(new Error("timeout")); }, 120000); })
+      new Promise(function(_,rej){ setTimeout(function(){ rej(new Error("timeout")); }, 300000); })
     ])
       .then(parseResp)
       .then(function(res){
