@@ -267,7 +267,7 @@ def _td_fetch(interval, outputsize, inst):
                 params={"symbol": inst["td"], "interval": "1day" if interval == "1d" else interval,
                         "outputsize": outputsize,
                         "apikey": api_key, "format": "JSON"},
-                timeout=15))
+                timeout=8))
         data = resp.json()
     except requests.RequestException as e:
         raise MarketDataError(_sanitize_secrets(f"Twelve Data {interval} request failed after "
@@ -525,7 +525,7 @@ def get_live_price(symbol=SYMBOL):
     price_info = None
     if inst["quote_url"]:
         try:
-            r = requests.get(inst["quote_url"], timeout=10)
+            r = requests.get(inst["quote_url"], timeout=5)
             d = r.json()
             price = float(d["price"])
             price_info = {"price": price, "source": "gold-api.com", "time": _iso()}
@@ -644,11 +644,17 @@ def market_context(symbol=SYMBOL, free_data_only=False):
     Returns (frames, quote, warnings). quote is a dict or None; when the live
     tick fails it is None and the failure lands in warnings (the engine falls
     back to the last 1h close rather than inventing a price)."""
-    frames, warnings = get_market_context(symbol=symbol, free_data_only=free_data_only)
+    import concurrent.futures
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
+        frames_future = executor.submit(get_market_context, symbol, free_data_only)
+        quote_future = executor.submit(get_live_price, symbol)
+        
+        frames, warnings = frames_future.result()
+        try:
+            quote = quote_future.result()
+        except MarketDataError as e:
+            quote = None
+            warnings.append(str(e))
+    
     warnings.extend(_td_warnings(frames, symbol=symbol))
-    quote = None
-    try:
-        quote = get_live_price(symbol)
-    except MarketDataError as e:
-        warnings.append(str(e))
     return frames, quote, warnings
