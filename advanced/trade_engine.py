@@ -293,7 +293,7 @@ def _validate_signal(sig):
                                    details={"signal": sig})
         return sig
 
-    for field in ("entry_zone", "stop_loss", "target_1", "invalidation"):
+    for field in ("entry_zone", "stop_loss", "target_1"):
         if field == "entry_zone":
             ez = sig.get("entry_zone")
             if not isinstance(ez, dict) or not isinstance(ez.get("low"), (int, float)) \
@@ -307,7 +307,7 @@ def _validate_signal(sig):
     # numeric when present. A dict/object here (an LLM emitting {} for a number
     # field) would flow into the validation layer and crash its arithmetic, so
     # reject it at the source exactly like the required numeric fields above.
-    for field in ("target_2", "target_3"):
+    for field in ("target_2", "target_3", "invalidation"):
         val = sig.get(field)
         if val is not None and not isinstance(val, (int, float)):
             raise TradeEngineError(
