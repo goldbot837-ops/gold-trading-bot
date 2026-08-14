@@ -21,6 +21,37 @@ app = Flask(__name__)
 app.secret_key = os.environ.get("DASHBOARD_SECRET", "xauusd-gold-2026")
 PASSWORD = os.environ.get("DASHBOARD_PASSWORD", "dreamproject")
 
+from flask.json.provider import DefaultJSONProvider
+import math
+
+def clean_nan_values(obj):
+    if isinstance(obj, float):
+        if math.isnan(obj) or math.isinf(obj):
+            return None
+        return obj
+    name = obj.__class__.__name__
+    if name in ("float64", "float32", "float16"):
+        try:
+            val = float(obj)
+            if math.isnan(val) or math.isinf(val):
+                return None
+            return val
+        except Exception:
+            pass
+    elif isinstance(obj, dict):
+        return {k: clean_nan_values(v) for k, v in obj.items()}
+    elif isinstance(obj, list):
+        return [clean_nan_values(x) for x in obj]
+    elif isinstance(obj, tuple):
+        return tuple(clean_nan_values(x) for x in obj)
+    return obj
+
+class CustomJSONProvider(DefaultJSONProvider):
+    def dumps(self, obj, **kwargs):
+        return super().dumps(clean_nan_values(obj), **kwargs)
+
+app.json = CustomJSONProvider(app)
+
 # India Standard Time (UTC+5:30) — all human-facing timestamps use this,
 # regardless of what timezone the underlying host (e.g. Railway) runs in.
 IST = timezone(timedelta(hours=5, minutes=30))

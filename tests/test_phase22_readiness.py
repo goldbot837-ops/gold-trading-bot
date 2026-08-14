@@ -139,3 +139,32 @@ class TestPhase22Readiness(unittest.TestCase):
             dedupe.submit("test_key", bad_runner)
 
         self.assertEqual(str(ctx.exception), "Failure in execution")
+
+    def test_custom_json_provider_nan_cleaning(self):
+        """Verifies that the CustomJSONProvider converts NaN and Infinity to None during serialization."""
+        from dashboard.app import app
+        import json
+        import math
+
+        with app.app_context():
+            payload = {
+                "ok": True,
+                "score": float("nan"),
+                "atr": float("inf"),
+                "negative_inf": float("-inf"),
+                "normal_float": 12.34,
+                "nested": {
+                    "inner_nan": float("nan")
+                },
+                "list_nans": [1.0, float("nan"), 3.0]
+            }
+            # Serialize using the app's custom json provider
+            res_str = app.json.dumps(payload)
+            res_data = json.loads(res_str)
+
+            self.assertIsNone(res_data["score"])
+            self.assertIsNone(res_data["atr"])
+            self.assertIsNone(res_data["negative_inf"])
+            self.assertEqual(res_data["normal_float"], 12.34)
+            self.assertIsNone(res_data["nested"]["inner_nan"])
+            self.assertEqual(res_data["list_nans"], [1.0, None, 3.0])
