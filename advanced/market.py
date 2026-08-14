@@ -264,7 +264,7 @@ def _td_fetch(interval, outputsize, inst):
             TD_MAX_RETRIES, f"Twelve Data {interval}",
             lambda: requests.get(
                 "https://api.twelvedata.com/time_series",
-                params={"symbol": inst["td"], "interval": interval,
+                params={"symbol": inst["td"], "interval": "1day" if interval == "1d" else interval,
                         "outputsize": outputsize,
                         "apikey": api_key, "format": "JSON"},
                 timeout=15))
