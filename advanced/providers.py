@@ -67,7 +67,7 @@ PROVIDER_CHAIN = [
         "endpoint": "https://integrate.api.nvidia.com/v1/chat/completions",
         "key_env": "NVIDIA_API_KEY",
         "model_env": "NVIDIA_MODEL",
-        "default_model": "meta/llama-3.1-8b-instruct",
+        "default_model": "meta/llama-3.1-70b-instruct",
     },
     {
         "name": "grok",
