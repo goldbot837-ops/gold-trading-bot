@@ -258,13 +258,14 @@ def _validate_llm_response(data):
                                details={"raw": str(data)[:300]})
 
 def _extract_signal(data):
-    """Pull the tool-call JSON out of a Groq response. Raises TradeEngineError
+    """Pull the tool-call JSON out of a response. Raises TradeEngineError
     on any unparseable shape — never silent."""
     choices = data.get("choices") or []
     if not choices:
-        raise TradeEngineError("Groq returned no choices — cannot reason.",
+        raise TradeEngineError("LLM returned no choices — cannot reason.",
                                details={"raw": str(data)[:300]})
-    tool_calls = (choices[0].get("message") or {}).get("tool_calls") or []
+    msg = choices[0].get("message") or {}
+    tool_calls = msg.get("tool_calls") or []
     for call in tool_calls:
         if (call.get("function") or {}).get("name") == "produce_signal":
             args = (call.get("function") or {}).get("arguments")
@@ -272,9 +273,20 @@ def _extract_signal(data):
                 return json.loads(args)
             except (TypeError, ValueError) as e:
                 raise TradeEngineError(
-                    f"Groq returned unparseable signal JSON: {e}",
+                    f"LLM returned unparseable signal JSON: {e}",
                     details={"raw": str(args)[:300]})
-    raise TradeEngineError("Groq did not emit a produce_signal tool call.",
+    
+    # Fallback for smaller models (like 8B) that ignore the tool_call array 
+    # and dump the JSON payload directly into the content string.
+    content = msg.get("content") or ""
+    content = content.strip()
+    if content.startswith("{") and "verdict" in content:
+        try:
+            return json.loads(content)
+        except ValueError:
+            pass
+
+    raise TradeEngineError("LLM did not emit a produce_signal tool call or valid JSON content.",
                            details={"raw": str(data)[:300]})
 
 
