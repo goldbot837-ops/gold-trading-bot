@@ -316,7 +316,13 @@ def _post(provider, body):
         raise RateLimitError(
             f"{provider['label']} rate limit hit — try again in a minute. "
             f"({resp.text[:160]})", provider=provider["name"])
-    if resp.status_code in (400, 401, 403, 404):
+        if resp.status_code == 400:
+        raise ProviderError(
+            f"{provider['label']} rejected the payload (HTTP 400: Bad Request). "
+            f"The input might exceed context limits or violate content policies. "
+            f"Please shorten your user note or clear your chart.",
+            provider=provider["name"], recoverable=False)
+    if resp.status_code in (401, 403, 404):
         raise ProviderError(
             f"{provider['label']} rejected the request/key (HTTP "
             f"{resp.status_code}). Check the {provider['key_env']} env var in "

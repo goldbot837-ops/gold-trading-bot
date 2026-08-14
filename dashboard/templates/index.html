@@ -4731,15 +4731,23 @@ function runAdvAnalysis(){
           else if(signal){ advRenderSignal(signal); advBoardUnavailable((prefix||"")+"Detailed analysis is shown below."); }
           else advBoardUnavailable(prefix||"No board available for this run.");
         };
-        if(!res.ok_http){
+                if(!res.ok_http){
           advShowErrors((d.errors&&d.errors.length)?d.errors:[{code:"http_"+res.status,message:"Advanced analysis failed with HTTP "+res.status+".",details:{}}]);
-          renderPartial((d.partial&&d.partial.board)||null,(d.partial&&d.partial.signal)||null,"Analysis failed — no board available.");
+          try {
+            renderPartial((d.partial&&d.partial.board)||null,(d.partial&&d.partial.signal)||null,"Analysis failed — no board available.");
+          } catch(e) {
+            console.error("renderPartial crashed after HTTP error:", e);
+          }
           return;
         }
-        if(d.ok===false){
+                if(d.ok===false){
           advShowErrors(d.errors||[]);
-          renderPartial((d.partial&&d.partial.board)||null,(d.partial&&d.partial.signal)||null,
-            "Analysis errored — no board available. "+((d.errors&&d.errors[0]&&d.errors[0].message)||""));
+          try {
+            renderPartial((d.partial&&d.partial.board)||null,(d.partial&&d.partial.signal)||null,
+              "Analysis errored — no board available. "+((d.errors&&d.errors[0]&&d.errors[0].message)||""));
+          } catch(e) {
+            console.error("renderPartial crashed after LLM error:", e);
+          }
           return;
         }
         advShowWarnings(d.warnings||[]);
