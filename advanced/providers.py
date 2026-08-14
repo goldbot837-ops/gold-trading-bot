@@ -93,6 +93,14 @@ PROVIDER_CHAIN = [
         "model_env": "GROQ_MODEL",
         "default_model": "llama-3.3-70b-versatile",
     },
+    {
+        "name": "nvidia",
+        "label": "NVIDIA",
+        "endpoint": "https://integrate.api.nvidia.com/v1/chat/completions",
+        "key_env": "NVIDIA_API_KEY",
+        "model_env": "NVIDIA_MODEL",
+        "default_model": "meta/llama-3.3-70b-instruct",
+    },
 ]
 
 # Transient codes: rotate. Everything else 4xx is permanent config/request.
