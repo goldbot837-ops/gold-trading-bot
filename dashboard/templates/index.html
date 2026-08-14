@@ -4762,8 +4762,8 @@ function runAdvAnalysis(){
           advBoardUnavailable("Analysis timed out — the LLM providers may be unavailable.");
           return;
         }
-        advShowFatal("Could not reach /pro/analyze — check that the dashboard server is running.");
-        advBoardUnavailable("Dashboard server unreachable.");
+        advShowFatal("Could not reach /pro/analyze: " + (err ? (err.stack || err.message) : "unknown error"));
+        advBoardUnavailable("Dashboard server unreachable or JS crashed: " + (err ? err.message : ""));
       })
       .then(finish);
   }
