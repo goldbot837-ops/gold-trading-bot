@@ -570,16 +570,40 @@ def get_market_context(symbol=SYMBOL, free_data_only=False):
     4h and 1h are non-negotiable (structure + bias); 1d is best-effort and, if
     unavailable, is reported in `warnings` rather than failing the whole
     analysis. Returns (frames, warnings)."""
+    import concurrent.futures
     frames = {}
     warnings = []
-    for iv in ("4h", "1h", "1d"):
-        try:
-            if free_data_only:
-                df, src = fetch_interval(iv, outputsize=160 if iv != "1h" else 200,
-                                         symbol=symbol, free_data_only=free_data_only)
-            else:
-                df, src = fetch_interval(iv, outputsize=160 if iv != "1h" else 200,
-                                         symbol=symbol)
+    intervals = ("4h", "1h", "1d")
+
+    def fetch_one(iv):
+        if free_data_only:
+            return fetch_interval(iv, outputsize=160 if iv != "1h" else 200,
+                                  symbol=symbol, free_data_only=free_data_only)
+        else:
+            return fetch_interval(iv, outputsize=160 if iv != "1h" else 200,
+                                  symbol=symbol)
+
+    results = {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as executor:
+        futures = {executor.submit(fetch_one, iv): iv for iv in intervals}
+        for future in concurrent.futures.as_completed(futures):
+            iv = futures[future]
+            try:
+                df, src = future.result()
+                results[iv] = (df, src, None)
+            except Exception as e:
+                results[iv] = (None, None, e)
+
+    for iv in intervals:
+        df, src, exc = results.get(iv, (None, None, None))
+        if exc is not None:
+            if iv in ("4h", "1h"):
+                raise exc
+            warnings.append(str(exc))
+            frames[iv] = None
+            continue
+
+        if df is not None:
             stale, stale_detail = check_staleness(df, iv)
             if stale and stale_detail:
                 warnings.append(stale_detail)
@@ -587,11 +611,7 @@ def get_market_context(symbol=SYMBOL, free_data_only=False):
             if "COMEX futures" in str(src):
                 fr["source_detail"] = "futures"
             frames[iv] = fr
-        except MarketDataError as e:
-            if iv in ("4h", "1h"):
-                raise  # non-negotiable
-            warnings.append(str(e))
-            frames[iv] = None
+
     return frames, warnings
 
 

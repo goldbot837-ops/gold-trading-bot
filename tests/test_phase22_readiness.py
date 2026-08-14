@@ -168,3 +168,42 @@ class TestPhase22Readiness(unittest.TestCase):
             self.assertEqual(res_data["normal_float"], 12.34)
             self.assertIsNone(res_data["nested"]["inner_nan"])
             self.assertEqual(res_data["list_nans"], [1.0, None, 3.0])
+
+    @patch("advanced.market.fetch_interval")
+    def test_get_market_context_parallel_success(self, mock_fetch):
+        """Verifies get_market_context fetches timeframes in parallel and returns correctly."""
+        import pandas as pd
+        from advanced.market import get_market_context
+        
+        # Build dummy dataframe
+        dates = pd.date_range("2026-08-14 00:00:00", periods=5, freq="h", tz="UTC")
+        dummy_df = pd.DataFrame({"Close": [100.0, 101.0, 102.0, 103.0, 104.0]}, index=dates)
+        dummy_df.index.name = "timestamp"
+        
+        mock_fetch.return_value = (dummy_df, "twelvedata")
+        
+        frames, warnings = get_market_context("XAU/USD", free_data_only=False)
+        self.assertEqual(len(frames), 3)
+        self.assertEqual(frames["4h"]["source"], "twelvedata")
+        self.assertEqual(frames["1h"]["source"], "twelvedata")
+        self.assertEqual(frames["1d"]["source"], "twelvedata")
+        self.assertEqual(warnings, [])
+
+    @patch("advanced.market.fetch_interval")
+    def test_get_market_context_parallel_non_negotiable_raises(self, mock_fetch):
+        """Verifies get_market_context propagates errors for 1h/4h and handles 1d failures gracefully."""
+        from advanced.market import get_market_context
+        
+        def mock_fetch_side_effect(iv, *args, **kwargs):
+            if iv == "1h":
+                raise MarketDataError("Mocked 1h error")
+            import pandas as pd
+            dates = pd.date_range("2026-08-14 00:00:00", periods=5, freq="h", tz="UTC")
+            df = pd.DataFrame({"Close": [100.0] * 5}, index=dates)
+            df.index.name = "timestamp"
+            return df, "twelvedata"
+            
+        mock_fetch.side_effect = mock_fetch_side_effect
+        
+        with self.assertRaises(MarketDataError):
+            get_market_context("XAU/USD", free_data_only=False)

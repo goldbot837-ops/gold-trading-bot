@@ -62,7 +62,7 @@ def get_conn():
 # sequential worker, and is strictly tighter than the previous unbounded
 # open-per-call behavior. Overridable per deploy via env.
 _POOL_MIN = int(os.environ.get("ADV_DB_POOL_MIN", 1))
-_POOL_MAX = int(os.environ.get("ADV_DB_POOL_MAX", 5))
+_POOL_MAX = int(os.environ.get("ADV_DB_POOL_MAX", 15))
 _POOL = None
 _POOL_LOCK = threading.Lock()
 
