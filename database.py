@@ -74,11 +74,11 @@ def _get_pool():
             if _POOL is None:
                 params = _connection_params()
                 if "dsn" in params:
-                    _POOL = psycopg2.pool.SimpleConnectionPool(
+                    _POOL = psycopg2.pool.ThreadedConnectionPool(
                         _POOL_MIN, _POOL_MAX,
                         params["dsn"], sslmode=params["sslmode"])
                 else:
-                    _POOL = psycopg2.pool.SimpleConnectionPool(
+                    _POOL = psycopg2.pool.ThreadedConnectionPool(
                         _POOL_MIN, _POOL_MAX, **params)
     return _POOL
 

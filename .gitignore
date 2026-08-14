@@ -11,3 +11,6 @@ __pycache__/
 
 # Secrets
 .env
+run_local.sh
+scratch/
+
