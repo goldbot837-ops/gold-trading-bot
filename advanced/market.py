@@ -35,8 +35,6 @@ from database import load_memory, save_memory
 
 log = logging.getLogger("advanced.market")
 
-SYMBOL = "XAU/USD"
-
 # Live spot quote (current price) — no API key required.
 GOLD_API_QUOTE = "https://api.gold-api.com/price/XAU"
 
@@ -110,7 +108,7 @@ def resolve_instrument(name=None):
     never a silent fallback, so a BTC screenshot can't be analyzed as gold.
     """
     if not name:
-        return INSTRUMENT_CONFIGS[SYMBOL]
+        return INSTRUMENT_CONFIGS["XAU/USD"]
     key = _ALIASES.get(str(name).strip().upper())
     if key is None:
         raise MarketDataError(
@@ -162,11 +160,11 @@ def _parse_iso(s):
         return None
 
 
-def _cache_key(interval, symbol=SYMBOL):
+def _cache_key(interval, symbol):
     return f"adv_td_cache_{symbol.replace('/', '_')}_{interval}"
 
 
-def _fail_key(interval, symbol=SYMBOL):
+def _fail_key(interval, symbol):
     """Separate key for TD failure metadata so it never overwrites cached OHLC."""
     return f"adv_td_fail_{symbol.replace('/', '_')}_{interval}"
 
@@ -197,7 +195,7 @@ def _from_records(records):
     return df
 
 
-def _cache_hit(interval, outputsize, symbol=SYMBOL):
+def _cache_hit(interval, outputsize, symbol):
     """Return (df, source) for a fresh cache hit, else (None, None)."""
     try:
         cached = load_memory(_cache_key(interval, symbol), {}) or {}
@@ -396,7 +394,7 @@ def check_staleness(df, interval):
         f"market may be closed or data stale")
 
 
-def fetch_interval(interval="1h", outputsize=80, symbol=SYMBOL, free_data_only=False):
+def fetch_interval(interval="1h", outputsize=80, *, symbol, free_data_only=False):
     """Return (df, source) for the requested interval of an instrument.
 
     Order: shared cache -> Twelve Data (exact) -> yfinance (fallback).
@@ -517,7 +515,7 @@ def fetch_interval(interval="1h", outputsize=80, symbol=SYMBOL, free_data_only=F
     return df, source
 
 
-def get_live_price(symbol=SYMBOL):
+def get_live_price(symbol):
     """Current live quote for an instrument. Raises MarketDataError if
     unavailable — the caller must fall back to the last 1h close instead of
     fabricating a price."""
@@ -532,12 +530,19 @@ def get_live_price(symbol=SYMBOL):
         except Exception as e:
             raise MarketDataError(f"Live {inst['label']} quote unavailable: {e}")
     else:
-        # No keyless spot URL -> yfinance fast-quote (guarded, short timeout).
+        # No keyless spot URL -> yfinance fallback.
         try:
             import yfinance as yf
-            fast = yf.Ticker(inst["yf"]).fast_info
-            price = float(fast["last_price"])
-            price_info = {"price": price, "source": "yfinance fast", "time": _iso()}
+            import pandas as pd
+            t = yf.Ticker(inst["yf"])
+            # Fallback to history to get a real timestamp
+            df_hist = t.history(period="1d", interval="1m")
+            if not df_hist.empty:
+                price = float(df_hist["Close"].iloc[-1])
+                true_time = pd.Timestamp(df_hist.index[-1]).astimezone(timezone.utc).isoformat()
+                price_info = {"price": price, "source": "yfinance", "time": true_time}
+            else:
+                raise MarketDataError(f"Live {inst['label']} quote unavailable: no yfinance history data")
         except Exception as e:
             raise MarketDataError(f"Live {inst['label']} quote unavailable: {e}")
 
@@ -564,7 +569,7 @@ def get_live_price(symbol=SYMBOL):
     return price_info
 
 
-def get_market_context(symbol=SYMBOL, free_data_only=False):
+def get_market_context(symbol, free_data_only=False):
     """Fetch the multi-timeframe stack the Advanced engine reasons over.
 
     4h and 1h are non-negotiable (structure + bias); 1d is best-effort and, if
@@ -615,7 +620,7 @@ def get_market_context(symbol=SYMBOL, free_data_only=False):
     return frames, warnings
 
 
-def _td_warnings(frames, symbol=SYMBOL):
+def _td_warnings(frames, symbol):
     """Surface a degraded Twelve Data provider as warnings, so a signal built
     on the yfinance fallback is never silently presented as exact TD data."""
     out = []
@@ -638,7 +643,7 @@ def _td_warnings(frames, symbol=SYMBOL):
     return out
 
 
-def market_context(symbol=SYMBOL, free_data_only=False):
+def market_context(symbol, free_data_only=False):
     """Multi-timeframe context + live quote.
 
     Returns (frames, quote, warnings). quote is a dict or None; when the live

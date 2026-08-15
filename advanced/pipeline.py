@@ -354,16 +354,23 @@ def _stage_market_data(ctx):
             now_utc = datetime.now(timezone.utc)
             age = (now_utc - last_dt).total_seconds()
             
-            is_weekday = now_utc.weekday() < 5
+            from .instrument_profiles import PROFILES
+            prof = PROFILES.get(ctx["inst"]["td"], {})
+            mh = prof.get("market_hours", "")
+            is_24_7 = "24/7" in mh
+            is_weekend = now_utc.weekday() >= 5
             
-            freshness_state = "STALE" if age > 43200 else "FRESH"
+            fresh_threshold = 3600
+            freshness_state = "STALE" if age > fresh_threshold else "FRESH"
             
-            # If weekday, reject data older than 12 hours (43200 seconds) in production
-            if age > 43200 and is_weekday and not is_developer_test_environment():
+            # 24/7 markets must ALWAYS be fresh. 23/5 markets must be fresh on weekdays.
+            # If it's a weekend for a 23/5 market, we let it pass here so `market_hours_gate`
+            # can formally reject it as "Market Closed" instead of "Stale Data".
+            if age > fresh_threshold and (is_24_7 or not is_weekend) and not is_developer_test_environment():
                 return error_envelope(
                     AdvError(
-                        f"Market data for {ctx['inst']['td']} is stale by {age / 3600:.1f} hours. "
-                        "Analysis rejected during weekday trading to protect signal quality.",
+                        f"Market data for {ctx['inst']['td']} is stale by {age / 60:.1f} minutes. "
+                        "Analysis rejected during active trading hours to protect signal quality.",
                         code="stale_market_data",
                         details={"age_seconds": age, "last_timestamp": last_dt.isoformat()}
                     ),
@@ -375,7 +382,7 @@ def _stage_market_data(ctx):
                 "last_timestamp_utc": last_dt.isoformat(),
                 "data_age_seconds": int(age),
                 "freshness_state": freshness_state,
-                "is_weekday": is_weekday
+                "is_weekday": not is_weekend
             }
     except Exception as e:
         log.warning("Data freshness check encountered an exception: %s", e)
@@ -406,9 +413,8 @@ def _stage_snapshot(ctx):
             ctx["partial"]["snapshot"] = _partial_snapshot(merged_snap,
                                                            chart=True)
 
-    # 2c. Safety gates (market-hours / news-blackout / session). Fail-open:
-    # a feed failure never blocks — allowed=True with a loud warning.
-    ctx["gates"] = evaluate_gates(ctx["snap"])
+    # --- 2. Safety Gates (Market Hours / News Blackout / Session) ---
+    ctx["gates"] = evaluate_gates(ctx["snap"], ctx["inst"])
     return None
 
 

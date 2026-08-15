@@ -157,7 +157,7 @@ def test_fetch_interval_cache_hit_skips_td():
     cached = {"cached_at": mkt._iso(), "records": mkt._to_records(df),
               "source": "cache"}
     with patch("advanced.market.load_memory", return_value=cached):
-        result, src = mkt.fetch_interval("1h", 80, "XAU/USD")
+        result, src = mkt.fetch_interval("1h", 80, symbol="XAU/USD")
     assert result is not None
     assert src == "cache"
 
@@ -182,7 +182,7 @@ def test_fetch_interval_raises_when_all_fail():
                side_effect=MarketDataError("YF down")), \
          patch("advanced.market.load_memory", return_value={}):
         with pytest.raises(MarketDataError, match="TD down"):
-            mkt.fetch_interval("1h", 80, "XAU/USD")
+            mkt.fetch_interval("1h", 80, symbol="XAU/USD")
 
 
 # ═════════════════════════════════════════════════════════════════════════════

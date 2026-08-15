@@ -370,8 +370,11 @@ def compute_board(snap, *, instrument="XAU/USD", quote=None,
     # ── Data status & timeframe summary ─────────────────────────────────────
     data_status = _data_status(snap, quote)
     tf_parts = []
-    if r4 and r4 != "insufficient": tf_parts.append(f"4H ({r4})")
-    if r1 and r1 != "insufficient": tf_parts.append(f"1H ({r1})")
+    sources = snap.get("sources") or {}
+    if "4h" in sources or (r4 and r4 != "insufficient"):
+        tf_parts.append(f"4H ({r4 if (r4 and r4 != 'insufficient') else 'data OK'})")
+    if "1h" in sources or (r1 and r1 != "insufficient"):
+        tf_parts.append(f"1H ({r1 if (r1 and r1 != 'insufficient') else 'data OK'})")
     timeframe = " / ".join(tf_parts) if tf_parts else "no timeframe data"
 
     # Determine Multi-Timeframe Structure State

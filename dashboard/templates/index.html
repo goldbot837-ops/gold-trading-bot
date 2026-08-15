@@ -315,7 +315,7 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
 <div class="hdr">
   <div style="display:flex;align-items:center;gap:14px">
     <div class="logo">GOLD<em>BOT</em> <span style="font-size:9px;color:var(--text3);font-weight:400;font-family:Inter,sans-serif">v3.0 · NEURAL TRADING TERMINAL</span></div>
-    <div class="live"><span class="dot"></span>LIVE · PAPER TRADING</div>
+    <div class="live"><span class="dot"></span>LIVE TERMINAL</div>
   </div>
   <div class="hdrstats">
     <div class="hs"><div class="hs-l">Portfolio</div><div class="hs-v neu" id="h-port">$---.--</div></div>
@@ -4147,12 +4147,12 @@ function advResetCircuitBreaker(){
   });
 }
 
-function advTriggerPaperExecution(symbol){
+function advTriggerExecution(symbol){
   var feedbackEl = document.getElementById("adv-exec-feedback");
   if(feedbackEl){
-    feedbackEl.innerHTML = "<span style='color:var(--gold)'><i class='ti ti-loader spin'></i> Evaluating 17 Hard Guards & dispatching to paper broker...</span>";
+    feedbackEl.innerHTML = "<span style='color:var(--gold)'><i class='ti ti-loader spin'></i> Evaluating 17 Hard Guards & dispatching to production broker...</span>";
   }
-  fetch("/pro/execute-paper", {
+  fetch("/pro/execute", {
     method: "POST",
     headers: {"Content-Type": "application/json"},
     body: JSON.stringify({instrument: symbol})
@@ -4382,12 +4382,12 @@ function advRenderBoard(board, signal, runInfo){
     "<span><i class='ti ti-shield-check'></i> Execution Safety Gateway & Position Control</span>"+
     "<span>"+execState+"</span>"+
     "</div>"+
-    "<div class='sboard-risk'>Execution Mode: <b>PAPER (Safe Mode)</b> &nbsp;·&nbsp; 17 Hard Safety Guards: <b>Active</b></div>"+
+    "<div class='sboard-risk'>Execution Mode: <b>LIVE (Production)</b> &nbsp;·&nbsp; 17 Hard Safety Guards: <b>Active</b></div>"+
     "<div id='adv-exec-feedback' style='margin-top:6px;font-size:9px;'></div>"+
     "<div style='margin-top:8px;display:flex;gap:10px;align-items:center'>"+
-    "<button class='btn btn-primary btn-sm' onclick='advTriggerPaperExecution(\""+advEsc(d.instrument||"XAU/USD")+"\")' "+(isTrade?"":"disabled title='Execution blocked by referee'")+" style='background:linear-gradient(135deg,var(--cyan),var(--purple));border:none;padding:6px 16px;font-weight:700;'>"+
-    "<i class='ti ti-rocket'></i> Execute Signal (Paper)</button>"+
-    "<span style='font-size:8px;color:var(--text3)'>Dispatches trade to paper broker with exact SL/TP coordinates</span>"+
+    "<button class='btn btn-primary btn-sm' onclick='advTriggerExecution(\""+advEsc(d.instrument||"XAU/USD")+"\")' "+(isTrade?"":"disabled title='Execution blocked by referee'")+" style='background:linear-gradient(135deg,var(--cyan),var(--purple));border:none;padding:6px 16px;font-weight:700;'>"+
+    "<i class='ti ti-rocket'></i> Execute Signal</button>"+
+    "<span style='font-size:8px;color:var(--text3)'>Dispatches trade to production broker with exact SL/TP coordinates</span>"+
     "</div>"+
     "</div>";
 

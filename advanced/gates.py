@@ -30,7 +30,6 @@ log = logging.getLogger("advanced.gates")
 # It imports only ``database``, which the advanced path already uses, so the
 # coupling is intentional and lightweight. Import failure = gates fail open.
 try:
-    from news_guard import is_market_hours as _is_market_hours
     from news_guard import is_news_blackout as _is_news_blackout
 except Exception as e:  # pragma: no cover — import guard, not logic
     log.error("news_guard import failed; gates will fail open: %s", e)
@@ -47,20 +46,48 @@ _FEED_DOWN_REASON = ("gates inactive (news_guard unavailable) — signals are "
                      "still produced, not blocked, while the guard is down")
 
 
-def market_hours_gate():
-    """Hard gate: is the gold market open right now? FAILS OPEN on error."""
-    if _is_market_hours is None:
-        return {"allowed": True, "code": None, "reason": "",
-                "warning": _FEED_DOWN_REASON}
+def market_hours_gate(inst_config):
+    """Hard gate: is the market open right now for this instrument? FAILS OPEN on error."""
+    if not inst_config:
+        return {"allowed": True, "code": None, "reason": ""}
+        
     try:
-        ok, reason = _is_market_hours()
+        from .instrument_profiles import PROFILES
+        from datetime import datetime, timezone
+        
+        prof = PROFILES.get(inst_config.get("td"), {})
+        mh = prof.get("market_hours", "")
+        
+        now = datetime.now(timezone.utc)
+        
+        if "24/7" in mh:
+            return {"allowed": True, "code": None, "reason": ""}
+            
+        # General 23/5 or 24/5 weekend check (e.g. Gold, Forex, Indices)
+        # Assuming standard FX weekend: Close Friday 22:00 UTC, Open Sunday 22:00 UTC
+        weekday = now.weekday()
+        hour = now.hour
+        minute = now.minute
+        
+        if weekday == 5:
+            return {"allowed": False, "code": _MARKET_CLOSED, "reason": f"Weekend — {prof.get('label', 'market')} closed"}
+        if weekday == 6 and hour < 22:
+            return {"allowed": False, "code": _MARKET_CLOSED, "reason": f"Weekend — {prof.get('label', 'market')} closed"}
+        if weekday == 4 and hour >= 22:
+            return {"allowed": False, "code": _MARKET_CLOSED, "reason": f"Weekend — {prof.get('label', 'market')} closed"}
+            
+        # Daily rollover low liquidity (21:55 to 22:05 UTC)
+        if hour == 21 and minute >= 55:
+            return {"allowed": False, "code": _MARKET_CLOSED, "reason": "Daily market close — low liquidity"}
+        if hour == 22 and minute <= 5:
+            return {"allowed": False, "code": _MARKET_CLOSED, "reason": "Daily market open — low liquidity"}
+            
+        return {"allowed": True, "code": None, "reason": ""}
+        
     except Exception as e:
-        log.error("is_market_hours failed: %s", e)
+        log.error("market_hours_gate failed: %s", e)
         return {"allowed": True, "code": None, "reason": "",
                 "warning": "market-hours gate failed open"}
-    if not ok:
-        return {"allowed": False, "code": _MARKET_CLOSED, "reason": reason}
-    return {"allowed": True, "code": None, "reason": ""}
 
 
 def news_blackout_gate():
@@ -88,7 +115,7 @@ def session_gate(snap):
     return _intraday_session(snap)
 
 
-def evaluate_gates(snap):
+def evaluate_gates(snap, inst_config=None):
     """Aggregate every gate into one decision dict.
 
     Returns ``{allowed, codes, reasons, soft_flags, warnings}``. ``allowed`` is
@@ -96,7 +123,7 @@ def evaluate_gates(snap):
     session flags ride in ``soft_flags`` so the pipeline can surface them on
     the signal without stopping it.
     """
-    hard = [market_hours_gate(), news_blackout_gate()]
+    hard = [market_hours_gate(inst_config), news_blackout_gate()]
     soft = session_gate(snap)
 
     codes, reasons, warnings = [], [], []

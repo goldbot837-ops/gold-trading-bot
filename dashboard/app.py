@@ -2468,8 +2468,8 @@ def adv_archive():
                                     "details":{}}]}), 500
 
 
-@app.route("/pro/execute-paper", methods=["POST"])
-def adv_execute_paper():
+@app.route("/pro/execute", methods=["POST"])
+def adv_execute():
     """Evaluate 17 Hard Execution Conditions and dispatch a Paper/Live order."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
     try:
