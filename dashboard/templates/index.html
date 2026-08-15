@@ -3875,6 +3875,7 @@ function modifyPosition() {
 function advEsc(s){return String(s==null?"":s).replace(/[&<>"]/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c];});}
 
 function advRow(lab,val){return "<div class='adv-row'><span class='lab'>"+lab+"</span><span class='val'>"+val+"</span></div>";}
+function advLevelBox(lab,val,sub,cls){return "<div class='sboard-lv'><div class='l'>"+lab+"</div><div class='v "+(cls||"")+"'>"+val+"</div>"+(sub?"<div class='s'>"+sub+"</div>":"")+"</div>";}
 
 function advListCard(title,arr){
   var items=(arr||[]).filter(Boolean);
