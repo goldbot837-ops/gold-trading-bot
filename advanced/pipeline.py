@@ -636,6 +636,41 @@ def _stage_finalize(ctx):
                       fundamental=ctx.get("fundamental"),
                       confluence=ctx.get("confluence"))
 
+    # ── 6c. Institutional-style reasoning layer ────────────────────────────
+    # Evaluates market structure, liquidity, MTF alignment, regime fitness,
+    # entry/stop/TP quality, and R:R — may downgrade TRADE→WAIT/NO_TRADE
+    # when the combined picture lacks clean-setup conviction.
+    ir_result = None
+    try:
+        from .institutional_reasoning import institutional_review
+        ir_result = institutional_review(
+            signal, ctx["snap"],
+            board=ctx.get("board"),
+            regime_data=ctx.get("regime"),
+            score_result=score_result,
+        )
+        if ir_result.get("verdict") == "NO_TRADE":
+            signal["verdict"] = "NO_TRADE"
+            signal["bias"] = "neutral"
+            for k in ("entry_zone", "stop_loss", "invalidation",
+                       "target_1", "target_2", "target_3", "reward_risk"):
+                signal[k] = None
+            signal["wait_reason"] = (
+                ir_result.get("rationale")
+                or "institutional reasoning: no clean setup")
+        elif ir_result.get("verdict") == "WAIT":
+            if signal.get("verdict") == "TRADE":
+                signal["verdict"] = "WAIT"
+                signal["bias"] = "neutral"
+                for k in ("entry_zone", "stop_loss", "invalidation",
+                           "target_1", "target_2", "target_3", "reward_risk"):
+                    signal[k] = None
+                signal["wait_reason"] = (
+                    ir_result.get("rationale")
+                    or "institutional reasoning: setup not clean enough")
+    except Exception as _ir_err:
+        log.warning("institutional_reasoning import/call failed (fail-open): %s", _ir_err)
+
     # Compile full signal trace dictionary
     trace = {
         "signal_trace_id": ctx["analysis_id"],
@@ -659,6 +694,7 @@ def _stage_finalize(ctx):
         },
         "evidence": ctx["board"].get("evidence") if ctx.get("board") else [],
         "scoring": score_result,
+        "institutional_reasoning": ir_result,
         "timestamp_utc": ctx["analyzed_at"]
     }
     

@@ -139,12 +139,24 @@ def _levels_for(snap, side, price, atr, decimals, tf=None):
         entry_low, entry_high = _round(e_lo, round_dec), _round(e_hi, round_dec)
 
         # ── SL: structural stop below the entry zone ────────────────────────
+        # Priority: key level > zone bottom (FVG/OB) > ATR fallback
         below_entry = [p for p in key_prices if p < entry_low - 0.05 * atr]
         struct_sl = max(below_entry) if below_entry else None
+
+        # If no key level within reach, try zone bottoms (FVG/OB structure)
+        if not struct_sl or entry_low - struct_sl >= 1.8 * atr:
+            zone_bots = sorted([lo for lo, hi, kind, zside, tf in zones
+                                if zside in ("bullish",) and lo < entry_low - 0.05 * atr],
+                               reverse=True)
+            if zone_bots:
+                zone_sl = zone_bots[0]
+                if not struct_sl or entry_low - zone_sl < entry_low - struct_sl:
+                    struct_sl = zone_sl
+
         if struct_sl and entry_low - struct_sl < 1.8 * atr:
             sl = struct_sl - 0.05 * atr   # small buffer below structure
         else:
-            sl = entry_low - 0.65 * atr
+            sl = entry_low - 0.65 * atr   # last resort: ATR-proportional
         sl = _round(sl, round_dec)
 
         # ── Invalidation: key level below SL ────────────────────────────────
@@ -186,12 +198,23 @@ def _levels_for(snap, side, price, atr, decimals, tf=None):
         entry_low, entry_high = _round(e_lo, round_dec), _round(e_hi, round_dec)
 
         # ── SL: structural stop above the entry zone ────────────────────────
+        # Priority: key level > zone top (FVG/OB) > ATR fallback
         above_entry = [p for p in key_prices if p > entry_high + 0.05 * atr]
         struct_sl = min(above_entry) if above_entry else None
+
+        # If no key level within reach, try zone tops (FVG/OB structure)
+        if not struct_sl or struct_sl - entry_high >= 1.8 * atr:
+            zone_tops = sorted([hi for lo, hi, kind, zside, tf in zones
+                                if zside in ("bearish",) and hi > entry_high + 0.05 * atr])
+            if zone_tops:
+                zone_sl = zone_tops[0]
+                if not struct_sl or zone_sl - entry_high < struct_sl - entry_high:
+                    struct_sl = zone_sl
+
         if struct_sl and struct_sl - entry_high < 1.8 * atr:
             sl = struct_sl + 0.05 * atr
         else:
-            sl = entry_high + 0.65 * atr
+            sl = entry_high + 0.65 * atr   # last resort: ATR-proportional
         sl = _round(sl, round_dec)
 
         # ── Invalidation: key level above SL ────────────────────────────────

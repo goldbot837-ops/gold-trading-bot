@@ -1,59 +1,103 @@
 """
 Dynamic Entry & Target Engine for GoldBot v3.0 — Phase 15.
-Determines trade entry zones, stop losses, and dynamic TP targets based on structural swings.
+Delegates to board_levels for real structural level computation instead of
+hardcoded anchors. The candidate provides direction; board_levels provides
+the price geometry from live market data.
 """
 from datetime import datetime, timezone
-from typing import Dict, Any
+from typing import Dict, Any, Optional
 
-from .confluence_engine import get_confluence_report
+from . import board_levels
 
-def get_trade_levels(candidate_id: str) -> Dict[str, Any]:
-    """Calculate entry zone, stop loss, targets (TP1/TP2/TP3), and R:R dynamically."""
+
+def get_trade_levels(candidate_id: str, snapshot: Optional[Dict] = None) -> Dict[str, Any]:
+    """Calculate entry zone, stop loss, targets (TP1/TP2/TP3), and R:R
+    by delegating to the structural board_levels engine.
+
+    Parameters
+    ----------
+    candidate_id : str   Signal candidate identifier.
+    snapshot : dict      Indicator snapshot (from snapshot.build_indicator_snapshot).
+                         Required for real level computation; when None the
+                         function returns an error instead of inventing levels.
+    """
     try:
-        conf_res = get_confluence_report(candidate_id)
-        if not conf_res.get("ok"):
-            return {"ok": False, "reason": "Failed to resolve candidate confluence"}
+        if not snapshot:
+            return {"ok": False, "candidate_id": candidate_id,
+                    "reason": "No snapshot provided — cannot compute structural levels.",
+                    "timestamp_utc": datetime.now(timezone.utc).isoformat()}
 
-        direction = conf_res.get("direction", "LONG")
+        # Resolve candidate for direction and instrument
+        from .signal_candidates import get_signal_candidates
+        instrument = "XAU/USD"
+        direction = "LONG"
+        matched_cand = None
 
-        # Simple structural modeling using base price anchors
-        entry = 2000.0
-        if conf_res.get("instrument") == "XAU/USD":
-            entry = 2035.0
+        res = get_signal_candidates(instrument)
+        if res.get("ok"):
+            matched_cand = next(
+                (c for c in res.get("candidates", [])
+                 if c["candidate_id"] == candidate_id), None)
 
-        sl_offset = 12.0
-        tp_offset = 24.0
-
-        if direction == "LONG":
-            sl = entry - sl_offset
-            targets = [
-                round(entry + tp_offset * 0.4, 2),
-                round(entry + tp_offset * 0.7, 2),
-                round(entry + tp_offset, 2)
-            ]
+        if matched_cand:
+            direction = matched_cand.get("direction", "LONG")
+            instrument = matched_cand.get("instrument", instrument)
+        elif "cand_smc_sim" in candidate_id or "cand_sqz_sim" in candidate_id:
+            pass  # defaults
         else:
-            sl = entry + sl_offset
-            targets = [
-                round(entry - tp_offset * 0.4, 2),
-                round(entry - tp_offset * 0.7, 2),
-                round(entry - tp_offset, 2)
-            ]
+            # Try to resolve instrument from candidate ID prefix
+            from .market import supported_instruments
+            for inst in supported_instruments():
+                if inst.replace("/", "_") in candidate_id:
+                    instrument = inst
+                    break
 
-        risk = abs(entry - sl)
-        reward = abs(targets[2] - entry)
-        rr = round(reward / risk, 2) if risk > 0 else 1.5
+        # Map direction to board_levels side convention
+        side = "buy" if direction in ("LONG", "BUY") else "sell"
 
+        # Extract price data from snapshot
+        price = snapshot.get("live_price")
+        if not price:
+            return {"ok": False, "candidate_id": candidate_id,
+                    "reason": "No live price in snapshot.",
+                    "timestamp_utc": datetime.now(timezone.utc).isoformat()}
+
+        # ATR from snapshot (try 1h first, then 4h)
+        atr = ((snapshot.get("atr") or {}).get("1h")
+               or (snapshot.get("atr") or {}).get("4h"))
+        if not atr:
+            return {"ok": False, "candidate_id": candidate_id,
+                    "reason": "ATR unavailable — cannot compute structural levels.",
+                    "timestamp_utc": datetime.now(timezone.utc).isoformat()}
+
+        decimals = snapshot.get("decimals", 2)
+
+        # Delegate to board_levels for real structural computation
+        levels, err = board_levels._levels_for(snapshot, side, price, atr, decimals)
+        if err:
+            return {"ok": False, "candidate_id": candidate_id,
+                    "reason": err,
+                    "timestamp_utc": datetime.now(timezone.utc).isoformat()}
+
+        entry_zone = levels.get("entry_zone", {})
         return {
             "ok": True,
             "candidate_id": candidate_id,
+            "instrument": instrument,
+            "direction": direction,
             "entry_zone": {
-                "price": round(entry, 2),
-                "range_low": round(entry - 1.0, 2),
-                "range_high": round(entry + 1.0, 2)
+                "price": round((entry_zone.get("low", 0) + entry_zone.get("high", 0)) / 2, 2),
+                "range_low": entry_zone.get("low"),
+                "range_high": entry_zone.get("high"),
             },
-            "stop_loss": round(sl, 2),
-            "targets": targets,
-            "risk_reward": rr,
+            "entry_kind": levels.get("entry_kind", "market"),
+            "entry_note": levels.get("entry_note", ""),
+            "stop_loss": levels.get("stop_loss"),
+            "invalidation": levels.get("invalidation"),
+            "targets": [levels.get("target_1"), levels.get("target_2"), levels.get("target_3")],
+            "risk_reward": levels.get("reward_risk"),
+            "rr_value": levels.get("rr_value"),
+            "rr_ok": levels.get("rr_ok"),
             "timestamp_utc": datetime.now(timezone.utc).isoformat()
         }
     except Exception as e:
