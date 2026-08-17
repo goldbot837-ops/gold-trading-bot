@@ -1,69 +1,95 @@
 """
-Deterministic board-merge + chart-isolation guards for the advanced pipeline.
+Brain-primary merge + chart-isolation guards for the advanced pipeline.
 
-Extracted from the pipeline orchestrator (Phase 4 refactor) so the board's
-ground-truth enforcement over LLM signals and the chart-vs-market isolation
-checks are independently testable. Every function here is pure: dicts in,
-JSON-safe dict / None out. No I/O and no monkeypatch-sensitive imports — the
-pipeline keeps the ``analyze_signal`` / ``get_live_price`` module references
-that the chart-isolation tests patch.
+The Brain (LLM) produces the primary signal through independent reasoning.
+The deterministic board serves as validation evidence — it may agree or
+disagree, but the Brain's output is authoritative. Structural safety guards
+(chart_divergence_guard, level_scale_guard) remain as hard blockers.
 """
+import logging as _logging
 from .errors import AdvError, error_envelope
 from .validate_levels import validate_levels
 from .board_levels import display_decimals
 
+_log = _logging.getLogger(__name__)
+
 
 # ─────────────────────────────────────────────────────────────────────────────
-#  Board-to-signal merge: enforce deterministic ground truth
+#  Brain-primary merge: Brain is ground truth, board is validation
 # ─────────────────────────────────────────────────────────────────────────────
 
 def merge_board(signal, board):
-    """Enforce the deterministic board as ground truth on the LLM signal.
+    """Brain-primary merge. Brain output is ground truth; board is validation.
 
-    Board direction and levels are authoritative; the LLM supplies narrative
-    (assessment, technical reasons, liquidity/psychology risk, conflicts). The
-    merge guarantees no signal contradicts a live indicator.
+    - If Brain and Board AGREE → confidence boost, log agreement
+    - If Brain and Board DISAGREE → Brain wins, log divergence
+    - If Brain is WAIT and Board is TRADE → Brain wins (quality over quantity)
+    - If Brain is TRADE and Board is WAIT → hard override when board has
+      fundamental conflict (confluence.wait=True), e.g. imminent NFP;
+      otherwise Brain wins IF levels survive validation
+    - Board trade_quality is informational only (logged, not forced onto signal)
+    - Structural safety guards remain as hard blockers
     """
     if not board or not isinstance(board, dict):
         return signal
 
-    verdict = board.get("verdict")
-    direction = board.get("direction")
-    entry_zone = board.get("entry_zone")
+    trace = signal.setdefault("_trace", {})
+    brain_verdict = signal.get("verdict")
+    brain_bias = signal.get("bias")
 
-    # Board says TRADE and has structural levels → force all fields.
-    if verdict == "TRADE" and direction and entry_zone:
-        ez = entry_zone
-        signal["verdict"] = "TRADE"
-        signal["bias"] = "long" if direction == "buy" else "short"
-        signal["entry_zone"] = {"low": ez["low"], "high": ez["high"]}
-        signal["stop_loss"] = board["stop_loss"]
-        signal["invalidation"] = board["invalidation"]
-        signal["target_1"] = board["target_1"]
-        signal["target_2"] = board["target_2"]
-        signal["target_3"] = board["target_3"]
-        signal["reward_risk"] = board["reward_risk"]
-        signal["wait_reason"] = None
+    board_verdict = board.get("verdict")
+    board_direction = board.get("direction")
+    board_entry_zone = board.get("entry_zone")
 
-    # Board says TRADE but levels unavailable (e.g. no ATR) → align bias,
-    # let the LLM's levels stand — but only after they survive the validation
-    # layer. The board could not build structural levels, so the LLM levels are
-    # the only levels available; sanitize or drop them rather than letting a
-    # hallucinated price, a crossed stop, or an off-market target reach the
-    # signal. Without an entry zone there is nothing to validate (no-op).
-    elif verdict == "TRADE" and direction:
-        signal["verdict"] = "TRADE"
-        signal["bias"] = "long" if direction == "buy" else "short"
-        signal["wait_reason"] = None
+    # ── Board agreement / disagreement logging ──
+    board_agrees = _check_board_agreement(signal, board)
+    if board_agrees:
+        trace["board_divergence"] = "AGREE"
+        _log.info("Brain-Board AGREE on %s %s", brain_verdict, brain_bias)
+    else:
+        trace["board_divergence"] = "DISAGREE"
+        _log.warning("Brain-Board DISAGREE: Brain=%s %s, Board=%s %s",
+                     brain_verdict, brain_bias, board_verdict, board_direction)
 
-        _ez = signal.get("entry_zone")
+    # ── Brain is WAIT → keep Brain's decision (quality over quantity) ──
+    if brain_verdict == "WAIT":
+        # Board wants TRADE but Brain said WAIT → Brain wins, log it
+        if board_verdict == "TRADE":
+            trace["board_overridden_by"] = "brain_wait"
+            _log.info("Brain WAIT overrides Board TRADE — quality gate")
+        return signal
+
+    # ── Brain is TRADE → validate Brain's levels, use as primary ──
+    if brain_verdict == "TRADE":
+        # Hard override: fundamental conflict (e.g. imminent NFP) forces WAIT
+        confluence = board.get("confluence") or {}
+        if board_verdict == "WAIT" and confluence.get("wait"):
+            signal["verdict"] = "WAIT"
+            signal["bias"] = "neutral"
+            signal["wait_reason"] = board.get("wait_reason", "Fundamental conflict")
+            trace["board_overridden_by"] = "fundamental_conflict"
+            _log.info("Board fundamental conflict overrides Brain TRADE")
+            return signal
+
+        # If Board also says TRADE, optionally boost confidence (informational)
+        if board_verdict == "TRADE" and board_direction:
+            sc = signal.setdefault("setup_confidence", {})
+            _board_quality = board.get("trade_quality", 0)
+            if _board_quality > 0:
+                # Informational: board agrees this is a quality setup
+                trace["board_trade_quality"] = _board_quality
+                _log.info("Board agrees TRADE (quality=%d), Brain confidence=%s",
+                          _board_quality, sc.get("score", "?"))
+
+        # Validate Brain's levels against structural safety
         _lp = board.get("live_price")
+        _ez = signal.get("entry_zone")
         if (_ez and _ez.get("low") is not None and _ez.get("high") is not None
                 and _lp):
-            _side = "buy" if direction == "buy" else "sell"
+            _side = "buy" if brain_bias == "long" else "sell"
             _llm_levels = {
                 "entry_zone": {"low": _ez["low"], "high": _ez["high"]},
-                "entry_kind": "market",
+                "entry_kind": signal.get("entry_kind", "market"),
                 "entry_note": "",
                 "stop_loss": signal.get("stop_loss"),
                 "invalidation": signal.get("invalidation"),
@@ -86,11 +112,9 @@ def merge_board(signal, board):
                 signal["target_2"] = _fixed.get("target_2")
                 signal["target_3"] = _fixed.get("target_3")
                 signal["reward_risk"] = _fixed.get("reward_risk")
+                trace["levels_validated"] = True
             else:
-                # Irrecoverably bad levels (price-scale hallucination, ...) —
-                # the board's structural path already failed, and these are the
-                # only remaining levels. Without actionable levels a TRADE is
-                # not usable, so downgrade to WAIT and say why.
+                # Brain's levels are structurally invalid → downgrade to WAIT
                 signal["verdict"] = "WAIT"
                 signal["bias"] = "neutral"
                 signal["entry_zone"] = None
@@ -99,31 +123,37 @@ def merge_board(signal, board):
                 signal["target_1"] = signal["target_2"] = signal["target_3"] = None
                 signal["reward_risk"] = None
                 signal["wait_reason"] = (
-                    "Levels rejected by validation layer: " +
+                    "Brain levels rejected by validation: " +
                     "; ".join(_issues) if _issues else
-                    "Levels rejected by validation layer.")
+                    "Brain levels rejected by validation layer.")
+                trace["levels_validated"] = False
+                trace["levels_rejection"] = _issues
+                _log.warning("Brain TRADE levels rejected: %s", _issues)
 
-    # Board says WAIT → downgrade any directional LLM call, which would be
-    # fabricated confluence (the code could not build a defensible signal).
-    else:
-        signal["verdict"] = "WAIT"
-        signal["bias"] = "neutral"
-        signal["entry_zone"] = None
-        signal["stop_loss"] = None
-        signal["invalidation"] = None
-        signal["target_1"] = signal["target_2"] = signal["target_3"] = None
-        signal["reward_risk"] = None
-        signal["wait_reason"] = board.get("wait_reason") or (
-            "Deterministic board shows no defensible direction — WAIT.")
+        return signal
 
-    # Trade Quality is always authoritative from the board.
-    sc = signal.setdefault("setup_confidence", {})
-    sc["score"] = board.get("trade_quality", 0)
-    sc["label"] = board.get("quality_label", "N/A")
-    sc["note"] = ("Trade Quality — deterministic setup score computed from live "
-                  "market data. It is NOT a win probability.")
-
+    # ── Brain returned something unexpected → leave as-is (safety catches it) ──
     return signal
+
+
+def _check_board_agreement(signal, board):
+    """Check if Brain's directional bias agrees with the board's direction.
+
+    Returns True if they agree, False if they disagree.
+    Neutral/None directions are treated as agreeing (non-directional).
+    """
+    brain_bias = signal.get("bias")
+    board_direction = board.get("direction")
+
+    if not board_direction or board_direction == "neutral":
+        return True
+    if not brain_bias or brain_bias == "neutral":
+        return True
+
+    # long ↔ buy, short ↔ sell
+    board_long = board_direction == "buy"
+    brain_long = brain_bias == "long"
+    return board_long == brain_long
 
 
 # ─────────────────────────────────────────────────────────────────────────────

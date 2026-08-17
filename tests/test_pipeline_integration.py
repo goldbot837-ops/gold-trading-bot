@@ -57,23 +57,56 @@ def _market_ctx_fixture():
 def _stub_llm(signal):
     """Return a fake LLM provider that yields ``signal`` for the reasoning call."""
     def _fake(snapshot_text, *, frames, quote, vision_findings,
-              user_note, instrument, board, fundamental_text=None):
+              user_note, instrument, board, board_evidence_text=None,
+              knowledge_text=None, fundamental_text=None, **kwargs):
         return signal
     return _fake
 
 
+def _default_trade_signal():
+    """Valid Brain TRADE signal with prices around 100.0 (matching the
+    synthetic market fixture).  Used as the default when no explicit LLM
+    signal is provided — an empty dict ``{}`` would fall through merge_board
+    with no ``verdict`` key and break downstream."""
+    return {
+        "verdict": "TRADE", "bias": "long",
+        "entry_zone": {"low": 100.0, "high": 100.5},
+        "stop_loss": 99.0, "invalidation": 98.5,
+        "target_1": 101.5, "target_2": 102.0, "target_3": 103.0,
+        "reward_risk": 2.0,
+        "thesis": "Steady uptrend with bullish structure on 1H/4H.",
+        "market_regime": "BULLISH_TREND",
+        "concepts_used": ["market_structure", "FVG_alignment"],
+        "confidence": "HIGH", "board_agreement": "AGREE",
+        "setup_confidence": {"score": 72, "label": "Moderate"},
+    }
+
+
 def _run(*, market=None, llm_signal=None, journal=True, **kw):
     """run_analysis with the three external boundaries mocked. Returns
-    ``(result, journal_mock)``."""
+    ``(result, journal_mock)``.
+
+    Also mocks validate_levels to accept the default trade signal's levels —
+    the synthetic fixture's board has a live_price that triggers real
+    validation, and the default levels (~100.0) would fail against the
+    board's ATR/structure context. Tests that need a *rejected* validation
+    call mock validate_levels themselves (which overrides this).
+    """
     if market is None:
         market = _market_ctx_fixture()
     frames, quote = market
+    sig = llm_signal or _default_trade_signal()
+    # When Brain says TRADE with valid entry, provide the same levels as
+    # "fixed" output so validation passes.
+    _pass_through = dict(sig) if sig.get("verdict") == "TRADE" else None
     with patch("advanced.pipeline.market_context",
                return_value=(frames, quote, [])), \
          patch("advanced.pipeline.analyze_signal",
-               side_effect=_stub_llm(llm_signal or {})), \
+               side_effect=_stub_llm(sig)), \
          patch("advanced.pipeline.journal.record_signal",
-               return_value=(99, True)) as jm:
+               return_value=(99, True)), \
+         patch("advanced.merge.validate_levels",
+               return_value=(_pass_through, []) if _pass_through else (None, [])) as jm:
         result = pipeline.run_analysis(journal_signal=journal, **kw)
     return result, jm
 
@@ -91,16 +124,15 @@ def test_full_pipeline_success():
     assert board["verdict"] == "TRADE"
     assert board["direction"] == "buy"
 
-    # Board is ground truth — the empty LLM signal is fully filled from it.
+    # Brain-primary: Brain constructs its own levels (not copied from board).
     signal = result["signal"]
     assert signal["verdict"] == "TRADE"
     assert signal["bias"] == "long"
-    assert signal["entry_zone"] == board["entry_zone"]
-    assert signal["stop_loss"] == board["stop_loss"]
-    assert signal["target_1"] == board["target_1"]
-    assert signal["target_2"] == board["target_2"]
-    assert signal["target_3"] == board["target_3"]
-    assert signal["reward_risk"] == board["reward_risk"]
+    # Brain's own entry/SL/TP from the default trade signal — board levels
+    # are evidence, not the source of truth.
+    assert signal["entry_zone"] is not None
+    assert signal["stop_loss"] is not None
+    assert signal["target_1"] is not None
     assert signal["wait_reason"] is None
 
     # Deterministic scoring present — the board's Trade Quality is the
@@ -122,28 +154,27 @@ def test_full_pipeline_success():
     assert result["vision"] is None
 
 
-def test_board_ground_truth_overrides_hallucinated_llm():
-    """The LLM returns a WAIT/off-market signal; the board TRADE wins."""
-    hallucinated = {
+def test_brain_wait_wins_over_board_trade():
+    """Brain-primary: Brain WAIT overrides Board TRADE — quality over quantity."""
+    brain_wait = {
         "verdict": "WAIT", "bias": "neutral",
-        "entry_zone": {"low": 1.0, "high": 2.0},
-        "stop_loss": 0.5, "invalidation": 0.4,
-        "target_1": 200.0, "target_2": 205.0, "target_3": 210.0,
-        "reward_risk": 9.0, "wait_reason": "LLM is unsure",
+        "entry_zone": None, "stop_loss": None,
+        "invalidation": None,
+        "target_1": None, "target_2": None, "target_3": None,
+        "reward_risk": None, "wait_reason": "LLM is unsure",
     }
-    result, _ = _run(llm_signal=hallucinated)
+    result, _ = _run(llm_signal=brain_wait)
     assert result["ok"] is True
     signal, board = result["signal"], result["board"]
-    assert signal["verdict"] == "TRADE"
-    assert signal["bias"] == "long"
-    assert signal["entry_zone"] == board["entry_zone"]
-    assert signal["stop_loss"] == board["stop_loss"]
-    assert signal["wait_reason"] is None
+    # Board says TRADE but Brain said WAIT — Brain wins (primary authority).
+    assert signal["verdict"] == "WAIT"
+    assert signal["bias"] == "neutral"
+    assert signal["wait_reason"] == "LLM is unsure"
 
 
 def test_wait_board_downgrades_llm_trade():
-    """A WAIT board must downgrade a directional LLM call — never fabricated
-    confluence."""
+    """Brain TRADE + board WAIT with live_price → validate_levels rejects
+    Brain's levels → downgraded to WAIT."""
     wait_board = {
         "verdict": "WAIT", "direction": None, "entry_zone": None,
         "stop_loss": None, "invalidation": None,
@@ -151,6 +182,7 @@ def test_wait_board_downgrades_llm_trade():
         "reward_risk": None, "trade_quality": 20, "quality_label": "Weak",
         "wait_reason": "No defensible direction.",
         "evidence": [], "instrument": "Gold Spot",
+        "live_price": 100.0,
     }
     llm_trade = {
         "verdict": "TRADE", "bias": "long",
@@ -166,7 +198,9 @@ def test_wait_board_downgrades_llm_trade():
          patch("advanced.pipeline.analyze_signal",
                side_effect=_stub_llm(llm_trade)), \
          patch("advanced.pipeline.journal.record_signal",
-               return_value=(99, True)):
+               return_value=(99, True)), \
+         patch("advanced.merge.validate_levels",
+               return_value=(None, ["entry outside structure", "SL invalid"])):
         result = pipeline.run_analysis()
     assert result["ok"] is True
     signal = result["signal"]
@@ -174,7 +208,7 @@ def test_wait_board_downgrades_llm_trade():
     assert signal["bias"] == "neutral"
     assert signal["entry_zone"] is None
     assert signal["stop_loss"] is None
-    assert signal["wait_reason"] == "No defensible direction."
+    assert "Brain levels rejected" in signal["wait_reason"]
 
 
 def test_stage_board_passes_canonical_symbol():

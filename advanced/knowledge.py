@@ -132,3 +132,82 @@ def knowledge_context():
         # generation or turn a market analysis into an infrastructure error.
         pass
     return "\n".join(lines)
+
+
+def brain_knowledge_context():
+    """Knowledge structured for Brain reasoning — concepts it can apply.
+
+    Unlike knowledge_context() which dumps raw data, this organises knowledge
+    as actionable trading concepts with conditions and confirmations so the
+    Brain can reason independently from market evidence.
+    """
+    lines = []
+    lines.append("=== TRADING CONCEPTS ===")
+    lines.append(
+        "1. MARKET STRUCTURE: Buy pullbacks in uptrend, sell rallies in "
+        "downtrend. HTF (4H/1D) sets direction. BOS = break of prior structure; "
+        "MSS = deeper shift (trend change likely). Buy in DISCOUNT (below EQ), "
+        "sell in PREMIUM (above EQ)."
+    )
+    lines.append(
+        "2. FAIR VALUE GAP: 3-candle imbalance. Enter at CE (50% midpoint) for "
+        "best R:R. Full fill = zone weak. Break-away gap is NOT an FVG — wait "
+        "for structure retest, not gap fill."
+    )
+    lines.append(
+        "3. ORDER BLOCK: Institutional footprint. Enter at OB boundary with "
+        "displacement confirmation. FVG + OB + CE = highest-probability "
+        "confluence."
+    )
+    lines.append(
+        "4. LIQUIDITY SWEEP: Price grabs stops then reverses. Wait for FULL "
+        "CANDLE CLOSE confirmation — wicks alone are invalid. Asian sweep: "
+        "check HTF trend before deciding direction."
+    )
+    lines.append(
+        "5. GOLDEN ZONE: 0.62–0.79 retracement of impulsive leg, 0.705 = EQV. "
+        "Enter with displacement/MSS/OB/FVG confirmation, never on the touch "
+        "alone."
+    )
+    lines.append(
+        "6. SESSION MODEL: Asian sweep → NY entry. Trade only AFTER the Asian "
+        "session box finishes. Bullish: price dips below Asian low (liquidity "
+        "grab) then strong bullish candle closes back inside. Bearish: inverse."
+    )
+    lines.append("")
+    lines.append("=== RISK RULES ===")
+    lines.append(
+        "• SL on STRUCTURE (below swing low / FVG low / OB low for long), "
+        "never a random number."
+    )
+    lines.append(
+        "• Minimum R:R 1:2 professional floor; never risk more than reward."
+    )
+    lines.append("• Risk 1–2% of account per trade.")
+    lines.append(
+        "• Consider taker fee (0.1%) + slippage (0.05%) when evaluating R:R."
+    )
+    lines.append(
+        "• TP1 at opposing liquidity / previous structure; trail into extension."
+    )
+    lines.append("")
+    lines.append("=== DECISION RULES ===")
+    for a in KNOWLEDGE["assertions"]:
+        lines.append(f"• {a}")
+    lines.append(
+        "• If confluence/HTF alignment is missing, WAIT — it is a real, honest "
+        "outcome, not an error."
+    )
+
+    # Append learned journal patterns if available
+    try:
+        from .journal import pattern_analysis
+        patterns = pattern_analysis()
+        if patterns:
+            lines.append("")
+            lines.append("=== LEARNED OUTCOME PATTERNS ===")
+            lines.append(patterns)
+    except Exception:
+        pass
+
+    return "\n".join(lines)

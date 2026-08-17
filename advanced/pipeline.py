@@ -27,11 +27,12 @@ from .market import market_context, resolve_instrument, supported_instruments, \
 from .scoring import score_signal
 from .snapshot import build_indicator_snapshot, _compact_for_prompt, \
     merge_chart_context
-from .board import compute_board, board_for_prompt, _neutral_board
+from .board import compute_board, board_for_prompt, board_as_evidence, _neutral_board
 from .board_levels import display_decimals
 from .trade_engine import analyze_signal
 from .gates import evaluate_gates
 from .fundamentals import fundamental_context, context_for_prompt
+from .knowledge import brain_knowledge_context
 from .confluence import fundamental_confluence
 from .intraday import hold_horizon_hours
 from .lifecycle import enrich_signal
@@ -40,6 +41,23 @@ from .board import _quality_label
 from .replay import append_audit_event
 
 log = logging.getLogger("advanced.pipeline")
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  Brain — central reasoning entry point with market memory
+# ─────────────────────────────────────────────────────────────────────────────
+# brain.py lives in the parent directory (trading-bot/), not inside advanced/.
+# Use importlib.util to load it without mutating sys.path.
+try:
+    import importlib.util as _ilu
+    from pathlib import Path as _Path
+    _brain_py = _Path(__file__).resolve().parent.parent / "brain.py"
+    _spec = _ilu.spec_from_file_location("brain", _brain_py)
+    _brain_mod = _ilu.module_from_spec(_spec)
+    _spec.loader.exec_module(_brain_mod)
+    _brain_instance = _brain_mod.BotBrain()
+except Exception as _brain_err:
+    log.warning("Brain init failed, pipeline will use direct analyze_signal: %s", _brain_err)
+    _brain_instance = None
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -519,6 +537,10 @@ def _stage_board(ctx):
         board.setdefault("data_sources", {})["live_cross_check"] = (
             "from %s" % ctx["inst"]["label"])
 
+    # Board as evidence for Brain reasoning (compact text, not authority)
+    if board:
+        ctx["board_evidence_text"] = board_as_evidence(board)
+
     # Chart-vs-market isolation guards.
     guard = (chart_divergence_guard(board, chart_meta, ctx["instrument_label"],
                                     ctx["partial"])
@@ -529,16 +551,33 @@ def _stage_board(ctx):
 
 
 def _stage_llm(ctx):
-    """Groq/Grok TRADE reasoning (vision findings folded in as secondary input)."""
+    """Route through Brain when available (adds market memory + thesis continuity);
+    fallback to direct analyze_signal when Brain is unavailable."""
     try:
-        signal = analyze_signal(
-            ctx["snapshot_text"], frames=ctx["frames"], quote=ctx["quote"],
-            vision_findings=ctx["vision_summary"],
-            user_note=ctx["user_note"],
-            instrument=ctx["instrument_label"],
-            board=ctx["board"],
-            fundamental_text=context_for_prompt(ctx.get("fundamental")),
-        )
+        if _brain_instance is not None:
+            # Brain.reason() enriches context with market memory, delegates to
+            # trade_engine, and records the thesis for cross-analysis continuity.
+            signal = _brain_instance.reason(
+                ctx["snapshot_text"], frames=ctx["frames"], quote=ctx["quote"],
+                vision_findings=ctx["vision_summary"],
+                user_note=ctx["user_note"],
+                instrument=ctx["instrument_label"],
+                board=ctx["board"],
+                board_evidence_text=ctx.get("board_evidence_text"),
+                fundamental_text=context_for_prompt(ctx.get("fundamental")),
+            )
+        else:
+            # Fallback: direct trade_engine call (existing behavior)
+            signal = analyze_signal(
+                ctx["snapshot_text"], frames=ctx["frames"], quote=ctx["quote"],
+                vision_findings=ctx["vision_summary"],
+                user_note=ctx["user_note"],
+                instrument=ctx["instrument_label"],
+                board=ctx["board"],
+                board_evidence_text=ctx.get("board_evidence_text"),
+                knowledge_text=brain_knowledge_context(),
+                fundamental_text=context_for_prompt(ctx.get("fundamental")),
+            )
         ctx["signal"] = signal
     except AdvError as e:
         return error_envelope(e, partial={**ctx["partial"], "stage": "trade_engine"})

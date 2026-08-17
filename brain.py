@@ -1,7 +1,18 @@
-import os, json
+import os, json, logging
 import numpy as np
 from datetime import datetime
 from database import save_memory, load_memory, save_trade, get_all_trades, save_episode, get_episodes
+
+log = logging.getLogger("brain")
+
+BRAIN_MEMORY_KEY = "brain_market_memory"
+BRAIN_MEMORY_DEFAULT = {
+    "recent_theses": [],      # Last 10: {direction, regime, timestamp, confidence}
+    "regime_history": [],     # Last 20: {regime, timestamp}
+    "trade_outcomes": [],     # Last 20: {pnl, direction, regime, timestamp}
+    "active_thesis": None,    # Current: {direction, since, invalidation}
+    "confluence_threshold": 3, # Min concepts for TRADE (increases on losing streaks)
+}
 
 DEFAULT_PARAMS = {
     "stop_loss_pct":    0.020,
@@ -115,3 +126,151 @@ class BotBrain:
             "episodes":        get_episodes(),
             "last_lessons":    self.params.get("total_lessons", [])[-3:],
         }
+
+    # ------------------------------------------------------------------
+    # Brain reasoning: central entry point with market memory
+    # ------------------------------------------------------------------
+
+    def reason(self, snapshot_text, *, frames=None, quote=None, live_price=None,
+               vision_findings=None, user_note="", instrument="XAU/USD",
+               board=None, board_evidence_text=None, fundamental_text=None):
+        """Central reasoning entry point. Enriches context with market memory,
+        delegates to trade_engine, records thesis."""
+        try:
+            from advanced.knowledge import brain_knowledge_context
+            brain_context = self._build_reasoning_context()
+            from advanced.trade_engine import analyze_signal
+            signal = analyze_signal(
+                snapshot_text, frames=frames, quote=quote, live_price=live_price,
+                vision_findings=vision_findings, user_note=user_note,
+                instrument=instrument, board=board,
+                board_evidence_text=board_evidence_text,
+                knowledge_text=brain_knowledge_context(),
+                fundamental_text=fundamental_text,
+                brain_context=brain_context,
+            )
+            self._record_thesis(signal)
+            return signal
+        except Exception as e:
+            log.error("[Brain] reason() failed, falling back: %s", e)
+            from advanced.trade_engine import analyze_signal
+            from advanced.knowledge import brain_knowledge_context
+            return analyze_signal(
+                snapshot_text, frames=frames, quote=quote, live_price=live_price,
+                vision_findings=vision_findings, user_note=user_note,
+                instrument=instrument, board=board,
+                board_evidence_text=board_evidence_text,
+                knowledge_text=brain_knowledge_context(),
+                fundamental_text=fundamental_text,
+            )
+
+    def _build_reasoning_context(self):
+        """Build context string from Brain's market memory for the LLM prompt."""
+        mem = self._get_market_memory()
+        lines = []
+        # Recent theses (last 5)
+        theses = mem.get("recent_theses", [])[-5:]
+        if theses:
+            lines.append("Recent theses (newest first):")
+            for t in reversed(theses):
+                lines.append(f"  - {t.get('direction','?')} in {t.get('regime','?')} "
+                             f"(confidence {t.get('confidence','?')})")
+        # Current regime trend
+        regimes = mem.get("regime_history", [])[-5:]
+        if regimes:
+            recent_regimes = [r.get("regime", "?") for r in regimes]
+            lines.append(f"Recent regimes: {' → '.join(recent_regimes)}")
+        # Trade outcome streak
+        outcomes = mem.get("trade_outcomes", [])[-5:]
+        if outcomes:
+            wins = sum(1 for o in outcomes if o.get("pnl", 0) > 0)
+            losses = len(outcomes) - wins
+            last_dir = outcomes[-1].get("direction", "?") if outcomes else "?"
+            streak = f"{wins}W/{losses}L in last {len(outcomes)}"
+            if losses >= 3:
+                lines.append(f"⚠ Losing streak: {streak} — increase selectivity")
+            elif wins >= 3:
+                lines.append(f"✓ Winning streak: {streak}")
+            else:
+                lines.append(f"Recent record: {streak}")
+            # Track direction losses
+            dir_losses = sum(1 for o in outcomes[-3:]
+                            if o.get("pnl", 0) <= 0 and o.get("direction") == last_dir)
+            if dir_losses >= 2:
+                lines.append(f"⚠ {last_dir} trades losing recently — be cautious with {last_dir} setups")
+        # Active thesis
+        active = mem.get("active_thesis")
+        if active:
+            lines.append(f"Active thesis: {active.get('direction','?')} since "
+                         f"{active.get('since','?')} "
+                         f"(invalidation: {active.get('invalidation','?')})")
+        # Confluence threshold
+        threshold = mem.get("confluence_threshold", 3)
+        if threshold > 3:
+            lines.append(f"⚠ Raised confluence threshold: {threshold}+ concepts required (due to recent losses)")
+        if not lines:
+            return ""
+        return "\n".join(lines)
+
+    def _record_thesis(self, signal):
+        """Track the Brain's thesis across analyses."""
+        mem = self._get_market_memory()
+        verdict = signal.get("verdict", "WAIT")
+        direction = signal.get("direction", "NEUTRAL")
+        confidence = signal.get("setup_confidence", {})
+        if isinstance(confidence, dict):
+            conf = confidence.get("score", 0)
+        else:
+            conf = confidence or 0
+        regime = signal.get("market_regime", "UNKNOWN")
+        entry = {
+            "direction": direction,
+            "regime": regime,
+            "timestamp": datetime.now().isoformat(),
+            "confidence": conf,
+            "verdict": verdict,
+        }
+        theses = mem.get("recent_theses", [])
+        theses.append(entry)
+        mem["recent_theses"] = theses[-10:]
+        regimes = mem.get("regime_history", [])
+        regimes.append({"regime": regime, "timestamp": datetime.now().isoformat()})
+        mem["regime_history"] = regimes[-20:]
+        # Update active thesis
+        if verdict == "TRADE" and direction in ("LONG", "SHORT"):
+            mem["active_thesis"] = {
+                "direction": direction,
+                "since": datetime.now().isoformat(),
+                "invalidation": "stop_loss or regime flip",
+            }
+        self._save_market_memory(mem)
+
+    def record_trade_outcome(self, pnl, direction="UNKNOWN", regime="UNKNOWN"):
+        """Record a completed trade's outcome into market memory."""
+        mem = self._get_market_memory()
+        outcomes = mem.get("trade_outcomes", [])
+        outcomes.append({
+            "pnl": pnl,
+            "direction": direction,
+            "regime": regime,
+            "timestamp": datetime.now().isoformat(),
+        })
+        mem["trade_outcomes"] = outcomes[-20:]
+        # Adjust confluence threshold based on streak
+        recent = outcomes[-5:]
+        recent_losses = sum(1 for o in recent if o.get("pnl", 0) <= 0)
+        if recent_losses >= 3:
+            mem["confluence_threshold"] = min(6, 3 + (recent_losses - 2))
+        elif recent_losses < 2:
+            mem["confluence_threshold"] = max(3, mem.get("confluence_threshold", 3) - 1)
+        self._save_market_memory(mem)
+
+    def _get_market_memory(self):
+        saved = load_memory(BRAIN_MEMORY_KEY, BRAIN_MEMORY_DEFAULT.copy())
+        for k, v in BRAIN_MEMORY_DEFAULT.items():
+            if k not in saved:
+                saved[k] = v
+        return saved
+
+    def _save_market_memory(self, mem):
+        save_memory(BRAIN_MEMORY_KEY, mem)

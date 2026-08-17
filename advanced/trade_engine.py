@@ -1,17 +1,17 @@
 """
 TRADE analysis engine for the advanced package.
 
-This is the "reasoning over everything" stage of the Advanced Analyzing
-pipeline. It reads a deterministic indicator snapshot (computed in
-snapshot.py), the PDF-derived knowledge context (knowledge.py), and optional
-Gemini chart-analysis findings (vision.py), then asks an LLM for ONE
-structured, professional XAU/USD signal in the exact format the spec mandates:
+This is the "independent reasoning" stage of the Advanced Analyzing pipeline.
+It reads a deterministic indicator snapshot (computed in snapshot.py), the
+evidence vote (18 independent sources), the board as ONE evidence input,
+the PDF-derived knowledge context (knowledge.py), and optional Gemini
+chart-analysis findings (vision.py), then asks an LLM to reason independently
+and produce ONE structured, professional XAU/USD signal.
 
-  bias, market condition, entry zone, invalidation, SL, TP1-3, R:R,
-  technical/fundamental reasons, offering analysis, liquidity risk,
-  psychology risk, invalidation conditions, assessment, and a scoring field
-  LABELED "Setup Confidence" (never "probability"), with strategy conflicts
-  surfaced, WAIT as a legitimate outcome, and never-silent errors.
+The LLM (Brain) constructs its own thesis from market evidence.  The
+deterministic board is ONE input — not authority.  Deterministic safety
+layers (institutional reasoning, R:R validation, chart/level guards) validate
+the Brain's output rather than predetermining it.
 
 LLM provider chain (see providers.py): Grok/xAI → Gemini → OpenRouter → Groq,
 rotating on rate-limit/transient failures. Keys are read from Railway env at
@@ -38,7 +38,7 @@ _MAX_OUTPUT_TOKENS = 4000  # explicit ceiling so tool-call JSON can't truncate
 
 # Numeric signal fields that get lenient coercion before validation.
 NUMERIC_FIELDS = ("entry_low", "entry_high", "stop_loss", "invalidation",
-                  "target_1", "target_2", "target_3", "confidence")
+                  "target_1", "target_2", "target_3")
 
 
 def _coerce_float(value):
@@ -106,6 +106,29 @@ _SIGNAL_TOOL = {
                 "bias": {"type": "string", "enum": ["long", "short", "neutral"]},
                 "market_condition": {"type": "string",
                                      "description": "Trend/ranging/choppy, which TF drives it."},
+                "thesis": {"type": "string",
+                           "description": ("Your independent market thesis — 1-2 sentences "
+                                           "on what price is doing and why a trade exists or "
+                                           "does not exist. This is YOUR reasoning, not the "
+                                           "board's restatement.")},
+                "market_regime": {"type": "string",
+                                  "description": ("Your regime assessment: e.g. 'BULLISH_TREND', "
+                                                  "'BEARISH_TREND', 'RANGING', 'DISTRIBUTION', "
+                                                  "'ACCUMULATION' — derived from the evidence.")},
+                "concepts_used": {"type": "array", "items": {"type": "string"},
+                                  "description": ("Which trading concepts you applied: e.g. "
+                                                  "'FVG_alignment', 'order_block_tap', "
+                                                  "'liquidity_sweep', 'market_structure', "
+                                                  "'session_model', 'SMT_divergence'.")},
+                "confidence": {"type": "string", "enum": ["HIGH", "MEDIUM", "LOW"],
+                               "description": ("Your conviction level. HIGH = multiple confluences "
+                                               "aligned. MEDIUM = partial alignment. LOW = weak "
+                                               "evidence or conflicting signals.")},
+                "board_agreement": {"type": "string", "enum": ["AGREE", "PARTIAL", "DISAGREE"],
+                                    "description": ("Whether your thesis agrees with the "
+                                                    "deterministic board input. AGREE = fully "
+                                                    "aligned. PARTIAL = same direction but "
+                                                    "different levels. DISAGREE = opposite view.")},
                 "entry_zone": {"type": "object",
                                "properties": {"low": {"type": "number"},
                                               "high": {"type": "number"}}},
@@ -137,7 +160,8 @@ _SIGNAL_TOOL = {
                 "wait_reason": {"type": "string",
                                 "description": "Required when verdict=WAIT — the honest reason."},
             },
-            "required": ["verdict", "bias", "market_condition", "technical_reasons",
+            "required": ["verdict", "bias", "market_condition",
+                         "technical_reasons",
                          "fundamental_reasons", "offering_analysis", "liquidity_risk",
                          "psychology_risk", "invalidation_conditions", "assessment",
                          "setup_confidence", "strategy_conflicts"],
@@ -146,13 +170,7 @@ _SIGNAL_TOOL = {
 }
 
 
-def _system_prompt(instrument="XAU/USD", board_text=None, fundamental_text=None):
-    board_section = ""
-    if board_text:
-        board_section = f"""
-## Deterministic Signal Board (code-enforced GROUND TRUTH)
-{board_text}
-"""
+def _system_prompt(instrument="XAU/USD", fundamental_text=None, brain_context=None):
     fundamental_section = ""
     if fundamental_text:
         fundamental_section = f"""
@@ -182,44 +200,97 @@ Profile Description: {profile.get("description")}
     except Exception:
         pass
 
-    return f"""You are a professional {instrument} analyst feeding a human-facing
-"Advanced Analyzing" dashboard in a trading bot. You produce ONE honest signal.
-{board_section}
+    return f"""You are an experienced institutional {instrument} trader feeding a
+human-facing "Advanced Analyzing" dashboard. You reason independently from market
+evidence and produce ONE honest, structured signal.
+
 {fundamental_section}
 {profile_section}
-Knowledge base you reason over (from the project's trading PDFs):
-{knowledge_context()}
 
-Rules — code-enforced, cannot be overridden by prose:
-1. The deterministic SIGNAL BOARD above is GROUND TRUTH: every direction,
-   quality level, and structural price level is computed by code from live
-   market data. You must follow it exactly.
-2. If the board is BUY/SELL, your verdict MUST be TRADE with bias = long
-   (buy) or short (sell). Mirror the board's entry, SL, invalidation and
-   targets. Only when the board is NEUTRAL/WAIT may verdict be WAIT.
-3. verdict must be TRADE or WAIT. WAIT is a legitimate, honest outcome when
-   the deterministic board has no defensible direction, R:R is below the
-   floor, or the setup is genuinely invalid — NOT an error. Say exactly why.
-4. setup_confidence.score is a SETUP-QUALITY score (0-100) — it measures how
-   clean the setup is. It is NOT a probability of winning. Say so in note.
-5. entry_zone is a small range; stop_loss on structure (below swing low / FVG /
-   OB low for a long). R:R at least 1:1.3, pro floor 1:2. Net taker fee (0.1%)
-   + slippage (0.05%) against thin R:R before recommending.
-6. liquidity_risk names the resting buy/sell stops (sweep risk); psychology_risk
-   names the behavioral trap. Both must be specific to THIS setup, not generic.
-7. strategy_conflicts lists anything else in the snapshot that argues the other
-   way and how you handled it (e.g. "1H FVG opposite the 4H bias — reduced
-   confidence rather than flipped").
-8. Numbers must be exact {instrument} prices. Use the tool to emit the signal."""
+## Your Task
+Analyze the market evidence below and form your own trading thesis. You have:
+1. INDICATOR SNAPSHOT — deterministic technical data (structure, EMAs, RSI,
+   ATR, FVGs, order blocks, liquidity, key levels)
+2. EVIDENCE VOTE — 18 independent evidence sources with weights and directions
+3. BOARD ASSESSMENT — one deterministic perspective (treat as INPUT, not
+   authority — it may be right or wrong)
+4. TRADING KNOWLEDGE — concepts and risk rules to reason from
+
+## Reasoning Process
+Step 1: Identify market regime (trending/ranging, direction, which TF drives)
+Step 2: Evaluate which trading concepts are relevant (FVG, order block,
+   liquidity sweep, session model, SMT divergence, etc.)
+Step 3: Check if multiple concepts align (confluence) — strong setups need
+   3+ concepts pointing the same direction
+Step 4: Form your thesis (bullish/bearish/neutral) with conviction level
+Step 5: If tradeable, construct Entry, SL, and TP from actual market structure
+
+## Rules — code-enforced
+- The board is ONE INPUT. It may be right or wrong. You decide.
+- Entry must be at a real structural level (FVG CE, OB boundary, key level)
+- SL must be the TRUE invalidation point (below swing low for long, above
+  swing high for short)
+- If structural SL makes R:R unattractive (< 1.3 after fees), choose WAIT
+- TP levels must be at real structural targets (opposing liquidity, key levels,
+  HTF structure). Do NOT invent TP levels to improve R:R.
+- verdict must be TRADE or WAIT. WAIT is legitimate when setup is weak or
+  conflicting. Say exactly why.
+- setup_confidence.score is SETUP-QUALITY (0-100), NOT a win probability.
+- liquidity_risk names the resting stops and sweep risk specific to THIS setup
+- psychology_risk names the behavioral trap this setup tempts
+- strategy_conflicts lists counter-evidence and how you handled it
+- board_agreement: state whether your thesis agrees, partially agrees, or
+  disagrees with the board — be honest
+- Numbers must be exact {instrument} prices. Use the tool to emit the signal."""
+
+    if brain_context:
+        prompt += f"""
+
+## BRAIN MEMORY (persistent cross-analysis context)
+{brain_context}
+
+Use this memory for thesis continuity:
+- If your current read agrees with a recent thesis, note the reinforcement
+- If your current read flips a recent thesis, explain why (regime change, new evidence)
+- If you are on a losing streak, be MORE selective (higher confluence required)
+- This memory is advisory — you still reason independently from current evidence"""
+
+    return prompt
 
 
-def _build_user_content(snapshot_text, vision_findings, user_note):
-    parts = [f"## Indicator snapshot (deterministic ground truth)\n{snapshot_text}"]
+def _build_user_content(snapshot_text, vision_findings, user_note,
+                         evidence_text=None, board_evidence_text=None,
+                         knowledge_text=None):
+    """Assemble the user-visible prompt from structured evidence sections.
+
+    Brain reasons from these sections — it is NOT told to mirror any of them.
+    """
+    parts = []
+
+    # 1) Indicator snapshot — deterministic technical data
+    if snapshot_text:
+        parts.append(f"=== INDICATOR SNAPSHOT ===\n{snapshot_text}")
+
+    # 2) Evidence vote — 18 independent sources with weights and directions
+    if evidence_text:
+        parts.append(f"=== EVIDENCE VOTE (18 sources) ===\n{evidence_text}")
+
+    # 3) Board assessment — one deterministic perspective (INPUT, not authority)
+    if board_evidence_text:
+        parts.append(f"=== BOARD ASSESSMENT ===\n{board_evidence_text}")
+
+    # 4) Trading knowledge — concepts and risk rules to reason from
+    if knowledge_text:
+        parts.append(f"=== TRADING KNOWLEDGE ===\n{knowledge_text}")
+
+    # 5) Chart vision — Gemini chart pattern analysis (optional)
     if vision_findings:
-        parts.append("## Chart vision findings (Gemini, optional secondary input)\n"
-                     f"{vision_findings}")
+        parts.append(f"=== CHART VISION (optional secondary) ===\n{vision_findings}")
+
+    # 6) Analyst note — human override / instruction
     if user_note:
-        parts.append(f"## Analyst note\n{user_note}")
+        parts.append(f"=== ANALYST NOTE ===\n{user_note}")
+
     parts.append("Produce the signal now via the tool. Keep output within the "
                  f"{_MAX_OUTPUT_TOKENS}-token response budget; do not add prose "
                  "outside the tool call.")
@@ -292,9 +363,25 @@ def _extract_signal(data):
 
 def _validate_signal(sig):
     """Structural validation of the signal. Never silent: every problem is a
-    TradeEngineError with specifics, except a fully-reasoned WAIT."""
+    TradeEngineError with specifics, except a fully-reasoned WAIT.
+
+    Brain reasons independently — board disagreement is NOT an error. New fields
+    (thesis, market_regime, concepts_used, confidence, board_agreement) are
+    validated for structure but NOT for agreement with the board.
+    """
     if not isinstance(sig, dict):
         raise TradeEngineError("Signal is not an object.", details={"raw": str(sig)[:300]})
+    # Backward-compatible defaults for optional Brain fields — safe when the
+    # LLM omits them (older models, smaller parameter budgets, etc.).
+    _BRAIN_FIELD_DEFAULTS = {
+        "thesis": "",
+        "market_regime": "UNKNOWN",
+        "concepts_used": [],
+        "confidence": "LOW",
+        "board_agreement": "PARTIAL",
+    }
+    for _field, _default in _BRAIN_FIELD_DEFAULTS.items():
+        sig.setdefault(_field, _default)
     verdict = sig.get("verdict")
     if verdict not in ("TRADE", "WAIT"):
         raise TradeEngineError(f"Bad verdict {verdict!r} — must be TRADE or WAIT.",
@@ -333,8 +420,13 @@ def _validate_signal(sig):
 
 def analyze_signal(snapshot_text=None, *, frames=None, quote=None, live_price=None,
                    vision_findings=None, user_note="", instrument="XAU/USD",
-                   board=None, fundamental_text=None):
+                   board=None, fundamental_text=None,
+                   evidence_text=None, board_evidence_text=None,
+                   knowledge_text=None, brain_context=None):
     """Run the full TRADE analysis and return a validated signal dict.
+
+    Brain reasons independently from market evidence — the board is ONE input,
+    not the authority.
 
     Parameters (at least one of snapshot_text / frames must be provided):
       snapshot_text : str        pre-rendered snapshot (internal fast path)
@@ -343,11 +435,18 @@ def analyze_signal(snapshot_text=None, *, frames=None, quote=None, live_price=No
       vision_findings : str      optional chart-analysis text
       user_note : str            optional analyst note
       instrument : str           canonical instrument key, e.g. "XAU/USD"
-      board : dict | None        deterministic signal board (ground truth)
+      board : dict | None        deterministic signal board — kept for backward
+                                 compat; used only when board_evidence_text is None
       fundamental_text : str | None  real calendar/news context block (from
                                  fundamentals.context_for_prompt); when None or
                                  empty the LLM sees no fundamental data and is
                                  told not to invent any
+      evidence_text : str | None  formatted evidence from _evidence() output
+                                 (18 sources with weights and directions)
+      board_evidence_text : str | None  board formatted as compact evidence via
+                                 board_as_evidence() — replaces board= when given
+      knowledge_text : str | None  structured trading concepts for the Brain
+                                 to reason from (from knowledge.py)
 
     Raises ConfigError if no LLM provider key is configured, ProviderError /
     RateLimitError on upstream failure, TradeEngineError on unparseable or
@@ -362,14 +461,29 @@ def analyze_signal(snapshot_text=None, *, frames=None, quote=None, live_price=No
         snap = build_indicator_snapshot(frames, quote, live_price=live_price)
         snapshot_text = _compact_for_prompt(snap)
 
-    board_text = None
-    if board and isinstance(board, dict):
-        from .board import board_for_prompt
-        board_text = board_for_prompt(board)
+    # Board as evidence — compact format, not authority
+    if not board_evidence_text and board and isinstance(board, dict):
+        from .board import board_as_evidence
+        board_evidence_text = board_as_evidence(board)
 
-    user_content = _build_user_content(snapshot_text, vision_findings, user_note)
-    system = _system_prompt(instrument=instrument, board_text=board_text,
-                            fundamental_text=fundamental_text)
+    # Knowledge context — structured trading concepts for Brain reasoning
+    if not knowledge_text:
+        try:
+            from .knowledge import brain_knowledge_context
+            knowledge_text = brain_knowledge_context()
+        except Exception:
+            from .knowledge import knowledge_context
+            knowledge_text = knowledge_context()
+
+    user_content = _build_user_content(
+        snapshot_text, vision_findings, user_note,
+        evidence_text=evidence_text,
+        board_evidence_text=board_evidence_text,
+        knowledge_text=knowledge_text,
+    )
+    system = _system_prompt(instrument=instrument,
+                            fundamental_text=fundamental_text,
+                            brain_context=brain_context)
     total_chars = len(system) + len(user_content) + 5500  # tool-def overhead
     # Surface the token budget in-prompt so the model never drifts past the
     # provider's output ceiling and truncates the signal tool call.
@@ -380,8 +494,12 @@ def analyze_signal(snapshot_text=None, *, frames=None, quote=None, live_price=No
     if total_chars > _MAX_INPUT_CHARS:
         # Trim vision findings first, then the analyst note (JSON-safe whole-field drops).
         if vision_findings and len(vision_findings) > 600:
-            user_content = _build_user_content(snapshot_text,
-                                               vision_findings[:600] + "…", user_note)
+            user_content = _build_user_content(
+                snapshot_text, vision_findings[:600] + "…", user_note,
+                evidence_text=evidence_text,
+                board_evidence_text=board_evidence_text,
+                knowledge_text=knowledge_text,
+            )
         total_chars = len(system) + len(user_content) + 5500
     log.info("TRADE request: system=%d user=%d chars", len(system), len(user_content))
 

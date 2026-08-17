@@ -543,3 +543,84 @@ def board_for_prompt(board):
         lines.append(f"multi-timeframe structure state: {board['multi_timeframe_state']}")
     lines.append(f"why: {board['why_signal']}")
     return "\n".join(lines)
+
+
+def board_as_evidence(board):
+    """Format board as compact evidence for Brain reasoning.
+
+    Unlike board_for_prompt(), this does NOT instruct the LLM to mirror
+    the board.  It presents the board as ONE input among many — the Brain
+    decides independently whether to trade, wait, or no-trade.
+
+    Returns a ~400-600 char string suitable for injection into the Brain
+    prompt under a ``BOARD ASSESSMENT`` heading.
+    """
+    if not board or not isinstance(board, dict):
+        return "BOARD ASSESSMENT: unavailable"
+
+    instrument = board.get("instrument", "XAU/USD")
+    direction = board.get("direction_state", board.get("side", "WAIT"))
+    quality = board.get("trade_quality", board.get("trade_quality", 0))
+    quality_label = board.get("quality_label", "?")
+    live_price = board.get("live_price", "?")
+    session = board.get("current_session", "?")
+    timeframe = board.get("timeframe", "?")
+
+    lines = [
+        f"DETERMINISTIC BOARD ({instrument} — one evidence source, NOT authority):",
+        f"Direction: {direction} | Quality: {quality}/100 ({quality_label})",
+        f"Price: {live_price} | Session: {session} | TF: {timeframe}",
+    ]
+
+    # Evidence summary (up to 5 items)
+    evidence = board.get("evidence") or []
+    if evidence:
+        ev_strings = []
+        for ev in evidence[:5]:
+            if isinstance(ev, dict):
+                name = ev.get("name", ev.get("factor", "?"))
+                weight = ev.get("weight", ev.get("points", 0))
+                ev_strings.append(f"{name} ({weight:+.0f})" if weight else str(name))
+            else:
+                ev_strings.append(str(ev))
+        lines.append("Evidence: " + ", ".join(ev_strings))
+
+    # Trade geometry
+    if board.get("entry_zone"):
+        ez = board["entry_zone"]
+        lines.append(f"Board entry: {ez['low']}-{ez['high']} ({board.get('entry_kind', '?')})")
+    if board.get("stop_loss"):
+        lines.append(f"Board SL: {board['stop_loss']}")
+    if board.get("invalidation"):
+        lines.append(f"Board invalidation: {board['invalidation']}")
+    for i, key in enumerate(("target_1", "target_2", "target_3"), 1):
+        if board.get(key):
+            lines.append(f"Board TP{i}: {board[key]}")
+    if board.get("reward_risk"):
+        lines.append(f"Board R:R: {board['reward_risk']}")
+
+    # Directional confidence + agreement
+    dc = board.get("directional_confidence", "NONE")
+    lines.append(f"Directional confidence: {dc}")
+
+    # Confluence summary
+    confluence = board.get("confluence")
+    if isinstance(confluence, dict):
+        cf_flags = list(confluence.get("flags") or [])
+        if confluence.get("wait"):
+            cf_flags.append("WAIT")
+        if cf_flags:
+            lines.append("Confluence flags: " + ", ".join(cf_flags))
+
+    # Strategy conflicts
+    if board.get("conflicting_strategies"):
+        lines.append("Conflicts: " + ", ".join(board["conflicting_strategies"]))
+
+    # WHY
+    lines.append(f"Board reasoning: {board.get('why_signal', 'N/A')}")
+
+    # Independence reminder
+    lines.append("")
+    lines.append("This is ONE perspective. Reason independently and construct your own thesis.")
+
+    return "\n".join(lines)

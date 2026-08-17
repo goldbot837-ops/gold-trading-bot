@@ -154,6 +154,11 @@ def _trade_arguments():
     return {
         "verdict": "TRADE", "bias": "long",
         "market_condition": "Trending, 1H drives it",
+        "thesis": "Bullish FVG + OB confluence at discount with HTF uptrend.",
+        "market_regime": "BULLISH_TREND",
+        "concepts_used": ["FVG_alignment", "order_block_tap", "market_structure"],
+        "confidence": "HIGH",
+        "board_agreement": "AGREE",
         "entry_zone": {"low": 2400.0, "high": 2402.0},
         "invalidation": 2395.0, "stop_loss": 2398.0,
         "target_1": 2410.0, "target_2": 2415.0, "target_3": 2420.0,
@@ -191,11 +196,13 @@ def _llm_data(arguments=None):
 def _board():
     return {
         "instrument": "XAU/USD",
+        "verdict": "TRADE",
+        "direction": "buy",
         "direction_state": "BUY",
         "trade_quality": 70,
         "live_price": 2400.0,
         "current_session": "asia",
-        "timeframe": "1h",
+        "chart_timeframe": "1h",
         "entry_zone": {"low": 2400.0, "high": 2402.0},
         "stop_loss": 2398.0, "invalidation": 2395.0,
         "target_1": 2410.0, "target_2": 2415.0, "target_3": 2420.0,
@@ -229,11 +236,12 @@ def test_analyze_signal_trade_end_to_end(monkeypatch):
     assert result["_meta"]["provider"] == "openrouter"
     assert result["_meta"]["model"] == "x-ai/grok-4.5"
 
-    # The token-budget line and the deterministic board both reach the prompt.
+    # The token-budget line and the board-as-evidence both reach the prompt.
     assert "Token budget:" in captured["system"]
     assert str(te._MAX_OUTPUT_TOKENS) in captured["system"]
-    assert "DETERMINISTIC SIGNAL BOARD" in captured["system"]
-    assert "Indicator snapshot" in captured["user"]
+    # Brain-primary: board is evidence, not ground truth
+    assert "reason independently" in captured["system"]
+    assert "=== INDICATOR SNAPSHOT ===" in captured["user"]
 
 
 def test_analyze_signal_normalizes_loose_numbers(monkeypatch):
@@ -285,3 +293,107 @@ def test_analyze_signal_missing_tool_call(monkeypatch):
     monkeypatch.setattr(te, "_call_llm", lambda *a, **k: (data, "p", "m"))
     with pytest.raises(TradeEngineError, match="produce_signal"):
         te.analyze_signal(snapshot_text="snapshot", board=_board())
+
+
+# ── Brain-primary: independent reasoning tests ────────────────────────────────
+
+def test_analyze_signal_brain_can_wait_when_board_trades(monkeypatch):
+    """Brain outputs WAIT while the board says TRADE — Brain wins."""
+    args = _trade_arguments()
+    args.update({
+        "verdict": "WAIT", "bias": "neutral",
+        "entry_zone": None, "stop_loss": None,
+        "target_1": None, "target_2": None, "target_3": None,
+        "invalidation": None,
+        "wait_reason": "No structural confluence despite board signal.",
+        "thesis": "Board sees buy setup but RSI divergence and lack of HTF "
+                   "alignment make this a trap. Staying out.",
+        "market_regime": "RANGING",
+        "concepts_used": ["market_structure", "liquidity_sweep"],
+        "confidence": "LOW",
+        "board_agreement": "DISAGREE",
+    })
+    monkeypatch.setattr(te, "_call_llm",
+                        lambda s, u, **k: (_llm_data(args), "openrouter", "m"))
+
+    result = te.analyze_signal(
+        snapshot_text="snapshot", board=_board(),
+        board_evidence_text="DETERMINISTIC BOARD: Direction BUY, Quality 70",
+    )
+    assert result["verdict"] == "WAIT"
+    assert result["bias"] == "neutral"
+    assert result["thesis"].startswith("Board sees")
+    assert result["board_agreement"] == "DISAGREE"
+
+
+def test_analyze_signal_independent_thesis_fields(monkeypatch):
+    """New Brain fields (thesis, market_regime, concepts_used, confidence)
+    are accepted through validation and appear in the signal."""
+    args = _trade_arguments()
+    args["thesis"] = "FVG + OB confluence at CE with HTF uptrend confirmed."
+    args["market_regime"] = "BULLISH_TREND"
+    args["concepts_used"] = ["FVG_alignment", "order_block_tap"]
+    args["confidence"] = "HIGH"
+    args["board_agreement"] = "AGREE"
+
+    monkeypatch.setattr(te, "_call_llm",
+                        lambda s, u, **k: (_llm_data(args), "openrouter", "m"))
+
+    result = te.analyze_signal(
+        snapshot_text="snapshot", board=_board(),
+        board_evidence_text="DETERMINISTIC BOARD: Direction BUY, Quality 70",
+        knowledge_text="=== TRADING CONCEPTS ===\n1. MARKET STRUCTURE: ...",
+    )
+    assert result["thesis"] == args["thesis"]
+    assert result["market_regime"] == "BULLISH_TREND"
+    assert result["concepts_used"] == ["FVG_alignment", "order_block_tap"]
+    assert result["confidence"] == "HIGH"
+    assert result["board_agreement"] == "AGREE"
+
+
+def test_analyze_signal_board_evidence_reaches_prompt(monkeypatch):
+    """board_evidence_text and knowledge_text are passed through to the LLM
+    user content."""
+    captured = {}
+
+    def fake_call(system, user_content, **kwargs):
+        captured["user"] = user_content
+        return (_llm_data(), "openrouter", "m")
+
+    monkeypatch.setattr(te, "_call_llm", fake_call)
+
+    te.analyze_signal(
+        snapshot_text="snapshot",
+        board=_board(),
+        board_evidence_text="DETERMINISTIC BOARD: Direction BUY, Quality 70",
+        knowledge_text="=== TRADING CONCEPTS ===\n1. MARKET STRUCTURE: Buy pullbacks",
+    )
+    assert "BOARD ASSESSMENT" in captured["user"]
+    assert "DETERMINISTIC BOARD" in captured["user"]
+    assert "TRADING KNOWLEDGE" in captured["user"]
+    assert "MARKET STRUCTURE" in captured["user"]
+
+
+def test_analyze_signal_board_direction_buy_lowercase(monkeypatch):
+    """Board uses lowercase 'buy' direction — passes through validation."""
+    board = _board()
+    board["direction"] = "buy"  # lowercase, as merge.py reads
+
+    monkeypatch.setattr(te, "_call_llm",
+                        lambda s, u, **k: (_llm_data(), "openrouter", "m"))
+
+    result = te.analyze_signal(
+        snapshot_text="snapshot", board=board,
+        board_evidence_text="Direction: buy",
+    )
+    assert result["verdict"] == "TRADE"
+
+
+def test_analyze_signal_no_board_still_works(monkeypatch):
+    """analyze_signal works when no board is provided (Brain-only reasoning)."""
+    monkeypatch.setattr(te, "_call_llm",
+                        lambda s, u, **k: (_llm_data(), "openrouter", "m"))
+
+    result = te.analyze_signal(snapshot_text="snapshot")
+    assert result["verdict"] == "TRADE"
+    assert result["thesis"] == "Bullish FVG + OB confluence at discount with HTF uptrend."
