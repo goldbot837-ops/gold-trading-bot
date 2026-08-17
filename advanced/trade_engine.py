@@ -444,7 +444,10 @@ def _validate_signal(sig):
         "board_explanation": "",
     }
     for _field, _default in _BRAIN_FIELD_DEFAULTS.items():
-        sig.setdefault(_field, _default)
+        # setdefault only fires when key is absent — also override empty/falsy values
+        # (LLMs sometimes return bias="" or thesis="" which should not pass through)
+        if not sig.get(_field):
+            sig[_field] = _default
     verdict = sig.get("verdict")
     if verdict not in ("TRADE", "WAIT"):
         raise TradeEngineError(f"Bad verdict {verdict!r} — must be TRADE or WAIT.",
