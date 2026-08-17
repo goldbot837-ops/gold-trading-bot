@@ -145,8 +145,12 @@ _SIGNAL_TOOL = {
                 "entry_zone": {"type": "object",
                                "properties": {"low": {"type": "number"},
                                               "high": {"type": "number"}}},
-                "invalidation": {"type": "number", "description": "Level that voids the setup."},
-                "stop_loss": {"type": "number"},
+                "invalidation": {"type": "number", "description": ("Structural level that completely voids the thesis. "
+                                                                     "Always BEYOND stop_loss (further from entry). "
+                                                                     "LONG: below stop_loss. SHORT: above stop_loss.")},
+                "stop_loss": {"type": "number", "description": ("First risk-management exit — tight structural stop. "
+                                                                "LONG: just below entry zone. SHORT: just above entry zone. "
+                                                                "Closer to entry than invalidation.")},
                 "target_1": {"type": "number"},
                 "target_2": {"type": "number"},
                 "target_3": {"type": "number"},
@@ -255,11 +259,19 @@ Step 5 — THESIS: Write a 1-3 sentence thesis in the thesis field. State your
 
 Step 6 — TRADE GEOMETRY (only if bias is bullish or bearish):
    - entry_zone: the exact price level for entry (FVG CE, OB boundary, key level)
-   - stop_loss: the TRUE structural invalidation (below swing low for LONG,
-     above swing high for SHORT). Must be a real level, not a percentage.
+   - stop_loss: the FIRST risk-management exit — a tight structural stop.
+     LONG: the closest key level or swing low BELOW entry (typically within
+     0.5-1.5 ATR). SHORT: the closest key level or swing high ABOVE entry.
+     This is your "if wrong, exit here" level.
+   - invalidation: the level that COMPLETELY VOIDs the trade thesis. This is
+     ALWAYS further from entry than stop_loss.
+     LONG: below stop_loss (next major swing low / key level / structure break).
+     SHORT: above stop_loss (next major swing high / key level / structure break).
+     CRITICAL: invalidation ≠ stop_loss. stop_loss is the tight exit; invalidation
+     is the structural level where the entire thesis is proven wrong.
    - target_1, target_2, target_3: real structural targets (opposing liquidity,
      key levels, HTF structure). Do NOT invent targets to improve R:R.
-   - Calculate the R:R ratio from entry to SL vs entry to target_1.
+   - Calculate the R:R ratio from entry to stop_loss vs entry to target_1.
 
 Step 7 — DECISION:
    If R:R < 1.3 → verdict MUST be WAIT (explain why in wait_reason)
@@ -279,9 +291,10 @@ Step 7 — DECISION:
 - board_explanation MUST state what the board says and why you agree/disagree
 - The board is ONE INPUT. It may be right or wrong. You decide.
 - Entry must be at a real structural level (FVG CE, OB boundary, key level)
-- SL must be the TRUE invalidation point (below swing low for long, above
-  swing high for short)
-- If structural SL makes R:R unattractive (< 1.3 after fees), choose WAIT
+- stop_loss is the TIGHT risk-management exit (first structural level near entry).
+  invalidation is the BROADER structural level that voids the thesis (further from entry).
+  They are DIFFERENT levels — stop_loss is always closer to entry than invalidation.
+- If structural levels make R:R unattractive (< 1.3 after fees), choose WAIT
 - TP levels must be at real structural targets (opposing liquidity, key levels,
   HTF structure). Do NOT invent TP levels to improve R:R.
 - verdict must be TRADE or WAIT. WAIT is legitimate — say exactly why.
@@ -422,6 +435,7 @@ def _validate_signal(sig):
     # Backward-compatible defaults for optional Brain fields — safe when the
     # LLM omits them (older models, smaller parameter budgets, etc.).
     _BRAIN_FIELD_DEFAULTS = {
+        "bias": "neutral",
         "thesis": "",
         "market_regime": "UNKNOWN",
         "concepts_used": [],
@@ -440,6 +454,26 @@ def _validate_signal(sig):
             raise TradeEngineError("WAIT signal missing wait_reason.",
                                    details={"signal": sig})
         return sig
+
+    # ── Normalize stop_loss / invalidation ordering ────────────────────────
+    # LLMs sometimes swap these fields.  The invariant is:
+    #   LONG  → stop_loss > invalidation (both below entry)
+    #   SHORT → stop_loss < invalidation (both above entry)
+    # If reversed, swap them and log a warning.
+    _sl = sig.get("stop_loss")
+    _inv = sig.get("invalidation")
+    _bias = (sig.get("bias") or "").lower()
+    if (_sl is not None and _inv is not None
+            and isinstance(_sl, (int, float)) and isinstance(_inv, (int, float))):
+        _reversed = (_bias == "long" and _sl < _inv) or \
+                     (_bias in ("bearish", "short") and _sl > _inv)
+        if _reversed:
+            import logging as _log_mod
+            _log_mod.getLogger(__name__).warning(
+                "stop_loss/invalidation appear swapped for %s — auto-corrected "
+                "(SL=%.2f → inv=%.2f)", _bias, _sl, _inv)
+            sig["stop_loss"] = _inv
+            sig["invalidation"] = _sl
 
     for field in ("entry_zone", "stop_loss", "target_1"):
         if field == "entry_zone":

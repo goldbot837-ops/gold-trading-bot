@@ -973,7 +973,9 @@ def _stage_finalize(ctx):
     # loop, the signal verdict may have been downgraded from TRADE→WAIT or
     # upgraded (fallback found a TRADE).  The board's verdict must match so
     # the Signal Board, the frontend, and the e2e script all see one truth.
+    # Preserve the original board verdict for downstream audit trails.
     if ctx["board"] and signal.get("verdict"):
+        ctx["board"]["original_verdict"] = ctx["board"].get("verdict")
         ctx["board"]["verdict"] = signal["verdict"]
         ctx["board"]["status"] = signal.get("status", signal["verdict"])
 

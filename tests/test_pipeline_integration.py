@@ -99,14 +99,29 @@ def _run(*, market=None, llm_signal=None, journal=True, **kw):
     # When Brain says TRADE with valid entry, provide the same levels as
     # "fixed" output so validation passes.
     _pass_through = dict(sig) if sig.get("verdict") == "TRADE" else None
+    _llm_stub = _stub_llm(sig)
+    _default_board = _clean_trade_board()
+    _pass_score = {"score": 80, "label": "Strong", "ok": True,
+                   "checks": [],
+                   "setup_confidence": {"score": 80, "label": "Strong"},
+                   "assessment": "Strong setup"}
     with patch("advanced.pipeline.market_context",
                return_value=(frames, quote, [])), \
          patch("advanced.pipeline.analyze_signal",
-               side_effect=_stub_llm(sig)), \
+               side_effect=_llm_stub), \
          patch("advanced.pipeline.journal.record_signal",
-               return_value=(99, True)), \
+               return_value=(99, True)) as jm, \
          patch("advanced.merge.validate_levels",
-               return_value=(_pass_through, []) if _pass_through else (None, [])) as jm:
+               return_value=(_pass_through, []) if _pass_through else (None, [])), \
+         patch("advanced.pipeline.compute_board",
+               return_value=_default_board), \
+         patch("advanced.pipeline.evaluate_gates",
+               return_value={"allowed": True, "codes": [],
+                             "reasons": [], "warnings": []}), \
+         patch("advanced.pipeline.score_signal",
+               side_effect=lambda *a, **kw: dict(_pass_score)), \
+         patch.object(pipeline._brain_instance, "reason",
+                      side_effect=_llm_stub):
         result = pipeline.run_analysis(journal_signal=journal, **kw)
     return result, jm
 
@@ -193,6 +208,9 @@ def test_wait_board_downgrades_llm_trade():
     }
     frames, quote = _market_ctx_fixture()
     with patch("advanced.pipeline.compute_board", return_value=wait_board), \
+         patch("advanced.pipeline.evaluate_gates",
+               return_value={"allowed": True, "codes": [],
+                             "reasons": [], "warnings": []}), \
          patch("advanced.pipeline.market_context",
                return_value=(frames, quote, [])), \
          patch("advanced.pipeline.analyze_signal",
@@ -269,7 +287,8 @@ def test_llm_failure_keeps_partial_snapshot_and_board():
                return_value=(*_market_ctx_fixture(), [])), \
          patch("advanced.pipeline.analyze_signal", side_effect=_boom), \
          patch("advanced.pipeline.journal.record_signal",
-               return_value=(99, True)):
+               return_value=(99, True)), \
+         patch.object(pipeline._brain_instance, "reason", side_effect=_boom):
         result = pipeline.run_analysis()
     assert result["ok"] is False
     assert result["errors"][0]["code"] == "trade_engine_error"
@@ -281,11 +300,14 @@ def test_llm_failure_keeps_partial_snapshot_and_board():
 def test_journal_failure_does_not_crash_pipeline():
     """A journal DB outage flags the error but keeps the signal."""
     frames, quote = _market_ctx_fixture()
+    _empty_sig = _default_trade_signal()
     with patch("advanced.pipeline.market_context",
                return_value=(frames, quote, [])), \
-         patch("advanced.pipeline.analyze_signal", side_effect=_stub_llm({})), \
+         patch("advanced.pipeline.analyze_signal", side_effect=_stub_llm(_empty_sig)), \
          patch("advanced.pipeline.journal.record_signal",
-               side_effect=Exception("db gone")):
+               side_effect=Exception("db gone")), \
+         patch.object(pipeline._brain_instance, "reason",
+                      side_effect=_stub_llm(_empty_sig)):
         result = pipeline.run_analysis()
     assert result["ok"] is True
     assert result["journaled"] is False
@@ -308,7 +330,9 @@ def test_chart_context_price_is_primary():
                return_value=(frames, quote, [])), \
          patch("advanced.pipeline.analyze_signal", side_effect=_stub_llm({})), \
          patch("advanced.pipeline.journal.record_signal",
-               return_value=(99, True)):
+               return_value=(99, True)), \
+         patch.object(pipeline._brain_instance, "reason",
+                      side_effect=_stub_llm(_default_trade_signal())):
         result = pipeline.run_analysis(
             vision_summary="Bullish chart on the 1h with clear structure.",
             vision_instrument="XAU/USD",
@@ -348,6 +372,25 @@ def test_chart_vs_live_divergence_blocks_signal():
 #  Fundamental confluence — deterministic technical × fundamental (Area 1)
 # ═════════════════════════════════════════════════════════════════════════════
 
+def _clean_trade_board():
+    """A minimal TRADE board that passes scoring — used to isolate fundamental
+    confluence logic from unrelated scoring hard-failures."""
+    return {
+        "verdict": "TRADE", "direction": "buy",
+        "entry_zone": {"low": 100.0, "high": 100.5},
+        "stop_loss": 99.0, "invalidation": 98.5,
+        "target_1": 101.5, "target_2": 102.0, "target_3": 103.0,
+        "reward_risk": 2.0,
+        "trade_quality": 80, "quality_label": "Strong",
+        "wait_reason": None, "penalties": [],
+        "evidence": [], "instrument": "Gold Spot",
+        "live_price": 100.0,
+        "price_status": {"label": "LIVE", "detail": ""},
+        "confluence": {"penalty": 0, "wait": False, "flags": [], "reasons": []},
+        "data_sources": {},
+    }
+
+
 def _funda_event(hours_from_now, title="CPI m/m"):
     """An upcoming high-impact event ``hours_from_now`` (UTC), matching the
     ``"%Y-%m-%d %H:%M UTC"`` format news_guard produces."""
@@ -362,7 +405,12 @@ def test_in_horizon_event_reduces_board_quality():
     """A high-impact event inside the hold horizon (button flow = 12h) reduces
     the board's trade_quality but leaves the TRADE verdict intact — mild
     disagreement, not a block."""
-    with patch("advanced.pipeline.fundamental_context",
+    board = _clean_trade_board()
+    with patch("advanced.pipeline.compute_board", return_value=board), \
+         patch("advanced.pipeline.evaluate_gates",
+               return_value={"allowed": True, "codes": [],
+                             "reasons": [], "warnings": []}), \
+         patch("advanced.pipeline.fundamental_context",
                return_value=_funda_event(hours_from_now=5.0)):
         result, _ = _run()
     assert result["ok"] is True
@@ -383,7 +431,12 @@ def test_imminent_event_forces_board_wait():
     """An event ≤ FUNDA_IMINENT_HOURS out is a material conflict → the board
     itself flips to WAIT and the signal carries the fundamental_conflict code
     (pre-blackout zone, distinct from the hard news gate)."""
-    with patch("advanced.pipeline.fundamental_context",
+    board = _clean_trade_board()
+    with patch("advanced.pipeline.compute_board", return_value=board), \
+         patch("advanced.pipeline.evaluate_gates",
+               return_value={"allowed": True, "codes": [],
+                             "reasons": [], "warnings": []}), \
+         patch("advanced.pipeline.fundamental_context",
                return_value=_funda_event(hours_from_now=1.5, title="NFP")):
         result, _ = _run()
     assert result["ok"] is True

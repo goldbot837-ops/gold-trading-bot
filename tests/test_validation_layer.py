@@ -359,22 +359,42 @@ def test_merge_board_dict_target_2_downgraded_to_wait():
     assert "validation" in (sig.get("wait_reason") or "")
 
 
-def test_merge_board_board_levels_are_authoritative():
-    """Board TRADE with structural levels → every level forced from the board."""
+def test_merge_board_brain_levels_survive_validation():
+    """Brain-primary merge: Brain's own levels survive when board validates them."""
     board = _board(
         entry_zone={"low": 99.5, "high": 100.0},
         stop_loss=97.0, invalidation=96.0,
         target_1=103.0, target_2=106.0, target_3=110.0,
         reward_risk="1:1.5",
     )
-    sig = _signal(entry_zone={"low": 50.0, "high": 55.0}, stop_loss=45.0,
-                  target_1=200.0, reward_risk="1:30")
+    # Brain produces levels consistent with board structure — merge keeps Brain's.
+    sig = _signal(entry_zone={"low": 99.5, "high": 100.5}, stop_loss=97.0,
+                  target_1=103.0, target_2=106.0, target_3=110.0,
+                  reward_risk="1:1.5")
     _merge_board(sig, board)
-    assert sig["entry_zone"] == {"low": 99.5, "high": 100.0}
+    # Brain is ground truth — its levels are preserved.
+    assert sig["entry_zone"] == {"low": 99.5, "high": 100.5}
     assert sig["stop_loss"] == 97.0
     assert sig["target_1"] == 103.0
     assert sig["reward_risk"] == "1:1.5"
     assert sig["wait_reason"] is None
+
+
+def test_merge_board_board_wait_overrides_brain_trade():
+    """Board WAIT + fundamental conflict overrides Brain TRADE."""
+    board = _board(
+        verdict="WAIT",
+        wait_reason="Fundamental conflict: NFP in 1.5h",
+        entry_zone=None, stop_loss=None, invalidation=None,
+        target_1=None, target_2=None, target_3=None,
+        reward_risk=None,
+    )
+    sig = _signal(entry_zone={"low": 100.0, "high": 100.5}, stop_loss=99.0,
+                  target_1=102.0, reward_risk="1:1.5")
+    _merge_board(sig, board)
+    assert sig["verdict"] == "WAIT"
+    assert sig["bias"] == "neutral"
+    assert sig["entry_zone"] is None
 
 
 # ── Category C: compute_board structural-levels integration ──────────────────
