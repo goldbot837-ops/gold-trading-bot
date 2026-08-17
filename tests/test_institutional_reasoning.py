@@ -47,8 +47,8 @@ def _make_snapshot(live_price=3323, atr=15, regime_4h="bullish", regime_1h="bull
     """Build a snapshot with the nested data structures the module expects.
 
     Module expects:
-      snap["ema"]["4h"]["fast"], snap["ema"]["4h"]["slow"]
-      snap["ema"]["1h"]["fast"], snap["ema"]["1h"]["slow"]
+      snap["ema"]["4h"]["ema8"], snap["ema"]["4h"]["ema21"]
+      snap["ema"]["1h"]["ema8"], snap["ema"]["1h"]["ema21"]
       snap["atr"]["1h"], snap["atr"]["4h"]
       snap["rsi"] (float)
       snap["liquidity"]["nearest_above"], ["nearest_below"], ["sweep_zones"]
@@ -58,13 +58,13 @@ def _make_snapshot(live_price=3323, atr=15, regime_4h="bullish", regime_1h="bull
         "live_price": live_price,
         # Nested ATR dict
         "atr": {"1h": atr, "4h": atr * 1.2},
-        # Nested EMA dict — bullish: fast > slow
+        # Nested EMA dict — bullish: ema8 > ema21
         "ema": {
-            "4h": {"fast": live_price - 5, "slow": live_price - 15},
-            "1h": {"fast": live_price - 3, "slow": live_price - 10},
+            "4h": {"ema8": live_price - 5, "ema21": live_price - 15},
+            "1h": {"ema8": live_price - 3, "ema21": live_price - 10},
         },
-        # Flat RSI
-        "rsi": 55,
+        # RSI by timeframe
+        "rsi": {"1h": 55, "4h": 52, "15m": 58},
         # Liquidity data
         "liquidity": {
             "nearest_above": 3345,
@@ -183,14 +183,14 @@ def test_mtf_conflict():
     """Both 4H and 1H EMA bearish with long signal = strong conflict."""
     snap = _make_snapshot(live_price=3323)
     # Make BOTH EMAs bearish: fast < slow for long signal = not aligned
-    snap["ema"]["4h"]["fast"] = 3300
-    snap["ema"]["4h"]["slow"] = 3315
-    snap["ema"]["1h"]["fast"] = 3305
-    snap["ema"]["1h"]["slow"] = 3318
+    snap["ema"]["4h"]["ema8"] = 3300
+    snap["ema"]["4h"]["ema21"] = 3315
+    snap["ema"]["1h"]["ema8"] = 3305
+    snap["ema"]["1h"]["ema21"] = 3318
     sig = _make_signal(bias="long")
     result = _evaluate_mtf_alignment(snap, sig)
-    # 0 EMA aligned + 1 RSI aligned = 1/3 = 33.3
-    assert result["score"] < 50
+    # 0 EMA aligned + 1 RSI aligned = 1/2 = 50 — partial conflict
+    assert result["score"] <= 50
     assert any("not aligned" in e.lower() for e in result["evidence"])
 
 

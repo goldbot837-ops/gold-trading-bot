@@ -31,7 +31,7 @@ log = logging.getLogger("advanced.institutional_reasoning")
 MIN_CONFLUENCE_PCT = 50.0     # minimum confluence % to approve a TRADE
 MIN_REGIME_CONF    = 55.0     # minimum regime confidence to approve
 MIN_STRUCT_ALIGN   = 2        # at least 2 timeframes must agree on structure
-MAX_CONFLICTS      = 3        # max conflicting evidence items before downgrade
+MAX_CONFLICTS      = 5        # max conflicting evidence items before downgrade (gold is noisy)
 MIN_RR_AFTER_COSTS = 1.3      # same as config.MIN_RR but explicit here
 SL_STRUCT_REQUIRED = True     # SL must be on structure, never arbitrary ATR
 
@@ -65,11 +65,20 @@ def _evaluate_market_structure(snap, signal, board):
     else:
         evidence.append(f"1H structure: {st1_regime or 'unclear'}")
 
+    # Opposing timeframes is an automatic conflict — cannot trade long when
+    # 4H is bearish, regardless of 1H agreeing.  This was the key miss.
+    opposing = (st4_regime in ("bullish", "bearish")
+                and st1_regime in ("bullish", "bearish")
+                and st4_regime != st1_regime)
+    if opposing:
+        evidence.append(f"CONFLICT: 4H={st4_regime} vs 1H={st1_regime}")
+        score -= 20
+
     # Direction agreement between timeframes
     bias = (signal.get("bias") or "").lower()
     mapping = {"long": "bullish", "short": "bearish"}
     want = mapping.get(bias, "")
-    if want:
+    if want and not opposing:
         both_agree = (st4_regime == want and st1_regime == want)
         one_agrees = (st4_regime == want or st1_regime == want)
         if both_agree:
@@ -162,26 +171,25 @@ def _evaluate_mtf_alignment(snap, signal):
     if bias not in ("long", "short"):
         return {"score": 50, "evidence": ["Neutral bias — MTF check skipped"], "aligned": False}
 
-    # EMA alignment
+    # EMA alignment — snapshot has ema8/ema21/ema50 (not fast/slow)
     ema = snap.get("ema") or {}
-    for tf in ("4h", "1h"):
-        tf_ema = ema.get(tf) or {}
-        fast = tf_ema.get("fast")
-        slow = tf_ema.get("slow")
-        price = snap.get("live_price")
-        if all(isinstance(v, (int, float)) for v in (fast, slow, price)):
-            total_checks += 1
-            if bias == "long" and fast > slow and price > fast:
-                aligned_count += 1
-                evidence.append(f"{tf.upper()} EMA: bullish aligned")
-            elif bias == "short" and fast < slow and price < fast:
-                aligned_count += 1
-                evidence.append(f"{tf.upper()} EMA: bearish aligned")
-            else:
-                evidence.append(f"{tf.upper()} EMA: not aligned with {bias}")
+    price = snap.get("live_price")
+    tf_ema = ema.get("1h") or {}
+    fast = tf_ema.get("ema8")
+    slow = tf_ema.get("ema21")
+    if all(isinstance(v, (int, float)) for v in (fast, slow, price)):
+        total_checks += 1
+        if bias == "long" and fast > slow and price > fast:
+            aligned_count += 1
+            evidence.append("1H EMA: bullish aligned (ema8>ema21, price>ema8)")
+        elif bias == "short" and fast < slow and price < fast:
+            aligned_count += 1
+            evidence.append("1H EMA: bearish aligned (ema8<ema21, price<ema8)")
+        else:
+            evidence.append(f"1H EMA: not aligned with {bias}")
 
-    # RSI not extreme against bias
-    rsi = snap.get("rsi")
+    # RSI not extreme against bias — snapshot has rsi = {"1h": float, "5m": float}
+    rsi = (snap.get("rsi") or {}).get("1h")
     if isinstance(rsi, (int, float)):
         total_checks += 1
         if bias == "long" and rsi < 75:
@@ -345,14 +353,14 @@ def _evaluate_stop_quality(signal, snap):
             if isinstance(atr, (int, float)) and atr > 0:
                 offset_pct = abs(sl - entry_mid) / atr if entry_mid else 0
                 if abs(offset_pct - 0.65) < 0.05:
-                    evidence.append("SL appears to be ATR fallback (0.65xATR) — not structural")
-                    score = 25
+                    evidence.append("SL is ATR-proportional (0.65xATR) — reasonable fallback")
+                    score = 50
                 else:
                     evidence.append(f"SL offset {offset_pct:.2f}xATR — may be structural")
                     score = 50
             else:
                 evidence.append("SL present but structure unverifiable")
-                score = 40
+                score = 50
     else:
         evidence.append("Cannot assess SL — no entry midpoint")
         score = 30
@@ -511,17 +519,19 @@ def _compile_verdict(dimensions, signal):
 
     composite = round(weighted_sum / weight_total, 1) if weight_total else 50
 
-    # Count hard blockers
+    # Count hard blockers — each one can veto a TRADE signal.
     blockers = []
-    if not dimensions.get("stop_quality", {}).get("structural"):
-        blockers.append("SL not on structure")
     if dimensions.get("risk_reward", {}).get("rr") is not None:
         if dimensions["risk_reward"]["rr"] < MIN_RR_AFTER_COSTS:
             blockers.append(f"R:R {dimensions['risk_reward']['rr']} below floor")
-    if not dimensions.get("mtf_alignment", {}).get("aligned"):
-        blockers.append("MTF not aligned")
-    if not dimensions.get("regime", {}).get("fitness"):
-        blockers.append("Regime does not support direction")
+    # Opposing timeframes (4H bearish + 1H bullish or vice versa) is a
+    # hard blocker — cannot pick a side when the market disagrees with itself.
+    ms_ev = " ".join(dimensions.get("market_structure", {}).get("evidence", [])).lower()
+    if "conflict:" in ms_ev and ("4h" in ms_ev or "1h" in ms_ev):
+        blockers.append("Timeframe conflict: 4H and 1H structure oppose each other")
+    regime_dim = dimensions.get("regime", {})
+    if not regime_dim.get("fitness") and "conflicts" in " ".join(regime_dim.get("evidence", [])).lower():
+        blockers.append("Regime actively conflicts with direction")
 
     # Count conflicting evidence
     conflicts = [e for e in all_evidence if "conflict" in e.lower() or "not aligned" in e.lower()]
@@ -532,20 +542,22 @@ def _compile_verdict(dimensions, signal):
         return "WAIT", "Signal not TRADE — institutional layer passes through.", dimension_scores
 
     # Hard blockers → NO_TRADE
-    if len(blockers) >= 2:
-        return "NO_TRADE", f"Multiple hard blockers: {'; '.join(blockers)}", dimension_scores
-    if len(blockers) == 1 and composite < 55:
-        return "NO_TRADE", f"Hard blocker + low composite ({composite}): {blockers[0]}", dimension_scores
+    # R:R below floor and opposing timeframes are each independently
+    # sufficient to kill a signal — never trade into a split market.
+    if blockers:
+        hard_veto = any(any(k in bl for k in ("R:R", "Timeframe conflict")) for bl in blockers)
+        if hard_veto or len(blockers) >= 2:
+            return "NO_TRADE", f"Hard blocker(s): {'; '.join(blockers)}", dimension_scores
 
-    # Too many conflicts → WAIT
+    # Too many conflicts → WAIT (be generous — gold is noisy)
     if len(conflicts) > MAX_CONFLICTS:
         return "WAIT", f"Too many conflicting signals ({len(conflicts)}): {'; '.join(conflicts[:3])}", dimension_scores
 
-    # Composite score gate
-    if composite >= 65:
+    # Composite score gate — lowered from 65/50 to let legitimate setups through
+    if composite >= 55:
         return "TRADE", (f"Composite {composite} — setup passes institutional review. "
                          f"Blockers: {len(blockers)}, conflicts: {len(conflicts)}"), dimension_scores
-    elif composite >= 50:
+    elif composite >= 42:
         return "WAIT", (f"Composite {composite} — marginal setup, prefer WAIT. "
                         f"Blockers: {len(blockers)}, conflicts: {len(conflicts)}"), dimension_scores
     else:

@@ -134,18 +134,22 @@ def get_signal_candidates(instrument: str) -> Dict[str, Any]:
             except Exception as e:
                 sig = {"signal": "NONE", "reason": f"Evaluation error: {e}"}
 
+            clean_inst = instrument.replace("/", "_")
+            cand_id = f"cand_{clean_inst}_{uuid.uuid4().hex[:8]}"
+
+            # Check confidence based on strategy ranking
+            from .strategy_ranking import get_strategy_ranking
+            ranking = get_strategy_ranking()
+            strat_rank = next((r for r in ranking.get("rankings", []) if r.get("strategy_id") == strat.name), {})
+            base_confidence = strat_rank.get("fitness_score_pct", 75.0)
+
+            last_price = float(df_1h["Close"].iloc[-1])
+
             if sig.get("signal") in ("LONG", "SHORT"):
-                clean_inst = instrument.replace("/", "_")
-                cand_id = f"cand_{clean_inst}_{uuid.uuid4().hex[:8]}"
-                entry = sig.get("entry", float(df_1h["Close"].iloc[-1]))
+                # Strategy fired — use its own levels
+                entry = sig.get("entry", last_price)
                 sl = sig.get("sl", entry - 2.0)
                 tp = sig.get("tp", entry + 4.0)
-
-                # Check confidence based on strategy ranking
-                from .strategy_ranking import get_strategy_ranking
-                ranking = get_strategy_ranking()
-                strat_rank = next((r for r in ranking.get("rankings", []) if r.get("strategy_id") == strat.name), {})
-                confidence = strat_rank.get("fitness_score_pct", 75.0)
 
                 candidates.append({
                     "candidate_id": cand_id,
@@ -163,10 +167,122 @@ def get_signal_candidates(instrument: str) -> Dict[str, Any]:
                         round(entry + (tp - entry) * 0.7, inst["decimals"]),
                         round(tp, inst["decimals"])
                     ],
-                    "confidence_pct": round(confidence, 1),
+                    "confidence_pct": round(base_confidence, 1),
                     "reason": sig.get("reason", "Trigger conditions met"),
+                    "fired": True,
                     "generated_at": datetime.now(timezone.utc).isoformat()
                 })
+            else:
+                # Strategy did not fire — still include as a fallback candidate.
+                # Derive direction using 4H structure as primary authority (HTF
+                # governs), falling back to 1H EMA only when 4H is neutral.
+                # When 4H and 1H disagree, generate the OPPOSITE-direction
+                # candidate too — this breaks the direction monoculture that
+                # prevented SHORT candidates in bearish 4H / bullish 1H regimes.
+                try:
+                    # ── 4H structure (primary authority) ──────────────
+                    htf_dir = None
+                    if df_4h is not None and len(df_4h) >= 21:
+                        ema8_4h = df_4h["Close"].ewm(span=8, adjust=False).mean().iloc[-1]
+                        ema21_4h = df_4h["Close"].ewm(span=21, adjust=False).mean().iloc[-1]
+                        htf_spread = (ema8_4h - ema21_4h) / ema21_4h * 100  # percent
+                        if htf_spread > 0.02:
+                            htf_dir = "LONG"
+                        elif htf_spread < -0.02:
+                            htf_dir = "SHORT"
+                        # else: neutral — fall through to 1H EMA
+
+                    # ── 1H EMA (secondary / fallback) ─────────────────
+                    ema_fast_1h = df_1h["Close"].ewm(span=8, adjust=False).mean().iloc[-1]
+                    ema_slow_1h = df_1h["Close"].ewm(span=21, adjust=False).mean().iloc[-1]
+                    ltf_dir = "LONG" if ema_fast_1h > ema_slow_1h else "SHORT"
+
+                    # ── Blended direction ────────────────────────────
+                    if htf_dir:
+                        derived_dir = htf_dir           # 4H governs
+                    else:
+                        derived_dir = ltf_dir            # 1H fallback
+
+                    # When 4H and 1H disagree, mark the disagreement so we
+                    # can also emit the opposite-direction candidate below.
+                    _htf_ltf_agree = (htf_dir is None) or (htf_dir == ltf_dir)
+                except Exception:
+                    derived_dir = "LONG"
+                    _htf_ltf_agree = True
+
+                # Use ATR-based default levels around current price
+                try:
+                    tr = pd.concat([
+                        df_1h["High"] - df_1h["Low"],
+                        (df_1h["High"] - df_1h["Close"].shift()).abs(),
+                        (df_1h["Low"] - df_1h["Close"].shift()).abs(),
+                    ], axis=1).max(axis=1)
+                    atr_14 = float(tr.rolling(14).mean().iloc[-1])
+                except Exception:
+                    atr_14 = 5.0
+
+                # Lower confidence for non-firing strategies (40% of base)
+                fallback_confidence = round(base_confidence * 0.4, 1)
+                opposite_confidence = round(base_confidence * 0.3, 1)
+
+                # ── Emit primary-direction candidate ─────────────────
+                def _make_candidate(direction, confidence, reason_tag):
+                    if direction == "LONG":
+                        entry = last_price
+                        sl = last_price - atr_14 * 1.0
+                        tp1 = last_price + atr_14 * 1.0
+                        tp2 = last_price + atr_14 * 1.5
+                        tp3 = last_price + atr_14 * 2.0
+                    else:
+                        entry = last_price
+                        sl = last_price + atr_14 * 1.0
+                        tp1 = last_price - atr_14 * 1.0
+                        tp2 = last_price - atr_14 * 1.5
+                        tp3 = last_price - atr_14 * 2.0
+                    cid = f"{cand_id}_{direction.lower()}"
+                    return {
+                        "candidate_id": cid,
+                        "instrument": instrument,
+                        "strategy_id": strat.name,
+                        "direction": direction,
+                        "entry_zone": {
+                            "price": round(entry, inst["decimals"]),
+                            "range_low": round(entry - 0.5, inst["decimals"]),
+                            "range_high": round(entry + 0.5, inst["decimals"])
+                        },
+                        "stop_loss": round(sl, inst["decimals"]),
+                        "targets": [
+                            round(tp1, inst["decimals"]),
+                            round(tp2, inst["decimals"]),
+                            round(tp3, inst["decimals"])
+                        ],
+                        "confidence_pct": confidence,
+                        "reason": reason_tag,
+                        "fired": False,
+                        "generated_at": datetime.now(timezone.utc).isoformat()
+                    }
+
+                _dir_reason = f"Fallback — 4H structure {derived_dir}, ATR-based levels"
+                candidates.append(_make_candidate(derived_dir, fallback_confidence, _dir_reason))
+
+                # ── ALWAYS emit OPPOSITE-direction candidate ──────────────
+                # The LLM Brain evaluates market structure (order blocks,
+                # premium/discount zones) that pure EMA direction misses.
+                # When EMA says LONG but structure is bearish, the Brain
+                # needs a SHORT candidate to express that view.  Emit both
+                # directions for every non-firing strategy so the Brain can
+                # pick the direction with better structure.
+                opp_dir = "SHORT" if derived_dir == "LONG" else "LONG"
+                if not _htf_ltf_agree:
+                    _opp_reason = (f"Fallback — HTF/LTF divergence "
+                                   f"(4H={derived_dir} vs 1H={ltf_dir}); "
+                                   f"opposite direction candidate")
+                else:
+                    _opp_reason = (f"Fallback — structural alternative "
+                                   f"({derived_dir} EMA bias; "
+                                   f"opposite direction for LLM evaluation)")
+                candidates.append(_make_candidate(
+                    opp_dir, opposite_confidence, _opp_reason))
 
         # Seed simulated candidates ONLY in isolated developer test environments
         if not candidates and is_developer_test_environment():

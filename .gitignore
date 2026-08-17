@@ -14,3 +14,4 @@ __pycache__/
 run_local.sh
 scratch/
 
+.env

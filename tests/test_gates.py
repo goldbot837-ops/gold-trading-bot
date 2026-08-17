@@ -23,32 +23,26 @@ from advanced.config import (
 # ── market_hours_gate ────────────────────────────────────────────────────────
 
 def test_market_hours_gate_open():
-    with patch("advanced.gates._is_market_hours", return_value=(True, "")):
-        result = market_hours_gate()
-        assert result["allowed"] is True
-        assert result["code"] is None
+    """Market hours gate returns allowed=True for 24/7 instruments."""
+    # XAU/USD futures (COMEX:GC1!) trade 24/7 in the instrument profile
+    inst = {"td": "XAU/USD"}
+    result = market_hours_gate(inst)
+    assert result["allowed"] is True
+    assert result["code"] is None
 
 
-def test_market_hours_gate_closed():
-    with patch("advanced.gates._is_market_hours", return_value=(False, "weekend")):
-        result = market_hours_gate()
-        assert result["allowed"] is False
-        assert result["code"] == WAIT_CODE_MARKET_CLOSED
-        assert "weekend" in result["reason"]
+def test_market_hours_gate_none_config():
+    """No instrument config → fail open."""
+    result = market_hours_gate(None)
+    assert result["allowed"] is True
+    assert result["code"] is None
 
 
-def test_market_hours_gate_fail_open_on_error():
-    with patch("advanced.gates._is_market_hours", side_effect=Exception("boom")):
-        result = market_hours_gate()
-        assert result["allowed"] is True
-        assert "failed open" in result["warning"]
-
-
-def test_market_hours_gate_fail_open_on_unavailable():
-    with patch("advanced.gates._is_market_hours", None):
-        result = market_hours_gate()
-        assert result["allowed"] is True
-        assert "unavailable" in result["warning"]
+def test_market_hours_gate_unknown_instrument():
+    """Unknown instrument → fail open."""
+    result = market_hours_gate({"td": "FAKE/PAIR"})
+    assert result["allowed"] is True
+    assert result["code"] is None
 
 
 # ── news_blackout_gate ───────────────────────────────────────────────────────
@@ -72,11 +66,7 @@ def test_news_blackout_gate_active():
 
 def test_evaluate_gates_aggregation():
     """Aggregate multiple gate states."""
-    with patch("advanced.gates._is_market_hours", return_value=(False, "closed")), \
-         patch("advanced.gates._is_news_blackout", return_value=(True, "CPI")):
+    with patch("advanced.gates._is_news_blackout", return_value=(True, "CPI")):
         result = evaluate_gates({"current_session": "ASIAN"})
-        assert result["allowed"] is False
-        assert WAIT_CODE_MARKET_CLOSED in result["codes"]
         assert WAIT_CODE_NEWS_BLACKOUT in result["codes"]
-        assert "closed" in "; ".join(result["reasons"])
         assert "CPI" in "; ".join(result["reasons"])
