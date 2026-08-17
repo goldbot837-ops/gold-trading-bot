@@ -417,6 +417,12 @@ def chat_completion(system, user, *, tools=None, tool_choice=None,
   "verdict": "TRADE",
   "bias": "long",
   "market_condition": "4H bullish / 1H ranging",
+  "thesis": "Price swept Asian low into 4H FVG with RSI divergence. Bullish order block tap at 2400 supports long setup with structural SL below 2395.",
+  "market_regime": "RETRACEMENT",
+  "concepts_used": ["FVG_alignment", "order_block_tap", "liquidity_sweep", "RSI_divergence"],
+  "confidence": "HIGH",
+  "board_agreement": "AGREE",
+  "board_explanation": "Board says LONG because FVG + order block confluence. I agree because 4H structure confirms bullish OB tap and 1H RSI supports upside.",
   "entry_zone": {"low": 2400.10, "high": 2402.50},
   "invalidation": 2395.00,
   "stop_loss": 2396.50,
@@ -430,8 +436,8 @@ def chat_completion(system, user, *, tools=None, tool_choice=None,
   "liquidity_risk": "Sell stops below 2398",
   "psychology_risk": "Fear of missing out on the initial spike",
   "invalidation_conditions": ["1H candle closes below 2395"],
-  "assessment": "High probability mean reversion",
-  "setup_confidence": {"score": 85, "label": "High", "note": "Clean structure"},
+  "assessment": "High probability mean reversion with multiple confluences aligned",
+  "setup_confidence": {"score": 85, "label": "High", "note": "Clean structure — setup quality, not a win probability"},
   "strategy_conflicts": ["Daily is slightly bearish"],
   "wait_reason": ""
 }'''
@@ -440,6 +446,14 @@ def chat_completion(system, user, *, tools=None, tool_choice=None,
                     "as a raw JSON object. DO NOT wrap it in markdown block quotes. "
                     "You must POPULATE the JSON with your actual analysis values! "
                     f"Your output MUST exactly match the keys and structure of this example:\n\n{example_json}"
+                    "\n\nMANDATORY: You MUST fill these reasoning fields — they are REQUIRED, not optional:"
+                    "\n- thesis: 1-2 sentences of YOUR independent reasoning (not the board's)"
+                    "\n- market_regime: exactly one of TRENDING, RANGING, RETRACEMENT, REVERSAL, BREAKOUT"
+                    "\n- concepts_used: list the trading concepts you applied (FVG, order block, liquidity sweep, etc.)"
+                    "\n- confidence: HIGH, MEDIUM, or LOW — must match your setup_confidence score"
+                    "\n- board_agreement: AGREE, PARTIAL, or DISAGREE"
+                    "\n- board_explanation: state what the board says and WHY you agree/disagree"
+                    "\nAn empty thesis, UNKNOWN regime, or empty concepts_used means you did not reason — that is NOT acceptable."
                 )
                 active_body["messages"] = [
                     {"role": "system", "content": system + json_instructions},

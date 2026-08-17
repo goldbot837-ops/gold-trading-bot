@@ -427,6 +427,7 @@ def _validate_signal(sig):
         "concepts_used": [],
         "confidence": "LOW",
         "board_agreement": "PARTIAL",
+        "board_explanation": "",
     }
     for _field, _default in _BRAIN_FIELD_DEFAULTS.items():
         sig.setdefault(_field, _default)
