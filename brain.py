@@ -213,22 +213,66 @@ class BotBrain:
         return "\n".join(lines)
 
     def _record_thesis(self, signal):
-        """Track the Brain's thesis across analyses."""
+        """Track the Brain's thesis across analyses.
+        Validates that the LLM actually reasoned before storing.
+        Skips storage if key fields are empty/meaningless to prevent memory poisoning."""
         mem = self._get_market_memory()
         verdict = signal.get("verdict", "WAIT")
         direction = signal.get("direction", "NEUTRAL")
+        thesis = signal.get("thesis", "")
+        regime = signal.get("market_regime", "UNKNOWN")
+        concepts = signal.get("concepts_used", [])
+        board_agreement = signal.get("board_agreement", "")
+
         confidence = signal.get("setup_confidence", {})
         if isinstance(confidence, dict):
             conf = confidence.get("score", 0)
         else:
             conf = confidence or 0
-        regime = signal.get("market_regime", "UNKNOWN")
+
+        # --- Validate before storing ---
+        # If thesis is empty, regime is UNKNOWN, or no concepts listed,
+        # the LLM did not actually reason. Store a sentinel but skip memory update.
+        incomplete = False
+        reasons = []
+        if not thesis or thesis.strip() == "":
+            incomplete = True
+            reasons.append("empty thesis")
+        if regime == "UNKNOWN":
+            incomplete = True
+            reasons.append("UNKNOWN regime")
+        if not concepts or len(concepts) == 0:
+            incomplete = True
+            reasons.append("no concepts_used")
+
+        if incomplete:
+            log.warning("[Brain] Analysis incomplete (%s) — skipping memory update "
+                        "to prevent poisoning. Verdict: %s", ", ".join(reasons), verdict)
+            # Still record a minimal sentinel so we can track how often this happens
+            theses = mem.get("recent_theses", [])
+            theses.append({
+                "direction": direction,
+                "regime": regime,
+                "timestamp": datetime.now().isoformat(),
+                "confidence": conf,
+                "verdict": verdict,
+                "incomplete": True,
+                "skip_reason": ", ".join(reasons),
+            })
+            mem["recent_theses"] = theses[-10:]
+            self._save_market_memory(mem)
+            return
+
+        # --- Full storage: all fields present ---
         entry = {
             "direction": direction,
             "regime": regime,
             "timestamp": datetime.now().isoformat(),
             "confidence": conf,
             "verdict": verdict,
+            "thesis": thesis[:200],  # truncate for storage
+            "concepts": concepts[:10],
+            "board_agreement": board_agreement,
         }
         theses = mem.get("recent_theses", [])
         theses.append(entry)

@@ -112,9 +112,16 @@ _SIGNAL_TOOL = {
                                            "does not exist. This is YOUR reasoning, not the "
                                            "board's restatement.")},
                 "market_regime": {"type": "string",
-                                  "description": ("Your regime assessment: e.g. 'BULLISH_TREND', "
-                                                  "'BEARISH_TREND', 'RANGING', 'DISTRIBUTION', "
-                                                  "'ACCUMULATION' — derived from the evidence.")},
+                                  "enum": ["TRENDING", "RANGING", "RETRACEMENT",
+                                           "REVERSAL", "BREAKOUT"],
+                                  "description": ("Your regime assessment. MUST be exactly one of: "
+                                                  "TRENDING, RANGING, RETRACEMENT, REVERSAL, "
+                                                  "BREAKOUT — derived from the evidence. "
+                                                  "TRENDING = strong directional move on driving TF. "
+                                                  "RANGING = no clear direction, bound between levels. "
+                                                  "RETRACEMENT = pullback within a larger trend. "
+                                                  "REVERSAL = structural shift from one direction to another. "
+                                                  "BREAKOUT = price breaking out of consolidation or key level.")},
                 "concepts_used": {"type": "array", "items": {"type": "string"},
                                   "description": ("Which trading concepts you applied: e.g. "
                                                   "'FVG_alignment', 'order_block_tap', "
@@ -129,6 +136,12 @@ _SIGNAL_TOOL = {
                                                     "deterministic board input. AGREE = fully "
                                                     "aligned. PARTIAL = same direction but "
                                                     "different levels. DISAGREE = opposite view.")},
+                "board_explanation": {"type": "string",
+                                      "description": ("MUST explain WHY you agree, partially agree, or disagree "
+                                                      "with the board. State what the board says, then your "
+                                                      "independent assessment. Example: 'Board says LONG because "
+                                                      "FVG + order block confluence. I agree because 4H structure "
+                                                      "confirms bullish OB tap and 1H RSI supports upside.'")},
                 "entry_zone": {"type": "object",
                                "properties": {"low": {"type": "number"},
                                               "high": {"type": "number"}}},
@@ -164,7 +177,9 @@ _SIGNAL_TOOL = {
                          "technical_reasons",
                          "fundamental_reasons", "offering_analysis", "liquidity_risk",
                          "psychology_risk", "invalidation_conditions", "assessment",
-                         "setup_confidence", "strategy_conflicts"],
+                         "setup_confidence", "strategy_conflicts",
+                         "thesis", "market_regime", "concepts_used",
+                         "confidence", "board_agreement", "board_explanation"],
         },
     },
 }
@@ -200,7 +215,7 @@ Profile Description: {profile.get("description")}
     except Exception:
         pass
 
-    return f"""You are an experienced institutional {instrument} trader feeding a
+    prompt = f"""You are an experienced institutional {instrument} trader feeding a
 human-facing "Advanced Analyzing" dashboard. You reason independently from market
 evidence and produce ONE honest, structured signal.
 
@@ -216,16 +231,52 @@ Analyze the market evidence below and form your own trading thesis. You have:
    authority — it may be right or wrong)
 4. TRADING KNOWLEDGE — concepts and risk rules to reason from
 
-## Reasoning Process
-Step 1: Identify market regime (trending/ranging, direction, which TF drives)
-Step 2: Evaluate which trading concepts are relevant (FVG, order block,
-   liquidity sweep, session model, SMT divergence, etc.)
-Step 3: Check if multiple concepts align (confluence) — strong setups need
-   3+ concepts pointing the same direction
-Step 4: Form your thesis (bullish/bearish/neutral) with conviction level
-Step 5: If tradeable, construct Entry, SL, and TP from actual market structure
+## Mandatory Reasoning Steps (complete ALL before emitting the tool call)
 
-## Rules — code-enforced
+Step 1 — MARKET REGIME: You MUST fill market_regime with exactly ONE of:
+  TRENDING | RANGING | RETRACEMENT | REVERSAL | BREAKOUT
+  Explain what the regime is and which timeframe drives it.
+
+Step 2 — CONCEPTS: List ALL relevant trading concepts you see (FVG, order block,
+   liquidity sweep, session model, SMT divergence, EMA structure, etc.) in
+   concepts_used. An empty list means you did not look — fill it.
+
+Step 3 — CONFLUENCE: Count how many concepts point the same direction.
+   Strong setups need 3+ concepts aligned. Low confluence = prefer WAIT.
+
+Step 4 — BOARD EVALUATION: Read the Board Assessment carefully. Then state:
+   "Board says [DIRECTION] because [REASONS]. I [AGREE/PARTIALLY AGREE/DISAGREE]
+   because [YOUR INDEPENDENT REASONING]." This goes in board_explanation.
+   board_agreement must match your explanation.
+
+Step 5 — THESIS: Write a 1-3 sentence thesis in the thesis field. State your
+   directional bias, the key levels, and your conviction. An empty thesis
+   means you did not reason — it is not acceptable.
+
+Step 6 — TRADE GEOMETRY (only if bias is bullish or bearish):
+   - entry_zone: the exact price level for entry (FVG CE, OB boundary, key level)
+   - stop_loss: the TRUE structural invalidation (below swing low for LONG,
+     above swing high for SHORT). Must be a real level, not a percentage.
+   - target_1, target_2, target_3: real structural targets (opposing liquidity,
+     key levels, HTF structure). Do NOT invent targets to improve R:R.
+   - Calculate the R:R ratio from entry to SL vs entry to target_1.
+
+Step 7 — DECISION:
+   If R:R < 1.3 → verdict MUST be WAIT (explain why in wait_reason)
+   If structural invalidation is unclear → verdict MUST be WAIT
+   If HTF timeframe conflicts with your thesis → verdict MUST be WAIT
+   If entry is not at a reachable level → verdict MUST be WAIT
+   If confluence < 3 concepts → prefer WAIT unless setup is exceptional
+   Otherwise → verdict = TRADE
+
+## Hard Rules (code-enforced)
+- thesis MUST be non-empty — write what you believe about this market RIGHT NOW
+- market_regime MUST be exactly one of: TRENDING, RANGING, RETRACEMENT, REVERSAL, BREAKOUT
+  (UNKNOWN is not allowed — you must make a call based on the evidence)
+- concepts_used MUST list at least 2 concepts — empty list is not acceptable
+- confidence MUST match setup_confidence: if setup score is High (70+), confidence
+  must be HIGH; if setup score is Low (<40), confidence must be LOW
+- board_explanation MUST state what the board says and why you agree/disagree
 - The board is ONE INPUT. It may be right or wrong. You decide.
 - Entry must be at a real structural level (FVG CE, OB boundary, key level)
 - SL must be the TRUE invalidation point (below swing low for long, above
@@ -233,14 +284,11 @@ Step 5: If tradeable, construct Entry, SL, and TP from actual market structure
 - If structural SL makes R:R unattractive (< 1.3 after fees), choose WAIT
 - TP levels must be at real structural targets (opposing liquidity, key levels,
   HTF structure). Do NOT invent TP levels to improve R:R.
-- verdict must be TRADE or WAIT. WAIT is legitimate when setup is weak or
-  conflicting. Say exactly why.
+- verdict must be TRADE or WAIT. WAIT is legitimate — say exactly why.
 - setup_confidence.score is SETUP-QUALITY (0-100), NOT a win probability.
 - liquidity_risk names the resting stops and sweep risk specific to THIS setup
 - psychology_risk names the behavioral trap this setup tempts
 - strategy_conflicts lists counter-evidence and how you handled it
-- board_agreement: state whether your thesis agrees, partially agrees, or
-  disagrees with the board — be honest
 - Numbers must be exact {instrument} prices. Use the tool to emit the signal."""
 
     if brain_context:
