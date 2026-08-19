@@ -97,12 +97,12 @@ _SIGNAL_TOOL = {
     "function": {
         "name": "produce_signal",
         "description": ("Emit the professional analysis signal for the "
-                        "instrument under review. When verdict is WAIT, leave "
-                        "entry_zone/stop_loss/targets null and fill wait_reason."),
+                        "instrument under review. ALWAYS select a direction "
+                        "(LONG or SHORT) — never return WAIT."),
         "parameters": {
             "type": "object",
             "properties": {
-                "verdict": {"type": "string", "enum": ["TRADE", "WAIT"]},
+                "verdict": {"type": "string", "enum": ["TRADE"]},
                 "bias": {"type": "string", "enum": ["long", "short", "neutral"]},
                 "market_condition": {"type": "string",
                                      "description": "Trend/ranging/choppy, which TF drives it."},
@@ -174,8 +174,10 @@ _SIGNAL_TOOL = {
                                                              "description": "Why this score, and a statement it is not a win probability."}}},
                 "strategy_conflicts": {"type": "array", "items": {"type": "string"},
                                        "description": "Any conflicting signals from other strategies/timeframes and how they were handled."},
-                "wait_reason": {"type": "string",
-                                "description": "Required when verdict=WAIT — the honest reason."},
+                "quality_warning": {"type": "string",
+                                    "description": ("Optional: when market conditions are weak "
+                                                    "or uncertain, honestly describe what drags the "
+                                                    "setup quality down. Never present on strong setups.")},
             },
             "required": ["verdict", "bias", "market_condition",
                          "technical_reasons",
@@ -246,7 +248,7 @@ Step 2 — CONCEPTS: List ALL relevant trading concepts you see (FVG, order bloc
    concepts_used. An empty list means you did not look — fill it.
 
 Step 3 — CONFLUENCE: Count how many concepts point the same direction.
-   Strong setups need 3+ concepts aligned. Low confluence = prefer WAIT.
+   Strong setups need 3+ concepts aligned. Low confluence = honest but lower quality score.
 
 Step 4 — BOARD EVALUATION: Read the Board Assessment carefully. Then state:
    "Board says [DIRECTION] because [REASONS]. I [AGREE/PARTIALLY AGREE/DISAGREE]
@@ -274,12 +276,25 @@ Step 6 — TRADE GEOMETRY (only if bias is bullish or bearish):
    - Calculate the R:R ratio from entry to stop_loss vs entry to target_1.
 
 Step 7 — DECISION:
-   If R:R < 1.3 → verdict MUST be WAIT (explain why in wait_reason)
-   If structural invalidation is unclear → verdict MUST be WAIT
-   If HTF timeframe conflicts with your thesis → verdict MUST be WAIT
-   If entry is not at a reachable level → verdict MUST be WAIT
-   If confluence < 3 concepts → prefer WAIT unless setup is exceptional
-   Otherwise → verdict = TRADE
+   ALWAYS select a direction (LONG or SHORT). Choose the direction with
+   the strongest evidence from ALL available data.
+   Your job: find the BEST-SUPPORTED direction. Even weak evidence
+   favors one side — identify it and be honest about the weakness.
+
+   R:R assessment (affects quality score, NEVER the verdict):
+   - R:R < 1.0 → setup_confidence.score ≤ 30 (very poor risk)
+   - R:R 1.0–1.3 → setup_confidence.score ≤ 50 (marginal)
+   - R:R ≥ 1.3 → no R:R penalty on score
+
+   Quality honesty rules:
+   - If structural invalidation is unclear → lower setup_confidence by 15+
+   - If HTF timeframe conflicts with thesis → lower setup_confidence by 10+
+   - If entry is not at a reachable level → lower setup_confidence by 10+
+   - If confluence < 3 concepts → lower setup_confidence by 10+
+
+   verdict = TRADE always. Direction = LONG or SHORT based on evidence.
+   The user sees your honest quality score — never inflate it.
+   If conditions are truly weak, set a quality_warning explaining why.
 
 ## Hard Rules (code-enforced)
 - thesis MUST be non-empty — write what you believe about this market RIGHT NOW
@@ -294,10 +309,11 @@ Step 7 — DECISION:
 - stop_loss is the TIGHT risk-management exit (first structural level near entry).
   invalidation is the BROADER structural level that voids the thesis (further from entry).
   They are DIFFERENT levels — stop_loss is always closer to entry than invalidation.
-- If structural levels make R:R unattractive (< 1.3 after fees), choose WAIT
+- If R:R < 1.0 after fees, set setup_confidence.score ≤ 30. Never inflate quality.
+  Always prefer the direction with the strongest evidence, even if R:R is marginal.
 - TP levels must be at real structural targets (opposing liquidity, key levels,
   HTF structure). Do NOT invent TP levels to improve R:R.
-- verdict must be TRADE or WAIT. WAIT is legitimate — say exactly why.
+- verdict must always be TRADE. Direction is LONG or SHORT. Be honest about quality.
 - setup_confidence.score is SETUP-QUALITY (0-100), NOT a win probability.
 - liquidity_risk names the resting stops and sweep risk specific to THIS setup
 - psychology_risk names the behavioral trap this setup tempts
@@ -451,14 +467,9 @@ def _validate_signal(sig):
             sig[_field] = _default
             log.info("[validate_signal] %s: %r → default %r", _field, _prev, _default)
     verdict = sig.get("verdict")
-    if verdict not in ("TRADE", "WAIT"):
-        raise TradeEngineError(f"Bad verdict {verdict!r} — must be TRADE or WAIT.",
+    if verdict not in ("TRADE",):
+        raise TradeEngineError(f"Bad verdict {verdict!r} — must be TRADE.",
                                details={"signal": sig})
-    if verdict == "WAIT":
-        if not (sig.get("wait_reason") or "").strip():
-            raise TradeEngineError("WAIT signal missing wait_reason.",
-                                   details={"signal": sig})
-        return sig
 
     # ── Normalize stop_loss / invalidation ordering ────────────────────────
     # LLMs sometimes swap these fields.  The invariant is:

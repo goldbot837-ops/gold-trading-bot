@@ -108,7 +108,7 @@ PEN_TIGHT_SL   = 5    # stop within 0.3% of price — likely noise-stopped
 TIGHT_SL_PCT   = 0.003
 
 # ── Risk / levels (board.py, board_levels.py, scoring.py) ─────────────────────
-MIN_RR            = 1.3    # knowledge: minimum 1:1.3 reward:risk
+MIN_RR            = 1.0    # knowledge: below 1:1 is poor risk; 1.0–1.3 is borderline
 PRO_RR            = 2.0    # professional floor
 RR_EXTREME        = 10     # reward:risk above this is treated as unrealistic
 TAKER_FEE_PCT     = 0.001  # 0.1% per side (matches root config.py)
@@ -155,8 +155,9 @@ FUNDA_IMINENT_HOURS     = 3.0  # hours before event → prefer WAIT (pre-blackou
 
 # ── Scorer enforcement (pipeline.py) ───────────────────────────────────────────
 # When score_signal returns ok=False (R:R below floor, structure conflict, etc.)
-# the pipeline now downgrades the merged signal to WAIT — these are hard rules
-# from the knowledge base, not advisory penalties.
+# the pipeline applies quality penalties to setup_confidence.score — these are
+# hard rules from the knowledge base, not advisory penalties. The verdict stays
+# TRADE; quality score absorbs the penalty.
 
 # ── Market data (market.py) ───────────────────────────────────────────────────
 CACHE_SECONDS          = _env_int("ADV_CACHE_SECONDS", 150)

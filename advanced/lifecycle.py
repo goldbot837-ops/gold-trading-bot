@@ -1,10 +1,13 @@
 """
-Signal lifecycle: ACTIVE / WAIT / EXPIRED.
+Signal lifecycle: ACTIVE / EXPIRED / BLOCKED.
 
 Advanced Analyzing signals are intraday decisions, not timeless reports. This
-module enriches the final signal + board with a validity window and stable WAIT
-codes so the UI can answer the user directly: "is this signal still actionable
-RIGHT NOW?"
+module enriches the final signal + board with a validity window so the UI can
+answer the user directly: "is this signal still actionable RIGHT NOW?"
+
+Signals are always directional (TRADE verdict). When gates block execution
+(market closed, news blackout), status becomes BLOCKED but the signal still
+carries its directional content.
 
 No schema migration is required: lifecycle fields live inside the existing
 ``payload`` JSONB stored by journal.record_signal/database.save_adv_signal.
@@ -62,9 +65,14 @@ def enrich_signal(signal, board, snap, gates=None, fundamental=None,
     now = datetime.now(IST)
     expires, hold_hours = expiry_for(chart_tf, ist_now=now)
 
-    verdict = (signal.get("verdict") or (board or {}).get("verdict") or "WAIT")
-    status = "ACTIVE" if verdict == "TRADE" else "WAIT"
-    codes = _wait_codes(board, gates, confluence) if status == "WAIT" else []
+    verdict = (signal.get("verdict") or (board or {}).get("verdict") or "TRADE")
+    # Verdict is always TRADE now. Status is ACTIVE unless gates blocked execution.
+    if isinstance(board, dict) and board.get("blocked"):
+        status = "BLOCKED"
+        codes = _wait_codes(board, gates, confluence)
+    else:
+        status = "ACTIVE"
+        codes = []
 
     lifecycle = {
         "status": status,
@@ -105,12 +113,12 @@ def enrich_signal(signal, board, snap, gates=None, fundamental=None,
 
 
 def status_for(signal, now_ist=None):
-    """Current status for a saved signal payload: ACTIVE / EXPIRED / WAIT."""
+    """Current status for a saved signal payload: ACTIVE / EXPIRED / BLOCKED."""
     if not isinstance(signal, dict):
-        return "WAIT"
+        return "ACTIVE"
     status = signal.get("status") or (signal.get("lifecycle") or {}).get("status")
     if status != "ACTIVE":
-        return status or "WAIT"
+        return status or "ACTIVE"
     exp = signal.get("expires_ist") or (signal.get("lifecycle") or {}).get("expires_ist")
     if not exp:
         return "ACTIVE"

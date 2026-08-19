@@ -370,7 +370,10 @@ def _stage_market_data(ctx):
                 last_dt = last_dt.astimezone(timezone.utc)
                 
             now_utc = datetime.now(timezone.utc)
-            age = (now_utc - last_dt).total_seconds()
+            # Clamp to 0: yfinance can return future-dated bars on weekends
+            # (forward-filled), making last_dt > now_utc and producing a
+            # negative age that incorrectly shows "FRESH" with negative minutes.
+            age = max(0, (now_utc - last_dt).total_seconds())
             
             from .instrument_profiles import PROFILES
             prof = PROFILES.get(ctx["inst"]["td"], {})
@@ -502,7 +505,7 @@ def _stage_board(ctx):
     # (mild disagreement); an imminent event (≤ FUNDA_IMINENT_HOURS) forces
     # WAIT (material conflict).  The news_guard blackout gate still handles the
     # actual blackout window (±2h) as a hard block.
-    if board is not None and board.get("verdict") != "WAIT":
+    if board is not None:
         tf = (ctx["snap"] or {}).get("chart_timeframe")
         hh = hold_horizon_hours(tf)
         conf = fundamental_confluence(
@@ -514,9 +517,8 @@ def _stage_board(ctx):
             board["quality_label"] = _quality_label(q)
             board["penalties"] = board.get("penalties") or []
             board["penalties"].extend(conf["reasons"])
-        if conf.get("wait"):
-            board["verdict"] = "WAIT"
-            board["wait_reason"] = "; ".join(conf["reasons"])
+        # Fundamental conflict no longer forces WAIT — the quality penalty
+        # above already downgrades the setup. Direction is always maintained.
         board["confluence"] = conf
     else:
         ctx["confluence"] = None
@@ -723,32 +725,27 @@ def _stage_finalize(ctx):
     # still surfaces in the score payload + assessment for transparency.
     _hard_failures = [
         _chk for _chk in score_result.get("checks", [])
-        if not _chk.get("passed") and _chk.get("name") not in ("costs eat R:R", "session alignment")
+        if not _chk.get("passed") and _chk.get("name") not in ("costs eat R:R", "session alignment", "R:R below floor")
     ]
     if _hard_failures and signal.get("verdict") == "TRADE":
-        # First hard failure carries a precise, actionable wait reason.
-        _reason = (_hard_failures[0].get("detail")
-                   or "deterministic scoring rejected this setup")
-        signal["verdict"] = "WAIT"
-        signal["bias"] = "neutral"
-        signal["entry_zone"] = None
-        signal["stop_loss"] = None
-        signal["invalidation"] = None
-        signal["target_1"] = None
-        signal["target_2"] = None
-        signal["target_3"] = None
-        signal["reward_risk"] = None
-        signal["wait_reason"] = _reason
-        # Re-enrich so lifecycle gets the updated status / wait_codes.
-        enrich_signal(signal, ctx["board"], ctx["snap"],
-                      gates=ctx.get("gates"),
-                      fundamental=ctx.get("fundamental"),
-                      confluence=ctx.get("confluence"))
+        # Hard failures reduce quality score — signal stays directional.
+        _hf_penalty = 15 * len(_hard_failures)
+        sc = signal.setdefault("setup_confidence", {})
+        _prev_score = sc.get("score", 50)
+        sc["score"] = max(0, _prev_score - _hf_penalty)
+        sc["label"] = _quality_label(sc["score"])
+        _reasons = [_chk.get("detail") or _chk.get("name", "hard failure")
+                    for _chk in _hard_failures]
+        _warn = signal.get("quality_warning") or ""
+        signal["quality_warning"] = (_warn + "; " if _warn else "") + \
+            "Scoring penalties: " + "; ".join(_reasons)
+        log.info("[Pipeline] %d hard failure(s) → quality penalty %d (score: %d→%d)",
+                 len(_hard_failures), _hf_penalty, _prev_score, sc["score"])
 
     # ── 6c. Institutional-style reasoning layer ────────────────────────────
     # Evaluates market structure, liquidity, MTF alignment, regime fitness,
-    # entry/stop/TP quality, and R:R — may downgrade TRADE→WAIT/NO_TRADE
-    # when the combined picture lacks clean-setup conviction.
+    # entry/stop/TP quality, and R:R — provides quality feedback via
+    # quality_impact penalty. Signal stays directional; quality score absorbs it.
     ir_result = None
     try:
         from .institutional_reasoning import institutional_review
@@ -759,45 +756,38 @@ def _stage_finalize(ctx):
             score_result=score_result,
         )
         signal["_ir_result"] = ir_result
-        if ir_result.get("verdict") == "NO_TRADE":
-            signal["verdict"] = "NO_TRADE"
-            signal["bias"] = "neutral"
-            for k in ("entry_zone", "stop_loss", "invalidation",
-                       "target_1", "target_2", "target_3", "reward_risk"):
-                signal[k] = None
-            signal["wait_reason"] = (
-                ir_result.get("rationale")
-                or "institutional reasoning: no clean setup")
-        elif ir_result.get("verdict") == "WAIT":
-            if signal.get("verdict") == "TRADE":
-                signal["verdict"] = "WAIT"
-                signal["bias"] = "neutral"
-                for k in ("entry_zone", "stop_loss", "invalidation",
-                           "target_1", "target_2", "target_3", "reward_risk"):
-                    signal[k] = None
-                signal["wait_reason"] = (
-                    ir_result.get("rationale")
-                    or "institutional reasoning: setup not clean enough")
+        _ir_penalty = ir_result.get("quality_impact", 0)
+        if _ir_penalty > 0:
+            sc = signal.setdefault("setup_confidence", {})
+            _prev_score = sc.get("score", 50)
+            sc["score"] = max(0, _prev_score - _ir_penalty)
+            sc["label"] = _quality_label(sc["score"])
+            _warn = signal.get("quality_warning") or ""
+            signal["quality_warning"] = (_warn + "; " if _warn else "") + \
+                "IR penalty: " + (ir_result.get("rationale") or "institutional review")
+            log.info("[Pipeline] IR quality penalty %d (score: %d→%d)",
+                     _ir_penalty, _prev_score, sc["score"])
     except Exception as _ir_err:
         log.warning("institutional_reasoning import/call failed (fail-open): %s", _ir_err)
 
     # ── 6d. Fallback strategy search (Layer 6) ──────────────────────────────
-    # When the primary signal was downgraded by scoring enforcement or
-    # institutional reasoning, try the next-best strategy candidates from
-    # the competition. Each fallback rebuilds the board + re-runs the LLM
-    # with the alternative candidate, then applies the same safety gates.
+    # When the primary signal's quality score is low, try the next-best
+    # strategy candidates from the competition. Each fallback rebuilds the
+    # board + re-runs the LLM with the alternative candidate, then applies
+    # the same safety gates.
     MAX_FALLBACK_ATTEMPTS = 3
-    _primary_failed = signal.get("verdict") in ("WAIT", "NO_TRADE")
+    _primary_quality = (signal.get("setup_confidence") or {}).get("score", 50)
+    _primary_low_quality = _primary_quality < 40
     _competitors = ctx.get("strategy_competitors") or []
-    # Skip the winner (already failed). Try candidates 1..N.
+    # Skip the winner (already tried). Try candidates 1..N.
     _fallback_candidates = [
         c for c in _competitors[1:]
         if c.get("candidate_id") != (ctx.get("strategy_winner") or {}).get("candidate_id")
     ][:MAX_FALLBACK_ATTEMPTS]
 
-    if _primary_failed and _fallback_candidates:
-        log.info("[Pipeline] Primary signal %s — searching %d fallback candidates",
-                 signal.get("verdict"), len(_fallback_candidates))
+    if _primary_low_quality and _fallback_candidates:
+        log.info("[Pipeline] Primary quality %d — searching %d fallback candidates",
+                 _primary_quality, len(_fallback_candidates))
         best_fallback = None
         best_fallback_score = -1
         fallback_log = []
@@ -808,18 +798,13 @@ def _stage_finalize(ctx):
 
             # Rebuild board with this candidate
             new_board, new_ev_text = _rebuild_board_for_candidate(ctx, _fc)
-            if not new_board or new_board.get("verdict") == "WAIT":
-                _bw_quality = new_board.get("trade_quality") if new_board else None
-                _bw_dir = new_board.get("direction") if new_board else None
-                _bw_detail = (f"quality={_bw_quality}, dir={_bw_dir}"
-                              if new_board else "board_rebuild_failed")
-                log.info("[Pipeline] %s — board WAIT, skipping (%s)",
-                         _tag, _bw_detail)
+            if not new_board:
+                _bw_detail = "board_rebuild_failed"
+                log.info("[Pipeline] %s — board rebuild failed, skipping",
+                         _tag)
                 fallback_log.append({"candidate": _fc.get("strategy_id"),
                                      "direction": _fc.get("direction"),
-                                     "result": "board_wait",
-                                     "board_quality": _bw_quality,
-                                     "board_direction": _bw_dir,
+                                     "result": "board_rebuild_failed",
                                      "detail": _bw_detail})
                 continue
 
@@ -851,75 +836,61 @@ def _stage_finalize(ctx):
                               "computed from live market data. "
                               "It is NOT a win probability.")
 
-            # Check hard failures (same rules as primary)
+            # Check hard failures (same rules as primary — quality penalty, not verdict change)
             _hf = [_ch for _ch in new_score.get("checks", [])
                    if not _ch.get("passed")
                    and _ch.get("name") not in ("costs eat R:R",
                                                 "session alignment")]
-            if _hf and new_signal.get("verdict") == "TRADE":
-                new_signal["verdict"] = "WAIT"
-                new_signal["bias"] = "neutral"
-                for k in ("entry_zone", "stop_loss", "invalidation",
-                           "target_1", "target_2", "target_3",
-                           "reward_risk"):
-                    new_signal[k] = None
-                new_signal["wait_reason"] = (
-                    _hf[0].get("detail") or "scoring rejected fallback")
+            if _hf:
+                _hf_penalty = 15 * len(_hf)
+                sc = new_signal.setdefault("setup_confidence", {})
+                _prev_score = sc.get("score", 50)
+                sc["score"] = max(0, _prev_score - _hf_penalty)
+                sc["label"] = _quality_label(sc["score"])
+                _reasons = [_chk.get("detail") or _chk.get("name", "hard failure")
+                            for _chk in _hf]
+                _warn = new_signal.get("quality_warning") or ""
+                new_signal["quality_warning"] = (_warn + "; " if _warn else "") + \
+                    "Scoring penalties: " + "; ".join(_reasons)
                 fallback_log.append({
                     "candidate": _fc.get("strategy_id"),
                     "direction": _fc.get("direction"),
                     "result": "hard_fail",
-                    "reason": new_signal.get("wait_reason")})
-                _fb_q = new_board.get("trade_quality", 0)
-                if (_fb_q > best_fallback_score
-                        and new_signal.get("verdict") != "NO_TRADE"):
+                    "reasons": _reasons,
+                    "quality": sc.get("score")})
+                _fb_q = sc.get("score", 0)
+                if _fb_q > best_fallback_score:
                     best_fallback = (new_signal, new_board,
                                      new_ev_text, _fc)
                     best_fallback_score = _fb_q
                 continue
 
-            # Institutional reasoning on fallback
+            # Institutional reasoning on fallback (quality feedback, not verdict change)
             try:
                 from .institutional_reasoning import institutional_review
                 new_ir = institutional_review(
                     new_signal, ctx["snap"], board=new_board,
                     regime_data=ctx.get("regime"),
                     score_result=new_score)
-                if new_ir.get("verdict") == "NO_TRADE":
-                    new_signal["verdict"] = "NO_TRADE"
-                    new_signal["bias"] = "neutral"
-                    for k in ("entry_zone", "stop_loss", "invalidation",
-                               "target_1", "target_2", "target_3",
-                               "reward_risk"):
-                        new_signal[k] = None
-                    new_signal["wait_reason"] = (
-                        new_ir.get("rationale")
-                        or "IR rejected fallback")
+                new_signal["_ir_result"] = new_ir
+                _fb_ir_penalty = new_ir.get("quality_impact", 0)
+                if _fb_ir_penalty > 0:
+                    sc = new_signal.setdefault("setup_confidence", {})
+                    _prev_score = sc.get("score", 50)
+                    sc["score"] = max(0, _prev_score - _fb_ir_penalty)
+                    sc["label"] = _quality_label(sc["score"])
+                    _warn = new_signal.get("quality_warning") or ""
+                    new_signal["quality_warning"] = (_warn + "; " if _warn else "") + \
+                        "IR penalty: " + (new_ir.get("rationale") or "institutional review")
                     fallback_log.append({
                         "candidate": _fc.get("strategy_id"),
                         "direction": _fc.get("direction"),
-                        "result": "ir_no_trade",
+                        "result": "ir_penalty",
+                        "penalty": _fb_ir_penalty,
                         "reason": new_ir.get(
-                            "rationale", "IR: no clean setup")})
-                    continue
-                elif (new_ir.get("verdict") == "WAIT"
-                      and new_signal.get("verdict") == "TRADE"):
-                    new_signal["verdict"] = "WAIT"
-                    new_signal["bias"] = "neutral"
-                    for k in ("entry_zone", "stop_loss", "invalidation",
-                               "target_1", "target_2", "target_3",
-                               "reward_risk"):
-                        new_signal[k] = None
-                    new_signal["wait_reason"] = (
-                        new_ir.get("rationale")
-                        or "IR wait fallback")
-                    fallback_log.append({
-                        "candidate": _fc.get("strategy_id"),
-                        "direction": _fc.get("direction"),
-                        "result": "ir_wait",
-                        "reason": new_ir.get(
-                            "rationale", "IR: not clean enough")})
-                    _fb_q = new_board.get("trade_quality", 0)
+                            "rationale", "IR: quality penalized"),
+                        "quality": sc.get("score")})
+                    _fb_q = sc.get("score", 0)
                     if _fb_q > best_fallback_score:
                         best_fallback = (new_signal, new_board,
                                          new_ev_text, _fc)
@@ -930,34 +901,22 @@ def _stage_finalize(ctx):
                             _fir_err)
 
             # If we get here, the fallback signal survived all gates
-            if new_signal.get("verdict") == "TRADE":
-                log.info("[Pipeline] %s — TRADE survived all gates",
-                         _tag)
-                fallback_log.append({
-                    "candidate": _fc.get("strategy_id"),
-                    "direction": _fc.get("direction"),
-                    "result": "trade_ok",
-                    "quality": new_board.get("trade_quality")})
-                signal = new_signal
-                ctx["board"] = new_board
-                ctx["board_evidence_text"] = new_ev_text
-                ctx["strategy_winner"] = _fc
-                break
-            else:
-                _fb_q = new_board.get("trade_quality", 0)
-                if _fb_q > best_fallback_score:
-                    best_fallback = (new_signal, new_board,
-                                     new_ev_text, _fc)
-                    best_fallback_score = _fb_q
-                fallback_log.append({
-                    "candidate": _fc.get("strategy_id"),
-                    "direction": _fc.get("direction"),
-                    "result": f"verdict_{new_signal.get('verdict')}",
-                    "reason": new_signal.get("wait_reason"),
-                    "quality": new_board.get("trade_quality")})
+            log.info("[Pipeline] %s — survived all gates (quality=%s)",
+                     _tag,
+                     (new_signal.get("setup_confidence") or {}).get("score"))
+            fallback_log.append({
+                "candidate": _fc.get("strategy_id"),
+                "direction": _fc.get("direction"),
+                "result": "trade_ok",
+                "quality": new_board.get("trade_quality")})
+            signal = new_signal
+            ctx["board"] = new_board
+            ctx["board_evidence_text"] = new_ev_text
+            ctx["strategy_winner"] = _fc
+            break
 
-        # No fallback produced TRADE — use best available if we have one
-        if signal.get("verdict") in ("WAIT", "NO_TRADE") and best_fallback:
+        # No fallback beat the primary — use best available if it's better
+        if best_fallback and best_fallback_score > _primary_quality:
             fb_sig, fb_board, fb_ev, fb_cand = best_fallback
             signal = fb_sig
             ctx["board"] = fb_board
@@ -969,9 +928,7 @@ def _stage_finalize(ctx):
             signal.setdefault("fallback_attempts", fallback_log)
 
     # ── 6e. Sync board verdict with final signal verdict ────────────────────
-    # After scoring enforcement, institutional reasoning, and the fallback
-    # loop, the signal verdict may have been downgraded from TRADE→WAIT or
-    # upgraded (fallback found a TRADE).  The board's verdict must match so
+    # The signal verdict is always TRADE. Sync the board to match so
     # the Signal Board, the frontend, and the e2e script all see one truth.
     # Preserve the original board verdict for downstream audit trails.
     if ctx["board"] and signal.get("verdict"):

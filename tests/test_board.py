@@ -90,7 +90,8 @@ def test_board_neutral_when_no_price():
     board = compute_board({"live_price": None})
     assert board["direction"] is None
     assert board["direction_state"] == "NEUTRAL"
-    assert board["verdict"] == "WAIT"
+    assert board["verdict"] == "TRADE"
+    assert board.get("blocked") is True
 
 
 def test_board_never_raises_on_bare_snapshot():
@@ -127,7 +128,7 @@ def test_board_accepts_symbol_kwarg():
     """compute_board(symbol=...) is accepted and still yields a valid board."""
     board = compute_board(_rsi_snap(50), symbol="EUR/USD")
     assert board["direction_state"] == "NEUTRAL"   # RSI 50 fires nothing
-    assert board["verdict"] == "WAIT"
+    assert board["verdict"] == "TRADE"
     assert board["evidence"] == []
 
 
@@ -270,7 +271,7 @@ def test_conflicting_market_scoring_consistency():
     """Test conflicting-market scenario (Point 5):
     - 4H structure bearish, 1H structure bullish
     - Momentum conflicting, RSI neutral, volume weak
-    - Outcome: WAIT when balanced (<55% agreement floor) with deterministic consistent quality.
+    - Outcome: TRADE with no direction when balanced (<55% agreement floor), low quality.
     """
     from advanced.scoring import score_signal
     # Scenario A: balanced conflict (Sell 28 vs Buy 25 -> 52.8% agreement < 55% floor)
@@ -296,10 +297,11 @@ def test_conflicting_market_scoring_consistency():
         "ist_time": "2026-08-12T14:30:00+05:30",
     }
     board_balanced = compute_board(snap_balanced)
-    # Sell = 24 (4h struct), Buy = 26 (1h struct 11 + ema 15) -> 26/50 = 52.0% < 55% floor -> WAIT
+    # Sell = 24 (4h struct), Buy = 26 (1h struct 11 + ema 15) -> 26/50 = 52.0% < 55% floor
+    # Board now always returns TRADE; balanced evidence = no direction, low quality
     assert board_balanced["direction"] is None
     assert board_balanced["direction_state"] == "NEUTRAL"
-    assert board_balanced["verdict"] == "WAIT"
+    assert board_balanced["verdict"] == "TRADE"
     assert board_balanced["directional_confidence"] == "NONE"
     assert 0 < board_balanced["trade_quality"] < 100
     assert "directional agreement" in board_balanced["why_signal"].lower()

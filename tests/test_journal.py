@@ -34,9 +34,9 @@ def test_record_signal_merges_meta_into_payload():
         return 7
 
     with patch.object(journal.database, "save_adv_signal", fake_save):
-        num, ok = journal.record_signal({"verdict": "WAIT"}, meta={"model": "m"})
+        num, ok = journal.record_signal({"verdict": "TRADE", "bias": "long"}, meta={"model": "m"})
     assert (num, ok) == (7, True)
-    assert saved["sig"]["verdict"] == "WAIT"
+    assert saved["sig"]["verdict"] == "TRADE"
     assert saved["sig"]["_meta"]["model"] == "m"
 
 

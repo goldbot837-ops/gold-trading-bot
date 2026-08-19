@@ -217,7 +217,7 @@ class BotBrain:
         Validates that the LLM actually reasoned before storing.
         Skips storage if key fields are empty/meaningless to prevent memory poisoning."""
         mem = self._get_market_memory()
-        verdict = signal.get("verdict", "WAIT")
+        verdict = signal.get("verdict", "TRADE")
         direction = signal.get("direction", "NEUTRAL")
         thesis = signal.get("thesis", "")
         regime = signal.get("market_regime", "UNKNOWN")
@@ -281,7 +281,7 @@ class BotBrain:
         regimes.append({"regime": regime, "timestamp": datetime.now().isoformat()})
         mem["regime_history"] = regimes[-20:]
         # Update active thesis
-        if verdict == "TRADE" and direction in ("LONG", "SHORT"):
+        if direction in ("LONG", "SHORT"):
             mem["active_thesis"] = {
                 "direction": direction,
                 "since": datetime.now().isoformat(),

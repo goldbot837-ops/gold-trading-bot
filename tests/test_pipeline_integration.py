@@ -82,7 +82,10 @@ def _default_trade_signal():
     }
 
 
-def _run(*, market=None, llm_signal=None, journal=True, **kw):
+SENTINEL = object()
+
+def _run(*, market=None, llm_signal=None, journal=True,
+         score_effect=None, funda=SENTINEL, **kw):
     """run_analysis with the three external boundaries mocked. Returns
     ``(result, journal_mock)``.
 
@@ -91,6 +94,15 @@ def _run(*, market=None, llm_signal=None, journal=True, **kw):
     validation, and the default levels (~100.0) would fail against the
     board's ATR/structure context. Tests that need a *rejected* validation
     call mock validate_levels themselves (which overrides this).
+
+    *score_effect* replaces the default pass-through score lambda so tests
+    can inject rejection / penalty scenarios without fighting _run's mock.
+
+    *funda* controls the fundamental_context mock:
+      - SENTINEL (default) → mock returns None, preventing real calendar
+        data from mutating the mocked board's trade_quality
+      - Explicit value (e.g. _funda_event(...)) → mock returns that value,
+        letting fundamental_confluence apply its penalty to the board
     """
     if market is None:
         market = _market_ctx_fixture()
@@ -105,6 +117,9 @@ def _run(*, market=None, llm_signal=None, journal=True, **kw):
                    "checks": [],
                    "setup_confidence": {"score": 80, "label": "Strong"},
                    "assessment": "Strong setup"}
+    _effective_score = score_effect or (lambda *a, **kw: dict(_pass_score))
+    _no_ir_penalty = {"quality_impact": 0, "rationale": "test stub",
+                      "dimensions": {}, "composite": 60}
     with patch("advanced.pipeline.market_context",
                return_value=(frames, quote, [])), \
          patch("advanced.pipeline.analyze_signal",
@@ -119,7 +134,11 @@ def _run(*, market=None, llm_signal=None, journal=True, **kw):
                return_value={"allowed": True, "codes": [],
                              "reasons": [], "warnings": []}), \
          patch("advanced.pipeline.score_signal",
-               side_effect=lambda *a, **kw: dict(_pass_score)), \
+               side_effect=_effective_score), \
+         patch("advanced.pipeline.fundamental_context",
+               return_value=None if funda is SENTINEL else funda), \
+         patch("advanced.institutional_reasoning.institutional_review",
+               return_value=_no_ir_penalty), \
          patch.object(pipeline._brain_instance, "reason",
                       side_effect=_llm_stub):
         result = pipeline.run_analysis(journal_signal=journal, **kw)
@@ -148,7 +167,6 @@ def test_full_pipeline_success():
     assert signal["entry_zone"] is not None
     assert signal["stop_loss"] is not None
     assert signal["target_1"] is not None
-    assert signal["wait_reason"] is None
 
     # Deterministic scoring present — the board's Trade Quality is the
     # authoritative confidence (not a win probability).
@@ -169,32 +187,33 @@ def test_full_pipeline_success():
     assert result["vision"] is None
 
 
-def test_brain_wait_wins_over_board_trade():
-    """Brain-primary: Brain WAIT overrides Board TRADE — quality over quantity."""
-    brain_wait = {
-        "verdict": "WAIT", "bias": "neutral",
-        "entry_zone": None, "stop_loss": None,
-        "invalidation": None,
-        "target_1": None, "target_2": None, "target_3": None,
-        "reward_risk": None, "wait_reason": "LLM is unsure",
+def test_brain_quality_overrides_board_quality():
+    """Brain-primary: Brain's direction is authoritative even when quality is low.
+    Brain always returns TRADE now; a low-quality Brain signal still wins."""
+    brain_low_quality = {
+        "verdict": "TRADE", "bias": "long",
+        "entry_zone": {"low": 2400.0, "high": 2402.0},
+        "stop_loss": 2398.0, "invalidation": 2395.0,
+        "target_1": 2410.0, "target_2": 2415.0, "target_3": 2420.0,
+        "reward_risk": "1:2.4",
+        "setup_confidence": {"score": 35, "label": "Weak"},
+        "quality_warning": "Weak directional evidence",
     }
-    result, _ = _run(llm_signal=brain_wait)
+    result, _ = _run(llm_signal=brain_low_quality)
     assert result["ok"] is True
     signal, board = result["signal"], result["board"]
-    # Board says TRADE but Brain said WAIT — Brain wins (primary authority).
-    assert signal["verdict"] == "WAIT"
-    assert signal["bias"] == "neutral"
-    assert signal["wait_reason"] == "LLM is unsure"
+    assert signal["verdict"] == "TRADE"
+    assert signal["bias"] == "long"
 
 
 def test_wait_board_downgrades_llm_trade():
-    """Brain TRADE + board WAIT with live_price → validate_levels rejects
-    Brain's levels → downgraded to WAIT."""
+    """Brain TRADE + board with live_price → validate_levels rejects
+    Brain's levels → heavy quality penalty applied, verdict stays TRADE."""
     wait_board = {
         "verdict": "WAIT", "direction": None, "entry_zone": None,
         "stop_loss": None, "invalidation": None,
         "target_1": None, "target_2": None, "target_3": None,
-        "reward_risk": None, "trade_quality": 20, "quality_label": "Weak",
+        "reward_risk": None, "trade_quality": 45, "quality_label": "Weak",
         "wait_reason": "No defensible direction.",
         "evidence": [], "instrument": "Gold Spot",
         "live_price": 100.0,
@@ -205,7 +224,10 @@ def test_wait_board_downgrades_llm_trade():
         "stop_loss": 117.0, "invalidation": 116.5,
         "target_1": 121.0, "target_2": 122.0, "target_3": 123.0,
         "reward_risk": 2.0,
+        "setup_confidence": {"score": 65, "label": "Moderate"},
     }
+    _no_ir_penalty = {"quality_impact": 0, "rationale": "test stub",
+                      "dimensions": {}, "composite": 60}
     frames, quote = _market_ctx_fixture()
     with patch("advanced.pipeline.compute_board", return_value=wait_board), \
          patch("advanced.pipeline.evaluate_gates",
@@ -218,15 +240,27 @@ def test_wait_board_downgrades_llm_trade():
          patch("advanced.pipeline.journal.record_signal",
                return_value=(99, True)), \
          patch("advanced.merge.validate_levels",
-               return_value=(None, ["entry outside structure", "SL invalid"])):
+               return_value=(None, ["entry outside structure", "SL invalid"])), \
+         patch("advanced.pipeline.score_signal",
+               side_effect=lambda *a, **kw: {"score": 80, "label": "Strong",
+                   "ok": True, "checks": [],
+                   "setup_confidence": {"score": 80, "label": "Strong"},
+                   "assessment": "Strong setup"}), \
+         patch("advanced.pipeline.fundamental_context",
+               return_value=None), \
+         patch("advanced.institutional_reasoning.institutional_review",
+               return_value=_no_ir_penalty), \
+         patch.object(pipeline._brain_instance, "reason",
+                      side_effect=_stub_llm(llm_trade)):
         result = pipeline.run_analysis()
     assert result["ok"] is True
     signal = result["signal"]
-    assert signal["verdict"] == "WAIT"
-    assert signal["bias"] == "neutral"
+    assert signal["verdict"] == "TRADE"
+    assert signal["bias"] == "long"
     assert signal["entry_zone"] is None
     assert signal["stop_loss"] is None
-    assert "Brain levels rejected" in signal["wait_reason"]
+    assert "rejected" in (signal.get("quality_warning") or "").lower()
+    assert signal["setup_confidence"]["score"] < 65
 
 
 def test_stage_board_passes_canonical_symbol():
@@ -299,13 +333,31 @@ def test_llm_failure_keeps_partial_snapshot_and_board():
 
 def test_journal_failure_does_not_crash_pipeline():
     """A journal DB outage flags the error but keeps the signal."""
+    _no_ir_penalty = {"quality_impact": 0, "rationale": "test stub",
+                      "dimensions": {}, "composite": 60}
     frames, quote = _market_ctx_fixture()
     _empty_sig = _default_trade_signal()
+    _default_board = _clean_trade_board()
+    _pass_score = {"score": 80, "label": "Strong", "ok": True,
+                   "checks": [],
+                   "setup_confidence": {"score": 80, "label": "Strong"},
+                   "assessment": "Strong setup"}
     with patch("advanced.pipeline.market_context",
                return_value=(frames, quote, [])), \
          patch("advanced.pipeline.analyze_signal", side_effect=_stub_llm(_empty_sig)), \
          patch("advanced.pipeline.journal.record_signal",
                side_effect=Exception("db gone")), \
+         patch("advanced.pipeline.compute_board",
+               return_value=_default_board), \
+         patch("advanced.pipeline.evaluate_gates",
+               return_value={"allowed": True, "codes": [],
+                             "reasons": [], "warnings": []}), \
+         patch("advanced.merge.validate_levels",
+               return_value=(_empty_sig, [])), \
+         patch("advanced.pipeline.score_signal",
+               side_effect=lambda *a, **kw: dict(_pass_score)), \
+         patch("advanced.institutional_reasoning.institutional_review",
+               return_value=_no_ir_penalty), \
          patch.object(pipeline._brain_instance, "reason",
                       side_effect=_stub_llm(_empty_sig)):
         result = pipeline.run_analysis()
@@ -326,11 +378,28 @@ def test_chart_context_price_is_primary():
     chart_price = round(float(quote["price"]) - 0.05, 2)
     chart_ctx = {"usable": True, "price": chart_price, "timeframe": "1h",
                  "regime": "bullish", "trend": "up", "key_levels": []}
+    _no_ir_penalty = {"quality_impact": 0, "rationale": "test stub",
+                      "dimensions": {}, "composite": 60}
+    _default_board = _clean_trade_board()
     with patch("advanced.pipeline.market_context",
                return_value=(frames, quote, [])), \
          patch("advanced.pipeline.analyze_signal", side_effect=_stub_llm({})), \
          patch("advanced.pipeline.journal.record_signal",
                return_value=(99, True)), \
+         patch("advanced.pipeline.compute_board",
+               return_value=_default_board), \
+         patch("advanced.pipeline.evaluate_gates",
+               return_value={"allowed": True, "codes": [],
+                             "reasons": [], "warnings": []}), \
+         patch("advanced.merge.validate_levels",
+               return_value=(_default_trade_signal(), [])), \
+         patch("advanced.pipeline.score_signal",
+               side_effect=lambda *a, **kw: {"score": 80, "label": "Strong",
+                   "ok": True, "checks": [],
+                   "setup_confidence": {"score": 80, "label": "Strong"},
+                   "assessment": "Strong setup"}), \
+         patch("advanced.institutional_reasoning.institutional_review",
+               return_value=_no_ir_penalty), \
          patch.object(pipeline._brain_instance, "reason",
                       side_effect=_stub_llm(_default_trade_signal())):
         result = pipeline.run_analysis(
@@ -344,7 +413,7 @@ def test_chart_context_price_is_primary():
     board = result["board"]
     assert board["price_status"]["label"] == "CHART"
     # Chart + live prices are close → no divergence isolation guard fires.
-    assert board["verdict"] in ("TRADE", "WAIT")
+    assert board["verdict"] == "TRADE"
 
 
 def test_chart_vs_live_divergence_blocks_signal():
@@ -405,14 +474,7 @@ def test_in_horizon_event_reduces_board_quality():
     """A high-impact event inside the hold horizon (button flow = 12h) reduces
     the board's trade_quality but leaves the TRADE verdict intact — mild
     disagreement, not a block."""
-    board = _clean_trade_board()
-    with patch("advanced.pipeline.compute_board", return_value=board), \
-         patch("advanced.pipeline.evaluate_gates",
-               return_value={"allowed": True, "codes": [],
-                             "reasons": [], "warnings": []}), \
-         patch("advanced.pipeline.fundamental_context",
-               return_value=_funda_event(hours_from_now=5.0)):
-        result, _ = _run()
+    result, _ = _run(funda=_funda_event(hours_from_now=5.0))
     assert result["ok"] is True
     board = result["board"]
     assert board["verdict"] == "TRADE"
@@ -428,49 +490,38 @@ def test_in_horizon_event_reduces_board_quality():
 
 
 def test_imminent_event_forces_board_wait():
-    """An event ≤ FUNDA_IMINENT_HOURS out is a material conflict → the board
-    itself flips to WAIT and the signal carries the fundamental_conflict code
-    (pre-blackout zone, distinct from the hard news gate)."""
-    board = _clean_trade_board()
-    with patch("advanced.pipeline.compute_board", return_value=board), \
-         patch("advanced.pipeline.evaluate_gates",
-               return_value={"allowed": True, "codes": [],
-                             "reasons": [], "warnings": []}), \
-         patch("advanced.pipeline.fundamental_context",
-               return_value=_funda_event(hours_from_now=1.5, title="NFP")):
-        result, _ = _run()
+    """An imminent event (e.g. NFP) causes confluence.wait=True on the board,
+    which applies a quality penalty to the signal — verdict stays TRADE."""
+    result, _ = _run(funda=_funda_event(hours_from_now=1.5, title="NFP"))
     assert result["ok"] is True
     board = result["board"]
-    assert board["verdict"] == "WAIT"
-    assert "NFP" in board["wait_reason"]
+    assert board["verdict"] == "TRADE"
     assert board["confluence"]["wait"] is True
     signal = result["signal"]
-    assert signal["verdict"] == "WAIT"
-    assert signal["bias"] == "neutral"
-    assert WAIT_CODE_FUNDA_CONFLICT in signal["wait_codes"]
+    assert signal["verdict"] == "TRADE"
+    assert signal["bias"] in ("long", "short")
+    assert signal.get("quality_warning") or signal["setup_confidence"]["score"] < 50
 
 
 def test_scorer_rejection_downgrades_signal_to_wait():
-    """When deterministic scoring reports a hard-rule break, a merged TRADE
-    signal must be downgraded to WAIT with the failed check as the reason —
-    hard knowledge-base rules are enforced, not merely reported."""
+    """When deterministic scoring reports ok=False, verdict stays TRADE but
+    setup_confidence absorbs the penalty — hard rules are enforced via quality,
+    not via verdict change."""
     def _bad_score(*a, **kw):
         return {"score": 0, "label": "Rejected", "ok": False,
                 "setup_confidence": {"score": 0, "label": "Rejected"},
                 "assessment": "rejected by scoring",
                 "checks": [{"name": "rr_floor", "passed": False,
                             "detail": "R:R 0.9 below 1.3 floor — rejected"}]}
-    with patch("advanced.pipeline.score_signal", side_effect=_bad_score):
-        result, _ = _run()
+    result, _ = _run(score_effect=_bad_score)
     assert result["ok"] is True
     signal = result["signal"]
-    assert signal["verdict"] == "WAIT"
-    assert signal["bias"] == "neutral"
-    assert signal["entry_zone"] is None
-    assert signal["target_1"] is None
-    assert signal["target_3"] is None
-    assert "R:R 0.9 below 1.3 floor" in signal["wait_reason"]
-    # The score payload is still surfaced for transparency.
+    assert signal["verdict"] == "TRADE"
+    assert signal["bias"] in ("long", "short")
+    # Board trade_quality (80) overwrites scorer; rr_floor hard failure
+    # applies -15 penalty → 65. Scorer ok=False is still visible in
+    # the partial score dict.
+    assert signal["setup_confidence"]["score"] == 65
     assert result["score"]["ok"] is False
 
 

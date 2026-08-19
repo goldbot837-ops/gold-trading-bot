@@ -23,10 +23,10 @@ def merge_board(signal, board):
 
     - If Brain and Board AGREE → confidence boost, log agreement
     - If Brain and Board DISAGREE → Brain wins, log divergence
-    - If Brain is WAIT and Board is TRADE → Brain wins (quality over quantity)
-    - If Brain is TRADE and Board is WAIT → hard override when board has
-      fundamental conflict (confluence.wait=True), e.g. imminent NFP;
-      otherwise Brain wins IF levels survive validation
+    - Fundamental conflict (confluence.wait) penalises quality, never
+      forces WAIT — signal stays directional with a quality_warning.
+    - Structural level validation: invalid Brain levels null the levels
+      and apply a heavy quality penalty (direction preserved).
     - Board trade_quality is informational only (logged, not forced onto signal)
     - Structural safety guards remain as hard blockers
     """
@@ -51,25 +51,25 @@ def merge_board(signal, board):
         _log.warning("Brain-Board DISAGREE: Brain=%s %s, Board=%s %s",
                      brain_verdict, brain_bias, board_verdict, board_direction)
 
-    # ── Brain is WAIT → keep Brain's decision (quality over quantity) ──
-    if brain_verdict == "WAIT":
-        # Board wants TRADE but Brain said WAIT → Brain wins, log it
-        if board_verdict == "TRADE":
-            trace["board_overridden_by"] = "brain_wait"
-            _log.info("Brain WAIT overrides Board TRADE — quality gate")
-        return signal
-
     # ── Brain is TRADE → validate Brain's levels, use as primary ──
     if brain_verdict == "TRADE":
-        # Hard override: fundamental conflict (e.g. imminent NFP) forces WAIT
+        # Fundamental conflict (e.g. imminent NFP) penalises quality, never
+        # forces WAIT — the signal stays directional with a quality warning.
         confluence = board.get("confluence") or {}
-        if board_verdict == "WAIT" and confluence.get("wait"):
-            signal["verdict"] = "WAIT"
-            signal["bias"] = "neutral"
-            signal["wait_reason"] = board.get("wait_reason", "Fundamental conflict")
-            trace["board_overridden_by"] = "fundamental_conflict"
-            _log.info("Board fundamental conflict overrides Brain TRADE")
-            return signal
+        if not isinstance(confluence, dict):
+            confluence = {}
+        if confluence.get("wait") or confluence.get("penalty", 0) > 0:
+            _penalty = confluence.get("penalty", 15)
+            trace["confluence_penalty"] = _penalty
+            _log.info("Board confluence penalty %d applied to quality", _penalty)
+            sc = signal.setdefault("setup_confidence", {})
+            cur = sc.get("score", 50)
+            sc["score"] = max(0, cur - _penalty)
+            sc["label"] = "Weak" if sc["score"] < 50 else sc.get("label", "Moderate")
+            _reasons = confluence.get("reasons") or []
+            signal["quality_warning"] = (
+                "Fundamental conflict: " + "; ".join(_reasons)
+                if _reasons else "Fundamental conflict — reduced quality")
 
         # If Board also says TRADE, optionally boost confidence (informational)
         if board_verdict == "TRADE" and board_direction:
@@ -114,18 +114,20 @@ def merge_board(signal, board):
                 signal["reward_risk"] = _fixed.get("reward_risk")
                 trace["levels_validated"] = True
             else:
-                # Brain's levels are structurally invalid → downgrade to WAIT
-                signal["verdict"] = "WAIT"
-                signal["bias"] = "neutral"
+                # Brain's levels are structurally invalid → heavy quality
+                # penalty; direction stays intact so the user still sees
+                # the best available LONG/SHORT opportunity.
                 signal["entry_zone"] = None
                 signal["stop_loss"] = None
                 signal["invalidation"] = None
                 signal["target_1"] = signal["target_2"] = signal["target_3"] = None
                 signal["reward_risk"] = None
-                signal["wait_reason"] = (
-                    "Brain levels rejected by validation: " +
-                    "; ".join(_issues) if _issues else
-                    "Brain levels rejected by validation layer.")
+                _issue_text = "; ".join(_issues) if _issues else "validation failure"
+                signal["quality_warning"] = (
+                    "Brain levels rejected by validation: " + _issue_text)
+                sc = signal.setdefault("setup_confidence", {})
+                sc["score"] = max(0, sc.get("score", 50) - 35)
+                sc["label"] = "Weak" if sc["score"] < 50 else sc.get("label", "Moderate")
                 trace["levels_validated"] = False
                 trace["levels_rejection"] = _issues
                 _log.warning("Brain TRADE levels rejected: %s", _issues)

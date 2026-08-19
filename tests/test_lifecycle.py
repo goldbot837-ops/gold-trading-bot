@@ -1,8 +1,8 @@
 """
-Tests for advanced/lifecycle.py — signal lifecycle (ACTIVE / WAIT / EXPIRED).
+Tests for advanced/lifecycle.py — signal lifecycle (ACTIVE / EXPIRED / BLOCKED).
 
-Covers: enrich_signal status/expiry/wait-code attachment, gate-code + board
-wait-code fusion, and status_for time transitions.
+Covers: enrich_signal status/expiry attachment, gate-blocked status,
+and status_for time transitions.
 """
 import os
 import sys
@@ -14,8 +14,6 @@ from datetime import datetime, timedelta
 from advanced.lifecycle import enrich_signal, status_for
 from advanced.indicators import IST
 from advanced.config import (
-    WAIT_CODE_NO_CONFLUENCE,
-    WAIT_CODE_QUALITY_FELL,
     WAIT_CODE_DATA_UNAVAILABLE,
     WAIT_CODE_FUNDA_CONFLICT,
     WAIT_CODE_MARKET_CLOSED,
@@ -26,8 +24,9 @@ def _trade_signal():
     return {"verdict": "TRADE", "bias": "long", "entry_zone": {"low": 100.0, "high": 101.0}}
 
 
-def _wait_board(direction=None):
-    return {"verdict": "WAIT", "direction": direction, "chart_timeframe": "1h"}
+def _blocked_board(reason="Market closed"):
+    return {"verdict": "TRADE", "blocked": True, "blocked_reason": reason,
+            "direction": None, "chart_timeframe": "1h"}
 
 
 # ── enrich_signal ────────────────────────────────────────────────────────────
@@ -47,38 +46,34 @@ def test_enrich_trade_marks_active_with_expiry():
     assert board["expires_ist"] == signal["expires_ist"]
 
 
-def test_enrich_wait_no_confluence():
-    signal = {"verdict": "WAIT", "bias": "neutral"}
-    enrich_signal(signal, _wait_board(direction=None), {})
-    assert signal["status"] == "WAIT"
-    assert WAIT_CODE_NO_CONFLUENCE in signal["wait_codes"]
+def test_enrich_blocked_board_sets_blocked_status():
+    """Gate-blocked board → status=BLOCKED with directional signal preserved."""
+    signal = {"verdict": "TRADE", "bias": "long", "entry_zone": {"low": 100.0, "high": 101.0}}
+    board = _blocked_board(reason="Market closed on weekend")
+    enrich_signal(signal, board, {})
+    assert signal["status"] == "BLOCKED"
+    assert signal["lifecycle"]["status"] == "BLOCKED"
+    assert signal["bias"] == "long"  # direction preserved
+    assert board["status"] == "BLOCKED"
 
 
-def test_enrich_wait_quality_fell():
-    """WAIT board with a direction → the direction faded, quality fell."""
-    signal = {"verdict": "WAIT", "bias": "long"}
-    enrich_signal(signal, _wait_board(direction="buy"), {})
-    assert signal["status"] == "WAIT"
-    assert WAIT_CODE_QUALITY_FELL in signal["wait_codes"]
-    assert WAIT_CODE_NO_CONFLUENCE not in signal["wait_codes"]
-
-
-def test_enrich_fuses_gate_and_board_codes():
-    """Hard gate codes ride alongside the board's own wait code, deduped."""
-    signal = {"verdict": "WAIT", "bias": "neutral"}
+def test_enrich_fuses_gate_codes_on_blocked():
+    """Gate codes are attached to a blocked signal."""
+    signal = {"verdict": "TRADE", "bias": "long"}
+    board = _blocked_board()
     gates = {"allowed": False, "codes": [WAIT_CODE_MARKET_CLOSED],
              "reasons": ["Weekend"], "soft_flags": [], "warnings": []}
-    enrich_signal(signal, _wait_board(direction=None), {}, gates=gates)
+    enrich_signal(signal, board, {}, gates=gates)
+    assert signal["status"] == "BLOCKED"
     assert WAIT_CODE_MARKET_CLOSED in signal["wait_codes"]
-    assert WAIT_CODE_NO_CONFLUENCE in signal["wait_codes"]
-    # Dedup: market_closed appears exactly once.
-    assert signal["wait_codes"].count(WAIT_CODE_MARKET_CLOSED) == 1
 
 
-def test_enrich_data_unavailable_without_board():
-    signal = {"verdict": "WAIT"}
+def test_enrich_no_board_stays_active():
+    """Missing board does not produce WAIT — signal stays ACTIVE."""
+    signal = {"verdict": "TRADE"}
     enrich_signal(signal, None, {})
-    assert WAIT_CODE_DATA_UNAVAILABLE in signal["wait_codes"]
+    assert signal["status"] == "ACTIVE"
+    assert signal["wait_codes"] == []
 
 
 def test_enrich_replaces_fundamental_reasons():
@@ -99,18 +94,17 @@ def test_enrich_replaces_fundamental_reasons():
     assert signal["fundamental_context"]["status"] == "ok"
 
 
-def test_enrich_confluence_wait_adds_fundamental_conflict_code():
-    """When confluence indicates material conflict, the WAIT signal carries
-    the fundamental_conflict code alongside the board's own wait code."""
-    signal = {"verdict": "WAIT", "bias": "neutral"}
+def test_enrich_confluence_wait_does_not_change_status():
+    """Confluence material conflict no longer forces WAIT — signal stays ACTIVE.
+    Quality is penalized upstream in the pipeline, not here."""
+    signal = _trade_signal()
+    board = {"verdict": "TRADE", "direction": "buy", "chart_timeframe": "1h"}
     confluence = {"penalty": 18, "wait": True, "flags": ["material_conflict"],
                   "reasons": ["NFP in 1.5h — material conflict"]}
-    enrich_signal(signal, _wait_board(direction=None), {},
-                  confluence=confluence)
-    assert WAIT_CODE_FUNDA_CONFLICT in signal["wait_codes"]
-    assert WAIT_CODE_NO_CONFLUENCE in signal["wait_codes"]
-    # No duplicates.
-    assert signal["wait_codes"].count(WAIT_CODE_FUNDA_CONFLICT) == 1
+    enrich_signal(signal, board, {}, confluence=confluence)
+    assert signal["status"] == "ACTIVE"
+    assert signal["wait_codes"] == []
+    assert board["status"] == "ACTIVE"
 
 
 def test_enrich_penalty_only_confluence_keeps_trade_status():
@@ -133,10 +127,14 @@ def _now():
     return datetime(2026, 8, 12, 10, 0, tzinfo=IST)
 
 
-def test_status_for_wait_stays_wait():
-    assert status_for({"status": "WAIT"}) == "WAIT"
-    assert status_for({}) == "WAIT"
-    assert status_for(None) == "WAIT"
+def test_status_for_empty_returns_active():
+    """Empty/None signals default to ACTIVE (verdict is always TRADE now)."""
+    assert status_for({}) == "ACTIVE"
+    assert status_for(None) == "ACTIVE"
+
+
+def test_status_for_blocked_stays_blocked():
+    assert status_for({"status": "BLOCKED"}) == "BLOCKED"
 
 
 def test_status_for_active_before_expiry():

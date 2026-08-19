@@ -313,7 +313,7 @@ def test_rr_below_floor():
 # ── Full Institutional Review Tests ────────────────────────────────────────────
 
 def test_full_review_trade():
-    """Clean setup: all dimensions aligned → verdict stays TRADE."""
+    """Clean setup: all dimensions aligned → quality_impact is low (no penalty)."""
     snap = _make_snapshot(regime_4h="bullish", regime_1h="bullish", live_price=3323)
     sig = _make_signal(bias="long", entry_low=3320, entry_high=3325,
                        stop_loss=3310, target_1=3350, target_2=3360,
@@ -324,32 +324,24 @@ def test_full_review_trade():
 
     result = institutional_review(sig, snap, board=board,
                                   regime_data=regime, score_result=score)
-    assert result["verdict"] in ("TRADE", "WAIT")
+    assert "quality_impact" in result
+    assert isinstance(result["quality_impact"], int)
     assert "dimensions" in result
     assert "composite_score" in result
     assert len(result["dimensions"]) == 8
 
 
-def test_full_review_pass_through_wait():
-    """Non-TRADE input passes through unchanged."""
-    sig = _make_signal(verdict="WAIT")
-    snap = _make_snapshot()
-    result = institutional_review(sig, snap)
-    assert result["verdict"] == "WAIT"
-    assert "passes through" in result["rationale"].lower()
-
-
 def test_full_review_fail_open():
-    """Exception inside review → WAIT, never crashes."""
+    """Exception inside review → quality_impact 0 (fail-open), never crashes."""
     sig = _make_signal(bias="long")
     # Pass garbage to trigger exception
     result = institutional_review(sig, None)
-    assert result["verdict"] == "WAIT"
+    assert result["quality_impact"] == 0
     assert result["blockers"]  # error message captured
 
 
-def test_no_trade_on_bad_rr_and_structure():
-    """R:R below floor + structure conflict + bad stop → NO_TRADE."""
+def test_quality_penalty_on_bad_rr_and_structure():
+    """R:R below floor + structure conflict + bad stop → heavy quality penalty."""
     snap = _make_snapshot(regime_4h="ranging", regime_1h="ranging", live_price=3342)
     # Terrible R:R: entry mid=3342.5, SL=3348 (above entry for long!), TP1=3350
     sig = _make_signal(bias="long", entry_low=3340, entry_high=3345,
@@ -361,4 +353,5 @@ def test_no_trade_on_bad_rr_and_structure():
 
     result = institutional_review(sig, snap, board=board,
                                   regime_data=regime, score_result=score)
-    assert result["verdict"] in ("WAIT", "NO_TRADE")
+    # Should have quality penalty (not a verdict change)
+    assert result["quality_impact"] >= 15

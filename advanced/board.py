@@ -141,7 +141,7 @@ def _why_signal(side, evidence, rr_ok, levels_dict):
     if against:
         items.append("Conflicting: " + ", ".join(e["name"] for e in against[:2]))
     if not rr_ok and levels_dict:
-        items.append("R:R below 1.3 floor — wait for a better entry or skip")
+        items.append(f"R:R below {MIN_RR} floor — wait for a better entry or skip")
     return "; ".join(items)
 
 
@@ -355,17 +355,17 @@ def compute_board(snap, *, instrument="XAU/USD", quote=None,
             "aspirational target. The reward side is a stretch, not an "
             "expectation; verify the stop is not below normal volatility.")
 
-    # ── Verdict: follow the final visual state, not the raw side ────────────
+    # ── Verdict: always TRADE — direction comes from the best evidence ─────
     tradeable = direction_label != "NEUTRAL"
     if tradeable:
-        wait_reason = None
+        quality_warning = None
     elif side:
-        wait_reason = ("Direction identified but quality fell below the tradeable "
-                       "floor after penalties (" + "; ".join(penalties) +
-                       "). Wait for a better entry — not a forced signal.")
+        quality_warning = ("Direction identified but quality fell below the tradeable "
+                           "floor after penalties (" + "; ".join(penalties) +
+                           "). Signal is directional but quality is low.")
     else:
-        wait_reason = ("Genuinely insufficient evidence for a defensible "
-                       "directional call — evidence is balanced or missing.")
+        quality_warning = ("Insufficient evidence for a strong directional call — "
+                           "evidence is balanced or missing.")
 
     # ── Data status & timeframe summary ─────────────────────────────────────
     data_status = _data_status(snap, quote)
@@ -427,8 +427,8 @@ def compute_board(snap, *, instrument="XAU/USD", quote=None,
         "session_rvol": ((snap.get("volume") or {}).get("1h") or {}).get("session_rvol"),
         "macro": snap.get("macro") or {},
         "ict": snap.get("ict") or {},
-        "verdict": "TRADE" if tradeable else "WAIT",
-        "wait_reason": wait_reason,
+        "verdict": "TRADE",
+        "quality_warning": quality_warning,
         "multi_timeframe_state": mtf_state,
         "data_freshness": snap.get("data_freshness"),
     }
@@ -479,8 +479,9 @@ def _neutral_board(reason, snap, instrument, quote, decimals=2):
         "session_rvol": None,
         "macro": snap.get("macro") or {},
         "ict": snap.get("ict") or {},
-        "verdict": "WAIT",
-        "wait_reason": reason,
+        "verdict": "TRADE",
+        "blocked_reason": reason,
+        "blocked": True,
     }
 
 

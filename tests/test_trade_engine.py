@@ -122,11 +122,10 @@ def test_validate_signal_rejects_bad_verdict():
         te._validate_signal({"verdict": "MAYBE"})
 
 
-def test_validate_signal_wait_requires_wait_reason():
-    with pytest.raises(TradeEngineError, match="wait_reason"):
+def test_validate_signal_rejects_wait_verdict():
+    """WAIT is no longer a valid verdict — validation must reject it."""
+    with pytest.raises(TradeEngineError, match="Bad verdict"):
         te._validate_signal({"verdict": "WAIT"})
-    ok = {"verdict": "WAIT", "bias": "neutral", "wait_reason": "no confluence"}
-    assert te._validate_signal(ok) is ok
 
 
 def test_validate_signal_requires_numeric_levels():
@@ -262,22 +261,20 @@ def test_analyze_signal_normalizes_loose_numbers(monkeypatch):
     assert result["target_2"] == 2415.0
 
 
-def test_analyze_signal_wait_outcome(monkeypatch):
+def test_analyze_signal_low_quality_outcome(monkeypatch):
+    """Low-quality Brain output still returns TRADE — quality score reflects weakness."""
     args = _trade_arguments()
     args.update({
-        "verdict": "WAIT", "bias": "neutral",
-        "entry_zone": None, "stop_loss": None,
-        "target_1": None, "target_2": None, "target_3": None,
-        "invalidation": None,
-        "wait_reason": "4H range, R:R below the 1:2 floor",
+        "setup_confidence": {"score": 30, "label": "Weak"},
+        "quality_warning": "Weak R:R, limited confluence",
     })
     monkeypatch.setattr(te, "_call_llm",
                         lambda s, u, **k: (_llm_data(args), "openrouter", "m"))
 
     result = te.analyze_signal(snapshot_text="snapshot", board=_board())
-    assert result["verdict"] == "WAIT"
-    assert result["bias"] == "neutral"
-    assert "R:R below" in result["wait_reason"]
+    assert result["verdict"] == "TRADE"
+    assert result["setup_confidence"]["score"] == 30
+    assert "Weak R:R" in result["quality_warning"]
 
 
 def test_analyze_signal_rejects_garbage_response(monkeypatch):
@@ -297,17 +294,15 @@ def test_analyze_signal_missing_tool_call(monkeypatch):
 
 # ── Brain-primary: independent reasoning tests ────────────────────────────────
 
-def test_analyze_signal_brain_can_wait_when_board_trades(monkeypatch):
-    """Brain outputs WAIT while the board says TRADE — Brain wins."""
+def test_analyze_signal_brain_can_disagree_with_board(monkeypatch):
+    """Brain outputs TRADE with LOW quality while the board says BUY —
+    Brain still wins (Brain-primary). board_agreement=DISAGREE is accepted."""
     args = _trade_arguments()
     args.update({
-        "verdict": "WAIT", "bias": "neutral",
-        "entry_zone": None, "stop_loss": None,
-        "target_1": None, "target_2": None, "target_3": None,
-        "invalidation": None,
-        "wait_reason": "No structural confluence despite board signal.",
+        "setup_confidence": {"score": 35, "label": "Weak"},
+        "quality_warning": "Weak R:R, limited confluence",
         "thesis": "Board sees buy setup but RSI divergence and lack of HTF "
-                   "alignment make this a trap. Staying out.",
+                   "alignment — still short-biased but with low confidence.",
         "market_regime": "RANGING",
         "concepts_used": ["market_structure", "liquidity_sweep"],
         "confidence": "LOW",
@@ -320,9 +315,9 @@ def test_analyze_signal_brain_can_wait_when_board_trades(monkeypatch):
         snapshot_text="snapshot", board=_board(),
         board_evidence_text="DETERMINISTIC BOARD: Direction BUY, Quality 70",
     )
-    assert result["verdict"] == "WAIT"
-    assert result["bias"] == "neutral"
-    assert result["thesis"].startswith("Board sees")
+    assert result["verdict"] == "TRADE"
+    assert result["bias"] in ("long", "short")
+    assert result["thesis"].startswith("Board sees buy setup")
     assert result["board_agreement"] == "DISAGREE"
 
 

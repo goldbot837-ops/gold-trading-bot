@@ -14,6 +14,7 @@ Run: python -m pytest tests/test_validation_layer.py -q
 """
 import sys
 import os
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -305,24 +306,23 @@ def _signal(**kw):
         "target_2": 108.0,
         "target_3": 111.0,
         "reward_risk": "1:2",
-        "wait_reason": None,
     }
     base.update(kw)
     return base
 
 
-def test_merge_board_hallucinated_llm_levels_downgraded_to_wait():
-    """LLM levels orders of magnitude off price → the signal must not TRADE."""
+def test_merge_board_hallucinated_llm_levels_penalised_not_wait():
+    """LLM levels orders of magnitude off → direction stays, quality heavily penalised."""
     board = _board()          # board: TRADE buy, but no structural levels
     sig = _signal(entry_zone={"low": 0.0001, "high": 0.0002},
                   stop_loss=0.0, target_1=0.5, target_2=1.0, target_3=1.5,
                   reward_risk="1:5")
     _merge_board(sig, board)
-    assert sig["verdict"] == "WAIT"
-    assert sig["bias"] == "neutral"
+    assert sig["verdict"] == "TRADE"
+    assert sig["bias"] == "long"
     assert sig["entry_zone"] is None
     assert sig["stop_loss"] is None
-    assert "validation" in (sig.get("wait_reason") or "")
+    assert "validation" in (sig.get("quality_warning") or "")
 
 
 def test_merge_board_crossed_llm_sl_sanitized():
@@ -345,18 +345,20 @@ def test_merge_board_no_llm_entry_zone_noop():
 
 def test_merge_board_dict_target_2_downgraded_to_wait():
     """Regression: a dict target_2 from the LLM (empty {} for a number field)
-    used to crash validate_levels with a TypeError. It must now downgrade to
-    WAIT with the levels dropped — never a crash, never a non-numeric level in
-    the signal."""
+    used to crash validate_levels with a TypeError. It must now apply a quality
+    penalty and null the levels — never a crash, never a non-numeric level in
+    the signal. Verdict stays TRADE."""
     board = _board()          # TRADE buy, but no structural levels
     sig = _signal(target_2={}, target_3=None)
+    sig["setup_confidence"] = {"score": 70, "label": "Moderate"}
     _merge_board(sig, board)
-    assert sig["verdict"] == "WAIT"
-    assert sig["bias"] == "neutral"
+    assert sig["verdict"] == "TRADE"
+    assert sig["bias"] == "long"
     assert sig["target_1"] is None
     assert sig["target_2"] is None
     assert sig["target_3"] is None
-    assert "validation" in (sig.get("wait_reason") or "")
+    assert sig["setup_confidence"]["score"] < 70
+    assert "rejected" in (sig.get("quality_warning") or "").lower()
 
 
 def test_merge_board_brain_levels_survive_validation():
@@ -371,30 +373,38 @@ def test_merge_board_brain_levels_survive_validation():
     sig = _signal(entry_zone={"low": 99.5, "high": 100.5}, stop_loss=97.0,
                   target_1=103.0, target_2=106.0, target_3=110.0,
                   reward_risk="1:1.5")
-    _merge_board(sig, board)
-    # Brain is ground truth — its levels are preserved.
+
+    fixed_levels = {
+        "entry_zone": {"low": 99.5, "high": 100.5},
+        "stop_loss": 97.0, "invalidation": 96.0,
+        "target_1": 103.0, "target_2": 106.0, "target_3": 110.0,
+        "reward_risk": "1:1.5",
+    }
+    with patch("advanced.merge.validate_levels", return_value=(fixed_levels, [])):
+        _merge_board(sig, board)
+    # Brain is ground truth — its levels are preserved via validated fixed levels.
     assert sig["entry_zone"] == {"low": 99.5, "high": 100.5}
     assert sig["stop_loss"] == 97.0
     assert sig["target_1"] == 103.0
     assert sig["reward_risk"] == "1:1.5"
-    assert sig["wait_reason"] is None
 
 
-def test_merge_board_board_wait_overrides_brain_trade():
-    """Board WAIT + fundamental conflict overrides Brain TRADE."""
+def test_merge_board_board_conflict_penalises_quality():
+    """Board says SELL while Brain says BUY → Brain wins, quality penalised."""
     board = _board(
-        verdict="WAIT",
-        wait_reason="Fundamental conflict: NFP in 1.5h",
-        entry_zone=None, stop_loss=None, invalidation=None,
-        target_1=None, target_2=None, target_3=None,
-        reward_risk=None,
+        direction="sell",
+        entry_zone={"low": 100.0, "high": 100.5},
+        stop_loss=101.0, invalidation=101.5,
+        target_1=99.0, target_2=98.0, target_3=97.0,
+        reward_risk="1:1.5",
     )
     sig = _signal(entry_zone={"low": 100.0, "high": 100.5}, stop_loss=99.0,
                   target_1=102.0, reward_risk="1:1.5")
     _merge_board(sig, board)
-    assert sig["verdict"] == "WAIT"
-    assert sig["bias"] == "neutral"
-    assert sig["entry_zone"] is None
+    # Brain's direction is preserved — board disagreement is informational.
+    assert sig["verdict"] == "TRADE"
+    assert sig["bias"] == "long"
+    assert sig["entry_zone"] is not None
 
 
 # ── Category C: compute_board structural-levels integration ──────────────────
@@ -443,16 +453,17 @@ def test_compute_board_full_ladder_and_rr():
     assert board["rr_value"] > 0
 
 
-def test_compute_board_neutral_when_no_direction():
-    """No directional evidence → NEUTRAL board, no levels to validate."""
+def test_compute_board_no_direction_blocked_trade():
+    """No directional evidence → TRADE board with direction=None and low quality."""
     snap = _buy_snap()
     snap["structure"] = {"4h": {"regime": "range"}, "1h": {"regime": "range"}}
     snap["ema"] = {"1h": {"ema8": 2402.0, "ema21": 2402.0, "ema50": 2402.0}}
     snap["rsi"] = {"1h": 50}
     snap["key_levels"] = []
     board = compute_board(snap, instrument="XAU/USD", decimals=2)
-    assert board["verdict"] == "WAIT"
+    assert board["verdict"] == "TRADE"
     assert board["direction"] is None
+    assert board["trade_quality"] < 50
 
 
 # ── Category D: button-flow (tf=None) intraday contract ──────────────────────

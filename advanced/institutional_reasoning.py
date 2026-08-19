@@ -32,7 +32,7 @@ MIN_CONFLUENCE_PCT = 50.0     # minimum confluence % to approve a TRADE
 MIN_REGIME_CONF    = 55.0     # minimum regime confidence to approve
 MIN_STRUCT_ALIGN   = 2        # at least 2 timeframes must agree on structure
 MAX_CONFLICTS      = 5        # max conflicting evidence items before downgrade (gold is noisy)
-MIN_RR_AFTER_COSTS = 1.3      # same as config.MIN_RR but explicit here
+MIN_RR_AFTER_COSTS = 1.0      # below 1.0 is genuinely bad risk/reward; 1.0-1.3 is borderline
 SL_STRUCT_REQUIRED = True     # SL must be on structure, never arbitrary ATR
 
 
@@ -476,6 +476,9 @@ def _evaluate_rr(signal):
     elif rr >= 1.3:
         score = 45
         evidence.append("Minimum-floor R:R — tight")
+    elif rr >= 1.0:
+        score = 30
+        evidence.append("Below professional floor but above hard minimum")
     else:
         score = 10
         evidence.append(f"R:R {rr} below {MIN_RR_AFTER_COSTS} floor")
@@ -519,7 +522,7 @@ def _compile_verdict(dimensions, signal):
 
     composite = round(weighted_sum / weight_total, 1) if weight_total else 50
 
-    # Count hard blockers — each one can veto a TRADE signal.
+    # Count hard blockers — each one carries a quality penalty.
     blockers = []
     if dimensions.get("risk_reward", {}).get("rr") is not None:
         if dimensions["risk_reward"]["rr"] < MIN_RR_AFTER_COSTS:
@@ -536,33 +539,33 @@ def _compile_verdict(dimensions, signal):
     # Count conflicting evidence
     conflicts = [e for e in all_evidence if "conflict" in e.lower() or "not aligned" in e.lower()]
 
-    # Decision logic
-    current_verdict = (signal.get("verdict") or "WAIT").upper()
-    if current_verdict != "TRADE":
-        return "WAIT", "Signal not TRADE — institutional layer passes through.", dimension_scores
+    # Signal is always TRADE now — compute quality penalty instead of verdict.
+    quality_penalty = 0
 
-    # Hard blockers → NO_TRADE
-    # R:R below floor and opposing timeframes are each independently
-    # sufficient to kill a signal — never trade into a split market.
+    # Hard blockers → large quality penalty (signal stays TRADE but quality drops)
     if blockers:
-        hard_veto = any(any(k in bl for k in ("R:R", "Timeframe conflict")) for bl in blockers)
+        hard_veto = any("Timeframe conflict" in bl for bl in blockers)
         if hard_veto or len(blockers) >= 2:
-            return "NO_TRADE", f"Hard blocker(s): {'; '.join(blockers)}", dimension_scores
+            quality_penalty += 25
 
-    # Too many conflicts → WAIT (be generous — gold is noisy)
+    # Too many conflicts → quality penalty (be generous — gold is noisy)
     if len(conflicts) > MAX_CONFLICTS:
-        return "WAIT", f"Too many conflicting signals ({len(conflicts)}): {'; '.join(conflicts[:3])}", dimension_scores
+        quality_penalty += 15
 
-    # Composite score gate — lowered from 65/50 to let legitimate setups through
+    # Composite score gate — translate to quality adjustment
     if composite >= 55:
-        return "TRADE", (f"Composite {composite} — setup passes institutional review. "
-                         f"Blockers: {len(blockers)}, conflicts: {len(conflicts)}"), dimension_scores
+        rationale = (f"Composite {composite} — setup passes institutional review. "
+                     f"Blockers: {len(blockers)}, conflicts: {len(conflicts)}")
     elif composite >= 42:
-        return "WAIT", (f"Composite {composite} — marginal setup, prefer WAIT. "
-                        f"Blockers: {len(blockers)}, conflicts: {len(conflicts)}"), dimension_scores
+        quality_penalty += 10
+        rationale = (f"Composite {composite} — marginal setup, quality penalized. "
+                     f"Blockers: {len(blockers)}, conflicts: {len(conflicts)}")
     else:
-        return "NO_TRADE", (f"Composite {composite} — setup too weak. "
-                            f"Blockers: {len(blockers)}, conflicts: {len(conflicts)}"), dimension_scores
+        quality_penalty += 20
+        rationale = (f"Composite {composite} — setup weak, heavy quality penalty. "
+                     f"Blockers: {len(blockers)}, conflicts: {len(conflicts)}")
+
+    return quality_penalty, rationale, dimension_scores
 
 
 def institutional_review(signal, snapshot, board=None, regime_data=None, score_result=None):
@@ -579,7 +582,7 @@ def institutional_review(signal, snapshot, board=None, regime_data=None, score_r
     Returns
     -------
     dict with keys:
-        verdict : str           TRADE / WAIT / NO_TRADE
+        quality_impact : int    Penalty to apply to setup_confidence.score (0 = pass)
         rationale : str         Human-readable reasoning
         dimensions : dict       Per-dimension scores and evidence
         composite_score : float Weighted composite (0-100)
@@ -587,9 +590,9 @@ def institutional_review(signal, snapshot, board=None, regime_data=None, score_r
         conflicts : list        Conflicting evidence items
     """
     verdict_input = (signal.get("verdict") or "").upper()
-    if verdict_input not in ("TRADE", "WAIT"):
+    if verdict_input not in ("TRADE",):
         return {
-            "verdict": verdict_input or "WAIT",
+            "quality_impact": 0,
             "rationale": "Input verdict is not TRADE — institutional layer passes through.",
             "dimensions": {},
             "composite_score": 0,
@@ -609,14 +612,16 @@ def institutional_review(signal, snapshot, board=None, regime_data=None, score_r
             "risk_reward": _evaluate_rr(signal),
         }
 
-        verdict, rationale, dim_scores = _compile_verdict(dims, signal)
+        quality_penalty, rationale, dim_scores = _compile_verdict(dims, signal)
 
-        # Collect blockers and conflicts
+        # Collect blockers and conflicts — some carry extra quality penalty
+        # beyond what _compile_verdict already charged via composite scoring.
         blockers = []
         conflicts = []
         for name, dim in dims.items():
             if not dim.get("structural", True) and name == "stop_quality":
                 blockers.append("SL not on structure")
+                quality_penalty += 10  # SL not on structure is a hard blocker
             rr_data = dims.get("risk_reward", {})
             if rr_data.get("rr") is not None and rr_data["rr"] < MIN_RR_AFTER_COSTS:
                 blockers.append(f"R:R {rr_data['rr']} below {MIN_RR_AFTER_COSTS}")
@@ -634,7 +639,7 @@ def institutional_review(signal, snapshot, board=None, regime_data=None, score_r
             + dim_scores.get("risk_reward", 50) * 0.15
 
         return {
-            "verdict": verdict,
+            "quality_impact": quality_penalty,
             "rationale": rationale,
             "dimensions": dims,
             "composite_score": round(composite, 1),
@@ -643,9 +648,9 @@ def institutional_review(signal, snapshot, board=None, regime_data=None, score_r
         }
     except Exception as e:
         log.error("Institutional review failed: %s", e)
-        # NEVER crashes the pipeline — fail to WAIT
+        # NEVER crashes the pipeline — fail-open, no quality penalty
         return {
-            "verdict": "WAIT",
+            "quality_impact": 0,
             "rationale": f"Institutional review error: {e}",
             "dimensions": {},
             "composite_score": 0,
