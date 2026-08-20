@@ -741,6 +741,35 @@ def _stage_finalize(ctx):
     signal["analysis_id"] = ctx["analysis_id"]
     signal["analyzed_at"] = ctx["analyzed_at"]
 
+    # 5a. Geometry Engine V2: structural entry, SL anchoring, obstruction-aware
+    # targets, repair/reconstruct.  Runs AFTER merge_board (Brain levels validated)
+    # and BEFORE enrich_signal (so scoring sees final geometry).
+    try:
+        from .geometry_engine import build_geometry
+        from .geometry_intelligence import validate_and_repair
+
+        geo_result, geo_issues, geo_trace = build_geometry(
+            signal, ctx["snap"], ctx["board"])
+        if geo_result:
+            for _field in ("entry_zone", "stop_loss", "invalidation",
+                           "target_1", "target_2", "target_3",
+                           "reward_risk", "rr_value", "rr_ok", "entry_kind"):
+                if geo_result.get(_field) is not None:
+                    signal[_field] = geo_result[_field]
+            signal.setdefault("_trace", {})["geometry_engine"] = geo_trace
+            signal.setdefault("_trace", {})["geometry_issues"] = geo_issues
+
+            signal, intel_issues, intel_repaired = validate_and_repair(
+                signal, ctx["snap"], ctx["board"])
+            if intel_issues:
+                signal.setdefault("_trace", {})["geometry_intel_issues"] = intel_issues
+            if intel_repaired:
+                signal.setdefault("_trace", {})["geometry_repaired"] = True
+        else:
+            signal.setdefault("_trace", {})["geometry_engine"] = "no_repair_needed"
+    except Exception as _geo_err:
+        log.warning("geometry_engine import/call failed (fail-open): %s", _geo_err)
+
     # 5b. Intraday lifecycle: status / expiry / hold-horizon / machine-readable
     # wait_codes on the signal AND the board. Rides inside the payload JSONB —
     # no schema migration. Also replaces the LLM's invented fundamental_reasons

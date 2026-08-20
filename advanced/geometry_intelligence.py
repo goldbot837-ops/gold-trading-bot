@@ -1,0 +1,569 @@
+"""
+Additional Geometry Intelligence V2 — quality gate that validates and repairs
+signal geometry AFTER the geometry engine builds it.
+
+Detects suspicious patterns (tight SL, blocked TPs, clustered TPs, poor R:R),
+repairs using existing structural data, and guarantees complete output.
+
+Runs between geometry_engine.build_geometry() and enrich_signal() in the pipeline.
+No LLM calls, no new API calls — deterministic repair from existing market data.
+"""
+import logging
+from .board_levels import (
+    _collect_zones,
+    _pick_entry,
+    _round,
+    _round_decimals,
+    display_decimals,
+)
+from .config import INTRADAY_TARGET_ATR, MIN_RR
+
+log = logging.getLogger("advanced.geometry_intelligence")
+
+# ── Suspicious geometry thresholds (multiples of ATR) ───────────────────────
+_SL_TIGHT_ATR = 0.05    # tighter than this = noise-vulnerable
+_SL_WIDE_ATR  = 2.50    # wider than this = excessive risk
+_TP_CLUSTER_ATR = 0.30  # TPs closer than this = clustered
+_TP_MIN_STEP  = 0.30    # minimum step between TPs
+_SL_BUFFER    = 0.05    # safety buffer for structural SL
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+#  Suspicious Pattern Detection
+# ═════════════════════════════════════════════════════════════════════════════
+
+def _detect_suspicious_geometry(signal, snapshot, side, atr, decimals):
+    """Detect suspicious geometry patterns that need repair.
+
+    Returns list of issue descriptions (empty if geometry looks clean).
+    """
+    issues = []
+    entry_zone = signal.get("entry_zone") or {}
+    entry_high = entry_zone.get("high")
+    entry_low = entry_zone.get("low")
+    sl = signal.get("stop_loss")
+    t1 = signal.get("target_1")
+    t2 = signal.get("target_2")
+    t3 = signal.get("target_3")
+
+    # ── SL quality checks ───────────────────────────────────────────
+    if sl is not None and entry_high is not None:
+        if side == "buy":
+            risk_dist = entry_low - sl if entry_low else 0
+        else:
+            risk_dist = sl - entry_high if entry_high else 0
+
+        if risk_dist <= 0:
+            issues.append("SL on wrong side of entry")
+        elif risk_dist < _SL_TIGHT_ATR * atr:
+            issues.append("SL suspiciously tight (%s < %s ATR)"
+                          % (_round(risk_dist, decimals),
+                             _round(_SL_TIGHT_ATR * atr, decimals)))
+        elif risk_dist > _SL_WIDE_ATR * atr:
+            issues.append("SL excessively wide (%s > %s ATR)"
+                          % (_round(risk_dist, decimals),
+                             _round(_SL_WIDE_ATR * atr, decimals)))
+
+    # ── TP quality checks ───────────────────────────────────────────
+    tps = [t for t in [t1, t2, t3] if t is not None]
+    if len(tps) >= 2:
+        # Check for clustering
+        for i in range(len(tps) - 1):
+            gap = abs(tps[i] - tps[i + 1])
+            if gap < _TP_CLUSTER_ATR * atr:
+                issues.append("T_%d and T_%d clustered (%s apart, < %s ATR)"
+                              % (i + 1, i + 2,
+                                 _round(gap, decimals),
+                                 _round(_TP_CLUSTER_ATR * atr, decimals)))
+                break
+
+    # ── R:R check ───────────────────────────────────────────────────
+    rr_str = signal.get("reward_risk")
+    if rr_str and isinstance(rr_str, str) and ":" in rr_str:
+        try:
+            rr_val = float(rr_str.split(":")[1])
+            if rr_val < MIN_RR:
+                issues.append("R:R %.2f below minimum %.1f" % (rr_val, MIN_RR))
+        except (ValueError, IndexError):
+            pass
+    elif signal.get("rr_value") is not None:
+        rr_val = signal["rr_value"]
+        if rr_val < MIN_RR:
+            issues.append("R:R %.2f below minimum %.1f" % (rr_val, MIN_RR))
+
+    # ── TP obstruction check ────────────────────────────────────────
+    if entry_high is not None:
+        zones = _collect_zones(snapshot)
+        for label, tp_val in [("T1", t1), ("T2", t2), ("T3", t3)]:
+            if tp_val is None:
+                continue
+            entry_ref = entry_low if side == "sell" else entry_high
+            if _check_target_obstruction(tp_val, side, entry_ref, zones):
+                issues.append("%s (%s) blocked by opposing structure"
+                              % (label, _round(tp_val, decimals)))
+
+    return issues
+
+
+def _check_target_obstruction(tp_price, side, entry_price, zones):
+    """Check if an opposing HTF structure sits between entry and target.
+
+    For BUY: bearish zone between entry_high and tp_price blocks it.
+    For SELL: bullish zone between tp_price and entry_low blocks it.
+
+    Returns True if obstructed.
+    """
+    if tp_price is None or entry_price is None:
+        return False
+
+    for lo, hi, kind, zside, tf in zones:
+        if side == "buy" and zside in ("bearish",):
+            if entry_price < lo and hi < tp_price:
+                return True
+        elif side == "sell" and zside in ("bullish",):
+            if tp_price < lo and hi < entry_price:
+                return True
+    return False
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+#  Repair Functions
+# ═════════════════════════════════════════════════════════════════════════════
+
+def _repair_sl(signal, snapshot, side, entry_low, entry_high, atr, decimals):
+    """Repair SL that is too tight, too wide, or on wrong side.
+
+    Uses structural levels (key_levels, FVG/OB zones) to re-anchor.
+    Returns list of repair actions taken.
+    """
+    issues = []
+    sl = signal.get("stop_loss")
+    if sl is None:
+        return issues
+
+    key_prices = sorted(lv["price"] for lv in (snapshot.get("key_levels") or []))
+    zones = _collect_zones(snapshot)
+    buffer = _SL_BUFFER * atr
+
+    if side == "buy":
+        risk_dist = entry_low - sl if entry_low else 0
+    else:
+        risk_dist = sl - entry_high if entry_high else 0
+
+    needs_repair = False
+    if risk_dist <= 0:
+        needs_repair = True
+    elif risk_dist < _SL_TIGHT_ATR * atr:
+        needs_repair = True
+    elif risk_dist > _SL_WIDE_ATR * atr:
+        needs_repair = True
+
+    if not needs_repair:
+        return issues
+
+    # Find nearest structural level on the correct side
+    if side == "buy":
+        # Need SL below entry_low
+        below = [p for p in key_prices
+                 if p < entry_low and (entry_low - p) >= _SL_TIGHT_ATR * atr]
+        # Also check FVG/OB zone bottoms
+        zone_bots = sorted(
+            [lo for lo, hi, kind, zside, _ in zones
+             if zside in ("bullish",) and lo < entry_low
+             and (entry_low - lo) >= _SL_TIGHT_ATR * atr],
+            reverse=True)
+        candidates = below + zone_bots
+        if candidates:
+            best = max(candidates)  # nearest below entry
+            new_sl = _round(best - buffer, decimals)
+            issues.append("SL repaired: re-anchored to structural level %s" % new_sl)
+            signal["stop_loss"] = new_sl
+        else:
+            # ATR fallback
+            new_sl = _round(entry_low - 0.65 * atr, decimals)
+            issues.append("SL repaired: ATR fallback (no structural level found)")
+            signal["stop_loss"] = new_sl
+    else:
+        above = [p for p in key_prices
+                 if p > entry_high and (p - entry_high) >= _SL_TIGHT_ATR * atr]
+        zone_tops = sorted(
+            [hi for lo, hi, kind, zside, _ in zones
+             if zside in ("bearish",) and hi > entry_high
+             and (hi - entry_high) >= _SL_TIGHT_ATR * atr])
+        candidates = above + zone_tops
+        if candidates:
+            best = min(candidates)  # nearest above entry
+            new_sl = _round(best + buffer, decimals)
+            issues.append("SL repaired: re-anchored to structural level %s" % new_sl)
+            signal["stop_loss"] = new_sl
+        else:
+            new_sl = _round(entry_high + 0.65 * atr, decimals)
+            issues.append("SL repaired: ATR fallback (no structural level found)")
+            signal["stop_loss"] = new_sl
+
+    return issues
+
+
+def _repair_clustered_tps(signal, snapshot, side, entry_low, entry_high,
+                          atr, decimals):
+    """Space out clustered TPs using structural levels or ATR extensions.
+
+    Returns list of repair actions taken.
+    """
+    issues = []
+    t1 = signal.get("target_1")
+    t2 = signal.get("target_2")
+    t3 = signal.get("target_3")
+    tps = [t1, t2, t3]
+    if sum(1 for t in tps if t is not None) < 2:
+        return issues
+
+    # Check for clustering
+    vals = [t for t in tps if t is not None]
+    clustered = False
+    for i in range(len(vals) - 1):
+        if abs(vals[i] - vals[i + 1]) < _TP_CLUSTER_ATR * atr:
+            clustered = True
+            break
+
+    if not clustered:
+        return issues
+
+    # Repair: space out using structural data
+    key_prices = sorted(lv["price"] for lv in (snapshot.get("key_levels") or []))
+    zones = _collect_zones(snapshot)
+
+    if side == "buy":
+        above = [p for p in key_prices if p > entry_high]
+        liq = (snapshot.get("liquidity") or {}).get("nearest_above")
+        if liq and liq > entry_high:
+            above.append(liq)
+        above = sorted(set(above))
+
+        if len(above) >= 3:
+            signal["target_1"] = above[0]
+            signal["target_2"] = above[1]
+            signal["target_3"] = above[2]
+            issues.append("TPs repaired: spaced using 3 structural levels")
+        else:
+            # Use ATR spacing
+            signal["target_1"] = _round(entry_high + 1.0 * atr, decimals)
+            signal["target_2"] = _round(entry_high + 1.8 * atr, decimals)
+            signal["target_3"] = _round(entry_high + 2.5 * atr, decimals)
+            issues.append("TPs repaired: spaced using ATR extensions")
+    else:
+        below = [p for p in key_prices if p < entry_low]
+        liq = (snapshot.get("liquidity") or {}).get("nearest_below")
+        if liq and liq < entry_low:
+            below.append(liq)
+        below = sorted(set(below), reverse=True)
+
+        if len(below) >= 3:
+            signal["target_1"] = below[0]
+            signal["target_2"] = below[1]
+            signal["target_3"] = below[2]
+            issues.append("TPs repaired: spaced using 3 structural levels")
+        else:
+            signal["target_1"] = _round(entry_low - 1.0 * atr, decimals)
+            signal["target_2"] = _round(entry_low - 1.8 * atr, decimals)
+            signal["target_3"] = _round(entry_low - 2.5 * atr, decimals)
+            issues.append("TPs repaired: spaced using ATR extensions")
+
+    return issues
+
+
+def _repair_rr(signal, snapshot, side, entry_low, entry_high, atr, decimals):
+    """Attempt to improve R:R when below MIN_RR.
+
+    Strategy: tighten SL (closer to structure) or extend TP1 (next structural
+    level).  Only acts if both SL and TP1 exist.
+
+    Returns list of repair actions taken.
+    """
+    issues = []
+    sl = signal.get("stop_loss")
+    t1 = signal.get("target_1")
+    if sl is None or t1 is None:
+        return issues
+
+    # Check current R:R
+    if side == "buy":
+        risk = entry_high - sl if entry_high else 0
+        reward = t1 - entry_high if entry_high else 0
+    else:
+        risk = sl - entry_low if entry_low else 0
+        reward = entry_low - t1 if entry_low else 0
+
+    if risk <= 0:
+        return issues
+
+    rr_val = reward / risk
+    if rr_val >= MIN_RR:
+        return issues
+
+    # Try tightening SL first (move closer to entry, but still structural)
+    key_prices = sorted(lv["price"] for lv in (snapshot.get("key_levels") or []))
+    zones = _collect_zones(snapshot)
+
+    if side == "buy":
+        # Find a tighter structural SL (closer to entry_low)
+        above_sl = [p for p in key_prices if sl < p < entry_low]
+        zone_bots = sorted(
+            [lo for lo, hi, kind, zside, _ in zones
+             if zside in ("bullish",) and sl < lo < entry_low])
+        tighter_options = sorted(set(above_sl + zone_bots), reverse=True)
+        if tighter_options:
+            new_sl = _round(tighter_options[0] - _SL_BUFFER * atr, decimals)
+            new_risk = entry_high - new_sl if entry_high else 0
+            if new_risk > 0:
+                new_rr = reward / new_risk
+                if new_rr >= MIN_RR:
+                    signal["stop_loss"] = new_sl
+                    issues.append("SL tightened to %s for R:R improvement (%.2f→%.2f)"
+                                  % (new_sl, rr_val, new_rr))
+                    return issues
+    else:
+        below_sl = [p for p in key_prices if entry_high < p < sl]
+        zone_tops = sorted(
+            [hi for lo, hi, kind, zside, _ in zones
+             if zside in ("bearish",) and entry_high < hi < sl])
+        tighter_options = sorted(set(below_sl + zone_tops))
+        if tighter_options:
+            new_sl = _round(tighter_options[0] + _SL_BUFFER * atr, decimals)
+            new_risk = new_sl - entry_low if entry_low else 0
+            if new_risk > 0:
+                new_rr = reward / new_risk
+                if new_rr >= MIN_RR:
+                    signal["stop_loss"] = new_sl
+                    issues.append("SL tightened to %s for R:R improvement (%.2f→%.2f)"
+                                  % (new_sl, rr_val, new_rr))
+                    return issues
+
+    # If tightening SL didn't work, try extending TP1
+    if side == "buy":
+        above_t1 = [p for p in key_prices if p > t1]
+        liq_above = (snapshot.get("liquidity") or {}).get("nearest_above")
+        if liq_above and liq_above > t1:
+            above_t1.append(liq_above)
+        above_t1 = sorted(set(above_t1))
+        if above_t1:
+            new_t1 = above_t1[0]
+            new_risk = entry_high - sl if entry_high else 0
+            new_reward = new_t1 - entry_high if entry_high else 0
+            if new_risk > 0 and new_reward > 0:
+                new_rr = new_reward / new_risk
+                if new_rr >= MIN_RR:
+                    signal["target_1"] = new_t1
+                    issues.append("T1 extended to %s for R:R improvement (%.2f→%.2f)"
+                                  % (_round(new_t1, decimals), rr_val, new_rr))
+                    return issues
+    else:
+        below_t1 = [p for p in key_prices if p < t1]
+        liq_below = (snapshot.get("liquidity") or {}).get("nearest_below")
+        if liq_below and liq_below < t1:
+            below_t1.append(liq_below)
+        below_t1 = sorted(set(below_t1), reverse=True)
+        if below_t1:
+            new_t1 = below_t1[0]
+            new_risk = sl - entry_low if entry_low else 0
+            new_reward = entry_low - new_t1 if entry_low else 0
+            if new_risk > 0 and new_reward > 0:
+                new_rr = new_reward / new_risk
+                if new_rr >= MIN_RR:
+                    signal["target_1"] = new_t1
+                    issues.append("T1 extended to %s for R:R improvement (%.2f→%.2f)"
+                                  % (_round(new_t1, decimals), rr_val, new_rr))
+                    return issues
+
+    return issues
+
+
+def _recalculate_rr(signal, side, entry_low, entry_high, atr, decimals):
+    """Recalculate R:R from current signal geometry.
+
+    For BUY:  entry = entry_high, risk = entry_high - SL, reward = TP1 - entry_high
+    For SELL: entry = entry_low,  risk = SL - entry_low,  reward = entry_low - TP1
+    """
+    sl = signal.get("stop_loss")
+    t1 = signal.get("target_1")
+
+    if side == "buy":
+        entry = entry_high
+    else:
+        entry = entry_low
+
+    if entry is None or sl is None or t1 is None:
+        signal["reward_risk"] = None
+        signal["rr_value"] = None
+        signal["rr_ok"] = False
+        return
+
+    risk = abs(entry - sl)
+    reward = abs(t1 - entry)
+    if risk <= 0:
+        signal["reward_risk"] = None
+        signal["rr_value"] = None
+        signal["rr_ok"] = False
+        return
+
+    rr_val = round(reward / risk, 2)
+    signal["reward_risk"] = "1:%s" % rr_val
+    signal["rr_value"] = rr_val
+    signal["rr_ok"] = rr_val >= MIN_RR
+
+
+def ensure_complete_geometry(signal, snapshot, board, side, atr, decimals):
+    """Final fallback: guarantee every directional signal has complete geometry.
+
+    If repair failed to produce complete levels, use ATR-based defaults.
+    This is the absolute last resort — it should rarely fire.
+    """
+    entry_zone = signal.get("entry_zone") or {}
+    entry_high = entry_zone.get("high")
+    entry_low = entry_zone.get("low")
+    sl = signal.get("stop_loss")
+    t1 = signal.get("target_1")
+    t2 = signal.get("target_2")
+    t3 = signal.get("target_3")
+    price = snapshot.get("live_price")
+
+    if not price or not atr or atr <= 0:
+        return []
+
+    issues = []
+
+    # Fill missing entry
+    if entry_high is None or entry_low is None:
+        signal["entry_zone"] = {"low": _round(price, decimals),
+                                "high": _round(price, decimals)}
+        issues.append("entry_zone fallback to market price")
+        entry_high = entry_low = price
+
+    # Fill missing SL
+    if sl is None:
+        if side == "buy":
+            signal["stop_loss"] = _round(entry_low - 0.65 * atr, decimals)
+        else:
+            signal["stop_loss"] = _round(entry_high + 0.65 * atr, decimals)
+        issues.append("SL fallback: 0.65×ATR from entry")
+        sl = signal["stop_loss"]
+
+    # Fill missing TPs
+    if t1 is None:
+        if side == "buy":
+            t1 = _round(entry_high + 1.2 * atr, decimals)
+        else:
+            t1 = _round(entry_low - 1.2 * atr, decimals)
+        signal["target_1"] = t1
+        issues.append("T1 fallback: 1.2×ATR from entry")
+    if t2 is None:
+        if side == "buy":
+            t2 = _round(entry_high + 2.0 * atr, decimals)
+        else:
+            t2 = _round(entry_low - 2.0 * atr, decimals)
+        signal["target_2"] = t2
+        issues.append("T2 fallback: 2.0×ATR from entry")
+    if t3 is None:
+        if side == "buy":
+            t3 = _round(entry_high + 2.5 * atr, decimals)
+        else:
+            t3 = _round(entry_low - 2.5 * atr, decimals)
+        signal["target_3"] = t3
+        issues.append("T3 fallback: 2.5×ATR from entry")
+
+    return issues
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+#  Top-level: validate_and_repair
+# ═════════════════════════════════════════════════════════════════════════════
+
+def validate_and_repair(signal, snapshot, board):
+    """Validate signal geometry quality and repair issues.
+
+    This is the quality gate between geometry_engine and scoring.
+    It detects suspicious patterns, repairs where possible, and guarantees
+    complete geometry output.
+
+    Parameters
+    ----------
+    signal : dict
+        Signal with geometry applied (after geometry_engine.build_geometry).
+    snapshot : dict
+        Indicator snapshot with FVG, OB, key_levels, liquidity, ATR, structure.
+    board : dict | None
+        Signal Board data.
+
+    Returns
+    -------
+    (signal, issues, repaired) : (dict, list[str], bool)
+        signal: the signal dict with repaired geometry (mutated in-place).
+        issues: list of all issues detected and repair actions taken.
+        repaired: True if any repairs were made.
+    """
+    all_issues = []
+    repaired = False
+
+    # Only process directional signals
+    bias = signal.get("bias")
+    if bias not in ("long", "short"):
+        return signal, all_issues, repaired
+
+    side = "buy" if bias == "long" else "sell"
+
+    price = snapshot.get("live_price")
+    atr = board.get("atr") if board else None
+    if not price or not atr or atr <= 0:
+        return signal, all_issues, repaired
+
+    decimals = display_decimals(price, 2)
+
+    entry_zone = signal.get("entry_zone") or {}
+    entry_high = entry_zone.get("high")
+    entry_low = entry_zone.get("low")
+    if entry_high is None or entry_low is None:
+        return signal, all_issues, repaired
+
+    # ── Step 1: Detect suspicious patterns ──────────────────────────
+    detection_issues = _detect_suspicious_geometry(
+        signal, snapshot, side, atr, decimals)
+    all_issues.extend(detection_issues)
+
+    # ── Step 2: Repair SL if suspicious ─────────────────────────────
+    sl_repairs = _repair_sl(signal, snapshot, side, entry_low, entry_high,
+                            atr, decimals)
+    if sl_repairs:
+        all_issues.extend(sl_repairs)
+        repaired = True
+
+    # ── Step 3: Repair clustered TPs ────────────────────────────────
+    tp_repairs = _repair_clustered_tps(
+        signal, snapshot, side, entry_low, entry_high, atr, decimals)
+    if tp_repairs:
+        all_issues.extend(tp_repairs)
+        repaired = True
+
+    # ── Step 4: Repair R:R ──────────────────────────────────────────
+    rr_repairs = _repair_rr(signal, snapshot, side, entry_low, entry_high,
+                            atr, decimals)
+    if rr_repairs:
+        all_issues.extend(rr_repairs)
+        repaired = True
+
+    # ── Step 5: Recalculate R:R after all repairs ───────────────────
+    _recalculate_rr(signal, side, entry_low, entry_high, atr, decimals)
+
+    # ── Step 6: Final guarantee — complete geometry ──────────────────
+    completeness_issues = ensure_complete_geometry(
+        signal, snapshot, board, side, atr, decimals)
+    if completeness_issues:
+        all_issues.extend(completeness_issues)
+        repaired = True
+        # Recalculate again after completeness fix
+        _recalculate_rr(signal, side, entry_low, entry_high, atr, decimals)
+
+    if all_issues:
+        log.info("[GeometryInt] %s %s — %d issues, repaired=%s",
+                 bias, side, len(all_issues), repaired)
+
+    return signal, all_issues, repaired
