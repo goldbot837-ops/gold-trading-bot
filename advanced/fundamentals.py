@@ -119,6 +119,7 @@ def fundamental_context():
     if _get_siftingio is not None:
         try:
             sio_events = _get_siftingio() or []
+            log.info("[SiftingIO] fundamental_context: %d events fetched", len(sio_events))
             if sio_events:
                 result["sources"].append("siftingio")
             # Mark ok if at least one source succeeded
@@ -126,6 +127,8 @@ def fundamental_context():
                 result["status"] = "ok"
         except Exception as e:
             log.warning("SiftingIO calendar failed (fail-open): %s", e)
+    else:
+        log.warning("[SiftingIO] _get_siftingio is None — import may have failed")
 
     # ── 3. Merge ────────────────────────────────────────────────────────────
     result["upcoming_events"] = _merge_events(ff_events, sio_events)
