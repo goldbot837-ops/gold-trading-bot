@@ -123,7 +123,7 @@ class TestPhase22Readiness(unittest.TestCase):
         with patch("advanced.market.load_memory", return_value={}):
             with patch("advanced.market.save_memory"):
                 with self.assertRaises(ConfigError):
-                    fetch_interval("1h", 10, "XAU/USD", free_data_only=False)
+                    fetch_interval("1h", 10, symbol="XAU/USD", free_data_only=False)
 
                 # Ensure yfinance was NEVER called
                 mock_yf.assert_not_called()
@@ -175,8 +175,11 @@ class TestPhase22Readiness(unittest.TestCase):
         import pandas as pd
         from advanced.market import get_market_context
         
-        # Build dummy dataframe
-        dates = pd.date_range("2026-08-14 00:00:00", periods=5, freq="h", tz="UTC")
+        # Build dummy dataframe — use recent dates to avoid stale-data warnings
+        from datetime import datetime, timezone, timedelta
+        now_utc = datetime.now(timezone.utc)
+        start = now_utc - timedelta(hours=4)
+        dates = pd.date_range(start, periods=5, freq="h", tz="UTC")
         dummy_df = pd.DataFrame({"Close": [100.0, 101.0, 102.0, 103.0, 104.0]}, index=dates)
         dummy_df.index.name = "timestamp"
         

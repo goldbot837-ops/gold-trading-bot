@@ -17,6 +17,7 @@ guards live in ``advanced/merge.py`` (pure functions) and are re-exported
 here for backwards-compatibility with the existing test suite.
 """
 import logging
+import time
 import uuid
 from datetime import datetime, timezone
 
@@ -875,6 +876,17 @@ def _stage_finalize(ctx):
         fallback_log = []
 
         for _fi, _fc in enumerate(_fallback_candidates):
+            # ── Budget guard: stop fallback search if time is running out ──
+            _fb_elapsed = time.monotonic() - ctx.get("_pipeline_t0", time.monotonic())
+            if _fb_elapsed > _PIPELINE_BUDGET_SECONDS - 60:
+                log.info("[Pipeline] Budget near-exhausted (%.1fs), "
+                         "stopping fallback search after %d attempts",
+                         _fb_elapsed, _fi)
+                fallback_log.append({
+                    "result": "budget_exhausted",
+                    "elapsed": round(_fb_elapsed, 1)})
+                break
+
             _tag = (f"fallback[{_fi+1}/{len(_fallback_candidates)}] "
                     f"{_fc.get('strategy_id')}/{_fc.get('direction')}")
 
@@ -1166,6 +1178,15 @@ def _stage_finalize(ctx):
 #  Main pipeline
 # ─────────────────────────────────────────────────────────────────────────────
 
+# Pipeline wall-clock budget.  Must stay well below Gunicorn's 300s worker
+# timeout so the Flask response can serialise and transmit before Gunicorn
+# kills the worker.  240s leaves a 60s safety margin.  The fallback strategy
+# search (up to 3 additional LLM calls, each with a 60s provider-chain
+# timeout) is the main consumer; this guard ensures it cannot push the total
+# past the Gunicorn limit.
+_PIPELINE_BUDGET_SECONDS = 240
+
+
 def run_analysis(*, instrument="XAU/USD", vision_summary=None,
                  vision_instrument=None, vision_chart_data=None,
                  user_note="", journal_signal=True):
@@ -1180,6 +1201,7 @@ def run_analysis(*, instrument="XAU/USD", vision_summary=None,
     or, on failure:
       {"ok": False, "errors": [...], "partial": {...}}
     """
+    _pipeline_t0 = time.monotonic()
     ctx = {
         "instrument": instrument,
         "vision_summary": vision_summary,
@@ -1211,8 +1233,36 @@ def run_analysis(*, instrument="XAU/USD", vision_summary=None,
         ("_stage_finalize", _stage_finalize),
     ]
     
+    _stage_timings = {}
+    ctx["_pipeline_t0"] = _pipeline_t0
     for stage_name, stage_fn in stages:
+        # ── Time-budget guard ────────────────────────────────────────────
+        _elapsed = time.monotonic() - _pipeline_t0
+        if _elapsed > _PIPELINE_BUDGET_SECONDS:
+            _msg = (f"Analysis exceeded time budget ({_PIPELINE_BUDGET_SECONDS}s) "
+                    f"at stage {stage_name}")
+            log.error("[Pipeline] Budget exhausted at %s (%.1fs > %ds)",
+                      stage_name, _elapsed, _PIPELINE_BUDGET_SECONDS)
+            append_audit_event(analysis_id, "TIMEOUT", {
+                "stage": stage_name,
+                "elapsed": round(_elapsed, 1),
+                "budget": _PIPELINE_BUDGET_SECONDS,
+            }, severity="ERROR")
+            return {"ok": False, "errors": [{
+                "code": "timeout",
+                "message": _msg,
+                "details": {"elapsed": round(_elapsed, 1),
+                            "budget": _PIPELINE_BUDGET_SECONDS,
+                            "stage": stage_name}
+            }], "partial": ctx.get("partial", {}), "analysis_id": analysis_id}
+
+        # ── Run stage with timing ────────────────────────────────────────
+        _stage_t0 = time.monotonic()
         outcome = stage_fn(ctx)
+        _stage_elapsed = time.monotonic() - _stage_t0
+        _stage_timings[stage_name] = round(_stage_elapsed, 2)
+        log.info("[Pipeline] %s completed in %.1fs", stage_name, _stage_elapsed)
+
         if outcome is not None:
             append_audit_event(analysis_id, "STAGE_FAILURE", {
                 "stage": stage_name,
@@ -1221,48 +1271,64 @@ def run_analysis(*, instrument="XAU/USD", vision_summary=None,
             }, severity="ERROR")
             return outcome
             
-        # Log successful completion of stage
-        if stage_name == "_stage_chart_context":
-            if ctx.get("chart_ctx"):
-                append_audit_event(analysis_id, "CHART_CONTEXT", {
-                    "readable": ctx["chart_readable"],
-                    "meta": ctx.get("chart_ctx")
+        # Log successful completion of stage (fail-open — diagnostic only)
+        try:
+            if stage_name == "_stage_chart_context":
+                if ctx.get("chart_ctx"):
+                    append_audit_event(analysis_id, "CHART_CONTEXT", {
+                        "readable": ctx.get("chart_readable"),
+                        "meta": ctx.get("chart_ctx")
+                    })
+            elif stage_name == "_stage_instrument":
+                append_audit_event(analysis_id, "INSTRUMENT_RESOLVED", {
+                    "resolved_symbol": (ctx.get("inst") or {}).get("td"),
+                    "decimals": ctx.get("decimals"),
+                    "label": ctx.get("instrument_label"),
+                    "uncertain": ctx.get("chart_instrument_uncertain"),
+                    "unknown": ctx.get("chart_instrument_unknown")
                 })
-        elif stage_name == "_stage_instrument":
-            append_audit_event(analysis_id, "INSTRUMENT_RESOLVED", {
-                "resolved_symbol": ctx["inst"]["td"],
-                "decimals": ctx["decimals"],
-                "label": ctx["instrument_label"],
-                "uncertain": ctx["chart_instrument_uncertain"],
-                "unknown": ctx["chart_instrument_unknown"]
-            })
-        elif stage_name == "_stage_market_data":
-            append_audit_event(analysis_id, "MARKET_DATA_FETCHED", {
-                "provider": ctx.get("data_freshness", {}).get("provider", "unknown"),
-                "data_freshness": ctx.get("data_freshness"),
-                "market_profile": ctx["inst"]
-            })
-        elif stage_name == "_stage_snapshot":
-            append_audit_event(analysis_id, "INDICATORS_SNAPSHOT", {
-                "snapshot": ctx.get("partial", {}).get("snapshot")
-            })
-        elif stage_name == "_stage_board":
-            append_audit_event(analysis_id, "DETERMINISTIC_BOARD", {
-                "verdict": ctx["board"].get("verdict") if ctx.get("board") else None,
-                "trade_quality": ctx["board"].get("trade_quality") if ctx.get("board") else None,
-                "strategy_winner": ctx.get("strategy_winner"),
-                "evidence": ctx["board"].get("evidence") if ctx.get("board") else []
-            })
-        elif stage_name == "_stage_llm":
-            append_audit_event(analysis_id, "LLM_REASONING", {
-                "raw_signal": ctx.get("signal")
-            })
-        elif stage_name == "_stage_finalize":
-            append_audit_event(analysis_id, "FINAL_SIGNAL", {
-                "signal": ctx.get("result")
-            })
+            elif stage_name == "_stage_market_data":
+                append_audit_event(analysis_id, "MARKET_DATA_FETCHED", {
+                    "provider": ctx.get("data_freshness", {}).get("provider", "unknown"),
+                    "data_freshness": ctx.get("data_freshness"),
+                    "market_profile": ctx.get("inst")
+                })
+            elif stage_name == "_stage_snapshot":
+                append_audit_event(analysis_id, "INDICATORS_SNAPSHOT", {
+                    "snapshot": ctx.get("partial", {}).get("snapshot")
+                })
+            elif stage_name == "_stage_board":
+                board = ctx.get("board") or {}
+                append_audit_event(analysis_id, "DETERMINISTIC_BOARD", {
+                    "verdict": board.get("verdict"),
+                    "trade_quality": board.get("trade_quality"),
+                    "strategy_winner": ctx.get("strategy_winner"),
+                    "evidence": board.get("evidence", [])
+                })
+            elif stage_name == "_stage_llm":
+                append_audit_event(analysis_id, "LLM_REASONING", {
+                    "raw_signal": ctx.get("signal")
+                })
+            elif stage_name == "_stage_finalize":
+                append_audit_event(analysis_id, "FINAL_SIGNAL", {
+                    "signal": ctx.get("result")
+                })
+        except Exception as _audit_exc:
+            log.warning("[Pipeline] Post-stage audit logging failed for %s: %s",
+                        stage_name, _audit_exc)
             
-    return ctx["result"]
+    # Attach per-stage latency to the result for observability
+    _total_elapsed = time.monotonic() - _pipeline_t0
+    _result = ctx.get("result") or {}
+    if isinstance(_result, dict):
+        _result["_latency"] = {
+            "total_s": round(_total_elapsed, 1),
+            "stages": _stage_timings,
+        }
+    log.info("[Pipeline] Completed in %.1fs — stages: %s",
+             _total_elapsed,
+             ", ".join(f"{k}={v}s" for k, v in _stage_timings.items()))
+    return _result or ctx["result"]
 
 
 def run_vision(image_bytes):

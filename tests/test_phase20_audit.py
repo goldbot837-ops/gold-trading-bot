@@ -37,6 +37,8 @@ class TestPhase20Audit(unittest.TestCase):
 
     def test_app_endpoints_use_free_data(self):
         """Verifies dashboard endpoints pass free_data_only=True when fetching 5-min candles."""
+        os.environ.setdefault("DASHBOARD_SECRET", "test-only-secret")
+        os.environ.setdefault("DASHBOARD_PASSWORD", "test-only-password")
         import dashboard.app as app
 
         # We can scan the source code of dashboard/app.py using inspect or string checking

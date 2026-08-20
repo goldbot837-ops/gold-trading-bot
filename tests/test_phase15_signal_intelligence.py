@@ -101,12 +101,21 @@ def test_p15_signal_quality_grade():
 
 def test_p15_trade_levels_swings():
     """Verify dynamic entry, stop loss and targets calculations."""
-    res = get_trade_levels("cand_smc_sim")
+    fake_snap = {
+        "live_price": 2000.0, "decimals": 2,
+        "atr": {"1h": 15.0, "4h": 25.0},
+        "key_levels": [{"price": 1980.0, "touches": 3}, {"price": 2030.0, "touches": 2}],
+        "fvg": {"4h": [], "1h": []},
+        "order_blocks": {"4h": {"bullish": [], "bearish": []},
+                         "1h": {"bullish": [], "bearish": []}},
+        "liquidity": {"nearest_above": 2025.0, "nearest_below": 1975.0},
+    }
+    res = get_trade_levels("cand_smc_sim", snapshot=fake_snap)
     assert res["ok"] is True
     assert "entry_zone" in res
     assert "stop_loss" in res
     assert len(res["targets"]) == 3
-    assert res["risk_reward"] > 0
+    assert res["rr_value"] > 0
 
 def test_p15_signal_lifecycle():
     """Verify signal lifecycle transitions from FORMING to CONFIRMED."""

@@ -1,4 +1,4 @@
-import sys, os, threading, time, json
+import sys, os, threading, time, json, hmac
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from flask import Flask, redirect, render_template_string, jsonify, request, session, Response
@@ -18,8 +18,22 @@ from dataclasses import asdict
 from datetime import datetime, timezone, timedelta
 
 app = Flask(__name__)
-app.secret_key = os.environ.get("DASHBOARD_SECRET", "xauusd-gold-2026")
-PASSWORD = os.environ.get("DASHBOARD_PASSWORD", "dreamproject")
+
+# Fail at startup if secrets are not configured — never fall back to hardcoded defaults
+_secret = os.environ.get("DASHBOARD_SECRET")
+if not _secret:
+    raise RuntimeError("DASHBOARD_SECRET env var is required but not set")
+app.secret_key = _secret
+
+# Harden session cookie — prevents session hijacking over non-TLS and weakens CSRF
+app.config["SESSION_COOKIE_SECURE"] = True
+app.config["SESSION_COOKIE_HTTPONLY"] = True
+app.config["SESSION_COOKIE_SAMESITE"] = "Strict"
+
+_password = os.environ.get("DASHBOARD_PASSWORD")
+if not _password:
+    raise RuntimeError("DASHBOARD_PASSWORD env var is required but not set")
+PASSWORD = _password
 
 from flask.json.provider import DefaultJSONProvider
 import math
@@ -152,10 +166,27 @@ class LV:
 def auth():
     return session.get("ok") == True
 
+@app.after_request
+def _set_security_headers(response):
+    """Add standard security headers to every response."""
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["X-XSS-Protection"] = "1; mode=block"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self'; "
+        "script-src 'self' 'unsafe-inline'; "
+        "style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data:; "
+        "connect-src 'self'; "
+        "frame-ancestors 'none'"
+    )
+    return response
+
 @app.route("/login", methods=["GET","POST"])
 def login():
     if request.method == "POST":
-        if request.form.get("password","") == PASSWORD:
+        if hmac.compare_digest(request.form.get("password",""), PASSWORD):
             session["ok"] = True
             return redirect("/")
         return render_template_string(LOGIN, error="Wrong password.")
@@ -1932,6 +1963,8 @@ def open_position_single():
 
 @app.route("/api/debug")
 def api_debug():
+    if not auth():
+        return jsonify({"error": "unauthorized"}), 401
     try:
         from database import load_memory
         db_open = load_memory("open_positions", {})
@@ -2009,7 +2042,7 @@ def tradingview_webhook(secret):
         expected = os.environ.get("TRADINGVIEW_WEBHOOK_SECRET", "")
         if not expected:
             return jsonify({"error": "TRADINGVIEW_WEBHOOK_SECRET not configured on the server"}), 503
-        if secret != expected:
+        if not hmac.compare_digest(str(secret), str(expected)):
             return jsonify({"error": "unauthorized"}), 401
 
         raw = request.get_data(as_text=True) or ""
@@ -2085,7 +2118,7 @@ def get_lot_size():
 @app.route("/clear-positions", methods=["POST"])
 def clear_positions():
     if not auth():
-        return redirect("/")
+        return jsonify({"error": "unauthorized"}), 401
     try:
         from database import save_memory
         save_memory("open_positions", {})

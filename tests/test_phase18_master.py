@@ -266,17 +266,16 @@ class TestPhase18Master(unittest.TestCase):
                                 "function": {
                                     "name": "produce_signal",
                                     "arguments": json.dumps({
-                                        "verdict": "WAIT",
-                                        "bias": "neutral",
-                                        "wait_reason": "testing wait reason",
-                                        "entry_zone": None,
-                                        "stop_loss": None,
-                                        "target_1": None,
-                                        "target_2": None,
-                                        "target_3": None,
-                                        "reward_risk": None,
-                                        "assessment": "testing",
-                                        "setup_confidence": {"score": 50, "label": "Moderate", "note": "test"}
+                                        "verdict": "TRADE",
+                                        "bias": "long",
+                                        "entry_zone": {"low": 1998.0, "high": 2002.0},
+                                        "stop_loss": 1990.0,
+                                        "target_1": 2010.0,
+                                        "target_2": 2020.0,
+                                        "target_3": 2030.0,
+                                        "reward_risk": 1.5,
+                                        "assessment": "testing valid trade signal for audit trail",
+                                        "setup_confidence": {"score": 70, "label": "Moderate", "note": "test"}
                                     })
                                 }
                             }
@@ -286,7 +285,8 @@ class TestPhase18Master(unittest.TestCase):
             ]
         }
         
-        with patch("advanced.pipeline.market_context", return_value=(mock_frames, mock_quote, [])), \
+        with patch("advanced.pipeline._brain_instance", None), \
+             patch("advanced.pipeline.market_context", return_value=(mock_frames, mock_quote, [])), \
              patch("advanced.signal_candidates.is_developer_test_environment", return_value=True), \
              patch("advanced.trade_engine._call_llm") as mock_llm:
              

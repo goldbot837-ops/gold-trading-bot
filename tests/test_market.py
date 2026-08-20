@@ -171,7 +171,7 @@ def test_fetch_interval_fails_closed_when_td_fails():
                side_effect=MarketDataError("TD down")), \
          patch("advanced.market._yf_fetch") as yf_mock:
         with pytest.raises(MarketDataError, match="Twelve Data is on cooldown"):
-            mkt.fetch_interval("1h", 80, "XAU/USD", free_data_only=False)
+            mkt.fetch_interval("1h", 80, symbol="XAU/USD", free_data_only=False)
         yf_mock.assert_not_called()
 
 

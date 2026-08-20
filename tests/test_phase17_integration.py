@@ -171,7 +171,8 @@ class TestPhase17Integration(unittest.TestCase):
             ctx["chart_readable"] = False
             return None
 
-        with patch("advanced.pipeline._stage_chart_context", side_effect=mock_stage_chart_context), \
+        with patch("advanced.pipeline._brain_instance", None), \
+             patch("advanced.pipeline._stage_chart_context", side_effect=mock_stage_chart_context), \
              patch("advanced.pipeline._stage_instrument", side_effect=mock_stage_instrument), \
              patch("advanced.pipeline.market_context", return_value=({}, {"price": 2000.0, "source": "twelvedata"}, [])), \
              patch("advanced.pipeline._stage_snapshot", side_effect=mock_stage_snapshot), \

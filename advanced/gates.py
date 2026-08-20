@@ -33,7 +33,6 @@ try:
     from news_guard import is_news_blackout as _is_news_blackout
 except Exception as e:  # pragma: no cover — import guard, not logic
     log.error("news_guard import failed; gates will fail open: %s", e)
-    _is_market_hours = None
     _is_news_blackout = None
 
 from .config import (
@@ -111,8 +110,12 @@ def session_gate(snap):
 
     Delegates to intraday.py so the session-label rule lives in one place.
     """
-    from .intraday import session_gate as _intraday_session
-    return _intraday_session(snap)
+    try:
+        from .intraday import session_gate as _intraday_session
+        return _intraday_session(snap)
+    except Exception as e:
+        log.error("session_gate import/delegate failed (fail-open): %s", e)
+        return {"allowed": True, "code": None, "reason": ""}
 
 
 def evaluate_gates(snap, inst_config=None):
@@ -122,26 +125,39 @@ def evaluate_gates(snap, inst_config=None):
     False only when a HARD gate blocks (market closed / news blackout). Soft
     session flags ride in ``soft_flags`` so the pipeline can surface them on
     the signal without stopping it.
+
+    Entire aggregation is fail-open: if any unexpected exception occurs the
+    function returns ``allowed=True`` with a warning rather than crashing.
     """
-    hard = [market_hours_gate(inst_config), news_blackout_gate()]
-    soft = session_gate(snap)
+    try:
+        hard = [market_hours_gate(inst_config), news_blackout_gate()]
+        soft = session_gate(snap)
 
-    codes, reasons, warnings = [], [], []
-    for g in hard:
-        if not g.get("allowed"):
-            codes.append(g["code"])
-            reasons.append(g["reason"])
-        if g.get("warning"):
-            warnings.append(g["warning"])
+        codes, reasons, warnings = [], [], []
+        for g in hard:
+            if not g.get("allowed"):
+                codes.append(g["code"])
+                reasons.append(g["reason"])
+            if g.get("warning"):
+                warnings.append(g["warning"])
 
-    soft_flags = []
-    if soft.get("code"):
-        soft_flags.append({"code": soft["code"], "reason": soft["reason"]})
+        soft_flags = []
+        if soft.get("code"):
+            soft_flags.append({"code": soft["code"], "reason": soft["reason"]})
 
-    return {
-        "allowed": not codes,
-        "codes": codes,
-        "reasons": reasons,
-        "soft_flags": soft_flags,
-        "warnings": warnings,
-    }
+        return {
+            "allowed": not codes,
+            "codes": codes,
+            "reasons": reasons,
+            "soft_flags": soft_flags,
+            "warnings": warnings,
+        }
+    except Exception as e:
+        log.error("evaluate_gates crashed (fail-open): %s", e)
+        return {
+            "allowed": True,
+            "codes": [],
+            "reasons": [],
+            "soft_flags": [],
+            "warnings": [f"gate evaluation failed open: {e}"],
+        }
