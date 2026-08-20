@@ -1,11 +1,13 @@
 """
 Real fundamental / news context for the intraday signal engine.
 
-The classic bot's ``news_guard.py`` module already owns ForexFactory high-impact
-calendar access and market-hours enforcement via a shared Postgres cache (so
-the web and worker services never double-fetch). This adapter makes that same
-real data available to the advanced path so the LLM **reasons from actual
-calendar events** rather than inventing fundamental reasons.
+Two calendar sources are merged:
+
+  1. **news_guard** (ForexFactory) — the classic bot's shared Postgres cache,
+     used by both web and worker services.
+  2. **SiftingIO** — an in-process TTL cache (advanced/economic_calendar.py)
+     keyed by SIFTINGIO_API_KEY env var.  Events are de-duplicated by name +
+     scheduled_at so the two sources never double-count the same release.
 
 Fail-open contract (consistent with news_guard): a feed failure yields
 ``status="unavailable"`` with ``market_open=True`` (trading not blocked),
@@ -27,6 +29,41 @@ except Exception as e:  # pragma: no cover — import guard, not logic
     _get_events = None
     _safe_to_trade = None
 
+# SiftingIO in-process calendar cache (fail-safe import)
+try:
+    from .economic_calendar import get_upcoming_high_impact_siftingio as _get_siftingio
+except Exception as e:
+    log.debug("SiftingIO calendar import unavailable: %s", e)
+    _get_siftingio = None
+
+
+def _merge_events(ff_events, sio_events):
+    """Merge ForexFactory and SiftingIO event lists, de-duplicating by
+    (normalised title, date prefix).  SiftingIO events win on conflict
+    (they carry richer metadata)."""
+    seen = set()
+    merged = []
+    for ev in (sio_events or []):
+        key = (_norm_title(ev.get("title")), _date_prefix(ev.get("time")))
+        if key not in seen:
+            seen.add(key)
+            merged.append(ev)
+    for ev in (ff_events or []):
+        key = (_norm_title(ev.get("title")), _date_prefix(ev.get("time")))
+        if key not in seen:
+            seen.add(key)
+            merged.append(ev)
+    return merged
+
+
+def _norm_title(title):
+    return (title or "").strip().lower()
+
+
+def _date_prefix(time_str):
+    """First 10 chars of a time string (YYYY-MM-DD) for de-dup grouping."""
+    return (time_str or "")[:10]
+
 
 def fundamental_context():
     """Real fundamental / news context from the shared calendar cache.
@@ -41,37 +78,32 @@ def fundamental_context():
         blackout_reason str  — blackout reason (empty when not blocked)
         upcoming_events list[dict] — high-impact USD events within 48h
         feed_note       str | None — human-readable status note for the prompt
+        sources         list[str] — which calendar feeds contributed events
     """
     result = {
         "status": "unavailable", "market_open": True, "market_reason": "",
         "blackout": False, "blackout_reason": "",
-        "upcoming_events": [], "feed_note": None,
+        "upcoming_events": [], "feed_note": None, "sources": [],
     }
-    if _get_events is None or _safe_to_trade is None:
-        result["feed_note"] = ("Calendar feed unavailable (news_guard import "
-                               "failed) — signal produced without fundamental "
-                               "context.")
-        return result
 
-    try:
-        ok, reason = _safe_to_trade()
-        result["market_open"] = ok
-        result["market_reason"] = reason or ""
-    except Exception as e:
-        log.error("safe_to_trade failed: %s", e)
+    # ── 1. ForexFactory via news_guard ──────────────────────────────────────
+    ff_events = []
+    if _get_events is not None and _safe_to_trade is not None:
+        try:
+            ok, reason = _safe_to_trade()
+            result["market_open"] = ok
+            result["market_reason"] = reason or ""
+        except Exception as e:
+            log.error("safe_to_trade failed: %s", e)
 
-    try:
-        events = _get_events()
-        result["upcoming_events"] = events or []
-        result["status"] = "ok"
-    except Exception as e:
-        log.error("get_upcoming_high_impact failed: %s", e)
+        try:
+            ff_events = _get_events() or []
+            result["status"] = "ok"
+            result["sources"].append("forexfactory")
+        except Exception as e:
+            log.error("get_upcoming_high_impact failed: %s", e)
 
-    # Determine blackout status from the events list — safe_to_trade already
-    # checks the same data, but we need the blackout boolean on its own for the
-    # gates module. We re-derive from the events to avoid calling
-    # is_news_blackout() twice (it parses the full calendar).
-    if _safe_to_trade is not None:
+        # Blackout detection (unchanged)
         try:
             _, blk_reason = __import__("news_guard", fromlist=["is_news_blackout"]).is_news_blackout()
             if blk_reason:
@@ -79,11 +111,30 @@ def fundamental_context():
                 result["blackout_reason"] = blk_reason
         except Exception:
             pass
+    else:
+        log.warning("news_guard unavailable — proceeding without ForexFactory feed")
+
+    # ── 2. SiftingIO in-process cache ───────────────────────────────────────
+    sio_events = []
+    if _get_siftingio is not None:
+        try:
+            sio_events = _get_siftingio() or []
+            if sio_events:
+                result["sources"].append("siftingio")
+            # Mark ok if at least one source succeeded
+            if result["status"] != "ok" and sio_events:
+                result["status"] = "ok"
+        except Exception as e:
+            log.warning("SiftingIO calendar failed (fail-open): %s", e)
+
+    # ── 3. Merge ────────────────────────────────────────────────────────────
+    result["upcoming_events"] = _merge_events(ff_events, sio_events)
 
     if result["status"] == "ok":
         ev_count = len(result["upcoming_events"])
+        src = "+".join(result["sources"]) or "none"
         result["feed_note"] = (f"{ev_count} upcoming high-impact USD event(s) "
-                               f"within 48h" if ev_count
+                               f"within 48h (sources: {src})" if ev_count
                                else "No upcoming high-impact USD events within 48h.")
     else:
         result["feed_note"] = ("Calendar feed unavailable — signal produced "
