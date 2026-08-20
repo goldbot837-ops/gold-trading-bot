@@ -602,3 +602,110 @@ def test_regression_board_evidence_sides_always_set():
                 f"Evidence '{e.get('name')}' has weight={e.get('weight')} "
                 f"but side={e.get('side')!r}"
             )
+
+
+# ── Merge board directional field propagation (Fix 1 regression) ─────────────
+
+def test_merge_board_propagates_directional_confidence():
+    """merge_board must copy directional_confidence from board to signal
+    when the signal is missing it — this was the root cause of the
+    directional_confidence=None production regression."""
+    from advanced.merge import merge_board
+
+    snap, board = _board_from_trending()
+    # Verify board actually has directional_confidence set
+    assert board.get("directional_confidence") is not None, (
+        "Test setup: board has no directional_confidence"
+    )
+    assert board.get("direction") in ("buy", "sell"), (
+        f"Test setup: board direction={board.get('direction')!r}"
+    )
+
+    # Signal from Brain LLM — has bias but NOT directional_confidence
+    signal = {
+        "verdict": "TRADE",
+        "bias": "long",
+        "entry_zone": {"low": 100.0, "high": 101.0},
+        "stop_loss": 99.0,
+        "target_1": 103.0,
+        "target_2": 105.0,
+        "target_3": 107.0,
+        "status": "ACTIVE",
+        "setup_confidence": {"score": 70, "label": "Good"},
+    }
+
+    result = merge_board(signal, board)
+
+    # The key assertion: directional_confidence is now populated
+    assert result.get("directional_confidence") is not None, (
+        "directional_confidence should have been copied from board"
+    )
+    assert result["directional_confidence"] == board["directional_confidence"], (
+        f"directional_confidence should match board: "
+        f"signal={result['directional_confidence']!r}, "
+        f"board={board['directional_confidence']!r}"
+    )
+    # direction_state and direction should also be propagated
+    assert result.get("direction_state") is not None, (
+        "direction_state should have been copied from board"
+    )
+    assert result.get("direction") in ("buy", "sell"), (
+        f"direction should have been copied from board, got {result.get('direction')!r}"
+    )
+
+
+def test_merge_board_does_not_overwrite_existing_fields():
+    """merge_board must NOT overwrite directional_confidence if the signal
+    already has a value — only fill when missing/None."""
+    from advanced.merge import merge_board
+
+    snap, board = _board_from_trending()
+
+    # Signal already has directional_confidence set
+    signal = {
+        "verdict": "TRADE",
+        "bias": "long",
+        "directional_confidence": "HIGH",
+        "direction_state": "STRONG BUY",
+        "direction": "buy",
+        "entry_zone": {"low": 100.0, "high": 101.0},
+        "stop_loss": 99.0,
+        "target_1": 103.0,
+        "status": "ACTIVE",
+    }
+
+    result = merge_board(signal, board)
+
+    # Existing values should be preserved, not overwritten by board
+    assert result["directional_confidence"] == "HIGH", (
+        f"Should keep existing directional_confidence, got {result['directional_confidence']!r}"
+    )
+    assert result["direction_state"] == "STRONG BUY", (
+        f"Should keep existing direction_state, got {result['direction_state']!r}"
+    )
+
+
+def test_merge_board_fills_none_directional_confidence():
+    """merge_board fills directional_confidence when it exists but is None."""
+    from advanced.merge import merge_board
+
+    snap, board = _board_from_trending()
+
+    signal = {
+        "verdict": "TRADE",
+        "bias": "short",
+        "directional_confidence": None,
+        "direction_state": None,
+        "direction": None,
+        "entry_zone": {"low": 100.0, "high": 101.0},
+        "stop_loss": 102.0,
+        "target_1": 98.0,
+        "status": "ACTIVE",
+    }
+
+    result = merge_board(signal, board)
+
+    assert result.get("directional_confidence") is not None, (
+        "None directional_confidence should be filled from board"
+    )
+    assert result["directional_confidence"] == board["directional_confidence"]

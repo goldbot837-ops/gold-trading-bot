@@ -749,13 +749,6 @@ def _stage_finalize(ctx):
                   fundamental=ctx.get("fundamental"),
                   confluence=ctx.get("confluence"))
 
-    # ── 5c. Final signal invariant ──────────────────────────────────────────
-    # ACTIVE signals MUST be directional — never NEUTRAL/NONE/WAIT.
-    # This is the last line of defence: if any upstream path leaked a neutral
-    # value, we catch and fix it here rather than shipping it to the frontend.
-    if signal.get("status") == "ACTIVE":
-        _fix_signal_neutrality(signal)
-
     # 6. Deterministic scoring / "Setup Confidence" (independent checks).
     score_result = score_signal(signal, ctx["snap"])
     if ctx["board"]:
@@ -1080,6 +1073,15 @@ def _stage_finalize(ctx):
             "readable / price not matched to a supported market). The signal "
             "is built from the chart's visible data; market data is filled "
             "from %s as an unconfirmed cross-check." % ctx["inst"]["label"])
+
+    # ── 7b. Absolute final signal invariant (moved last) ────────────────────
+    # ACTIVE signals MUST be directional — never NEUTRAL/NONE/WAIT.
+    # Runs AFTER all pipeline stages that could modify the signal:
+    # scoring, hard-failure penalty, institutional review, fallback
+    # strategy search, and board verdict sync.  This is the final
+    # safety net before the output dict is built.
+    if signal.get("status") == "ACTIVE":
+        _fix_signal_neutrality(signal)
 
     out = {
         "ok": True,
