@@ -53,12 +53,15 @@ def _fetch_siftingio_events():
         log.debug("[SiftingIO] No API key configured — skipping fetch")
         return None
 
+    from urllib.parse import urlencode
     now = datetime.now(timezone.utc)
-    params = (
-        f"country=US&impact=high&limit=50"
-        f"&from={now.isoformat()}"
-        f"&to={(now + timedelta(days=14)).isoformat()}"
-    )
+    params = urlencode({
+        "country": "US",
+        "impact": "high",
+        "limit": "50",
+        "from": now.strftime("%Y-%m-%d"),
+        "to": (now + timedelta(days=14)).strftime("%Y-%m-%d"),
+    })
     url = f"{_BASE_URL}?{params}"
     req = urllib.request.Request(url, headers={
         "X-API-Key": _API_KEY,
