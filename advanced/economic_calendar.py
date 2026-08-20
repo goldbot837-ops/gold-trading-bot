@@ -70,19 +70,29 @@ def _fetch_siftingio_events():
 
     try:
         resp = urllib.request.urlopen(req, timeout=_REQUEST_TIMEOUT)
-        data = _safe_json(resp.read())
+        raw = resp.read()
+        data = _safe_json(raw)
+        print(f"[SiftingIO DEBUG] API response status: {resp.status}", flush=True)
+        print(f"[SiftingIO DEBUG] Response keys: {list(data.keys()) if data else 'None'}", flush=True)
         if data and "events" in data:
+            print(f"[SiftingIO DEBUG] Events count: {len(data['events'])}", flush=True)
+            if data["events"]:
+                print(f"[SiftingIO DEBUG] First event: {data['events'][0]}", flush=True)
             log.info("[SiftingIO] Calendar refreshed — %d events fetched", len(data["events"]))
             return data["events"]
+        print(f"[SiftingIO DEBUG] Unexpected response: {str(data)[:200]}", flush=True)
         log.warning("[SiftingIO] Unexpected response shape: %s", type(data))
         return None
     except urllib.error.HTTPError as e:
+        print(f"[SiftingIO DEBUG] HTTP Error: {e.code} {e.reason}", flush=True)
         log.warning("[SiftingIO] HTTP %d: %s", e.code, e.reason)
         return None
     except (urllib.error.URLError, OSError, TimeoutError) as e:
+        print(f"[SiftingIO DEBUG] Network error: {e}", flush=True)
         log.warning("[SiftingIO] Network error: %s", e)
         return None
     except Exception as e:
+        print(f"[SiftingIO DEBUG] Unexpected error: {e}", flush=True)
         log.warning("[SiftingIO] Unexpected error: %s", e)
         return None
 
