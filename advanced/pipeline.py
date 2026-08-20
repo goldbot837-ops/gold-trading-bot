@@ -680,6 +680,59 @@ def clean_nan_values(obj):
     return obj
 
 
+def _fix_signal_neutrality(signal):
+    """Final invariant: ACTIVE signals must never carry NEUTRAL/NONE/WAIT.
+
+    Catches any residual neutral values that leaked through upstream paths.
+    The Brain validation (trade_engine._validate_signal) already forces
+    bias to long/short, and the board tie-breaker forces a direction —
+    this is the safety net for edge cases (fallback paths, merge races,
+    schema drift).  It logs a warning so regressions are visible.
+    """
+    issues = []
+
+    # 1. bias must be long or short
+    bias = signal.get("bias")
+    if bias not in ("long", "short"):
+        # Try to derive from board direction
+        board_dir = (signal.get("_board_ref") or {}).get("direction")
+        if board_dir == "buy":
+            signal["bias"] = "long"
+            issues.append(f"bias={bias!r} → long (from board)")
+        elif board_dir == "sell":
+            signal["bias"] = "short"
+            issues.append(f"bias={bias!r} → short (from board)")
+        else:
+            # Last resort: check direction field
+            direction = signal.get("direction")
+            if direction == "long" or direction == "buy":
+                signal["bias"] = "long"
+                issues.append(f"bias={bias!r} → long (from direction)")
+            elif direction == "short" or direction == "sell":
+                signal["bias"] = "short"
+                issues.append(f"bias={bias!r} → short (from direction)")
+            else:
+                signal["bias"] = "long"
+                issues.append(f"bias={bias!r} → long (default, no other signal)")
+
+    # 2. verdict must be TRADE
+    if signal.get("verdict") != "TRADE":
+        issues.append(f"verdict={signal.get('verdict')!r} → TRADE")
+        signal["verdict"] = "TRADE"
+
+    # 3. directional_confidence must not be NONE
+    dc = signal.get("directional_confidence")
+    if dc == "NONE" or dc is None:
+        sc = signal.get("setup_confidence") or {}
+        quality = sc.get("score", 50)
+        signal["directional_confidence"] = "LOW" if quality < 50 else "MODERATE"
+        issues.append(f"directional_confidence={dc!r} → {signal['directional_confidence']}")
+
+    if issues:
+        log.warning("[Pipeline] Signal neutrality invariant fixed: %s",
+                    "; ".join(issues))
+
+
 def _stage_finalize(ctx):
     """Merge board → scoring → consistency checks → journaling → output."""
     # 5. Merge: enforce deterministic board as ground truth on the LLM signal.
@@ -695,6 +748,13 @@ def _stage_finalize(ctx):
     enrich_signal(signal, ctx["board"], ctx["snap"], gates=ctx.get("gates"),
                   fundamental=ctx.get("fundamental"),
                   confluence=ctx.get("confluence"))
+
+    # ── 5c. Final signal invariant ──────────────────────────────────────────
+    # ACTIVE signals MUST be directional — never NEUTRAL/NONE/WAIT.
+    # This is the last line of defence: if any upstream path leaked a neutral
+    # value, we catch and fix it here rather than shipping it to the frontend.
+    if signal.get("status") == "ACTIVE":
+        _fix_signal_neutrality(signal)
 
     # 6. Deterministic scoring / "Setup Confidence" (independent checks).
     score_result = score_signal(signal, ctx["snap"])

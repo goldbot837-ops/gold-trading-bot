@@ -471,6 +471,15 @@ def _validate_signal(sig):
         raise TradeEngineError(f"Bad verdict {verdict!r} — must be TRADE.",
                                details={"signal": sig})
 
+    # Ensure Brain selects a direction (LONG or SHORT) when verdict is TRADE
+    # Per system prompt: "ALWAYS select a direction (LONG or SHORT). Choose the direction with
+    # the strongest evidence from ALL available data."
+    bias = sig.get("bias")
+    if bias not in ("long", "short"):
+        raise TradeEngineError(f"Brain must select LONG or SHORT direction, got {bias!r}. "
+                               f"Even weak evidence favors one side — identify it and be honest about the weakness.",
+                               details={"signal": sig})
+
     # ── Normalize stop_loss / invalidation ordering ────────────────────────
     # LLMs sometimes swap these fields.  The invariant is:
     #   LONG  → stop_loss > invalidation (both below entry)

@@ -271,13 +271,26 @@ def test_vote_majority_direction():
     assert buy == 35 and sell == 10
 
 
-def test_vote_returns_none_below_floor():
+def test_vote_below_floor_unequal_picks_heavier():
+    """When agreement is below floor, _vote picks the heavier side instead of None."""
+    ev = [
+        {"side": "buy",  "weight": 22, "name": "a", "detail": ""},
+        {"side": "sell", "weight": 18, "name": "b", "detail": ""},
+    ]
+    side, agreement, buy, sell = _vote(ev)
+    assert side == "buy"  # heavier side wins even below floor
+    assert agreement == pytest.approx(22 / 40, rel=1e-6)
+    assert buy == 22 and sell == 18
+
+
+def test_vote_below_floor_exact_tie_uses_tiebreaker():
+    """Exact tie below floor → tie-breaker resolves to buy or sell, never None."""
     ev = [
         {"side": "buy",  "weight": 20, "name": "a", "detail": ""},
         {"side": "sell", "weight": 20, "name": "b", "detail": ""},
     ]
     side, agreement, buy, sell = _vote(ev)
-    assert side is None
+    assert side in ("buy", "sell")  # tie-breaker always picks one
     assert agreement == pytest.approx(0.5)
     assert buy == 20 and sell == 20
 
@@ -325,11 +338,13 @@ def test_direction_label_moderate_sell():
     assert _direction_label("sell", 60) == ("moderate", "SELL")
 
 
-def test_direction_label_neutral_below_floor():
-    assert _direction_label("buy", QUALITY_WEAK_FLOOR - 1) == ("neutral", "NEUTRAL")
+def test_direction_label_weak_below_floor():
+    """Low quality with a valid side produces WEAK BUY/SELL, never NEUTRAL."""
+    assert _direction_label("buy", QUALITY_WEAK_FLOOR - 1) == ("weak", "WEAK BUY")
 
 
 def test_direction_label_none_side():
+    """Only side=None should produce NEUTRAL — no price data case."""
     assert _direction_label(None, 0) == ("neutral", "NEUTRAL")
 
 
@@ -426,6 +441,85 @@ def test_evidence_adaptive_weights_in_trending_regime():
     assert s4["weight"] == 24.0               # 20 * 1.2 (trending)
     s1 = [e for e in ev if e["name"] == "1H SMC structure"][0]
     assert s1["weight"] == 11.0               # 10 * 1.1 (trending)
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+#  Regression: WAIT/NEUTRAL/NONE elimination (Aug 2026)
+# ═════════════════════════════════════════════════════════════════════════════
+
+def test_regression_vote_never_returns_none_with_evidence():
+    """FIX-1: _vote() must NEVER return side=None when buy+sell > 0.
+    The old code returned None when agreement was below the floor with
+    equal buy/sell, causing the board to produce NEUTRAL."""
+    cases = [
+        # Unequal below floor
+        [{"side": "buy", "weight": 22, "name": "a", "detail": ""},
+         {"side": "sell", "weight": 18, "name": "b", "detail": ""}],
+        # Exact tie below floor
+        [{"side": "buy", "weight": 20, "name": "a", "detail": ""},
+         {"side": "sell", "weight": 20, "name": "b", "detail": ""}],
+        # Three-way split below floor
+        [{"side": "buy", "weight": 10, "name": "a", "detail": ""},
+         {"side": "sell", "weight": 10, "name": "b", "detail": ""},
+         {"side": "sell", "weight": 5, "name": "c", "detail": ""}],
+    ]
+    for ev in cases:
+        side, agreement, buy, sell = _vote(ev)
+        assert side in ("buy", "sell"), (
+            f"_vote returned side={side!r} for evidence "
+            f"buy={buy}, sell={sell}, agreement={agreement:.2f}"
+        )
+
+
+def test_regression_direction_label_never_neutral_with_side():
+    """FIX-2: _direction_label() must NEVER return NEUTRAL when side is set.
+    Low quality → 'WEAK BUY/SELL', never NEUTRAL."""
+    for side in ("buy", "sell"):
+        for quality in (0, 10, QUALITY_WEAK_FLOOR - 1, QUALITY_WEAK_FLOOR):
+            strength, label = _direction_label(side, quality)
+            assert "NEUTRAL" not in label, (
+                f"_direction_label({side!r}, {quality}) returned label={label!r}"
+            )
+            assert "BUY" in label or "SELL" in label, (
+                f"_direction_label({side!r}, {quality}) returned label={label!r}"
+            )
+
+
+def test_regression_directional_confidence_never_none_with_side():
+    """FIX-3: _directional_confidence() must NEVER return NONE when side is set.
+    Low agreement/quality → 'LOW', never 'NONE'."""
+    from advanced.board import _directional_confidence
+    for side in ("buy", "sell"):
+        for agreement in (None, 0.50, 0.60):
+            for quality in (0, 30, 50):
+                dc = _directional_confidence(side, agreement, quality)
+                assert dc != "NONE", (
+                    f"_directional_confidence({side!r}, {agreement}, {quality}) "
+                    f"returned NONE"
+                )
+
+
+def test_regression_why_signal_never_returns_neutral_text():
+    """FIX-4: _why_signal() must never contain 'NEUTRAL. WAIT.' text."""
+    from advanced.board import _why_signal
+    # With a valid side
+    evidence = [{"side": "buy", "weight": 10, "name": "RSI", "detail": "oversold"},
+                {"side": "sell", "weight": 5, "name": "MACD", "detail": "bearish"}]
+    text = _why_signal("buy", evidence, True, {})
+    assert "NEUTRAL" not in text.upper() or "NEUTRAL" not in text
+    assert "WAIT" not in text.upper() or "wait for" not in text.lower()
+
+
+def test_regression_vote_exact_tie_picks_side():
+    """Exact tie in _vote → tie-breaker always resolves to buy or sell."""
+    ev = [
+        {"side": "buy",  "weight": 15, "name": "a", "detail": ""},
+        {"side": "sell", "weight": 15, "name": "b", "detail": ""},
+    ]
+    side, agreement, buy, sell = _vote(ev)
+    assert side in ("buy", "sell")
+    assert buy == 15 and sell == 15
+    assert agreement == pytest.approx(0.5)
 
 
 def test_evidence_adaptive_weights_in_ranging_regime():

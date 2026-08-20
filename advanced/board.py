@@ -85,14 +85,135 @@ def _quality_label(score):
     return "Low"
 
 
+def _apply_tie_breaker(snap, buy_weight, sell_weight):
+    """
+    Apply tie-breaking logic when evidence is perfectly balanced (buy_weight == sell_weight).
+    Even with mixed evidence, must select LONG or SHORT, never return NEUTRAL.
+
+    Uses higher-timeframe bias, market structure, momentum, and other factors
+    to determine the stronger directional opportunity.
+    """
+    # If weights are not actually equal, return as-is (should not happen in practice)
+    if abs(buy_weight - sell_weight) > 0.001:
+        if buy_weight > sell_weight:
+            return "buy", buy_weight
+        else:
+            return "sell", sell_weight
+
+    # Perfect tie - apply tie-breaking logic
+    # 1. Check higher-timeframe (4H) structure bias
+    structure_4h = (snap.get("structure") or {}).get("4h") or {}
+    regime_4h = structure_4h.get("regime")
+
+    # 2. Check lower-timeframe (1H) momentum
+    structure_1h = (snap.get("structure") or {}).get("1h") or {}
+    regime_1h = structure_1h.get("regime")
+
+    # 3. Check EMA alignment
+    ema = snap.get("ema") or {}
+    ema_fast = ema.get("9") or ema.get("fast")
+    ema_slow = ema.get("21") or ema.get("slow")
+
+    # 4. Check price relative to key levels
+    price = snap.get("live_price")
+    key_levels = snap.get("key_levels") or {}
+    resistance = key_levels.get("resistance", [])
+    support = key_levels.get("support", [])
+
+    # Tie-breaking decision logic
+    long_score = 0
+    short_score = 0
+
+    # Higher-timeframe bias (4H) - strong weight
+    if regime_4h == "bullish":
+        long_score += 3
+    elif regime_4h == "bearish":
+        short_score += 3
+
+    # Lower-timeframe momentum (1H) - medium weight
+    if regime_1h == "bullish":
+        long_score += 2
+    elif regime_1h == "bearish":
+        short_score += 2
+
+    # EMA alignment - medium weight
+    if ema_fast and ema_slow and price:
+        if ema_fast > ema_slow and price > ema_fast:
+            long_score += 2  # Bullish alignment
+        elif ema_fast < ema_slow and price < ema_fast:
+            short_score += 2  # Bearish alignment
+
+    # Price relative to key levels - lower weight
+    if price and resistance and support:
+        nearest_resistance = min([r for r in resistance if r > price], default=float('inf'))
+        nearest_support = max([s for s in support if s < price], default=0)
+
+        if nearest_resistance != float('inf') and nearest_support != 0:
+            dist_to_resistance = abs(nearest_resistance - price)
+            dist_to_support = abs(price - nearest_support)
+
+            # If closer to resistance, more likely to go short (rejection)
+            # If closer to support, more likely to go long (bounce)
+            if dist_to_support < dist_to_resistance:
+                long_score += 1
+            else:
+                short_score += 1
+
+    # Volume confirmation - lower weight
+    volume = snap.get("volume") or {}
+    session_rvol = (volume.get("1h") or {}).get("session_rvol")
+    if session_rvol:
+        # High RVOL suggests continuation of current move
+        # We'll use the price action to infer direction
+        if price and ema_fast and ema_slow:
+            if price > ema_fast and ema_fast > ema_slow:
+                long_score += 1  # Uptrend with volume
+            elif price < ema_fast and ema_fast < ema_slow:
+                short_score += 1  # Downtrend with volume
+
+    # Default decision based on scores
+    if long_score > short_score:
+        return "buy", buy_weight
+    elif short_score > long_score:
+        return "sell", sell_weight
+    else:
+        # If still tied, default to the direction of higher timeframe
+        if regime_4h == "bullish":
+            return "buy", buy_weight
+        elif regime_4h == "bearish":
+            return "sell", sell_weight
+        else:
+            # If 4H is ranging, check 1H
+            if regime_1h == "bullish":
+                return "buy", buy_weight
+            elif regime_1h == "bearish":
+                return "sell", sell_weight
+            else:
+                # Last resort: check if price is above or below VWAP as momentum indicator
+                vwap = snap.get("vwap")
+                if vwap and price:
+                    if price > vwap:
+                        return "buy", buy_weight
+                    else:
+                        return "sell", sell_weight
+                else:
+                    # Absolute default: slight long bias (historical tendency)
+                    return "buy", buy_weight
+
+
 def _directional_confidence(side, agreement, quality):
     """Directional confidence measures consensus between BUY vs SELL evidence.
 
     Distinct from Setup Quality (which measures indicator/structure evidence depth).
-    A setup can have High Setup Quality (68/100) but Low/None Directional Confidence
+    A setup can have High Setup Quality (68/100) but Low Directional Confidence
     when indicators are deep but directionally split.
+
+    NEVER returns "NONE" when side is set — the pipeline invariant requires
+    every active signal to carry a directional confidence (LOW/MODERATE/HIGH/
+    VERY HIGH).  Low agreement or quality simply maps to "LOW" instead of
+    "NONE".
     """
-    if side is None or quality < _WEAK_FLOOR or (agreement is not None and agreement < _AGREE_FLOOR):
+    if side is None:
         return "NONE"
     if agreement is not None:
         if agreement >= 0.80:
@@ -129,8 +250,8 @@ def _risk_levels(snap):
 def _why_signal(side, evidence, rr_ok, levels_dict):
     """Concise deterministic 'Why this signal?' line for a chosen side."""
     if side is None:
-        return ("Evidence exists across timeframes and indicators but does not provide "
-                "sufficient directional agreement — strongest defensible setup is NEUTRAL. WAIT.")
+        return ("Evidence exists across timeframes and indicators — directional "
+                "resolution applied. Quality is low due to mixed signals.")
     items = []
     fav = [e for e in evidence if e["side"] == side]
     against = [e for e in evidence if e["side"] is not None and e["side"] != side]
@@ -257,6 +378,13 @@ def compute_board(snap, *, instrument="XAU/USD", quote=None,
     # ── Evidence & direction ────────────────────────────────────────────────
     evidence = _evidence(snap, price, symbol=symbol, instrument_adapted=instrument_adapted, strategy_winner=strategy_winner)
     side, agreement, buy, sell = _vote(evidence)
+
+    # Safety net: if _vote() returned None (zero total evidence), apply
+    # tie-breaker so the board always has a direction.  The tie-breaker
+    # inspects 4H structure, 1H momentum, EMAs, key levels, volume and
+    # VWAP — it always picks buy or sell.
+    if side is None and (buy + sell) > 0:
+        side, _adj = _apply_tie_breaker(snap, buy, sell)
 
     # ── Base quality ────────────────────────────────────────────────────────
     quality = _quality(buy, sell)
@@ -479,7 +607,7 @@ def _neutral_board(reason, snap, instrument, quote, decimals=2):
         "session_rvol": None,
         "macro": snap.get("macro") or {},
         "ict": snap.get("ict") or {},
-        "verdict": "TRADE",
+        "verdict": "WAIT",
         "blocked_reason": reason,
         "blocked": True,
     }

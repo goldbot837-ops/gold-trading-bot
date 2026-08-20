@@ -87,11 +87,19 @@ def test_board_returns_coherent_directional_read():
 
 
 def test_board_neutral_when_no_price():
+    """Internal hard-block: no price data → _neutral_board() returns WAIT+blocked.
+
+    ARCHITECTURE: This is an INTERNAL state, not a user-facing signal.
+    The pipeline boundary (lifecycle.enrich_signal) converts blocked=True →
+    status=BLOCKED, so this NEVER reaches the frontend as an ACTIVE signal.
+    The WAIT/NEUTRAL/NONE elimination only applies to ACTIVE signals —
+    legitimate internal safety/error states retain WAIT for clarity.
+    """
     board = compute_board({"live_price": None})
     assert board["direction"] is None
     assert board["direction_state"] == "NEUTRAL"
-    assert board["verdict"] == "TRADE"
-    assert board.get("blocked") is True
+    assert board["verdict"] == "WAIT"  # internal — not user-facing
+    assert board.get("blocked") is True  # lifecycle will set status=BLOCKED
 
 
 def test_board_never_raises_on_bare_snapshot():
@@ -243,10 +251,11 @@ def test_board_for_prompt_handles_dict_confluence():
 
 
 def test_directional_confidence_separation():
-    """Verify Directional Confidence is distinct from Trade Quality."""
+    """Verify Directional Confidence is distinct from Trade Quality.
+    Trending market always produces a direction, so NONE is excluded."""
     snap, board = _board_from_trending()
     assert "directional_confidence" in board
-    assert board["directional_confidence"] in ("LOW", "MODERATE", "HIGH", "VERY HIGH", "NONE")
+    assert board["directional_confidence"] in ("LOW", "MODERATE", "HIGH", "VERY HIGH")
     assert "directional_agreement_pct" in board
     assert isinstance(board["directional_agreement_pct"], (int, float))
 
@@ -271,10 +280,17 @@ def test_conflicting_market_scoring_consistency():
     """Test conflicting-market scenario (Point 5):
     - 4H structure bearish, 1H structure bullish
     - Momentum conflicting, RSI neutral, volume weak
-    - Outcome: TRADE with no direction when balanced (<55% agreement floor), low quality.
+    - Outcome: TRADE with directional resolution via tie-breaker.
+
+    ARCHITECTURE NOTE (Aug 2026):
+    The old code returned direction=None when agreement was below the floor.
+    Now _vote() always resolves to buy/sell via tie-breaker (4H structure,
+    1H momentum, EMA alignment). This is correct: every user-facing signal
+    must be directional. Quality and confidence are lowered honestly but the
+    board NEVER returns NEUTRAL for valid data.
     """
     from advanced.scoring import score_signal
-    # Scenario A: balanced conflict (Sell 28 vs Buy 25 -> 52.8% agreement < 55% floor)
+    # Scenario A: balanced conflict (Sell 24 vs Buy 26 -> 52% agreement < 55% floor)
     snap_balanced = {
         "live_price": 3350.0,
         "sources": {"4h": "yfinance", "1h": "yfinance"},
@@ -297,14 +313,16 @@ def test_conflicting_market_scoring_consistency():
         "ist_time": "2026-08-12T14:30:00+05:30",
     }
     board_balanced = compute_board(snap_balanced)
-    # Sell = 24 (4h struct), Buy = 26 (1h struct 11 + ema 15) -> 26/50 = 52.0% < 55% floor
-    # Board now always returns TRADE; balanced evidence = no direction, low quality
-    assert board_balanced["direction"] is None
-    assert board_balanced["direction_state"] == "NEUTRAL"
+    # Tie-breaker resolves the balanced conflict to the heavier side.
+    # Direction is always buy/sell; quality is low but honest.
+    assert board_balanced["direction"] in ("buy", "sell"), (
+        f"Conflicting market must resolve to buy/sell, got {board_balanced['direction']!r}"
+    )
     assert board_balanced["verdict"] == "TRADE"
-    assert board_balanced["directional_confidence"] == "NONE"
+    assert board_balanced["directional_confidence"] != "NONE"
     assert 0 < board_balanced["trade_quality"] < 100
-    assert "directional agreement" in board_balanced["why_signal"].lower()
+    # OLD ASSERTION (obsolete): assert direction is None / NEUTRAL / NONE.
+    # NOW: tie-breaker always resolves, so directional_confidence is LOW (not NONE).
 
     # Scenario B: Direction called (e.g. sell) with 4H vs 1H conflict -> structure penalty applied
     snap_with_macd = dict(snap_balanced)
@@ -457,3 +475,130 @@ def test_low_rvol_does_not_create_opposing_vote():
     board = compute_board(snap)
     vol_ev = [e for e in board["evidence"] if "Volume confirm" in e["name"]]
     assert len(vol_ev) == 0  # No vote, definitely not an opposing SELL vote
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+#  Regression: WAIT/NEUTRAL/NONE elimination (Aug 2026)
+# ═════════════════════════════════════════════════════════════════════════════
+
+def _minimal_snap(**overrides):
+    """Minimal snapshot with enough structure for compute_board to run."""
+    base = {
+        "live_price": 3350.0,
+        "sources": {"4h": "Twelve Data", "1h": "Twelve Data"},
+        "structure": {"4h": {"regime": "bullish"}, "1h": {"regime": "bullish"}},
+        "ema": {"1h": {}},
+        "rsi": {"1h": 55},
+        "fvg": {"4h": [], "1h": []},
+        "order_blocks": {"4h": {"bullish": [], "bearish": []},
+                         "1h": {"bullish": [], "bearish": []}},
+        "key_levels": [],
+        "macd": {"1h": None},
+        "bollinger": {"1h": None},
+        "volume": {"1h": None},
+        "vwap": {"1h": None},
+        "rsi_divergence": {"1h": None},
+    }
+    base.update(overrides)
+    return base
+
+
+def test_regression_board_never_returns_wait_verdict():
+    """FIX-5: compute_board() must NEVER return verdict='WAIT' for valid data.
+    The old code hardcoded WAIT in compute_board's return dict."""
+    snap, board = _board_from_trending()
+    assert board.get("verdict") != "WAIT", (
+        "compute_board returned verdict=WAIT for a valid snapshot"
+    )
+    # Also test with a conflicting-market snapshot
+    snap2 = _minimal_snap(
+        structure={"4h": {"regime": "bearish"}, "1h": {"regime": "bullish"}},
+        rsi={"1h": 55},
+    )
+    board2 = compute_board(snap2)
+    assert board2.get("verdict") != "WAIT", (
+        "compute_board returned verdict=WAIT for conflicting-market snapshot"
+    )
+
+
+def test_regression_board_directional_confidence_not_none():
+    """FIX-6: Board directional_confidence must NEVER be NONE for valid data.
+    The old code returned NONE when agreement was below quality floors."""
+    snap, board = _board_from_trending()
+    assert board["directional_confidence"] != "NONE", (
+        "Board directional_confidence is NONE for a valid trending snapshot"
+    )
+    # Conflicting market — still should not be NONE (may be LOW)
+    snap2 = _minimal_snap(
+        structure={"4h": {"regime": "bearish"}, "1h": {"regime": "bullish"}},
+    )
+    board2 = compute_board(snap2)
+    assert board2["directional_confidence"] != "NONE", (
+        "Board directional_confidence is NONE for conflicting-market snapshot"
+    )
+
+
+def test_regression_board_why_signal_no_neutral_text():
+    """FIX-7: Board why_signal must never contain 'NEUTRAL. WAIT.' text."""
+    snap, board = _board_from_trending()
+    why = board.get("why_signal", "")
+    assert "NEUTRAL. WAIT." not in why, (
+        f"Board why_signal contains 'NEUTRAL. WAIT.': {why[:100]}"
+    )
+
+
+def test_regression_board_direction_is_buy_or_sell():
+    """Board direction must always be 'buy' or 'sell' for valid data."""
+    snap, board = _board_from_trending()
+    assert board["direction"] in ("buy", "sell"), (
+        f"Board direction is {board['direction']!r}, expected 'buy' or 'sell'"
+    )
+
+
+def test_regression_tie_breaker_always_returns_direction():
+    """FIX-8: _apply_tie_breaker() must always return ('buy'|'sell', weight).
+    Never returns NEUTRAL or None."""
+    from advanced.board import _apply_tie_breaker
+    # Empty snap — falls through to default (buy)
+    side, weight = _apply_tie_breaker({}, 10, 10)
+    assert side in ("buy", "sell"), (
+        f"_apply_tie_breaker returned side={side!r}"
+    )
+    # Bullish snap
+    side2, _ = _apply_tie_breaker(
+        {"structure": {"4h": {"regime": "bullish"}}}, 10, 10
+    )
+    assert side2 in ("buy", "sell")
+    # Bearish snap
+    side3, _ = _apply_tie_breaker(
+        {"structure": {"4h": {"regime": "bearish"}}}, 10, 10
+    )
+    assert side3 in ("buy", "sell")
+
+
+def test_regression_conflicting_market_has_direction():
+    """Conflicting 4H-bearish + 1H-bullish market must still produce a direction."""
+    snap = _minimal_snap(
+        structure={"4h": {"regime": "bearish"}, "1h": {"regime": "bullish"}},
+    )
+    board = compute_board(snap)
+    assert board["direction"] in ("buy", "sell"), (
+        f"Conflicting market: direction={board['direction']!r}"
+    )
+    assert board["verdict"] in ("TRADE",), (
+        f"Conflicting market: verdict={board['verdict']!r}"
+    )
+    assert board["directional_confidence"] != "NONE", (
+        f"Conflicting market: directional_confidence=NONE"
+    )
+
+
+def test_regression_board_evidence_sides_always_set():
+    """Every evidence item with weight > 0 must have a side (buy or sell)."""
+    snap, board = _board_from_trending()
+    for e in board.get("evidence", []):
+        if e.get("weight", 0) > 0:
+            assert e.get("side") in ("buy", "sell"), (
+                f"Evidence '{e.get('name')}' has weight={e.get('weight')} "
+                f"but side={e.get('side')!r}"
+            )

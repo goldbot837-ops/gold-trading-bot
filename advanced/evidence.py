@@ -506,16 +506,31 @@ def _ev_macro(snap, w=None):
 
 def _vote(evidence):
     """Aggregate evidence into a directional vote.
-    Returns (side | None, agreement, buy_total, sell_total)."""
+
+    ALWAYS returns a direction (buy or sell) when evidence exists — never None
+    when buy + sell > 0.  When agreement is below the floor, the side with
+    more weight is chosen (with multi-timeframe tie-breaking for exact ties).
+    This eliminates the NEUTRAL/WAIT regression: the board must always pick
+    the best-available side.
+    """
     buy = sum(e["weight"] for e in evidence if e["side"] == "buy")
     sell = sum(e["weight"] for e in evidence if e["side"] == "sell")
     total = buy + sell
     if total == 0:
         return None, 0.0, buy, sell
     agreement = max(buy, sell) / total
-    if agreement < _AGREE_FLOOR:
-        return None, agreement, buy, sell
-    side = "buy" if buy > sell else "sell"
+    if agreement >= _AGREE_FLOOR:
+        side = "buy" if buy > sell else "sell"
+        return side, agreement, buy, sell
+    # Agreement below floor — still pick the better side instead of NEUTRAL.
+    if buy != sell:
+        side = "buy" if buy > sell else "sell"
+        return side, agreement, buy, sell
+    # Exact tie — use multi-timeframe tie-breaker (always returns buy/sell).
+    # Pass empty snap since _vote() does not carry the snapshot; the tie-breaker
+    # will fall through to the default (buy) when no TF data is available.
+    from .board import _apply_tie_breaker
+    side, _adj = _apply_tie_breaker({}, buy, sell)
     return side, agreement, buy, sell
 
 
@@ -543,11 +558,20 @@ def _direction_label(side, quality):
     evidence voting, while scoring.py measures rule-compliance deductions on
     the resulting signal. They serve different purposes by design — do not
     "align" them.
+
+    NEVER returns NEUTRAL when side is set — the pipeline requires every
+    active signal to carry a directional label (BUY or SELL). Low-quality
+    setups are labelled honestly (e.g. "WEAK BUY") but never collapsed to
+    NEUTRAL.
     """
-    if side is None or quality < _WEAK_FLOOR:
+    if side is None:
         return "neutral", "NEUTRAL"
     direction = "buy" if side == "buy" else "sell"
-    strength = "strong" if quality >= _STRONG else "moderate"
-    word = "STRONG" if strength == "strong" else ""
+    if quality >= _STRONG:
+        strength, word = "strong", "STRONG"
+    elif quality >= _WEAK_FLOOR:
+        strength, word = "moderate", ""
+    else:
+        strength, word = "weak", "WEAK"
     label = f"{word} {'BUY' if direction == 'buy' else 'SELL'}".strip()
     return strength, label

@@ -218,7 +218,11 @@ class BotBrain:
         Skips storage if key fields are empty/meaningless to prevent memory poisoning."""
         mem = self._get_market_memory()
         verdict = signal.get("verdict", "TRADE")
-        direction = signal.get("direction", "NEUTRAL")
+        # Derive direction from the Brain's bias (long/short) — never default
+        # to NEUTRAL.  The Brain validation in trade_engine.py already forces
+        # bias to be "long" or "short", so this field should always be set.
+        bias = signal.get("bias", "")
+        direction = "LONG" if bias == "long" else "SHORT" if bias == "short" else bias.upper() or "UNKNOWN"
         thesis = signal.get("thesis", "")
         regime = signal.get("market_regime", "UNKNOWN")
         concepts = signal.get("concepts_used", [])
