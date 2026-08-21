@@ -8,6 +8,7 @@ according to stop loss, entry zones, and take-profit targets.
 import logging
 import json
 from datetime import datetime, timezone, timedelta
+import pandas as pd
 import yfinance as yf
 
 from database import _pool_conn, load_memory, save_memory
@@ -112,8 +113,10 @@ def auto_resolve_signals() -> int:
             if df is None or df.empty:
                 continue
 
-            # Flatten MultiIndex columns if present
-            if isinstance(df.columns, yf.MultiIndex if hasattr(yf, 'MultiIndex') else tuple):
+            # Flatten MultiIndex columns if present. yfinance returns
+            # (ticker, field) MultiIndex columns even for a single ticker, so
+            # row["Open"] would otherwise be a Series and float() below raises.
+            if isinstance(df.columns, pd.MultiIndex):
                 df.columns = df.columns.get_level_values(0)
 
         except Exception as e:
