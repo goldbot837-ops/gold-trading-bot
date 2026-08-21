@@ -7,13 +7,19 @@ liquidity, ATR, structure) — no LLM calls, no new API calls.  Sits between
 merge_board and enrich_signal in the pipeline so every directional signal
 arrives at scoring with internally consistent Entry + SL + TP1/2/3 + R:R.
 
-Architecture (three sub-components executed sequentially):
+Architecture (three sub-components executed sequentially, then judged as one
+shape by a whole-geometry evaluation pass):
   1. Structural Entry & Invalidation — anchor entry to FVG/OB, anchor SL to
      genuine structural invalidation (key level > FVG/OB edge > ATR buffer).
   2. Obstruction & Target Mapping — build TP1/2/3 from liquidity / key levels,
      check for opposing HTF structure blocking each target.
   3. Real-Time Geometry Reconstruction — repair inconsistencies, recalculate
      R:R, guarantee complete output.
+  4. Whole-Geometry Evaluation — judge ENTRY → STRUCTURAL SL → OBSTRUCTION →
+     TP1/2/3 → R:R jointly: the first target rung must pay at least MIN_RR
+     against the anchored stop.  If the primary entry cannot produce an
+     acceptable shape, remaining structurally defensible entries are tried;
+     if none exists, the directional signal is kept but honestly downgraded.
 """
 import logging
 from .board_levels import (
@@ -491,6 +497,144 @@ def _map_targets(snapshot, side, entry_low, entry_high, atr, decimals,
 
 
 # ═════════════════════════════════════════════════════════════════════════════
+#  Sub-component 4 — Whole-Geometry Evaluation (joint pass)
+# ═════════════════════════════════════════════════════════════════════════════
+
+def _evaluate_whole_geometry(signal, snapshot, side, atr, round_dec,
+                             sl, geo, intraday=True):
+    """Jointly evaluate ENTRY × STRUCTURAL SL × OBSTRUCTION → TPs → R:R.
+
+    Runs after the three sequential sub-components have assembled the shape.
+    Its job is to judge the complete geometry as one unit and, when the
+    primary entry + SL + TP ladder fails to clear MIN_RR, search for the
+    next-best STRUCTURALLY DEFENSIBLE entry that does — without ever
+    tightening SL toward the noise floor to manufacture R:R.
+
+    Returns a dict of whole-geometry trace fields:
+        quality_downgrade : str or None — honest downgrade reason, or None
+        joint_rr            : float or None — R:R computed from assembled shape
+        best_entry_zone     : {"low","high"} of the best-scoring entry
+        best_entry_sl       : the SL that produced the best R:R
+        best_entry_tps      : (t1,t2,t3) TPs for that entry
+    """
+    trace = {
+        "quality_downgrade": None,
+        "joint_rr": None,
+        "best_entry_zone": None,
+        "best_entry_sl": None,
+        "best_entry_tps": None,
+    }
+    if not geo or atr is None or atr <= 0:
+        return trace
+
+    entry_zone = geo.get("entry_zone") or {}
+    el = entry_zone.get("low")
+    eh = entry_zone.get("high")
+    t1 = geo.get("target_1")
+    t2 = geo.get("target_2")
+    t3 = geo.get("target_3")
+    if el is None or eh is None or sl is None or t1 is None:
+        return trace
+
+    def _rr(entry_ref, stop, target):
+        risk = abs(entry_ref - stop)
+        reward = abs(target - entry_ref)
+        if risk <= 0 or reward <= 0:
+            return None
+        return round(reward / risk, 2)
+
+    if side == "buy":
+        entry_ref = eh
+        # Build a candidate entry pool: current entry edge + structural zone
+        # bottoms/fvg levels above entry that are still reachable (< 1.4×ATR).
+        zones = _collect_zones(snapshot)
+        cand_lo = [(el, eh, "primary", sl, (t1, t2, t3))]
+        seen = {(round(el, round_dec), round(eh, round_dec))}
+        for lo, hi, kind, zside, _tf in zones:
+            if zside in ("bullish",) and lo > el and lo - el <= 1.4 * atr:
+                key = (round(lo, round_dec), round(hi, round_dec))
+                if key not in seen:
+                    seen.add(key)
+                    # Re-anchor SL for this candidate entry (nearest structural
+                    # below), then map TPs fresh — never tighten SL toward noise.
+                    sub_sl, _sk, _inv = _find_structural_sl(
+                        side, lo, hi,
+                        sorted(lv["price"] for lv in (snapshot.get("key_levels") or [])
+                               if isinstance(lv.get("price"), (int, float))),
+                        zones, atr)
+                    sub_sl = _round(sub_sl, round_dec)
+                    sub_tps = _map_targets(
+                        snapshot, side, lo, hi, atr, round_dec, intraday)
+                    cand_lo.append((lo, hi, kind, sub_sl,
+                                    (sub_tps[0], sub_tps[1], sub_tps[2])))
+        candidates = cand_lo
+    else:
+        entry_ref = el
+        zones = _collect_zones(snapshot)
+        cand_hi = [(el, eh, "primary", sl, (t1, t2, t3))]
+        seen = {(round(el, round_dec), round(eh, round_dec))}
+        for lo, hi, kind, zside, _tf in zones:
+            if zside in ("bearish",) and hi < eh and eh - hi <= 1.4 * atr:
+                key = (round(lo, round_dec), round(hi, round_dec))
+                if key not in seen:
+                    seen.add(key)
+                    sub_sl, _sk, _inv = _find_structural_sl(
+                        side, lo, hi,
+                        sorted(lv["price"] for lv in (snapshot.get("key_levels") or [])
+                               if isinstance(lv.get("price"), (int, float))),
+                        zones, atr)
+                    sub_sl = _round(sub_sl, round_dec)
+                    sub_tps = _map_targets(
+                        snapshot, side, lo, hi, atr, round_dec, intraday)
+                    cand_hi.append((lo, hi, kind, sub_sl,
+                                    (sub_tps[0], sub_tps[1], sub_tps[2])))
+        candidates = cand_hi
+
+    # Score each candidate by the R:R of its FIRST target (TP1).
+    best = None  # (rr, entry_low, entry_high, sl, (t1,t2,t3))
+    for _el, _eh, _kind, _sl, _tps in candidates:
+        cand_rr = _rr(_eh if side == "buy" else _el, _sl, _tps[0])
+        if cand_rr is None:
+            continue
+        if best is None or cand_rr > best[0]:
+            best = (cand_rr, _el, _eh, _sl, _tps)
+
+    if best is None:
+        trace["quality_downgrade"] = (
+            "no structurally defensible entry × SL × TP1 combination "
+            "yields positive R:R — directional signal kept but not tradeable")
+        return trace
+
+    best_rr = best[0]
+    trace["joint_rr"] = best_rr
+    trace["best_entry_zone"] = {"low": best[1], "high": best[2]}
+
+    # If the PRIMARY entry's R:R already meets MIN_RR, no downgrade needed.
+    primary_rr = _rr(entry_ref, sl, t1)
+    if primary_rr is not None and primary_rr >= MIN_RR:
+        trace["best_entry_sl"] = sl
+        trace["best_entry_tps"] = (t1, t2, t3)
+        return trace
+
+    # Otherwise the best candidate may come from an alternative entry.
+    trace["best_entry_sl"] = best[3]
+    trace["best_entry_tps"] = best[4]
+
+    if best_rr < MIN_RR:
+        trace["quality_downgrade"] = (
+            "whole-geometry R:R %.2f below MIN_RR %.1f even after searching "
+            "structurally defensible entries — signal kept but quality/executability "
+            "downgraded" % (best_rr, MIN_RR))
+    elif best[1] != el or best[2] != eh:
+        trace["quality_downgrade"] = (
+            "primary entry R:R %.2f below MIN_RR; re-anchored to alternative "
+            "structural entry for whole-geometry R:R %.2f"
+            % (primary_rr, best_rr))
+
+    return trace
+
+
+# ═════════════════════════════════════════════════════════════════════════════
 #  Sub-component 3 — Real-Time Geometry Reconstruction
 # ═════════════════════════════════════════════════════════════════════════════
 
@@ -704,8 +848,50 @@ def build_geometry(signal, snapshot, board):
     issues.extend(recon_issues)
     trace["repairs"] = len(recon_issues)
 
-    log.info("[Geometry] %s %s — entry_kind=%s sl_kind=%s repairs=%d obstructions=%d",
-             bias, side, entry_kind, sl_kind, len(recon_issues), len(tp_issues))
+    # ── Sub-component 4: Whole-geometry joint evaluation ─────────────
+    # Judge ENTRY × STRUCTURAL SL × OBSTRUCTION → TPs → R:R as one shape.
+    # When the primary entry cannot clear MIN_RR against its anchored stop,
+    # alternative structurally defensible entries are scored; if none works,
+    # the directional signal is kept but honestly downgraded.
+    whole = _evaluate_whole_geometry(
+        signal, snapshot, side, atr, round_dec,
+        geo.get("stop_loss"), geo, intraday)
+    trace["whole_geometry"] = whole
+
+    if (whole.get("quality_downgrade")
+            and "re-anchored to alternative" in whole["quality_downgrade"]
+            and whole.get("best_entry_zone") and whole.get("best_entry_sl")):
+        # Primary entry failed but an alternative structural entry clears
+        # MIN_RR — adopt it wholesale (entry zone + its own anchored SL +
+        # its own obstruction-aware ladder). SL is never tightened here:
+        # the alternative's stop comes from the same structural anchoring
+        # rules as the primary.
+        _bz = whole["best_entry_zone"]
+        _bsl = whole["best_entry_sl"]
+        _btps = whole.get("best_entry_tps") or (
+            geo.get("target_1"), geo.get("target_2"), geo.get("target_3"))
+        geo["entry_zone"] = {"low": _round(_bz["low"], round_dec),
+                             "high": _round(_bz["high"], round_dec)}
+        geo["stop_loss"] = _bsl
+        geo["target_1"], geo["target_2"], geo["target_3"] = _btps
+        issues.append(whole["quality_downgrade"])
+        trace["entry_kind"] = entry_kind + "+whole_geo_reanchor"
+        # Re-run reconstruction so ordering/R:R reflect the adopted shape
+        geo, recon2_issues = _reconstruct_geometry(
+            geo, snapshot, side, atr, round_dec)
+        issues.extend(recon2_issues)
+        trace["repairs"] += len(recon2_issues)
+
+    if whole.get("quality_downgrade"):
+        geo.setdefault("quality_downgrade", whole["quality_downgrade"])
+    if whole.get("joint_rr") is not None:
+        trace["joint_rr"] = whole["joint_rr"]
+
+    log.info("[Geometry] %s %s — entry_kind=%s sl_kind=%s repairs=%d "
+             "obstructions=%d joint_rr=%s downgrade=%s",
+             bias, side, entry_kind, sl_kind, len(recon_issues), len(tp_issues),
+             whole.get("joint_rr"),
+             "yes" if whole.get("quality_downgrade") else "no")
 
     return geo, issues, trace
 

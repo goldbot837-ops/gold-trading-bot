@@ -427,32 +427,101 @@ def _repair_rr(signal, snapshot, side, entry_low, entry_high, atr, decimals):
                                   % (new_sl, rr_val, new_rr))
                     return issues
 
-    # If tightening SL didn't work, try extending TP1
+    # If tightening SL didn't work, try extending TP1.
+    # Candidates now include ATR-extension levels (entry ± N×ATR) — not just
+    # key_prices + liquidity.  This closes the audit gap where a structurally
+    # sound SL produces poor geometry but a realistic ATR-projected target
+    # would reach MIN_RR without inflating R:R artificially (SL is never
+    # tightened just to manufacture R:R — only TP1 is extended to the next
+    # realizable price).
+    # Ladder integrity: when the extension crowds or passes TP2, TP2/TP3 are
+    # advanced to the next structural level (or ATR step) so the ladder stays
+    # ordered and non-clustered — the production failure mode (TP1 extended
+    # ONTO TP2's exact price) cannot recur.
+    _cluster = _TP_CLUSTER_ATR * atr
+    liq_above = (snapshot.get("liquidity") or {}).get("nearest_above")
+    liq_below = (snapshot.get("liquidity") or {}).get("nearest_below")
+
+    def _advance(pool, ref, direction):
+        """Next structural level beyond ``ref`` (+cluster clearance), or an
+        ATR step when structure is sparse. direction=+1 buy / −1 sell."""
+        clear = ref + direction * _cluster
+        if direction > 0:
+            cands = sorted(p for p in pool if p > clear)
+        else:
+            cands = sorted((p for p in pool if p < clear), reverse=True)
+        return (_round(cands[0], decimals) if cands
+                else _round(ref + direction * atr, decimals))
+
     if side == "buy":
         above_t1 = [p for p in key_prices if p > t1]
-        liq_above = (snapshot.get("liquidity") or {}).get("nearest_above")
         if liq_above and liq_above > t1:
             above_t1.append(liq_above)
-        above_t1 = sorted(set(above_t1))
-        if above_t1:
-            new_t1 = above_t1[0]
+        # ATR-extension candidates — progressively further targets from entry
+        entry_ref = entry_high if entry_high is not None else entry_low
+        if entry_ref is not None:
+            _atr_ext = [entry_ref + _round(m * atr, decimals)
+                        for m in (1.0, 1.5, 2.0, 2.5)]
+            above_t1.extend([_p for _p in _atr_ext if _p > t1])
+        for new_t1 in sorted(set(above_t1)):
             new_risk = entry_high - sl if entry_high else 0
             new_reward = new_t1 - entry_high if entry_high else 0
-            if new_risk > 0 and new_reward > 0:
-                new_rr = new_reward / new_risk
-                if new_rr >= MIN_RR:
-                    signal["target_1"] = new_t1
-                    issues.append("T1 extended to %s for R:R improvement (%.2f→%.2f)"
-                                  % (_round(new_t1, decimals), rr_val, new_rr))
-                    return issues
+            if new_risk <= 0 or new_reward <= 0:
+                continue
+            new_rr = new_reward / new_risk
+            if new_rr < MIN_RR:
+                continue
+            signal["target_1"] = new_t1
+            # Cascade TP2/TP3 forward when the extension crowds them
+            t2v = signal.get("target_2")
+            if t2v is not None and (t2v - new_t1) < _cluster:
+                nt2 = _advance(key_prices, new_t1, +1)
+                signal["target_2"] = nt2
+                issues.append("T2 advanced to %s to keep ladder spacing "
+                              "after T1 extension" % nt2)
+                t3v = signal.get("target_3")
+                if t3v is not None and (nt2 - t3v) > -_cluster:
+                    nt3 = _advance(key_prices, nt2, +1)
+                    signal["target_3"] = nt3
+                    issues.append("T3 advanced to %s to keep ladder spacing"
+                                  % nt3)
+            issues.append("T1 extended to %s for R:R improvement (%.2f→%.2f)"
+                          % (_round(new_t1, decimals), rr_val, new_rr))
+            return issues
     else:
         below_t1 = [p for p in key_prices if p < t1]
-        liq_below = (snapshot.get("liquidity") or {}).get("nearest_below")
         if liq_below and liq_below < t1:
             below_t1.append(liq_below)
-        below_t1 = sorted(set(below_t1), reverse=True)
-        if below_t1:
-            new_t1 = below_t1[0]
+        entry_ref = entry_low if entry_low is not None else entry_high
+        if entry_ref is not None:
+            _atr_ext = [entry_ref - _round(m * atr, decimals)
+                        for m in (1.0, 1.5, 2.0, 2.5)]
+            below_t1.extend([_p for _p in _atr_ext if _p < t1])
+        for new_t1 in sorted(set(below_t1), reverse=True):
+            new_risk = sl - entry_low if entry_low else 0
+            new_reward = entry_low - new_t1 if entry_low else 0
+            if new_risk <= 0 or new_reward <= 0:
+                continue
+            new_rr = new_reward / new_risk
+            if new_rr < MIN_RR:
+                continue
+            signal["target_1"] = new_t1
+            # Cascade TP2/TP3 forward (downward) when the extension crowds them
+            t2v = signal.get("target_2")
+            if t2v is not None and (new_t1 - t2v) < _cluster:
+                nt2 = _advance(key_prices, new_t1, -1)
+                signal["target_2"] = nt2
+                issues.append("T2 advanced to %s to keep ladder spacing "
+                              "after T1 extension" % nt2)
+                t3v = signal.get("target_3")
+                if t3v is not None and (t3v - nt2) > -_cluster:
+                    nt3 = _advance(key_prices, nt2, -1)
+                    signal["target_3"] = nt3
+                    issues.append("T3 advanced to %s to keep ladder spacing"
+                                  % nt3)
+            issues.append("T1 extended to %s for R:R improvement (%.2f→%.2f)"
+                          % (_round(new_t1, decimals), rr_val, new_rr))
+            return issues
             new_risk = sl - entry_low if entry_low else 0
             new_reward = entry_low - new_t1 if entry_low else 0
             if new_risk > 0 and new_reward > 0:

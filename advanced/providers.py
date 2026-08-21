@@ -100,7 +100,9 @@ PROVIDER_CHAIN = [
         "endpoint": "https://api.groq.com/openai/v1/chat/completions",
         "key_env": "GROQ_API_KEY",
         "model_env": "GROQ_MODEL",
-        "default_model": "llama-3.3-70b-versatile",
+        # llama-3.3-70b-versatile was decommissioned by Groq (live 404);
+        # gpt-oss-120b is its successor in the current catalog.
+        "default_model": "openai/gpt-oss-120b",
     },
 ]
 

@@ -752,7 +752,8 @@ def _apply_geometry_stage(signal, ctx):
         if geo_result:
             for _field in ("entry_zone", "stop_loss", "invalidation",
                            "target_1", "target_2", "target_3",
-                           "reward_risk", "rr_value", "rr_ok", "entry_kind"):
+                           "reward_risk", "rr_value", "rr_ok", "entry_kind",
+                           "quality_downgrade"):
                 if geo_result.get(_field) is not None:
                     signal[_field] = geo_result[_field]
             signal.setdefault("_trace", {})["geometry_engine"] = geo_trace

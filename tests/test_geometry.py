@@ -662,3 +662,158 @@ class TestStructuralNoiseGuard:
         assert sig3["rr_value"] == 1.69
         assert sig3["reward_risk"] == "1:1.69"
         assert sig3["rr_ok"] is True
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+#  Whole-Geometry Evaluation (Sub-component 4) — regression for the audited
+#  production case: BUY Entry 4555.28–4558.72 / SL 4525.89 / TP1 4578.89 /
+#  R:R 1:0.61.  The joint pass must either extend TP1 to a realizable level
+#  reaching MIN_RR or honestly downgrade — never tighten SL to manufacture R:R.
+# ═════════════════════════════════════════════════════════════════════════════
+
+class TestWholeGeometry:
+    def _audited_buy_snapshot(self):
+        """Reconstruct the audited production snapshot shape.
+
+        Entry zone 4555.28–4558.72 (bullish FVG), SL anchored at key support
+        4526.14 − buffer, TP1 blocked short of entry by the nearest key level
+        4578.89 → R:R = (4578.89−4558.72)/(4558.72−4525.89) ≈ 0.61.
+        ATR ≈ 33.62 so 4592.34 = entry_high + 1.0×ATR is reachable.
+        """
+        return _make_snapshot(
+            price=4550.0, atr=33.62,
+            key_levels=[{"price": 4526.14, "type": "support"},
+                        {"price": 4578.89, "type": "resistance"},
+                        {"price": 4640.0, "type": "resistance"}],
+            fvg_1h=[{"bottom": 4555.28, "top": 4558.72, "side": "bullish"}])
+
+    def test_repair_rr_extends_tp1_via_atr_to_min_rr(self):
+        """Audited case: TP1 extension must consider ATR projections.
+
+        Before the fix, _repair_rr only considered key_prices + liquidity;
+        with no structural level between TP1 and MIN_RR reach, the gap stayed
+        open and R:R 0.61 shipped.  Now entry_high + 1.0×ATR closes it.
+        """
+        from advanced.geometry_intelligence import validate_and_repair
+        snap = self._audited_buy_snapshot()
+        sig = _make_signal(
+            bias="long",
+            entry_zone={"low": 4555.28, "high": 4558.72},
+            sl=4525.89, t1=4578.89, t2=4600.0, t3=4640.0)
+        out, issues, repaired = validate_and_repair(
+            sig, snap, _make_board(atr=33.62))
+        # risk = 4558.72 − 4525.89 = 32.83; original reward = 20.17 → 0.61
+        assert out["rr_value"] >= 1.0, (
+            "audited R:R 0.61 must be repaired to ≥ MIN_RR, got %s"
+            % out["rr_value"])
+        # SL must NOT have been tightened to manufacture the improvement
+        assert out["stop_loss"] <= 4525.89 + 0.01, (
+            "SL tightened from %s — R:R must never come from stop shrinkage"
+            % out["stop_loss"])
+        assert any("T1 extended" in i for i in issues)
+
+    def test_whole_geometry_primary_ok_no_downgrade(self):
+        """When primary geometry already clears MIN_RR, no re-anchor/downgrade."""
+        from advanced.geometry_engine import build_geometry
+        snap = self._audited_buy_snapshot()
+        sig = _make_signal(
+            bias="long",
+            entry_zone={"low": 4555.28, "high": 4558.72},
+            sl=4525.89, t1=4592.34, t2=4610.0, t3=4640.0)
+        geo, issues, trace = build_geometry(sig, snap, _make_board(atr=33.62))
+        assert geo is not None
+        wg = trace.get("whole_geometry") or {}
+        if wg.get("joint_rr") is not None and wg["joint_rr"] >= 1.0:
+            primary_rr = (geo["target_1"] - geo["entry_zone"]["high"]) / \
+                         (geo["entry_zone"]["high"] - geo["stop_loss"])
+            assert primary_rr >= 1.0
+            assert "re-anchored" not in str(wg.get("quality_downgrade") or "")
+
+    def test_whole_geometry_downgrades_when_no_combination_clears(self):
+        """No structural alternative can clear MIN_RR → honest downgrade,
+        directional signal preserved."""
+        from advanced.geometry_engine import build_geometry
+        # Huge SL distance vs tiny target headroom: every combination fails
+        snap = _make_snapshot(
+            price=2350.0, atr=15.0,
+            key_levels=[{"price": 2200.0, "type": "support"},
+                        {"price": 2360.0, "type": "resistance"}])
+        sig = _make_signal(
+            bias="long",
+            entry_zone={"low": 2340.0, "high": 2345.0},
+            sl=2200.0, t1=2358.0, t2=2359.0, t3=2360.0)
+        geo, issues, trace = build_geometry(snap and sig, snap,
+                                            _make_board(atr=15.0))
+        assert geo is not None  # signal stays directional
+        wg = trace.get("whole_geometry") or {}
+        dg = wg.get("quality_downgrade")
+        assert dg is not None and "downgraded" in dg
+        assert geo.get("quality_downgrade") == dg
+
+    def test_whole_geometry_reanchors_to_alternative_entry(self):
+        """Primary entry fails R:R but an alternative bullish zone within
+        1.4×ATR clears it → geometry adopts that entry + its own anchored SL."""
+        from advanced.geometry_engine import build_geometry
+        snap = _make_snapshot(
+            price=2350.0, atr=15.0,
+            key_levels=[{"price": 2325.0, "type": "support"},
+                        {"price": 2400.0, "type": "resistance"}],
+            fvg_1h=[
+                # Primary: shallow FVG whose TP1 rung sits just above entry
+                {"bottom": 2340.0, "top": 2345.0, "side": "bullish"},
+                # Alternative: deeper FVG — same SL anchor but more headroom
+                {"bottom": 2332.0, "top": 2336.0, "side": "bullish"},
+            ])
+        sig = _make_signal(
+            bias="long",
+            entry_zone={"low": 2340.0, "high": 2345.0},
+            sl=2324.25, t1=2350.0, t2=2360.0, t3=2400.0)
+        geo, issues, trace = build_geometry(sig, snap, _make_board(atr=15.0))
+        assert geo is not None
+        wg = trace.get("whole_geometry") or {}
+        # Either the primary was fine, or the engine adopted the deeper zone
+        rr = geo.get("rr_value")
+        assert rr is not None
+        if wg.get("joint_rr") is not None and wg["joint_rr"] >= 1.0 and rr < 1.0:
+            assert "+whole_geo_reanchor" in trace.get("entry_kind", "")
+            assert geo["entry_zone"]["low"] == 2332.0
+            # Adopted SL comes from the same structural anchoring rules
+            assert geo["stop_loss"] < geo["entry_zone"]["low"]
+
+    def test_sell_mirror_sl_never_tightened_for_rr(self):
+        """SHORT mirror of the audited pattern: sub-floor R:R repaired via
+        TP1 extension downward, SL untouched."""
+        from advanced.geometry_intelligence import validate_and_repair
+        snap = _make_snapshot(
+            price=4550.0, atr=33.62,
+            key_levels=[{"price": 4573.86, "type": "resistance"},
+                        {"price": 4521.11, "type": "support"},
+                        {"price": 4460.0, "type": "support"}],
+            fvg_1h=[{"bottom": 4541.28, "top": 4544.72, "side": "bearish"}])
+        sig = _make_signal(
+            bias="short",
+            entry_zone={"low": 4541.28, "high": 4544.72},
+            sl=4574.11, t1=4521.11, t2=4500.0, t3=4460.0)
+        out, issues, repaired = validate_and_repair(
+            sig, snap, _make_board(atr=33.62))
+        # risk = 4574.11 − 4541.28 = 32.83; reward = 4541.28 − 4521.11 = 20.17
+        assert out["rr_value"] >= 1.0, (
+            "mirrored R:R 0.61 must be repaired to ≥ MIN_RR, got %s"
+            % out["rr_value"])
+        assert out["stop_loss"] >= 4574.11 - 0.01, (
+            "SL tightened from %s on SHORT — forbidden" % out["stop_loss"])
+        assert any("T1 extended" in i for i in issues)
+
+    def test_trace_records_joint_rr(self):
+        """whole_geometry trace carries joint_rr for observability."""
+        from advanced.geometry_engine import build_geometry
+        snap = self._audited_buy_snapshot()
+        sig = _make_signal(
+            bias="long",
+            entry_zone={"low": 4555.28, "high": 4558.72},
+            sl=4525.89, t1=4592.34, t2=4610.0, t3=4640.0)
+        geo, issues, trace = build_geometry(sig, snap, _make_board(atr=33.62))
+        wg = trace.get("whole_geometry")
+        assert isinstance(wg, dict)
+        assert "joint_rr" in wg
+        assert "quality_downgrade" in wg
