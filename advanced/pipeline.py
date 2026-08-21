@@ -22,6 +22,7 @@ import uuid
 from datetime import datetime, timezone
 
 from . import journal
+from .config import EXEC_MIN_RR
 from .errors import AdvError, ConfigError, MarketDataError, error_envelope
 from .market import market_context, resolve_instrument, supported_instruments, \
     get_live_price
@@ -771,6 +772,49 @@ def _apply_geometry_stage(signal, ctx):
         log.warning("geometry_engine import/call failed (fail-open): %s", _geo_err)
 
 
+def _compute_execution_eligibility(signal, ctx):
+    """Direction ≠ approval. Returns (eligible: bool, blockers: [str]).
+
+    The signal ALWAYS carries a direction + full level set (no-WAIT
+    invariant). Whether it may be EXECUTED is a separate, honest question
+    answered from the FINAL geometry: the authoritative side-aware R:R
+    (rr_ok/rr_value written by geometry_intelligence after all repairs),
+    market gates, hard scorer checks, and data freshness. This is advisory
+    pre-screening for the UI; /pro/execute still runs its own 17-condition
+    gateway against a fresh board before any dispatch.
+    """
+    blockers = []
+    ez = signal.get("entry_zone") or {}
+    has_geometry = (
+        ez.get("low") is not None and ez.get("high") is not None
+        and signal.get("stop_loss") is not None
+        and signal.get("target_1") is not None)
+    if not has_geometry:
+        blockers.append("NO_VALID_GEOMETRY")
+    else:
+        if signal.get("rr_value") is None or not signal.get("rr_ok"):
+            blockers.append(
+                "RR_BELOW_FLOOR (%s vs %s)" % (
+                    signal.get("rr_value")
+                    if signal.get("rr_value") is not None else "n/a",
+                    EXEC_MIN_RR))
+    gates = ctx.get("gates") or {}
+    if ctx.get("gates") and not gates.get("allowed"):
+        for code in (gates.get("codes") or []):
+            blockers.append("GATE_%s" % str(code).upper())
+    for chk in (ctx.get("score_result") or {}).get("checks", []):
+        if (not chk.get("passed")
+                and chk.get("name") in ("SL on structure", "HTF alignment",
+                                        "entry reachable")):
+            blockers.append(
+                "CHECK_FAILED_%s"
+                % str(chk.get("name")).upper().replace(" ", "_"))
+    freshness = ctx.get("data_freshness") or {}
+    if freshness.get("freshness_state") == "STALE":
+        blockers.append("DATA_STALE")
+    return (not blockers), blockers
+
+
 def _stage_finalize(ctx):
     """Merge board → scoring → consistency checks → journaling → output."""
     # 5. Merge: enforce deterministic board as ground truth on the LLM signal.
@@ -817,6 +861,10 @@ def _stage_finalize(ctx):
     # cost, so that check fails unconditionally on low-ATR instruments (real
     # gold included) and would downgrade every signal. It stays advisory and
     # still surfaces in the score payload + assessment for transparency.
+    # "R:R below floor" is the duplicate companion check of "R:R floor"
+    # (same MIN_RR comparison, emitted only when it fails) — excluding it
+    # here avoids double-penalising one defect. Execution eligibility is
+    # governed separately by rr_ok (section 7c), not by these penalties.
     _hard_failures = [
         _chk for _chk in score_result.get("checks", [])
         if not _chk.get("passed") and _chk.get("name") not in ("costs eat R:R", "session alignment", "R:R below floor")
@@ -951,11 +999,14 @@ def _stage_finalize(ctx):
                               "computed from live market data. "
                               "It is NOT a win probability.")
 
-            # Check hard failures (same rules as primary — quality penalty, not verdict change)
+            # Check hard failures (same rules as primary — quality penalty,
+            # not verdict change). Same exclusion list as the primary path:
+            # "R:R below floor" duplicates "R:R floor" and would double-penalise.
             _hf = [_ch for _ch in new_score.get("checks", [])
                    if not _ch.get("passed")
                    and _ch.get("name") not in ("costs eat R:R",
-                                                "session alignment")]
+                                                "session alignment",
+                                                "R:R below floor")]
             if _hf:
                 _hf_penalty = 15 * len(_hf)
                 sc = new_signal.setdefault("setup_confidence", {})
@@ -1145,10 +1196,23 @@ def _stage_finalize(ctx):
     if signal.get("status") == "ACTIVE":
         _fix_signal_neutrality(signal)
 
+    # ── 7c. Execution-eligibility verdict (direction ≠ approval) ────────────
+    execution_eligible, _exec_blockers = _compute_execution_eligibility(
+        signal, {"gates": ctx.get("gates"),
+                 "score_result": score_result,
+                 "data_freshness": ctx.get("data_freshness")})
+    signal["execution_eligible"] = execution_eligible
+    signal["execution_blockers"] = _exec_blockers
+    if ctx["board"]:
+        ctx["board"]["execution_eligible"] = execution_eligible
+        ctx["board"]["execution_blockers"] = _exec_blockers
+
     out = {
         "ok": True,
         "board": board,
         "signal": signal,
+        "execution_eligible": execution_eligible,
+        "execution_blockers": _exec_blockers,
         "score": ctx["partial"]["score"],
         "snapshot": ctx["partial"]["snapshot"],
         "warnings": warnings,

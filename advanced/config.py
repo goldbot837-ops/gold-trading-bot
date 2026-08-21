@@ -109,6 +109,10 @@ TIGHT_SL_PCT   = 0.003
 
 # ── Risk / levels (board.py, board_levels.py, scoring.py) ─────────────────────
 MIN_RR            = 1.0    # knowledge: below 1:1 is poor risk; 1.0–1.3 is borderline
+EXEC_MIN_RR       = 1.3    # execution-eligibility floor (knowledge "min_rr" 1:1.3) —
+                           # drives execution_eligible on the analyzed signal. Ladder:
+                           # MIN_RR 1.0 = geometry repair target · EXEC_MIN_RR 1.3 =
+                           # analysis approval · adv_executor 1.5 = broker dispatch.
 PRO_RR            = 2.0    # professional floor
 RR_EXTREME        = 10     # reward:risk above this is treated as unrealistic
 TAKER_FEE_PCT     = 0.001  # 0.1% per side (matches root config.py)

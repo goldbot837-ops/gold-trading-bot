@@ -4450,17 +4450,36 @@ function advRenderBoard(board, signal, runInfo){
   }
 
   // ── Execution Safety Gateway & Position Control ─────────────────────────
-  var isTrade = (d.verdict||"").toUpperCase() === "TRADE";
-  var execState = isTrade ? "<span class='sboard-ctx-tag pos'>VALIDATED & APPROVED</span>" : "<span class='sboard-ctx-tag neg'>BLOCKED / REJECTED</span>";
+  // Approval is a BACKEND verdict, never inferred here. The pipeline emits
+  // execution_eligible / execution_blockers computed from the final
+  // geometry's authoritative R:R, market gates, and hard scorer checks.
+  // A directional signal with poor geometry stays fully visible but is
+  // NOT approved for execution.
+  var execElig = d.execution_eligible;
+  var execBlockers = d.execution_blockers || [];
+  if(execElig == null){
+    // Legacy payload without the field — fall back to R:R evidence the
+    // board already carries; never infer approval from verdict alone.
+    execElig = !!(d.rr_ok && !d.extreme_rr);
+  }
+  var execState = execElig
+    ? "<span class='sboard-ctx-tag pos'>VALIDATED & APPROVED</span>"
+    : "<span class='sboard-ctx-tag neg'>NOT EXECUTION ELIGIBLE</span>";
+  var blockerHtml = "";
+  if(!execElig && execBlockers.length){
+    blockerHtml = "<div class='sboard-risk' style='margin-top:4px;color:var(--gold)'><i class='ti ti-alert-triangle' style='vertical-align:-1px'></i> Blocked: "+advEsc(execBlockers.join(" · "))+"</div>";
+  }
+  var execBtnTitle = execElig ? "" : " title='Execution blocked: "+advEsc(execBlockers.join("; ")||"R:R below floor or failed safety checks")+"'";
   html += "<div class='sboard-block' style='background:rgba(0,242,254,0.03);border-top:1px solid var(--border)'>"+
     "<div class='bl' style='color:var(--cyan);display:flex;justify-content:space-between;align-items:center'>"+
     "<span><i class='ti ti-shield-check'></i> Execution Safety Gateway & Position Control</span>"+
     "<span>"+execState+"</span>"+
     "</div>"+
     "<div class='sboard-risk'>Execution Mode: <b>LIVE (Production)</b> &nbsp;·&nbsp; 17 Hard Safety Guards: <b>Active</b></div>"+
+    blockerHtml+
     "<div id='adv-exec-feedback' style='margin-top:6px;font-size:9px;'></div>"+
     "<div style='margin-top:8px;display:flex;gap:10px;align-items:center'>"+
-    "<button class='btn btn-primary btn-sm' onclick='advTriggerExecution(\""+advEsc(d.instrument||"XAU/USD")+"\")' "+(isTrade?"":"disabled title='Execution blocked by referee'")+" style='background:linear-gradient(135deg,var(--cyan),var(--purple));border:none;padding:6px 16px;font-weight:700;'>"+
+    "<button class='btn btn-primary btn-sm' onclick='advTriggerExecution(\""+advEsc(d.instrument||"XAU/USD")+"\")' "+(execElig?"":execBtnTitle+" disabled")+" style='background:linear-gradient(135deg,var(--cyan),var(--purple));border:none;padding:6px 16px;font-weight:700;'>"+
     "<i class='ti ti-rocket'></i> Execute Signal</button>"+
     "<span style='font-size:8px;color:var(--text3)'>Dispatches trade to production broker with exact SL/TP coordinates</span>"+
     "</div>"+
