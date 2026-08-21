@@ -2276,10 +2276,13 @@ def adv_analyze():
         vision_chart_data = data.get("vision_chart_data")
         if not isinstance(vision_chart_data, dict) or not vision_chart_data.get("usable"):
             vision_chart_data = None
+        chart_timeframe = data.get("chart_timeframe") or (
+            (vision_chart_data.get("timeframe") or "").strip() or None)
         # Rapid duplicate clicks coalesce onto a single pipeline run via the
         # in-flight dedupe keyed on the exact analysis inputs.
         key = analysis_key(instrument, user_note, vision_summary,
-                           vision_instrument, vision_chart_data)
+                           vision_instrument, vision_chart_data,
+                           chart_timeframe)
         result, _reused = request_dedupe.submit(
             key,
             lambda: run_analysis(

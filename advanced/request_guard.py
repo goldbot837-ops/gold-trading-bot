@@ -185,13 +185,21 @@ request_dedupe = RequestDedupe(
 # ─────────────────────────────────────────────────────────────────────────────
 
 def analysis_key(instrument, user_note, vision_summary, vision_instrument,
-                 vision_chart_data):
+                 vision_chart_data, chart_timeframe=None):
     """Stable tuple identifying one analysis — two requests with the same key
     are considered duplicates and share a single pipeline run.
 
     vision_chart_data is normalized via ``json.dumps(sort_keys=True)`` so the
     same chart content hashes identically regardless of key order.
+
+    chart_timeframe distinguishes otherwise-identical analyses that differ
+    only in requested timeframe; without it a 15m request fired right after
+    a 4h one reused the 4h board for 75s (DEDUPE_WINDOW_SECONDS). It is
+    normalized to lowercase/None here so "4H" and "4h" name one request.
     """
+    tf = (chart_timeframe or "").strip().lower() if isinstance(
+        chart_timeframe, str) else None
     return (instrument, user_note, vision_summary, vision_instrument,
             json.dumps(vision_chart_data, sort_keys=True)
-            if vision_chart_data else None)
+            if vision_chart_data else None,
+            tf or None)

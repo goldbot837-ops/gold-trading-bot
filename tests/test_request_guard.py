@@ -230,3 +230,50 @@ def test_analysis_key_normalizes_chart_data_key_order():
     assert k3 != k1
     k4 = analysis_key("BTC/USD", "note", None, None, None)
     assert k4 != k3
+
+
+def test_analysis_key_distinguishes_timeframes():
+    """Defect 3: requests differing only in chart_timeframe must NOT share a
+    dedupe slot — a 15m request fired right after a 4h one previously reused
+    the 4h board for the whole 75s window."""
+    k_4h = analysis_key("XAU/USD", "", None, None, None, chart_timeframe="4h")
+    k_15m = analysis_key("XAU/USD", "", None, None, None,
+                         chart_timeframe="15m")
+    assert k_4h != k_15m
+    # Same timeframe → same key (dedupe still works for true duplicates).
+    assert analysis_key("XAU/USD", "", None, None, None,
+                        chart_timeframe="4h") == k_4h
+    # Omitted vs explicit-None are identical (backward compatible).
+    assert analysis_key("XAU/USD", "n", None, None, None) == \
+        analysis_key("XAU/USD", "n", None, None, None, chart_timeframe=None)
+
+
+def test_analysis_key_timeframe_case_insensitive():
+    """'4H' and '4h' name the same request — normalize before keying."""
+    assert analysis_key("XAU/USD", "", None, None, None,
+                        chart_timeframe="4H") == \
+        analysis_key("XAU/USD", "", None, None, None,
+                     chart_timeframe="4h")
+
+
+def test_analysis_key_dedupe_slots_isolated_by_timeframe():
+    """End-to-end through RequestDedupe: two different-timeframe submissions
+    inside one cache window must each run their own function and get their
+    own result."""
+    from advanced.request_guard import RequestDedupe
+    d = RequestDedupe(60, 5)
+    calls = []
+    r1, reused1 = d.submit(
+        analysis_key("XAU/USD", "", None, None, None, "4h"),
+        lambda: (calls.append("4h") or {"tf": "4h"}))
+    r2, reused2 = d.submit(
+        analysis_key("XAU/USD", "", None, None, None, "15m"),
+        lambda: (calls.append("15m") or {"tf": "15m"}))
+    assert r1 == {"tf": "4h"}
+    assert r2 == {"tf": "15m"}
+    assert calls == ["4h", "15m"]
+    # And a repeat of the first within the window is served from cache.
+    r3, reused3 = d.submit(
+        analysis_key("XAU/USD", "", None, None, None, "4h"),
+        lambda: (_ for _ in ()).throw(AssertionError("must not re-run")))
+    assert reused3 is True
