@@ -791,13 +791,24 @@ def _compute_execution_eligibility(signal, ctx):
         and signal.get("target_1") is not None)
     if not has_geometry:
         blockers.append("NO_VALID_GEOMETRY")
+    elif signal.get("rr_value") is None:
+        blockers.append(
+            "RR_BELOW_FLOOR (n/a vs %s)" % EXEC_MIN_RR)
     else:
-        if signal.get("rr_value") is None or not signal.get("rr_ok"):
+        # rr_ok encodes the geometry floor (MIN_RR 1.0); execution approval
+        # uses the stricter EXEC_MIN_RR ladder rung, so compare the value
+        # directly — a signal with R:R in the 1.0–1.3 band has rr_ok=True but
+        # must still not be approved for execution. An explicit rr_ok=False
+        # stays authoritative even at a passing value (fail closed on any
+        # inconsistency between the two fields).
+        try:
+            rr = float(signal["rr_value"])
+        except (TypeError, ValueError):
+            rr = None
+        if rr is None or rr < EXEC_MIN_RR or signal.get("rr_ok") is False:
             blockers.append(
-                "RR_BELOW_FLOOR (%s vs %s)" % (
-                    signal.get("rr_value")
-                    if signal.get("rr_value") is not None else "n/a",
-                    EXEC_MIN_RR))
+                "RR_BELOW_FLOOR (%s vs %s)" % (signal.get("rr_value"),
+                                               EXEC_MIN_RR))
     gates = ctx.get("gates") or {}
     if ctx.get("gates") and not gates.get("allowed"):
         for code in (gates.get("codes") or []):

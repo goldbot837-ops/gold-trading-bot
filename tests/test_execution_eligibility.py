@@ -105,6 +105,19 @@ def test_missing_rr_blocks():
     assert any(b.startswith("RR_BELOW_FLOOR") for b in blockers)
 
 
+def test_rr_band_between_floors_blocked():
+    """Production-caught case: R:R 1.09 passes the geometry floor (MIN_RR
+    1.0 → rr_ok=True) but sits below EXEC_MIN_RR 1.3 — execution must still
+    be blocked even though rr_ok says True."""
+    sig = _signal(rr_value=1.09, rr_ok=True)
+    elig, blockers = _compute_execution_eligibility(sig, _ctx())
+    assert elig is False
+    assert any(b.startswith("RR_BELOW_FLOOR") for b in blockers)
+    # Direction and levels untouched by the eligibility verdict.
+    assert sig["verdict"] == "TRADE"
+    assert sig["direction"] == "buy"
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # 2. Geometry completeness
 # ─────────────────────────────────────────────────────────────────────────────
