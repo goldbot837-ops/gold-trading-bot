@@ -17,15 +17,22 @@ from .board_levels import (
     display_decimals,
 )
 from .config import INTRADAY_TARGET_ATR, MIN_RR
+from .geometry_engine import (
+    _SL_BUFFER,
+    _SL_NOISE_FLOOR_ATR,
+    _SL_NOISE_GAP_ATR,
+    _SL_STRUCT_MIN_ATR,
+)
 
 log = logging.getLogger("advanced.geometry_intelligence")
 
 # ── Suspicious geometry thresholds (multiples of ATR) ───────────────────────
-_SL_TIGHT_ATR = 0.05    # tighter than this = noise-vulnerable
-_SL_WIDE_ATR  = 2.50    # wider than this = excessive risk
-_TP_CLUSTER_ATR = 0.30  # TPs closer than this = clustered
-_TP_MIN_STEP  = 0.30    # minimum step between TPs
-_SL_BUFFER    = 0.05    # safety buffer for structural SL
+# Aligned with geometry_engine's noise-aware SL policy: the stop must be the
+# tightest STRUCTURALLY DEFENSIBLE stop that survives normal market noise.
+_SL_TIGHT_ATR = _SL_NOISE_FLOOR_ATR   # 0.30 — tighter than this cannot survive sweeps
+_SL_WIDE_ATR  = 2.50                  # wider than this = excessive risk
+_TP_CLUSTER_ATR = 0.30                # TPs closer than this = clustered
+_TP_MIN_STEP  = 0.30                  # minimum step between TPs
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -63,6 +70,46 @@ def _detect_suspicious_geometry(signal, snapshot, side, atr, decimals):
             issues.append("SL excessively wide (%s > %s ATR)"
                           % (_round(risk_dist, decimals),
                              _round(_SL_WIDE_ATR * atr, decimals)))
+
+        # Noise-band check: an otherwise-reasonable stop that floats
+        # materially short of the nearest valid structural invalidation is a
+        # noise-stop — XAUUSD sweeps it before real invalidation is tested.
+        if 0 < risk_dist < _SL_WIDE_ATR * atr:
+            key_prices = sorted(
+                lv["price"] for lv in (snapshot.get("key_levels") or [])
+                if isinstance(lv.get("price"), (int, float)))
+            zones = _collect_zones(snapshot)
+            inv_level = None
+            if side == "buy":
+                beyond = [p for p in key_prices
+                          if p < sl and (entry_low - p) >= _SL_STRUCT_MIN_ATR * atr]
+                zone_bots = [lo for lo, hi, kind, zside, _ in zones
+                             if zside in ("bullish",)
+                             and lo < sl
+                             and (entry_low - lo) >= _SL_STRUCT_MIN_ATR * atr]
+                pool = beyond + zone_bots
+                if pool:
+                    inv_level = max(pool)   # nearest valid invalidation below
+            else:
+                beyond = [p for p in key_prices
+                          if p > sl and (p - entry_high) >= _SL_STRUCT_MIN_ATR * atr]
+                zone_tops = [hi for lo, hi, kind, zside, _ in zones
+                             if zside in ("bearish",)
+                             and hi > sl
+                             and (hi - entry_high) >= _SL_STRUCT_MIN_ATR * atr]
+                pool = beyond + zone_tops
+                if pool:
+                    inv_level = min(pool)   # nearest valid invalidation above
+
+            if inv_level is not None:
+                shortfall = ((sl - inv_level) if side == "buy"
+                             else (inv_level - sl))
+                if shortfall > _SL_NOISE_GAP_ATR * atr:
+                    issues.append(
+                        "SL inside noise band — %.2f×ATR short of structural "
+                        "invalidation %s"
+                        % (round(shortfall / atr, 2),
+                           _round(inv_level, decimals)))
 
     # ── TP quality checks ───────────────────────────────────────────
     tps = [t for t in [t1, t2, t3] if t is not None]
@@ -131,9 +178,14 @@ def _check_target_obstruction(tp_price, side, entry_price, zones):
 # ═════════════════════════════════════════════════════════════════════════════
 
 def _repair_sl(signal, snapshot, side, entry_low, entry_high, atr, decimals):
-    """Repair SL that is too tight, too wide, or on wrong side.
+    """Repair SL that is too tight, too wide, on the wrong side, or floating
+    inside the noise band ahead of genuine structural invalidation.
 
-    Uses structural levels (key_levels, FVG/OB zones) to re-anchor.
+    Re-anchors to the NEAREST noise-defensible structural level — never
+    blindly to the widest one.  A candidate level only hosts a stop when it
+    sits at least ``_SL_STRUCT_MIN_ATR`` beyond entry; closer levels are
+    skipped so the repair cannot recreate a noise-stop.
+
     Returns list of repair actions taken.
     """
     issues = []
@@ -143,7 +195,6 @@ def _repair_sl(signal, snapshot, side, entry_low, entry_high, atr, decimals):
 
     key_prices = sorted(lv["price"] for lv in (snapshot.get("key_levels") or []))
     zones = _collect_zones(snapshot)
-    buffer = _SL_BUFFER * atr
 
     if side == "buy":
         risk_dist = entry_low - sl if entry_low else 0
@@ -158,25 +209,53 @@ def _repair_sl(signal, snapshot, side, entry_low, entry_high, atr, decimals):
     elif risk_dist > _SL_WIDE_ATR * atr:
         needs_repair = True
 
+    # Noise-band: an otherwise-reasonable stop that floats materially short
+    # of genuine structural invalidation still needs repair — XAUUSD sweeps
+    # it before real invalidation is tested (mirrors the engine-side guard,
+    # so a noise-stop cannot slip through whichever layer sees it first).
+    if not needs_repair and 0 < risk_dist < _SL_WIDE_ATR * atr:
+        if side == "buy":
+            beyond = [p for p in key_prices
+                      if p < sl and (entry_low - p) >= _SL_STRUCT_MIN_ATR * atr]
+            zone_edges = [
+                lo for lo, hi, kind, zside, _ in zones
+                if zside in ("bullish",) and lo < sl
+                and (entry_low - lo) >= _SL_STRUCT_MIN_ATR * atr]
+            pool = beyond + zone_edges
+            inv_level = max(pool) if pool else None
+            shortfall = (sl - inv_level) if inv_level is not None else 0
+        else:
+            beyond = [p for p in key_prices
+                      if p > sl and (p - entry_high) >= _SL_STRUCT_MIN_ATR * atr]
+            zone_edges = [
+                hi for lo, hi, kind, zside, _ in zones
+                if zside in ("bearish",) and hi > sl
+                and (hi - entry_high) >= _SL_STRUCT_MIN_ATR * atr]
+            pool = beyond + zone_edges
+            inv_level = min(pool) if pool else None
+            shortfall = (inv_level - sl) if inv_level is not None else 0
+        if inv_level is not None and shortfall > _SL_NOISE_GAP_ATR * atr:
+            needs_repair = True
+
     if not needs_repair:
         return issues
 
-    # Find nearest structural level on the correct side
+    # Find nearest noise-defensible structural level on the correct side
     if side == "buy":
-        # Need SL below entry_low
+        # Need SL below entry_low, far enough beyond entry to survive sweeps
         below = [p for p in key_prices
-                 if p < entry_low and (entry_low - p) >= _SL_TIGHT_ATR * atr]
+                 if p < entry_low - _SL_STRUCT_MIN_ATR * atr]
         # Also check FVG/OB zone bottoms
-        zone_bots = sorted(
-            [lo for lo, hi, kind, zside, _ in zones
-             if zside in ("bullish",) and lo < entry_low
-             and (entry_low - lo) >= _SL_TIGHT_ATR * atr],
-            reverse=True)
+        zone_bots = [
+            lo for lo, hi, kind, zside, _ in zones
+            if zside in ("bullish",) and lo < entry_low - _SL_STRUCT_MIN_ATR * atr]
         candidates = below + zone_bots
         if candidates:
-            best = max(candidates)  # nearest below entry
-            new_sl = _round(best - buffer, decimals)
-            issues.append("SL repaired: re-anchored to structural level %s" % new_sl)
+            best = max(candidates)  # nearest defensible below entry
+            new_sl = _round(best - _SL_BUFFER * atr, decimals)
+            issues.append(
+                "SL repaired: re-anchored to noise-defensible structural "
+                "level %s" % new_sl)
             signal["stop_loss"] = new_sl
         else:
             # ATR fallback
@@ -185,16 +264,17 @@ def _repair_sl(signal, snapshot, side, entry_low, entry_high, atr, decimals):
             signal["stop_loss"] = new_sl
     else:
         above = [p for p in key_prices
-                 if p > entry_high and (p - entry_high) >= _SL_TIGHT_ATR * atr]
-        zone_tops = sorted(
-            [hi for lo, hi, kind, zside, _ in zones
-             if zside in ("bearish",) and hi > entry_high
-             and (hi - entry_high) >= _SL_TIGHT_ATR * atr])
+                 if p > entry_high + _SL_STRUCT_MIN_ATR * atr]
+        zone_tops = [
+            hi for lo, hi, kind, zside, _ in zones
+            if zside in ("bearish",) and hi > entry_high + _SL_STRUCT_MIN_ATR * atr]
         candidates = above + zone_tops
         if candidates:
-            best = min(candidates)  # nearest above entry
-            new_sl = _round(best + buffer, decimals)
-            issues.append("SL repaired: re-anchored to structural level %s" % new_sl)
+            best = min(candidates)  # nearest defensible above entry
+            new_sl = _round(best + _SL_BUFFER * atr, decimals)
+            issues.append(
+                "SL repaired: re-anchored to noise-defensible structural "
+                "level %s" % new_sl)
             signal["stop_loss"] = new_sl
         else:
             new_sl = _round(entry_high + 0.65 * atr, decimals)
@@ -301,16 +381,22 @@ def _repair_rr(signal, snapshot, side, entry_low, entry_high, atr, decimals):
     if rr_val >= MIN_RR:
         return issues
 
-    # Try tightening SL first (move closer to entry, but still structural)
+    # Try tightening SL first (move closer to entry, but still structural).
+    # Noise-aware: a tightened stop must keep at least _SL_NOISE_FLOOR_ATR of
+    # risk distance — R:R improvement never justifies recreating a noise-stop.
     key_prices = sorted(lv["price"] for lv in (snapshot.get("key_levels") or []))
     zones = _collect_zones(snapshot)
+    min_risk = _SL_NOISE_FLOOR_ATR * atr
 
     if side == "buy":
-        # Find a tighter structural SL (closer to entry_low)
-        above_sl = [p for p in key_prices if sl < p < entry_low]
+        # Find a tighter structural SL (closer to entry_low) that stays
+        # outside the sweep-noise floor
+        above_sl = [p for p in key_prices
+                    if sl < p < entry_low and (entry_low - p) >= min_risk]
         zone_bots = sorted(
             [lo for lo, hi, kind, zside, _ in zones
-             if zside in ("bullish",) and sl < lo < entry_low])
+             if zside in ("bullish",) and sl < lo < entry_low
+             and (entry_low - lo) >= min_risk])
         tighter_options = sorted(set(above_sl + zone_bots), reverse=True)
         if tighter_options:
             new_sl = _round(tighter_options[0] - _SL_BUFFER * atr, decimals)
@@ -323,10 +409,12 @@ def _repair_rr(signal, snapshot, side, entry_low, entry_high, atr, decimals):
                                   % (new_sl, rr_val, new_rr))
                     return issues
     else:
-        below_sl = [p for p in key_prices if entry_high < p < sl]
+        below_sl = [p for p in key_prices
+                    if entry_high < p < sl and (p - entry_high) >= min_risk]
         zone_tops = sorted(
             [hi for lo, hi, kind, zside, _ in zones
-             if zside in ("bearish",) and entry_high < hi < sl])
+             if zside in ("bearish",) and entry_high < hi < sl
+             and (hi - entry_high) >= min_risk])
         tighter_options = sorted(set(below_sl + zone_tops))
         if tighter_options:
             new_sl = _round(tighter_options[0] + _SL_BUFFER * atr, decimals)

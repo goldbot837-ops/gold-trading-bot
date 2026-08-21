@@ -734,23 +734,21 @@ def _fix_signal_neutrality(signal):
                     "; ".join(issues))
 
 
-def _stage_finalize(ctx):
-    """Merge board → scoring → consistency checks → journaling → output."""
-    # 5. Merge: enforce deterministic board as ground truth on the LLM signal.
-    signal = _merge_board(ctx["signal"], ctx["board"])
-    signal["instrument"] = ctx["instrument_label"]
-    signal["analysis_id"] = ctx["analysis_id"]
-    signal["analyzed_at"] = ctx["analyzed_at"]
+def _apply_geometry_stage(signal, ctx):
+    """Geometry Engine V2: structural entry, SL anchoring, obstruction-aware
+    targets, repair/reconstruct.  Runs AFTER merge_board (Brain levels
+    validated) and BEFORE enrich_signal (so scoring sees final geometry).
 
-    # 5a. Geometry Engine V2: structural entry, SL anchoring, obstruction-aware
-    # targets, repair/reconstruct.  Runs AFTER merge_board (Brain levels validated)
-    # and BEFORE enrich_signal (so scoring sees final geometry).
+    Shared by the primary path AND the fallback strategy search — a fallback
+    candidate must pass through the same geometry gate as the primary signal,
+    otherwise its stop-loss skips the noise-band guard entirely.
+    """
     try:
         from .geometry_engine import build_geometry
         from .geometry_intelligence import validate_and_repair
 
         geo_result, geo_issues, geo_trace = build_geometry(
-            signal, ctx["snap"], ctx["board"])
+            signal, ctx["snap"], ctx.get("board"))
         if geo_result:
             for _field in ("entry_zone", "stop_loss", "invalidation",
                            "target_1", "target_2", "target_3",
@@ -761,7 +759,7 @@ def _stage_finalize(ctx):
             signal.setdefault("_trace", {})["geometry_issues"] = geo_issues
 
             signal, intel_issues, intel_repaired = validate_and_repair(
-                signal, ctx["snap"], ctx["board"])
+                signal, ctx["snap"], ctx.get("board"))
             if intel_issues:
                 signal.setdefault("_trace", {})["geometry_intel_issues"] = intel_issues
             if intel_repaired:
@@ -770,6 +768,18 @@ def _stage_finalize(ctx):
             signal.setdefault("_trace", {})["geometry_engine"] = "no_repair_needed"
     except Exception as _geo_err:
         log.warning("geometry_engine import/call failed (fail-open): %s", _geo_err)
+
+
+def _stage_finalize(ctx):
+    """Merge board → scoring → consistency checks → journaling → output."""
+    # 5. Merge: enforce deterministic board as ground truth on the LLM signal.
+    signal = _merge_board(ctx["signal"], ctx["board"])
+    signal["instrument"] = ctx["instrument_label"]
+    signal["analysis_id"] = ctx["analysis_id"]
+    signal["analyzed_at"] = ctx["analyzed_at"]
+
+    # 5a. Geometry stage (shared with fallback search — see helper docstring).
+    _apply_geometry_stage(signal, ctx)
 
     # 5b. Intraday lifecycle: status / expiry / hold-horizon / machine-readable
     # wait_codes on the signal AND the board. Rides inside the payload JSONB —
@@ -911,11 +921,21 @@ def _stage_finalize(ctx):
                                      "result": "llm_failed"})
                 continue
 
-            # Apply merge + scoring + institutional reasoning (same gates)
+            # Apply merge + geometry + scoring + institutional reasoning
+            # (same gates as the primary signal — geometry included, so a
+            # fallback winner cannot bypass the structural-SL noise guard)
             new_signal = _merge_board(new_signal, new_board)
             new_signal["instrument"] = ctx["instrument_label"]
             new_signal["analysis_id"] = ctx["analysis_id"]
             new_signal["analyzed_at"] = ctx["analyzed_at"]
+
+            _board_for_geo = ctx["board"]
+            ctx["board"] = new_board  # geometry reads the candidate's board
+            try:
+                _apply_geometry_stage(new_signal, ctx)
+            finally:
+                ctx["board"] = _board_for_geo
+
             enrich_signal(new_signal, new_board, ctx["snap"],
                           gates=ctx.get("gates"),
                           fundamental=ctx.get("fundamental"),

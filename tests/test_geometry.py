@@ -501,3 +501,164 @@ class TestEndToEnd:
         sig, intel_issues, repaired = validate_and_repair(sig, snap, board)
         assert sig.get("stop_loss") > 2352.0  # above entry for sell
         assert sig.get("target_1") is not None
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+#  Structural noise guard — regression tests for the stopped-out SELL
+#  (Entry 4520.20 / SL 4525.25 / Structural Invalidation 4532.23): the old
+#  logic accepted a Brain SL floating materially short of genuine
+#  invalidation, so normal XAUUSD noise swept it before the setup failed.
+# ═════════════════════════════════════════════════════════════════════════════
+
+class TestStructuralNoiseGuard:
+    def test_sell_noise_guard_widens_to_invalidation(self):
+        """Real failure pattern (SELL): Brain SL 4525.25 sits 0.47×ATR short
+        of invalidation 4532.23 — must widen to the invalidation + buffer."""
+        from advanced.geometry_engine import _anchor_sl
+        snap = _make_snapshot(
+            price=4518.0, atr=15.0,
+            key_levels=[{"price": 4532.23, "type": "resistance"}])
+        sig = _make_signal(bias="short",
+                           entry_zone={"low": 4515.20, "high": 4520.20},
+                           sl=4525.25)
+        sl, kind, inv, issues = _anchor_sl(
+            sig, snap, "sell", 4515.20, 4520.20, 15.0, 2)
+        assert sl == 4532.98          # 4532.23 + 0.05×ATR sweep buffer
+        assert kind == "structural_noise_guard"
+        # Invalidation reports the GENUINE anchor level (not a fabricated
+        # legacy value), on the correct side of entry
+        assert inv == 4532.23
+        assert inv > 4520.20          # beyond entry_high for a sell
+        assert any("short of structural invalidation" in i for i in issues)
+
+    def test_buy_noise_guard_widens_to_invalidation(self):
+        """Mirror of the failure pattern (LONG): Brain SL floating short of
+        support-based invalidation must widen to the invalidation + buffer."""
+        from advanced.geometry_engine import _anchor_sl
+        snap = _make_snapshot(
+            price=4518.0, atr=15.0,
+            key_levels=[{"price": 4503.23, "type": "support"}])
+        sig = _make_signal(bias="long",
+                           entry_zone={"low": 4515.20, "high": 4520.20},
+                           sl=4510.15)
+        sl, kind, inv, issues = _anchor_sl(
+            sig, snap, "buy", 4515.20, 4520.20, 15.0, 2)
+        assert sl == 4502.48          # 4503.23 − 0.05×ATR sweep buffer
+        assert kind == "structural_noise_guard"
+        assert inv == 4503.23         # genuine anchor, not a legacy guess
+        assert inv < 4515.20          # below entry_low for a buy
+        assert any("short of structural invalidation" in i for i in issues)
+
+    def test_valid_brain_sl_at_invalidation_preserved(self):
+        """A tight-but-genuinely-valid SL sitting ON its invalidation is NOT
+        widened — precision is preserved, only noise-stops are repaired."""
+        from advanced.geometry_engine import _anchor_sl
+        snap = _make_snapshot(
+            price=2350.0, atr=15.0,
+            key_levels=[{"price": 2330.0, "type": "support"}])
+        sig = _make_signal(entry_zone={"low": 2340.0, "high": 2345.0},
+                           sl=2330.0)
+        sl, kind, inv, issues = _anchor_sl(
+            sig, snap, "buy", 2340.0, 2345.0, 15.0, 2)
+        assert sl == 2330.0           # untouched
+        assert kind == "brain_structural"
+        assert issues == []
+
+    def test_nearest_defensible_not_widest(self):
+        """With two valid levels below, the NEAREST defensible one hosts the
+        stop — wide invalidation is never blindly selected."""
+        from advanced.geometry_engine import _anchor_sl
+        snap = _make_snapshot(
+            price=2350.0, atr=15.0,
+            key_levels=[{"price": 2325.0, "type": "support"},
+                        {"price": 2290.0, "type": "support"}])
+        sig = _make_signal(entry_zone={"low": 2340.0, "high": 2345.0})
+        sl, kind, inv, issues = _anchor_sl(
+            sig, snap, "buy", 2340.0, 2345.0, 15.0, 2)
+        assert sl == 2324.25          # anchored to 2325, NOT 2290
+        assert kind == "structural"
+        assert inv == 2325.0
+
+    def test_sweep_noise_floor_clamp(self):
+        """Any final stop closer than 0.30×ATR to entry is clamped out to the
+        sweep-noise floor, whatever its source."""
+        from advanced.geometry_engine import _anchor_sl
+        snap = _make_snapshot(price=2350.0, atr=15.0)   # no structure at all
+        sig = _make_signal(entry_zone={"low": 2340.0, "high": 2345.0},
+                           sl=2338.2)                    # 0.12×ATR risk
+        sl, kind, inv, issues = _anchor_sl(
+            sig, snap, "buy", 2340.0, 2345.0, 15.0, 2)
+        assert sl == 2335.5           # 2340 − 0.30×ATR
+        assert any("sweep-noise floor" in i for i in issues)
+
+    def test_end_to_end_sell_failure_pattern(self):
+        """Full pipeline on the real failure numbers: build_geometry widens
+        the noise-stop, validate_and_repair confirms clean geometry and
+        recalculates R:R from the repaired stop."""
+        from advanced.geometry_engine import build_geometry
+        from advanced.geometry_intelligence import validate_and_repair
+        snap = _make_snapshot(
+            price=4518.0, atr=15.0,
+            key_levels=[{"price": 4532.23, "type": "resistance"}])
+        sig = _make_signal(bias="short",
+                           entry_zone={"low": 4515.20, "high": 4520.20},
+                           sl=4525.25, t1=4480.0, t2=4460.0, t3=4440.0,
+                           entry_kind="pullback")
+        board = _make_board(atr=15.0)
+
+        geo, geo_issues, trace = build_geometry(sig, snap, board)
+        assert trace.get("sl_kind") == "structural_noise_guard"
+        assert geo["stop_loss"] == 4532.98
+        assert geo["invalidation"] == 4532.23   # genuine anchor reported
+        assert geo["invalidation"] > sig["entry_zone"]["high"]
+
+        for k, v in geo.items():
+            sig[k] = v
+        sig, intel_issues, repaired = validate_and_repair(sig, snap, board)
+        # Engine already produced a noise-defensible stop — intelligence
+        # must confirm it clean, not re-repair it
+        assert sig["stop_loss"] == 4532.98
+        assert repaired is False
+        # R:R recalculated from the repaired geometry (not the Brain's claim)
+        risk = sig["stop_loss"] - sig["entry_zone"]["low"]
+        reward = sig["entry_zone"]["low"] - sig["target_1"]
+        expected_rr = round(reward / risk, 2)
+        assert sig["rr_value"] == expected_rr
+        assert sig["reward_risk"] == "1:%s" % expected_rr
+
+    def test_intelligence_detects_and_repairs_noise_band(self):
+        """Intelligence layer independently catches a noise-band SL that
+        bypassed the engine, repairs it to the nearest defensible level, and
+        recalculates R:R afterwards."""
+        from advanced.geometry_intelligence import (_detect_suspicious_geometry,
+                                                    _repair_sl,
+                                                    validate_and_repair)
+        snap = _make_snapshot(
+            price=2350.0, atr=15.0,
+            key_levels=[{"price": 2325.0, "type": "support"}])
+
+        # Detection: SL 2334 floats 0.60×ATR short of invalidation 2325
+        sig = _make_signal(entry_zone={"low": 2340.0, "high": 2345.0},
+                           sl=2334.0)
+        issues = _detect_suspicious_geometry(sig, snap, "buy", 15.0, 2)
+        assert any("SL inside noise band" in i for i in issues)
+
+        # Repair: re-anchor to nearest noise-defensible level
+        sig2 = _make_signal(entry_zone={"low": 2340.0, "high": 2345.0},
+                            sl=2334.0)
+        repairs = _repair_sl(sig2, snap, "buy", 2340.0, 2345.0, 15.0, 2)
+        assert sig2["stop_loss"] == 2324.25
+        assert any("noise-defensible" in r for r in repairs)
+
+        # Full gate: repair + R:R recalculation from the new stop
+        sig3 = _make_signal(entry_zone={"low": 2340.0, "high": 2345.0},
+                            sl=2334.0, t1=2380.0, t2=2400.0, t3=2420.0,
+                            rr="1:2.0")
+        sig3, all_issues, repaired = validate_and_repair(
+            sig3, snap, _make_board(atr=15.0))
+        assert repaired is True
+        assert sig3["stop_loss"] == 2324.25
+        # risk = 2345 − 2324.25 = 20.75, reward = 2380 − 2345 = 35 → 1.69
+        assert sig3["rr_value"] == 1.69
+        assert sig3["reward_risk"] == "1:1.69"
+        assert sig3["rr_ok"] is True

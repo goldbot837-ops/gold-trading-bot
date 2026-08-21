@@ -28,12 +28,22 @@ from .config import INTRADAY_TARGET_ATR, MIN_RR
 log = logging.getLogger("advanced.geometry_engine")
 
 # ── SL anchoring bounds (multiples of ATR) ──────────────────────────────────
-_SL_MIN_ATR = 0.10   # tighter than this = noise-vulnerable → widen
+# Philosophy: the stop must be the TIGHTEST STRUCTURALLY DEFINESIBLE stop that
+# can survive normal market noise — not merely the tightest possible stop.
+_SL_MIN_ATR = 0.10   # absolute sanity floor — tighter is always noise-vulnerable
 _SL_MAX_ATR = 2.00   # wider than this = excessive risk → tighten
 _SL_BUFFER  = 0.05   # safety buffer below structural SL (same as board_levels)
 # Structural SL search window: how far from entry to look for key levels / zones
-_SL_STRUCT_MIN_ATR = 0.15
+_SL_STRUCT_MIN_ATR = 0.35   # noise-aware floor (was 0.15): XAUUSD routinely
+                            # sweeps 0.2–0.3×ATR past a level before reversing,
+                            # so levels closer than this cannot host a stop
+                            # that survives normal noise
 _SL_STRUCT_MAX_ATR = 2.50
+# A proposed SL floating more than this short of the nearest valid structural
+# level is sitting inside the noise band ahead of real invalidation
+_SL_NOISE_GAP_ATR  = 0.35
+# Minimum defensible risk distance for any final stop (sweep-noise floor)
+_SL_NOISE_FLOOR_ATR = 0.30
 
 # ── Target obstruction ──────────────────────────────────────────────────────
 _TP_MIN_STEP_ATR = 0.30   # minimum spacing between TPs
@@ -88,72 +98,103 @@ def _anchor_entry(signal, snapshot, side, atr):
 
 
 def _find_structural_sl(side, entry_low, entry_high, key_prices, zones, atr):
-    """Find the best structural SL level.
+    """Find the best structural SL level and its invalidation reference.
 
     Priority: key level → FVG/OB zone edge → ATR fallback.
-    Returns (sl_price, sl_kind).
+    The candidate must sit at least ``_SL_STRUCT_MIN_ATR`` beyond entry so it
+    can host a stop that survives normal noise; levels inside that band are
+    skipped and the next farther level is used instead of stopping at the
+    nearest one.
+
+    Returns (sl_price, sl_kind, invalidation_level).
+    ``invalidation_level`` is the raw structural price the SL is anchored to
+    (None when only the ATR fallback fired) so callers can verify the stop
+    actually approaches genuine invalidation rather than floating inside the
+    noise band ahead of it.
     """
     buffer = _SL_BUFFER * atr
 
     if side == "buy":
-        # Look for key levels below entry
-        below = [p for p in key_prices
-                 if p < entry_low - _SL_STRUCT_MIN_ATR * atr]
-        struct_sl = max(below) if below else None
+        # Key levels below entry, far enough to be noise-defensible,
+        # NEAREST first (do not blindly jump to the widest)
+        below = sorted(
+            [p for p in key_prices
+             if p < entry_low - _SL_STRUCT_MIN_ATR * atr], reverse=True)
 
-        # Check FVG/OB zone bottoms (bullish zones below entry)
+        # FVG/OB zone bottoms (bullish zones below entry), nearest first
         zone_bots = sorted(
             [lo for lo, hi, kind, zside, _ in zones
              if zside in ("bullish",) and lo < entry_low - _SL_STRUCT_MIN_ATR * atr],
             reverse=True)
 
-        if zone_bots and (struct_sl is None or
-                          entry_low - zone_bots[0] < entry_low - struct_sl):
-            struct_sl = zone_bots[0]
+        candidates = []
+        seen = set()
+        for p in below + zone_bots:
+            r = _round(p, 4)
+            if r not in seen:
+                seen.add(r)
+                candidates.append(p)
+        # Nearest level wins regardless of whether it is a key level or a
+        # zone edge (same preference as the previous implementation)
+        candidates.sort(reverse=True)
 
-        if struct_sl is not None:
+        if candidates:
+            struct_sl = candidates[0]
             dist = entry_low - struct_sl
-            if _SL_STRUCT_MIN_ATR * atr <= dist <= _SL_STRUCT_MAX_ATR * atr:
-                return (struct_sl - buffer, "structural")
-            # Structural level found but outside the window — still prefer it
-            # over a raw ATR offset if it's the best we have
-            if dist > 0:
-                return (struct_sl - buffer, "structural_relaxed")
+            kind = ("structural"
+                    if dist <= _SL_STRUCT_MAX_ATR * atr
+                    else "structural_relaxed")
+            return (struct_sl - buffer, kind, struct_sl)
 
         # ATR fallback (last resort)
-        return (entry_low - 0.65 * atr, "atr_fallback")
+        return (entry_low - 0.65 * atr, "atr_fallback", None)
 
     else:  # sell
-        above = [p for p in key_prices
-                 if p > entry_high + _SL_STRUCT_MIN_ATR * atr]
-        struct_sl = min(above) if above else None
+        above = sorted(
+            [p for p in key_prices
+             if p > entry_high + _SL_STRUCT_MIN_ATR * atr])
 
         zone_tops = sorted(
             [hi for lo, hi, kind, zside, _ in zones
              if zside in ("bearish",) and hi > entry_high + _SL_STRUCT_MIN_ATR * atr])
 
-        if zone_tops and (struct_sl is None or
-                          zone_tops[0] - entry_high < struct_sl - entry_high):
-            struct_sl = zone_tops[0]
+        candidates = []
+        seen = set()
+        for p in above + zone_tops:
+            r = _round(p, 4)
+            if r not in seen:
+                seen.add(r)
+                candidates.append(p)
+        # Nearest level wins regardless of source
+        candidates.sort()
 
-        if struct_sl is not None:
+        if candidates:
+            struct_sl = candidates[0]
             dist = struct_sl - entry_high
-            if _SL_STRUCT_MIN_ATR * atr <= dist <= _SL_STRUCT_MAX_ATR * atr:
-                return (struct_sl + buffer, "structural")
-            if dist > 0:
-                return (struct_sl + buffer, "structural_relaxed")
+            kind = ("structural"
+                    if dist <= _SL_STRUCT_MAX_ATR * atr
+                    else "structural_relaxed")
+            return (struct_sl + buffer, kind, struct_sl)
 
-        return (entry_high + 0.65 * atr, "atr_fallback")
+        return (entry_high + 0.65 * atr, "atr_fallback", None)
 
 
 def _anchor_sl(signal, snapshot, side, entry_low, entry_high, atr, decimals):
     """Anchor SL to genuine structural invalidation.
 
-    Detects suspiciously tight or wide SL and repairs using structural data.
-    ATR may only provide a safety buffer, never replace structure as the
-    primary SL anchor.
+    Philosophy: place the TIGHTEST STRUCTURALLY DEFENSIBLE stop that can
+    survive normal market noise — never merely the tightest possible stop.
 
-    Returns (sl, sl_kind, sl_issues).
+    A Brain SL is accepted only when it is (a) on the correct side of entry,
+    (b) inside the ATR sanity window, AND (c) not floating inside the noise
+    band ahead of the nearest valid structural invalidation.  Condition (c)
+    is the noise guard: XAUUSD routinely sweeps past a stop before reversing,
+    so a stop sitting materially short of real invalidation is a noise-stop
+    even when its ATR distance looks reasonable.  Guarded stops are widened
+    to the invalidation plus a sweep buffer; genuinely tight-but-valid stops
+    (at or beyond their invalidation) are preserved untouched.
+
+    Returns (sl, sl_kind, invalidation, sl_issues).
     """
     issues = []
     brain_sl = signal.get("stop_loss")
@@ -161,15 +202,18 @@ def _anchor_sl(signal, snapshot, side, entry_low, entry_high, atr, decimals):
     key_prices = sorted(lv["price"] for lv in (snapshot.get("key_levels") or []))
     zones = _collect_zones(snapshot)
 
-    sl, sl_kind = _find_structural_sl(
+    def _risk(p):
+        # Risk distance of a candidate stop from the entry edge
+        return (entry_low - p) if side == "buy" else (p - entry_high)
+
+    struct_sl, sl_kind, inv_level = _find_structural_sl(
         side, entry_low, entry_high, key_prices, zones, atr)
+
+    sl = struct_sl
 
     # Validate Brain's SL against structural SL
     if brain_sl is not None and isinstance(brain_sl, (int, float)):
-        if side == "buy":
-            brain_dist = entry_low - brain_sl
-        else:
-            brain_dist = brain_sl - entry_high
+        brain_dist = _risk(brain_sl)
 
         if brain_dist <= 0:
             # SL on wrong side of entry — use structural
@@ -187,47 +231,86 @@ def _anchor_sl(signal, snapshot, side, entry_low, entry_high, atr, decimals):
                 "SL excessively wide (%.4f > %.4f ATR) — tightened to structural %s"
                 % (brain_dist, _SL_MAX_ATR * atr, _round(sl, decimals)))
         else:
-            # Brain's SL is within acceptable range — keep it
-            # But still check: is it anchored to something structural?
-            near_struct = [
-                p for p in key_prices
-                if abs(p - brain_sl) < max(abs(brain_sl - (entry_low if side == "buy" else entry_high)) * 0.25,
-                                           atr * 0.1)
-            ]
-            zone_edges = []
-            for lo, hi, _, zside, _ in zones:
-                if side == "buy" and zside in ("bullish",):
-                    zone_edges.append(lo)
-                elif side == "sell" and zside in ("bearish",):
-                    zone_edges.append(hi)
-            near_zone = [e for e in zone_edges
-                         if e is not None and abs(e - brain_sl) < atr * 0.1]
-
-            if near_struct or near_zone:
-                # Brain's SL IS near structural — keep it, add buffer
-                sl = brain_sl
-                sl_kind = "brain_structural"
-            else:
-                # Brain's SL is within ATR range but not on structure — prefer
-                # structural if we found one, otherwise keep Brain's
-                if sl_kind == "structural":
-                    issues.append(
-                        "SL not on structural level — re-anchored to %s"
-                        % _round(sl, decimals))
+            # Brain's SL is within the ATR sanity window — accept it only if
+            # it is not floating inside the noise band ahead of genuine
+            # structural invalidation (the noise-stop failure mode).
+            guarded = False
+            if inv_level is not None:
+                if side == "buy":
+                    shortfall = brain_sl - inv_level
                 else:
+                    shortfall = inv_level - brain_sl
+                if shortfall > _SL_NOISE_GAP_ATR * atr:
+                    sl = (inv_level - _SL_BUFFER * atr if side == "buy"
+                          else inv_level + _SL_BUFFER * atr)
+                    sl_kind = "structural_noise_guard"
+                    issues.append(
+                        "SL %s sits %.2f×ATR short of structural invalidation "
+                        "%s — widened to survive normal noise"
+                        % (_round(brain_sl, decimals),
+                           round(shortfall / atr, 2),
+                           _round(inv_level, decimals)))
+                    guarded = True
+
+            if not guarded:
+                # Keep Brain's SL — but still check: is it anchored to
+                # something structural?
+                near_struct = [
+                    p for p in key_prices
+                    if abs(p - brain_sl) < max(abs(brain_sl - (entry_low if side == "buy" else entry_high)) * 0.25,
+                                               atr * 0.1)
+                ]
+                zone_edges = []
+                for lo, hi, _, zside, _ in zones:
+                    if side == "buy" and zside in ("bullish",):
+                        zone_edges.append(lo)
+                    elif side == "sell" and zside in ("bearish",):
+                        zone_edges.append(hi)
+                near_zone = [e for e in zone_edges
+                             if e is not None and abs(e - brain_sl) < atr * 0.1]
+
+                if near_struct or near_zone:
+                    # Brain's SL IS near structural — keep it, add buffer
                     sl = brain_sl
-                    sl_kind = "brain_atr"
+                    sl_kind = "brain_structural"
+                else:
+                    # Brain's SL is within ATR range but not on structure —
+                    # prefer structural if we found one, otherwise keep Brain's
+                    if sl_kind == "structural":
+                        issues.append(
+                            "SL not on structural level — re-anchored to %s"
+                            % _round(sl, decimals))
+                    else:
+                        sl = brain_sl
+                        sl_kind = "brain_atr"
+
+    # Absolute sweep-noise floor: whatever the source, a final stop closer
+    # than _SL_NOISE_FLOOR_ATR to entry cannot survive ordinary XAUUSD noise.
+    if _risk(sl) < _SL_NOISE_FLOOR_ATR * atr:
+        ref = entry_low if side == "buy" else entry_high
+        sl = (ref - _SL_NOISE_FLOOR_ATR * atr if side == "buy"
+              else ref + _SL_NOISE_FLOOR_ATR * atr)
+        issues.append(
+            "SL raised to sweep-noise floor (%.2f×ATR minimum risk distance)"
+            % _SL_NOISE_FLOOR_ATR)
 
     sl = _round(sl, decimals)
 
-    # Invalidation: nearest key level beyond SL
-    inv = None
+    # Invalidation: the genuine structural level behind the stop when known;
+    # otherwise the nearest key level beyond SL (legacy behaviour).
+    # "Known" means the level sits on the correct side of ENTRY — the buffered
+    # stop itself lands a hair beyond it, so comparing against SL strictly
+    # would discard exactly the levels we anchored to.
     if side == "buy":
+        inv_known = inv_level is not None and inv_level < entry_low
         below_sl = [p for p in key_prices if p < sl]
-        inv = _round(max(below_sl) if below_sl else (sl - 0.45 * atr), decimals)
+        legacy = max(below_sl) if below_sl else (sl - 0.45 * atr)
+        inv = _round(inv_level if inv_known else legacy, decimals)
     else:
+        inv_known = inv_level is not None and inv_level > entry_high
         above_sl = [p for p in key_prices if p > sl]
-        inv = _round(min(above_sl) if above_sl else (sl + 0.45 * atr), decimals)
+        legacy = min(above_sl) if above_sl else (sl + 0.45 * atr)
+        inv = _round(inv_level if inv_known else legacy, decimals)
 
     return sl, sl_kind, inv, issues
 
