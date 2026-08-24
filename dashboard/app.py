@@ -2393,6 +2393,139 @@ def adv_instruments():
     except Exception as e:
         return jsonify({"ok": False, "errors": [{"code":"unknown_error","message":str(e),"details":{}}]}), 500
 
+
+def _goldbrain_rate_limit():
+    """Sliding-window throttle for Advanced Gold Brain endpoints."""
+    try:
+        from advanced.gold_brain import gold_brain_rate_limiter
+        key = request.remote_addr or "unknown"
+        allowed, retry_after = gold_brain_rate_limiter.allow(key)
+        if not allowed:
+            resp = jsonify({"ok": False, "errors": [{
+                "code": "rate_limited",
+                "message": ("Rate limit reached — too many Advanced Gold Brain "
+                            "requests. Try again in %ds." % max(1, int(retry_after))),
+                "details": {"retry_after": round(retry_after, 2)},
+            }]})
+            resp.status_code = 429
+            resp.headers["Retry-After"] = str(max(1, int(retry_after)))
+            return resp
+    except Exception as e:
+        app.logger.error("Rate limiter check failed: %s", e)
+    return None
+
+
+@app.route("/pro/goldbrain/analyze", methods=["POST"])
+def goldbrain_analyze():
+    """Run an isolated Advanced Gold Brain analysis cycle for XAUUSD."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    blocked = _goldbrain_rate_limit()
+    if blocked is not None:
+        return blocked
+    try:
+        from advanced.gold_brain import run_gold_brain_analysis, gold_brain_dedupe
+        from advanced.request_guard import analysis_key
+        
+        data = request.get_json(silent=True) or {}
+        user_note = data.get("user_note", "")
+        if not isinstance(user_note, str):
+            user_note = str(user_note)
+            
+        parent_signal_num = data.get("parent_signal_num")
+        if parent_signal_num is not None and not isinstance(parent_signal_num, int):
+            parent_signal_num = None
+            
+        # Deduplication key built for XAUUSD analysis
+        key = analysis_key("XAU/USD", user_note, None, None, None, "1h")
+        
+        result, _reused = gold_brain_dedupe.submit(
+            key,
+            lambda: run_gold_brain_analysis(
+                user_note=user_note,
+                parent_signal_num=parent_signal_num
+            )
+        )
+        return jsonify(result)
+    except Exception as e:
+        return jsonify({"ok": False, "errors": [{"code": "unknown_error", "message": str(e), "details": {}}]}), 500
+
+
+@app.route("/pro/goldbrain/history", methods=["GET"])
+def goldbrain_history():
+    """Get recent Advanced Gold Brain signals."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.gold_brain_db import get_gold_brain_signals
+        limit = request.args.get("limit", default=20, type=int)
+        limit = max(1, min(limit, 100))
+        rows = get_gold_brain_signals(limit=limit)
+        return jsonify({"ok": True, "signals": rows})
+    except Exception as e:
+        return jsonify({"ok": False, "errors": [{"code": "unknown_error", "message": str(e), "details": {}}]}), 500
+
+
+@app.route("/pro/goldbrain/event", methods=["POST"])
+def goldbrain_event():
+    """Append a lifecycle event to a Gold Brain signal."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.gold_brain_db import save_gold_brain_event, process_manual_outcome
+        data = request.get_json(silent=True) or {}
+        signal_num = data.get("signal_num")
+        event_type = data.get("event_type")
+        notes = data.get("notes") or ""
+        
+        if not isinstance(signal_num, int):
+            return jsonify({"ok": False, "errors": [{"code": "validation_error", "message": "signal_num must be an integer."}]}), 400
+        if event_type not in ('TP1_HIT', 'TP2_HIT', 'TP3_HIT', 'SL_HIT', 'CANCELLED', 'INVALIDATED', 'EXPIRED'):
+            return jsonify({"ok": False, "errors": [{"code": "validation_error", "message": "invalid event_type."}]}), 400
+            
+        success = save_gold_brain_event(signal_num, event_type, notes)
+        if success:
+            process_manual_outcome(signal_num)
+            return jsonify({"ok": True})
+        return jsonify({"ok": False, "errors": [{"code": "db_error", "message": "Failed to save event."}]}), 500
+    except Exception as e:
+        return jsonify({"ok": False, "errors": [{"code": "unknown_error", "message": str(e)}]}), 500
+
+
+@app.route("/pro/goldbrain/stats", methods=["GET"])
+def goldbrain_stats():
+    """Retrieve performance statistics for Gold Brain resolved setups."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.gold_brain_db import get_gold_brain_stats
+        period = request.args.get("period", default="all")
+        return jsonify({"ok": True, "stats": get_gold_brain_stats(period=period)})
+    except Exception as e:
+        return jsonify({"ok": False, "errors": [{"code": "unknown_error", "message": str(e)}]}), 500
+
+
+@app.route("/pro/goldbrain/revalidate", methods=["POST"])
+def goldbrain_revalidate():
+    """Re-analyze and correct an active Gold Brain signal."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    blocked = _goldbrain_rate_limit()
+    if blocked is not None:
+        return blocked
+    try:
+        from advanced.gold_brain import run_gold_brain_analysis
+        data = request.get_json(silent=True) or {}
+        parent_signal_num = data.get("parent_signal_num")
+        user_note = data.get("user_note", "")
+        
+        if not isinstance(parent_signal_num, int):
+            return jsonify({"ok": False, "errors": [{"code": "validation_error", "message": "parent_signal_num must be an integer."}]}), 400
+            
+        result = run_gold_brain_analysis(
+            user_note=user_note,
+            parent_signal_num=parent_signal_num
+        )
+        return jsonify(result)
+    except Exception as e:
+        return jsonify({"ok": False, "errors": [{"code": "unknown_error", "message": str(e)}]}), 500
+
+
 @app.route("/pro/chart-data", methods=["GET"])
 def adv_chart_data():
     """Dedicated real-time SMC chart data endpoint for Advanced Gold Bot terminal.
@@ -3742,6 +3875,11 @@ def adv_instrument_profiles_list_route():
 try:
     from database import init_db
     init_db()
+    try:
+        from advanced.gold_brain_db import init_gold_brain_db
+        init_gold_brain_db()
+    except Exception as _gb_db_err:
+        print(f"[Dashboard] init_gold_brain_db warning: {_gb_db_err}")
 except Exception as _init_err:
     print(f"[Dashboard] init_db warning: {_init_err}")
 

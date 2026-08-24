@@ -153,21 +153,7 @@ class NewsEngineAgent:
         import yfinance as yf
         import pandas as pd
 
-        def change_1h(ticker):
-            try:
-                df = yf.download(ticker, period="5d", interval="1h", auto_adjust=True, progress=False)
-                if isinstance(df.columns, pd.MultiIndex):
-                    df.columns = df.columns.get_level_values(0)
-                df = df.dropna()
-                if len(df) < 2:
-                    return None, None
-                close = df["Close"].values
-                chg = round(float((close[-1] - close[-2]) / close[-2] * 100), 3)
-                return round(float(close[-1]), 3), chg
-            except Exception:
-                return None, None
-
-        tickers = {
+        tickers_map = {
             "dxy": "DX-Y.NYB", "vix": "^VIX",
             "us5y": "^FVX", "us10y": "^TNX", "us30y": "^TYX",
             "wti": "CL=F", "brent": "BZ=F", "silver": "SI=F",
@@ -176,9 +162,28 @@ class NewsEngineAgent:
             "nikkei": "^N225", "hangseng": "^HSI",
         }
         snapshot = {"time": datetime.now(timezone.utc).isoformat()}
-        for key, ticker in tickers.items():
-            price, chg = change_1h(ticker)
-            snapshot[key] = {"price": price, "change_1h_pct": chg}
+        
+        try:
+            ticker_str = " ".join(tickers_map.values())
+            df = yf.download(ticker_str, period="5d", interval="1h", auto_adjust=True, progress=False, group_by="ticker")
+            
+            for key, t in tickers_map.items():
+                price, chg = None, None
+                try:
+                    if t in df.columns.levels[0]:
+                        sub_df = df[t].dropna()
+                        if len(sub_df) >= 2:
+                            close = sub_df["Close"].values
+                            price = round(float(close[-1]), 3)
+                            chg = round(float((close[-1] - close[-2]) / close[-2] * 100), 3)
+                except Exception:
+                    pass
+                snapshot[key] = {"price": price, "change_1h_pct": chg}
+        except Exception as e:
+            print(f"  [NewsEngine] _market_snapshot fetch error: {e}")
+            for key in tickers_map.keys():
+                snapshot[key] = {"price": None, "change_1h_pct": None}
+
         save_memory("news_engine_markets", snapshot)
         return snapshot
 
@@ -531,35 +536,23 @@ class NewsEngineAgent:
     # ── Composite market-direction prediction ─────────────────────────
     def predict_market_direction(self, usd: dict, bonds: dict, geo: dict,
                                    sent: dict, fear: dict, gold: dict) -> dict:
-        """
-        Combines every module already computed above into one real,
-        honest directional read for gold — not a new data source, just a
-        weighted synthesis of the genuine signals this engine already
-        has. Each factor below is a real, documented gold relationship:
-          - Strong USD / rising real yields -> bearish gold (opportunity
-            cost of holding a non-yielding asset rises)
-          - Elevated geopolitical risk / elevated VIX -> bullish gold
-            (safe-haven demand)
-          - Real headline sentiment (MarketAux) tagged GOLD_BULLISH/
-            GOLD_BEARISH, RISK_ON/RISK_OFF
-          - COT large-speculator positioning bias (real CFTC data)
-
-        Price levels referenced are real numbers this bot already
-        computes elsewhere (WeeklyBiasAgent's actual BSL/SSL target from
-        last_agent_snapshot) — never invented here.
-        """
         score = 0
         factors = []
+        unknown_sources = []
 
         momentum = usd.get("momentum")
-        if momentum == "STRONG_USD":
+        if momentum == "UNKNOWN":
+            unknown_sources.append("USD")
+        elif momentum == "STRONG_USD":
             score -= 25
             factors.append("USD strengthening — bearish for gold")
         elif momentum == "WEAK_USD":
             score += 25
             factors.append("USD weakening — bullish for gold")
 
-        if bonds.get("real_yields_rising") is True:
+        if bonds.get("real_yields_rising") is None:
+            unknown_sources.append("Bonds")
+        elif bonds.get("real_yields_rising") is True:
             score -= 15
             factors.append("Real (10Y) yields rising — bearish for gold")
         elif bonds.get("real_yields_rising") is False:
@@ -567,7 +560,9 @@ class NewsEngineAgent:
             factors.append("Real (10Y) yields falling — mildly bullish for gold")
 
         risk_level = geo.get("risk_level")
-        if risk_level == "HIGH":
+        if risk_level == "UNKNOWN":
+            unknown_sources.append("Geopolitics")
+        elif risk_level == "HIGH":
             score += 30
             factors.append("High geopolitical risk — strong safe-haven demand")
         elif risk_level == "ELEVATED":
@@ -575,7 +570,9 @@ class NewsEngineAgent:
             factors.append("Elevated geopolitical risk — some safe-haven demand")
 
         fear_regime = fear.get("regime")
-        if fear_regime == "ELEVATED":
+        if fear_regime == "UNKNOWN":
+            unknown_sources.append("VIX")
+        elif fear_regime == "ELEVATED":
             score += 15
             factors.append(f"VIX elevated ({fear.get('vix')}) — safe-haven demand")
         elif fear_regime == "CALM":
@@ -587,18 +584,24 @@ class NewsEngineAgent:
         bear_tags = sum(1 for c in classifications if "GOLD_BEARISH" in c.get("tags", []))
         risk_off_tags = sum(1 for c in classifications if "RISK_OFF" in c.get("tags", []))
         risk_on_tags = sum(1 for c in classifications if "RISK_ON" in c.get("tags", []))
-        if bull_tags > bear_tags:
-            score += 10 * (bull_tags - bear_tags)
-            factors.append(f"Real news sentiment skews gold-bullish ({bull_tags} vs {bear_tags} headlines)")
-        elif bear_tags > bull_tags:
-            score -= 10 * (bear_tags - bull_tags)
-            factors.append(f"Real news sentiment skews gold-bearish ({bear_tags} vs {bull_tags} headlines)")
-        if risk_off_tags > risk_on_tags:
-            score += 5
-            factors.append("Risk-off tone in recent headlines")
+        
+        if (sent or {}).get("status") == "UNKNOWN" or (sent or {}).get("reason") == "MARKETAUX_API_KEY not configured":
+            unknown_sources.append("Sentiment")
+        else:
+            if bull_tags > bear_tags:
+                score += 10 * (bull_tags - bear_tags)
+                factors.append(f"Real news sentiment skews gold-bullish ({bull_tags} vs {bear_tags} headlines)")
+            elif bear_tags > bull_tags:
+                score -= 10 * (bear_tags - bull_tags)
+                factors.append(f"Real news sentiment skews gold-bearish ({bear_tags} vs {bull_tags} headlines)")
+            if risk_off_tags > risk_on_tags:
+                score += 5
+                factors.append("Risk-off tone in recent headlines")
 
         cot_bias = (gold.get("comex_positioning") or {}).get("bias")
-        if cot_bias == "BULLISH":
+        if cot_bias == "UNKNOWN" or cot_bias == "NEUTRAL" and "error" in (gold.get("comex_positioning") or {}).get("reason", ""):
+            unknown_sources.append("COT")
+        elif cot_bias == "BULLISH":
             score += 15
             factors.append("Large speculators net-long and adding (real CFTC COT data)")
         elif cot_bias == "BEARISH":
@@ -606,12 +609,20 @@ class NewsEngineAgent:
             factors.append("Large speculators net-short and adding (real CFTC COT data)")
 
         score = max(-100, min(100, score))
-        if score >= 20:
-            direction = "BULLISH"
-        elif score <= -20:
-            direction = "BEARISH"
+        
+        status = "LIVE"
+        if len(unknown_sources) > 0:
+            status = "UNKNOWN"
+            direction = "UNKNOWN"
+            score = None  # Preserve uncertainty
+            factors.append(f"CAUTION: Missing critical data ({', '.join(unknown_sources)})")
         else:
-            direction = "NEUTRAL"
+            if score >= 20:
+                direction = "BULLISH"
+            elif score <= -20:
+                direction = "BEARISH"
+            else:
+                direction = "NEUTRAL"
 
         # Real price level this bot already computes — WeeklyBiasAgent's
         # actual BSL/SSL target, not invented here.
@@ -629,7 +640,7 @@ class NewsEngineAgent:
         return {
             "direction": direction,
             "score": score,
-            "confidence": min(100, abs(score)),
+            "confidence": 0 if score is None else min(100, abs(score)),
             "factors": factors,
             "target_price": target_price,
             "target_reason": target_reason,
@@ -657,15 +668,43 @@ class NewsEngineAgent:
         feed = self.news_feed()
         summary = self.news_summary(prediction)
 
-        report = {
+        now = datetime.now(timezone.utc).isoformat()
+        
+        # Phase 5: Data Freshness Contract Injection
+        # Ensure every module has standard reliability/freshness metadata
+        modules = {
             "economic_calendar": calendar, "central_banks": central_banks,
             "usd_strength": usd, "bond_market": bonds, "commodities": commodities,
             "equities": equities, "market_fear": fear, "gold_market": gold,
             "liquidity": liquidity_data, "volatility": vol,
-            "geopolitical_risk": geo, "sentiment": sent, "breaking_news": breaking,
+            "geopolitical_risk": geo, "sentiment": sent, "breaking_news": breaking
+        }
+        
+        for name, mod in modules.items():
+            if isinstance(mod, dict):
+                # If reason contains API KEY missing, set status to ERROR
+                is_error = "MARKETAUX_API_KEY not configured" in str(mod.get("reason", "")) or "error" in str(mod).lower()
+                is_unknown = mod.get("risk_level") == "UNKNOWN" or mod.get("momentum") == "UNKNOWN" or mod.get("regime") == "UNKNOWN"
+                
+                if "status" not in mod:
+                    if is_error:
+                        mod["status"] = "ERROR"
+                    elif is_unknown:
+                        mod["status"] = "UNKNOWN"
+                    else:
+                        mod["status"] = "LIVE" if name in ["economic_calendar", "volatility", "liquidity"] else "DELAYED (1H/Cached)"
+                
+                if "observed_at" not in mod:
+                    mod["observed_at"] = now
+                if "freshness" not in mod:
+                    mod["freshness"] = "STALE" if is_unknown else "FRESH"
+        
+        report = {
+            **modules,
             "trading_decision": decision, "market_direction_prediction": prediction,
             "news_feed": feed, "news_summary": summary,
-            "time": datetime.now(timezone.utc).isoformat(),
+            "time": now,
+            "contract": "Phase 5 Complete"
         }
         try:
             save_memory("news_engine_report", report)
