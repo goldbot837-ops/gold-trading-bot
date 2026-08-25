@@ -11,6 +11,11 @@ from unittest.mock import MagicMock, patch, PropertyMock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
+def _clean_env(extra):
+    base = {k: "" for k in ["XAI_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY", "GROQ_API_KEY", "NVIDIA_API_KEY"]}
+    base.update(extra)
+    return base
+
 
 # ── Config constants ──────────────────────────────────────────────────────────
 
@@ -40,8 +45,7 @@ def test_no_provider_raises_config_error():
     """With no API keys set, chat_completion raises ConfigError."""
     from advanced.providers import chat_completion
     from advanced.errors import ConfigError
-    # Clear all provider env vars
-    env = {k: "" for k in ["XAI_API_KEY","GEMINI_API_KEY","OPENROUTER_API_KEY","GROQ_API_KEY"]}
+    env = _clean_env({})
     with patch.dict(os.environ, env, clear=False):
         try:
             chat_completion("sys", "usr")
@@ -64,7 +68,7 @@ def test_success_returns_data_and_updates_health():
         "usage": {"prompt_tokens": 100, "completion_tokens": 50, "total_tokens": 150},
     }
     _PROVIDER_HEALTH.clear()
-    env = {"GEMINI_API_KEY": "test-key-gemini"}
+    env = _clean_env({"GEMINI_API_KEY": "test-key-gemini"})
     with patch.dict(os.environ, env, clear=False):
         with patch("advanced.providers.requests.post", return_value=fake_response) as mock_post:
             data, provider, model = chat_completion("sys", "usr")
@@ -100,7 +104,7 @@ def test_permanent_failure_raises_immediately():
     fake_response.status_code = 401
     fake_response.ok = False
     fake_response.text = "unauthorized"
-    env = {"XAI_API_KEY": "bad-key", "GEMINI_API_KEY": "test-key"}
+    env = _clean_env({"XAI_API_KEY": "bad-key", "GEMINI_API_KEY": "test-key"})
     with patch.dict(os.environ, env, clear=False):
         with patch("advanced.providers.requests.post", return_value=fake_response):
             try:
@@ -146,7 +150,7 @@ def test_transient_failure_rotates_to_next_provider():
         r.json.return_value = {"choices": [], "usage": {}}
         return r
 
-    env = {"XAI_API_KEY": "test-key", "GEMINI_API_KEY": "test-key"}
+    env = _clean_env({"XAI_API_KEY": "test-key", "GEMINI_API_KEY": "test-key"})
     with patch.dict(os.environ, env, clear=False):
         with patch("advanced.providers.time.sleep"):
             with patch("advanced.providers.requests.post", side_effect=side_effect):
@@ -175,7 +179,7 @@ def test_all_transient_raises_aggregate_error():
         r.text = "server error"
         return r
 
-    env = {"GROQ_API_KEY": "test-key"}
+    env = _clean_env({"GROQ_API_KEY": "test-key"})
     with patch.dict(os.environ, env, clear=False):
         with patch("advanced.providers.requests.post", side_effect=always_500):
             try:
@@ -206,7 +210,7 @@ def test_total_timeout_breaks_chain():
         r.json.return_value = {"choices": [], "usage": {}}
         return r
 
-    env = {"GEMINI_API_KEY": "test-key", "OPENROUTER_API_KEY": "test-key"}
+    env = _clean_env({"GEMINI_API_KEY": "test-key", "OPENROUTER_API_KEY": "test-key"})
     # Simulate time passing by patching monotonic
     times = iter([0, 100])  # starts at 0, next check finds budget exceeded
     with patch.dict(os.environ, env, clear=False):
@@ -275,7 +279,7 @@ def test_health_accumulates_tokens_across_calls():
         "choices": [],
         "usage": {"prompt_tokens": 100, "completion_tokens": 50, "total_tokens": 150},
     }
-    env = {"GEMINI_API_KEY": "test-key"}
+    env = _clean_env({"GEMINI_API_KEY": "test-key"})
     with patch.dict(os.environ, env, clear=False):
         with patch("advanced.providers.requests.post", return_value=r):
             chat_completion("sys", "u1")
@@ -363,7 +367,8 @@ def test_circuit_open_provider_skipped_in_chain():
     r.status_code = 200
     r.ok = True
     r.json.return_value = {"choices": [], "usage": {}}
-    with patch.dict(os.environ, {"XAI_API_KEY": "fake", "GEMINI_API_KEY": "fake"}):
+    env = _clean_env({"XAI_API_KEY": "fake", "GEMINI_API_KEY": "fake"})
+    with patch.dict(os.environ, env):
         with patch("advanced.providers.requests.post", return_value=r):
             data, provider, model = chat_completion("sys", "usr")
     assert provider == "gemini"
