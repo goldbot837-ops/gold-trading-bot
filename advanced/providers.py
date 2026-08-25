@@ -467,9 +467,10 @@ def chat_completion(system, user, *, tools=None, tool_choice=None,
 
             if is_8b and tools:
                 raw_json = data.get("choices", [{}])[0].get("message", {}).get("content", "")
+                tool_name = tools[0].get("function", {}).get("name") if (isinstance(tools, list) and len(tools) > 0 and isinstance(tools[0], dict) and "function" in tools[0]) else "produce_signal"
                 data["choices"][0]["message"]["tool_calls"] = [{
                     "function": {
-                        "name": "produce_signal",
+                        "name": tool_name,
                         "arguments": raw_json
                     }
                 }]

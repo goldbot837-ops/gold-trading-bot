@@ -378,3 +378,40 @@ def test_circuit_open_provider_skipped_in_chain():
 
 # Need datetime + timedelta for the cooldown test
 from datetime import datetime, timedelta, timezone
+
+
+def test_8b_fallback_tool_name_preservation():
+    """Verify that when calling an 8b model, the synthesized tool call dynamically matches the requested tool name."""
+    from advanced.providers import chat_completion
+    r = MagicMock()
+    r.status_code = 200
+    r.ok = True
+    r.json.return_value = {
+        "choices": [{"message": {"content": '{"verdict": "TRADE", "bias": "long"}'}}],
+        "usage": {}
+    }
+    
+    # nvidia is an 8B model because default is meta/llama-3.1-8b-instruct
+    env = _clean_env({"NVIDIA_API_KEY": "fake-nvidia-key"})
+    
+    tools = [{
+        "type": "function",
+        "function": {
+            "name": "produce_gold_brain_signal",
+            "parameters": {}
+        }
+    }]
+    
+    with patch.dict(os.environ, env, clear=False):
+        with patch("advanced.providers.requests.post", return_value=r):
+            data, provider, model = chat_completion(
+                "sys", "usr",
+                tools=tools,
+                tool_choice={"type": "function", "function": {"name": "produce_gold_brain_signal"}}
+            )
+            
+    assert provider == "nvidia"
+    tool_calls = data["choices"][0]["message"]["tool_calls"]
+    assert len(tool_calls) == 1
+    assert tool_calls[0]["function"]["name"] == "produce_gold_brain_signal"
+
