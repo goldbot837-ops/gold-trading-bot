@@ -303,7 +303,19 @@ def run_gold_brain_analysis(*, user_note="", parent_signal_num=None):
         sig["bias"] = "long"
     sig["status"] = "ACTIVE"
     _fix_signal_neutrality(sig)
-    
+
+
+    # Capture provenance boundary coordinates (post-validation/pre-geometry)
+    sig.setdefault("_trace", {})["post_validation_pre_geometry_proposal"] = {
+        "entry_zone": sig.get("entry_zone"),
+        "stop_loss": sig.get("stop_loss"),
+        "invalidation": sig.get("invalidation"),
+        "target_1": sig.get("target_1"),
+        "target_2": sig.get("target_2"),
+        "target_3": sig.get("target_3"),
+        "reward_risk": sig.get("reward_risk")
+    }
+
     # 7. Geometry Engine V2 validation & repair
     try:
         from .geometry_engine import build_geometry
@@ -351,14 +363,16 @@ def run_gold_brain_analysis(*, user_note="", parent_signal_num=None):
     # Strict Signal-Only mode enforcement
     sig["execution_eligible"] = False
     sig["execution_blockers"] = _exec_blockers + ["SIGNAL_ONLY_MODE"]
-    
-    # Sync board to signal verdict
+    # Sync board to signal verdict and canonical coordinates
     if board:
         board["verdict"] = sig["verdict"]
         board["status"] = sig["status"]
         board["execution_eligible"] = False
         board["execution_blockers"] = sig["execution_blockers"]
-        
+        for field in ("entry_zone", "stop_loss", "invalidation", "target_1", "target_2", "target_3", "reward_risk", "rr_value", "rr_ok", "entry_kind", "entry_note"):
+            board[field] = sig.get(field)
+
+
     sig["_meta"] = {
         "model": model,
         "provider": provider_name,
@@ -398,5 +412,18 @@ def run_gold_brain_analysis(*, user_note="", parent_signal_num=None):
     signal_num = save_gold_brain_signal(out["signal"], parent_signal_num=parent_signal_num)
     out["signal_num"] = signal_num
     out["journaled"] = signal_num is not None
-    
+    # 11. Append audit snapshot event containing final coordinates
+    append_audit_event(analysis_id, "FINAL_SIGNAL", {
+        "final_signal": {
+            "bias": sig.get("bias"),
+            "entry_zone": sig.get("entry_zone"),
+            "stop_loss": sig.get("stop_loss"),
+            "invalidation": sig.get("invalidation"),
+            "target_1": sig.get("target_1"),
+            "target_2": sig.get("target_2"),
+            "target_3": sig.get("target_3"),
+            "reward_risk": sig.get("reward_risk")
+        }
+    })
+
     return out

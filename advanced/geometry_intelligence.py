@@ -285,7 +285,7 @@ def _repair_sl(signal, snapshot, side, entry_low, entry_high, atr, decimals):
 
 
 def _repair_clustered_tps(signal, snapshot, side, entry_low, entry_high,
-                          atr, decimals):
+                          atr, decimals, board=None):
     """Space out clustered TPs using structural levels or ATR extensions.
 
     Returns list of repair actions taken.
@@ -309,15 +309,23 @@ def _repair_clustered_tps(signal, snapshot, side, entry_low, entry_high,
     if not clustered:
         return issues
 
+    # Intraday cap check
+    tf = (board or {}).get("chart_timeframe", "")
+    intraday = (tf or "").lower() in ("5m", "15m", "30m", "1h", "")
+    cap = INTRADAY_TARGET_ATR * atr if intraday else None
+
     # Repair: space out using structural data
     key_prices = sorted(lv["price"] for lv in (snapshot.get("key_levels") or []))
     zones = _collect_zones(snapshot)
 
     if side == "buy":
         above = [p for p in key_prices if p > entry_high]
+        if cap:
+            above = [p for p in above if p - entry_high < cap]
         liq = (snapshot.get("liquidity") or {}).get("nearest_above")
         if liq and liq > entry_high:
-            above.append(liq)
+            if not cap or liq - entry_high < cap:
+                above.append(liq)
         above = sorted(set(above))
 
         if len(above) >= 3:
@@ -330,12 +338,22 @@ def _repair_clustered_tps(signal, snapshot, side, entry_low, entry_high,
             signal["target_1"] = _round(entry_high + 1.0 * atr, decimals)
             signal["target_2"] = _round(entry_high + 1.8 * atr, decimals)
             signal["target_3"] = _round(entry_high + 2.5 * atr, decimals)
+            if cap:
+                if signal["target_1"] - entry_high > cap:
+                    signal["target_1"] = _round(entry_high + cap, decimals)
+                if signal["target_2"] - entry_high > cap:
+                    signal["target_2"] = _round(entry_high + cap, decimals)
+                if signal["target_3"] - entry_high > cap:
+                    signal["target_3"] = _round(entry_high + cap, decimals)
             issues.append("TPs repaired: spaced using ATR extensions")
     else:
         below = [p for p in key_prices if p < entry_low]
+        if cap:
+            below = [p for p in below if entry_low - p < cap]
         liq = (snapshot.get("liquidity") or {}).get("nearest_below")
         if liq and liq < entry_low:
-            below.append(liq)
+            if not cap or entry_low - liq < cap:
+                below.append(liq)
         below = sorted(set(below), reverse=True)
 
         if len(below) >= 3:
@@ -347,12 +365,19 @@ def _repair_clustered_tps(signal, snapshot, side, entry_low, entry_high,
             signal["target_1"] = _round(entry_low - 1.0 * atr, decimals)
             signal["target_2"] = _round(entry_low - 1.8 * atr, decimals)
             signal["target_3"] = _round(entry_low - 2.5 * atr, decimals)
+            if cap:
+                if entry_low - signal["target_1"] > cap:
+                    signal["target_1"] = _round(entry_low - cap, decimals)
+                if entry_low - signal["target_2"] > cap:
+                    signal["target_2"] = _round(entry_low - cap, decimals)
+                if entry_low - signal["target_3"] > cap:
+                    signal["target_3"] = _round(entry_low - cap, decimals)
             issues.append("TPs repaired: spaced using ATR extensions")
 
     return issues
 
 
-def _repair_rr(signal, snapshot, side, entry_low, entry_high, atr, decimals):
+def _repair_rr(signal, snapshot, side, entry_low, entry_high, atr, decimals, board=None):
     """Attempt to improve R:R when below MIN_RR.
 
     Strategy: tighten SL (closer to structure) or extend TP1 (next structural
@@ -380,6 +405,11 @@ def _repair_rr(signal, snapshot, side, entry_low, entry_high, atr, decimals):
     rr_val = reward / risk
     if rr_val >= MIN_RR:
         return issues
+
+    # Intraday cap check
+    tf = (board or {}).get("chart_timeframe", "")
+    intraday = (tf or "").lower() in ("5m", "15m", "30m", "1h", "")
+    cap = INTRADAY_TARGET_ATR * atr if intraday else None
 
     # Try tightening SL first (move closer to entry, but still structural).
     # Noise-aware: a tightened stop must keep at least _SL_NOISE_FLOOR_ATR of
@@ -428,16 +458,6 @@ def _repair_rr(signal, snapshot, side, entry_low, entry_high, atr, decimals):
                     return issues
 
     # If tightening SL didn't work, try extending TP1.
-    # Candidates now include ATR-extension levels (entry ± N×ATR) — not just
-    # key_prices + liquidity.  This closes the audit gap where a structurally
-    # sound SL produces poor geometry but a realistic ATR-projected target
-    # would reach MIN_RR without inflating R:R artificially (SL is never
-    # tightened just to manufacture R:R — only TP1 is extended to the next
-    # realizable price).
-    # Ladder integrity: when the extension crowds or passes TP2, TP2/TP3 are
-    # advanced to the next structural level (or ATR step) so the ladder stays
-    # ordered and non-clustered — the production failure mode (TP1 extended
-    # ONTO TP2's exact price) cannot recur.
     _cluster = _TP_CLUSTER_ATR * atr
     liq_above = (snapshot.get("liquidity") or {}).get("nearest_above")
     liq_below = (snapshot.get("liquidity") or {}).get("nearest_below")
@@ -450,19 +470,29 @@ def _repair_rr(signal, snapshot, side, entry_low, entry_high, atr, decimals):
             cands = sorted(p for p in pool if p > clear)
         else:
             cands = sorted((p for p in pool if p < clear), reverse=True)
-        return (_round(cands[0], decimals) if cands
-                else _round(ref + direction * atr, decimals))
+        val = (_round(cands[0], decimals) if cands
+               else _round(ref + direction * atr, decimals))
+        if cap:
+            entry_ref = entry_high if direction > 0 else entry_low
+            if direction > 0:
+                if val - entry_ref > cap:
+                    val = _round(entry_ref + cap, decimals)
+            else:
+                if entry_ref - val > cap:
+                    val = _round(entry_ref - cap, decimals)
+        return val
 
     if side == "buy":
         above_t1 = [p for p in key_prices if p > t1]
         if liq_above and liq_above > t1:
             above_t1.append(liq_above)
-        # ATR-extension candidates — progressively further targets from entry
         entry_ref = entry_high if entry_high is not None else entry_low
         if entry_ref is not None:
             _atr_ext = [entry_ref + _round(m * atr, decimals)
                         for m in (1.0, 1.5, 2.0, 2.5)]
             above_t1.extend([_p for _p in _atr_ext if _p > t1])
+        if cap:
+            above_t1 = [p for p in above_t1 if p - entry_ref < cap]
         for new_t1 in sorted(set(above_t1)):
             new_risk = entry_high - sl if entry_high else 0
             new_reward = new_t1 - entry_high if entry_high else 0
@@ -497,6 +527,8 @@ def _repair_rr(signal, snapshot, side, entry_low, entry_high, atr, decimals):
             _atr_ext = [entry_ref - _round(m * atr, decimals)
                         for m in (1.0, 1.5, 2.0, 2.5)]
             below_t1.extend([_p for _p in _atr_ext if _p < t1])
+        if cap:
+            below_t1 = [p for p in below_t1 if entry_ref - p < cap]
         for new_t1 in sorted(set(below_t1), reverse=True):
             new_risk = sl - entry_low if entry_low else 0
             new_reward = entry_low - new_t1 if entry_low else 0
@@ -522,15 +554,6 @@ def _repair_rr(signal, snapshot, side, entry_low, entry_high, atr, decimals):
             issues.append("T1 extended to %s for R:R improvement (%.2f→%.2f)"
                           % (_round(new_t1, decimals), rr_val, new_rr))
             return issues
-            new_risk = sl - entry_low if entry_low else 0
-            new_reward = entry_low - new_t1 if entry_low else 0
-            if new_risk > 0 and new_reward > 0:
-                new_rr = new_reward / new_risk
-                if new_rr >= MIN_RR:
-                    signal["target_1"] = new_t1
-                    issues.append("T1 extended to %s for R:R improvement (%.2f→%.2f)"
-                                  % (_round(new_t1, decimals), rr_val, new_rr))
-                    return issues
 
     return issues
 
@@ -692,17 +715,15 @@ def validate_and_repair(signal, snapshot, board):
     if sl_repairs:
         all_issues.extend(sl_repairs)
         repaired = True
-
     # ── Step 3: Repair clustered TPs ────────────────────────────────
     tp_repairs = _repair_clustered_tps(
-        signal, snapshot, side, entry_low, entry_high, atr, decimals)
+        signal, snapshot, side, entry_low, entry_high, atr, decimals, board=board)
     if tp_repairs:
         all_issues.extend(tp_repairs)
         repaired = True
-
     # ── Step 4: Repair R:R ──────────────────────────────────────────
     rr_repairs = _repair_rr(signal, snapshot, side, entry_low, entry_high,
-                            atr, decimals)
+                            atr, decimals, board=board)
     if rr_repairs:
         all_issues.extend(rr_repairs)
         repaired = True
