@@ -210,3 +210,134 @@ def test_gold_brain_pipeline_execution(mock_market, mock_llm, mock_snap, mock_ng
     assert res["execution_eligible"] is False
     assert "SIGNAL_ONLY_MODE" in res["execution_blockers"]
     assert res["signal_num"] == 1
+
+
+def test_gold_brain_quality_gates():
+    """Verify that validate_and_route_wait correctly enforces the quality/safety contract."""
+    from advanced.lifecycle import validate_and_route_wait
+    from advanced.config import WAIT_CODE_QUALITY_FELL
+
+    # 1. Valid Class-A sniper setup (must remain untouched)
+    sig_valid = {
+        "verdict": "TRADE",
+        "bias": "long",
+        "status": "ACTIVE",
+        "entry_zone": {"low": 2000.0, "high": 2010.0},
+        "stop_loss": 1995.0,
+        "target_1": 2025.0,
+        "target_2": 2035.0,
+        "target_3": 2045.0,
+        "rr_value": 2.0,
+        "setup_confidence": {"score": 85, "label": "HIGH"}
+    }
+    board_valid = {
+        "verdict": "TRADE",
+        "status": "ACTIVE"
+    }
+    snap_valid = {
+        "structure": {
+            "4h": {"regime": "bullish"},
+            "1h": {"regime": "bullish"}
+        }
+    }
+    validate_and_route_wait(sig_valid, board_valid, snap_valid)
+    assert sig_valid["verdict"] == "TRADE"
+    assert sig_valid["status"] == "ACTIVE"
+    assert sig_valid.get("validation_state") == "VALID"
+    assert board_valid["verdict"] == "TRADE"
+    assert board_valid["status"] == "ACTIVE"
+    assert board_valid.get("validation_state") == "VALID"
+
+    # 2. Conflicting 4H/1H setup resulting in low quality score (< 50)
+    sig_conflict = {
+        "verdict": "TRADE",
+        "bias": "short",
+        "status": "ACTIVE",
+        "entry_zone": {"low": 2000.0, "high": 2010.0},
+        "stop_loss": 2015.0,
+        "target_1": 1980.0,
+        "target_2": 1970.0,
+        "target_3": 1960.0,
+        "rr_value": 2.0,
+        "setup_confidence": {"score": 45, "label": "Medium"}
+    }
+    board_conflict = {
+        "verdict": "TRADE",
+        "status": "ACTIVE"
+    }
+    snap_conflict = {
+        "structure": {
+            "4h": {"regime": "bearish"},
+            "1h": {"regime": "bullish"}
+        }
+    }
+    validate_and_route_wait(sig_conflict, board_conflict, snap_conflict)
+    assert sig_conflict["verdict"] == "TRADE"
+    assert sig_conflict["status"] == "ACTIVE"
+    assert sig_conflict.get("validation_state") == "WAIT"
+    assert WAIT_CODE_QUALITY_FELL in sig_conflict["wait_codes"]
+    assert board_conflict["verdict"] == "TRADE"
+    assert board_conflict["status"] == "ACTIVE"
+    assert board_conflict.get("validation_state") == "WAIT"
+
+    # 3. Final R:R below configured execution floor (1.3)
+    sig_low_rr = {
+        "verdict": "TRADE",
+        "bias": "long",
+        "status": "ACTIVE",
+        "entry_zone": {"low": 2000.0, "high": 2010.0},
+        "stop_loss": 1995.0,
+        "target_1": 2012.0,
+        "target_2": 2020.0,
+        "target_3": 2030.0,
+        "rr_value": 0.8,
+        "setup_confidence": {"score": 85, "label": "HIGH"}
+    }
+    board_low_rr = {
+        "verdict": "TRADE",
+        "status": "ACTIVE"
+    }
+    snap_low_rr = {
+        "structure": {
+            "4h": {"regime": "bullish"},
+            "1h": {"regime": "bullish"}
+        }
+    }
+    validate_and_route_wait(sig_low_rr, board_low_rr, snap_low_rr)
+    assert sig_low_rr["verdict"] == "TRADE"
+    assert sig_low_rr["status"] == "ACTIVE"
+    assert sig_low_rr.get("validation_state") == "BLOCKED"
+    assert board_low_rr["verdict"] == "TRADE"
+    assert board_low_rr["status"] == "ACTIVE"
+    assert board_low_rr.get("validation_state") == "BLOCKED"
+
+    # 4. Duplicate targets (TP2 == TP3)
+    sig_duplicate = {
+        "verdict": "TRADE",
+        "bias": "long",
+        "status": "ACTIVE",
+        "entry_zone": {"low": 2000.0, "high": 2010.0},
+        "stop_loss": 1990.0,
+        "target_1": 2030.0,
+        "target_2": 2040.0,
+        "target_3": 2040.0,
+        "rr_value": 2.0,
+        "setup_confidence": {"score": 85, "label": "HIGH"}
+    }
+
+    board_duplicate = {
+        "verdict": "TRADE",
+        "status": "ACTIVE"
+    }
+    snap_duplicate = {
+        "structure": {
+            "4h": {"regime": "bullish"},
+            "1h": {"regime": "bullish"}
+        }
+    }
+    validate_and_route_wait(sig_duplicate, board_duplicate, snap_duplicate)
+    assert sig_duplicate["verdict"] == "TRADE"
+    assert sig_duplicate["status"] == "ACTIVE"
+    assert sig_duplicate.get("validation_state") == "BLOCKED"
+
+

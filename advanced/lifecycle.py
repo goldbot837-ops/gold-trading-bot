@@ -234,3 +234,120 @@ def get_lifecycle_state(signal_trace_id: str) -> dict:
     if not rec:
         return {"state": STATE_SIGNAL_CREATED, "signal_trace_id": signal_trace_id, "history": []}
     return rec
+
+
+def validate_and_route_wait(signal, board, snap, gates=None):
+    """Enforce quality/safety contract before final signal emission.
+    Sets the validation_state metadata to VALID, WAIT, or BLOCKED based on
+    directional confluence, R:R floor, or target uniqueness rules, while
+    leaving the signal and board verdict as TRADE and status as ACTIVE.
+    """
+    from .config import QUALITY_WEAK_FLOOR, EXEC_MIN_RR, WAIT_CODE_QUALITY_FELL
+
+    # 1. Directional conflict / Quality floor gating
+    r4 = ((snap or {}).get("structure") or {}).get("4h", {}).get("regime")
+    r1 = ((snap or {}).get("structure") or {}).get("1h", {}).get("regime")
+    has_conflict = False
+    if r4 in ("bullish", "bearish") and r1 in ("bullish", "bearish") and r4 != r1:
+        has_conflict = True
+
+    sc = signal.get("setup_confidence") or {}
+    quality_score = sc.get("score", 50)
+
+    is_low_quality = (quality_score < QUALITY_WEAK_FLOOR) or (has_conflict and quality_score < 50)
+
+    # 2. R:R check
+    rr_val = signal.get("rr_value")
+    rr_too_low = False
+    if rr_val is not None:
+        try:
+            if float(rr_val) < EXEC_MIN_RR:
+                rr_too_low = True
+        except (TypeError, ValueError):
+            rr_too_low = True
+    else:
+        # If verdict is TRADE, it must have a valid R:R
+        if signal.get("verdict") == "TRADE":
+            rr_too_low = True
+
+    # 3. Duplicate targets check
+    t1 = signal.get("target_1")
+    t2 = signal.get("target_2")
+    t3 = signal.get("target_3")
+    has_duplicate_targets = False
+    if t1 is not None and t2 is not None and t3 is not None:
+        if t1 == t2 or t2 == t3 or t1 == t3:
+            has_duplicate_targets = True
+
+    # 4. Safety Gates allowed check
+    gates_blocked = False
+    if gates and not gates.get("allowed", True):
+        gates_blocked = True
+
+    # Determine validation state
+    val_state = "VALID"
+    reasons = []
+    if is_low_quality:
+        val_state = "WAIT"
+        reasons.append("low quality score" if quality_score < QUALITY_WEAK_FLOOR else "timeframe directional conflict")
+    
+    if gates_blocked or rr_too_low or has_duplicate_targets:
+        val_state = "BLOCKED"
+        if gates_blocked:
+            reasons.append("failed execution safety gates")
+        if rr_too_low:
+            reasons.append("R:R below execution floor")
+        if has_duplicate_targets:
+            reasons.append("duplicate targets")
+
+    # Set metadata
+    signal["validation_state"] = val_state
+    if board:
+        board["validation_state"] = val_state
+
+    # Always ensure verdict and status show the signal
+    signal["verdict"] = "TRADE"
+    signal["status"] = "ACTIVE"
+    if board:
+        board["verdict"] = "TRADE"
+        board["status"] = "ACTIVE"
+
+    if val_state != "VALID":
+        reason_str = ", ".join(reasons)
+        signal["blocked_reason"] = reason_str
+        signal["wait_reason"] = reason_str
+        
+        wait_codes = signal.setdefault("wait_codes", [])
+        if WAIT_CODE_QUALITY_FELL not in wait_codes:
+            wait_codes.append(WAIT_CODE_QUALITY_FELL)
+        signal["wait_codes"] = wait_codes
+
+        if board:
+            board["blocked"] = True
+            board["blocked_reason"] = reason_str
+            board["wait_reason"] = reason_str
+            board["wait_codes"] = wait_codes
+
+        if "lifecycle" in signal:
+            signal["lifecycle"]["status"] = "ACTIVE"
+            signal["lifecycle"]["validation_state"] = val_state
+            signal["lifecycle"]["wait_codes"] = wait_codes
+        if board and "lifecycle" in board:
+            board["lifecycle"]["status"] = "ACTIVE"
+            board["lifecycle"]["validation_state"] = val_state
+            board["lifecycle"]["wait_codes"] = wait_codes
+    else:
+        signal["blocked_reason"] = ""
+        signal["wait_reason"] = ""
+        if board:
+            board["blocked"] = False
+            board["blocked_reason"] = ""
+            board["wait_reason"] = ""
+        if "lifecycle" in signal:
+            signal["lifecycle"]["status"] = "ACTIVE"
+            signal["lifecycle"]["validation_state"] = "VALID"
+        if board and "lifecycle" in board:
+            board["lifecycle"]["status"] = "ACTIVE"
+            board["lifecycle"]["validation_state"] = "VALID"
+
+

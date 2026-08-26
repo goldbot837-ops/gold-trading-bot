@@ -369,7 +369,41 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
   body{cursor:auto}
   .cbtn,.ifield,.newsitem,.lesson,.execrow,.adv-filelab,.sboard-chip,.sboard-collapse summary,.sboard-why-help{cursor:pointer}
 }
+
+@keyframes sboard-blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+.sboard-banner {
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: bold;
+  letter-spacing: 0.5px;
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  text-align: center;
+  text-transform: uppercase;
+}
+.sboard-banner.wait-banner {
+  animation: sboard-blink 1.5s infinite;
+  background: rgba(232, 184, 74, 0.15);
+  border: 1px solid var(--gold);
+  color: var(--gold-bright);
+}
+.sboard-banner.blocked-banner {
+  animation: sboard-blink 1.5s infinite;
+  background: rgba(255, 45, 85, 0.15);
+  border: 1px solid var(--red);
+  color: var(--red);
+}
+.sboard-banner.valid-banner {
+  background: rgba(48, 217, 138, 0.15);
+  border: 1px solid var(--green);
+  color: var(--green);
+}
 </style>
+
+
 </head>
 <body>
 <!-- Atmospheric Background Elements -->
@@ -4367,8 +4401,18 @@ function advRenderBoard(board, signal, runInfo){
   var liveCls=ps.ok?"ok":((ps.label||"").toUpperCase()==="UNAVAILABLE"?"no":"bad");
   var priceFmt=function(p){ return p!=null ? String(p) : "--"; };
   var isWait=(d.verdict||"").toUpperCase()==="WAIT";
+  var valState = (d.validation_state || "VALID").toUpperCase();
 
   var html="<div class='sboard' style='border-left:3px solid "+col.hex+"'>";
+
+  // Blinking warning banner based on validation_state metadata
+  if(valState === "WAIT"){
+    html += "<div class='sboard-banner wait-banner'><i class='ti ti-alert-triangle'></i> WAIT — Setup conditions are not fully confirmed</div>";
+  } else if(valState === "BLOCKED"){
+    html += "<div class='sboard-banner blocked-banner'><i class='ti ti-ban'></i> BLOCKED — Trade conditions failed the execution safety gate</div>";
+  } else if(valState === "VALID"){
+    html += "<div class='sboard-banner valid-banner'><i class='ti ti-circle-check'></i> VALIDATED SETUP</div>";
+  }
 
   // ── Header: instrument · price · status · timeframes ─────────────────────
   html+="<div class='sboard-top'>";
@@ -4387,7 +4431,7 @@ function advRenderBoard(board, signal, runInfo){
   html+="</div></div>";
 
   // ── Hero: direction state · quality gauge · why this signal ──────────────
-  var dirConf = d.directional_confidence || (isWait ? "NONE" : "MODERATE");
+  var dirConf = d.directional_confidence || ((isWait || valState === "WAIT") ? "NONE" : "MODERATE");
   var dirConfCls = (dirConf==="HIGH"||dirConf==="VERY HIGH")?"pos":(dirConf==="NONE"||dirConf==="LOW")?"neg":"";
   html+="<div class='sboard-hero'>";
   html+="<div style='text-align:center;flex-shrink:0'>"+
@@ -4411,9 +4455,6 @@ function advRenderBoard(board, signal, runInfo){
   html+=advMarketContextLine(d);
 
   // ── FROM YOUR CHART panel (screenshot-driven runs) ───────────────────────
-  // The board carries chart_context whenever a chart screenshot drove the
-  // signal.  It proves the run was built from the uploaded chart, shows the
-  // chart-vs-live divergence, and lists exactly which fields came from it.
   var cc=d.chart_context;
   if(cc){
     var ccApplied=(cc.applied||[]).join(", ")||"--";
@@ -4433,19 +4474,23 @@ function advRenderBoard(board, signal, runInfo){
       "</div>";
   }
 
-  // ── Wait reason (WAIT verdict) ───────────────────────────────────────────
-  if(isWait){
-    var wChips=advWaitChips(d.wait_codes);
+  // ── Validation Warning / Wait reason (WAIT/BLOCKED verdict) ───────────────────────────────
+  if(valState === "WAIT" || valState === "BLOCKED" || isWait){
+    var wChips=advWaitChips(d.wait_codes || d.execution_blockers);
+    var blockReason = d.blocked_reason || d.wait_reason || "";
+    if(!blockReason && d.execution_blockers && d.execution_blockers.length) {
+      blockReason = "Failed gates: " + d.execution_blockers.join(", ");
+    }
     html+="<div class='sboard-block' style='background:var(--gdim)'>"+
-      "<div class='bl' style='color:var(--gold)'><i class='ti ti-hand-stop'></i> Wait Reason</div>"+
-      "<div class='sboard-risk'>"+advEsc(d.wait_reason||"No high-quality setup right now — standing aside.")+"</div>"+
+      "<div class='bl' style='color:var(--gold)'><i class='ti ti-hand-stop'></i> Validation Warning</div>"+
+      "<div class='sboard-risk'>"+advEsc(blockReason || "This setup does not currently satisfy all execution conditions.")+"</div>"+
       (wChips?"<div style='margin-top:6px'>"+wChips+"</div>":"")+
       "</div>";
   }
 
-  // ── Trade levels grid (only when directional levels exist) ───────────────
+  // ── Trade levels grid (always show if entry/SL/TP coordinates exist) ───────────────
   var ez=d.entry_zone||{};
-  var hasLevels=(d.entry_zone||d.stop_loss||d.target_1)&&!isWait;
+  var hasLevels=(d.entry_zone||d.stop_loss||d.target_1);
   if(hasLevels){
     html+="<div class='sboard-levels'>";
     var ezSub=[d.entry_kind?advEsc(d.entry_kind).trim():"",d.entry_note?advEsc(d.entry_note).trim():""].filter(Boolean).join(" · ");
@@ -4464,12 +4509,17 @@ function advRenderBoard(board, signal, runInfo){
     else { rrSub=(d.rr_value!=null)?"below 1:1.3 floor":""; rrCls="neg"; }
     html+=advLevelBox("R : R",d.reward_risk?advEsc(d.reward_risk):"--",rrSub,rrCls);
     html+="</div>";
+    
+    // Disclaimer layer
+    html+="<div style='font-size:7.5px;color:var(--text3);margin-top:6px;padding:0 4px;font-style:italic'><i class='ti ti-info-circle'></i> Signal is displayed for market analysis only. Validation warning means the setup does not currently satisfy all execution conditions.</div>";
+
     var metaSlot=advTargetTypeSlot(d,signal)+advSetupStatusSlot(d,signal);
     if(metaSlot) html+="<div class='sboard-meta-chips'>"+metaSlot+"</div>";
   } else if(d.levels_note){
     html+="<div class='sboard-block'><div class='bl'><i class='ti ti-info-circle'></i> Levels</div>"+
       "<div class='sboard-risk'>"+advEsc(d.levels_note)+"</div></div>";
   }
+
 
   // ── Strategy confluence / conflicts (grouped by category) ────────────────
   var sup=(d.supporting_strategies||[]);
@@ -4625,6 +4675,7 @@ function advBuildDetail(sig){
   if(!sig) return "<div style='font-size:9px;color:var(--text3)'>No LLM narrative for this run.</div>";
   var sc=sig.setup_confidence||{};
   var isWait=(sig.verdict||"").toUpperCase()==="WAIT";
+  var valState = (sig.validation_state || "VALID").toUpperCase();
   var html="";
   html+="<div style='display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px'>"+
     advBiasBadge(sig.bias)+" "+advVerdictBadge(sig.verdict)+
@@ -4632,20 +4683,23 @@ function advBuildDetail(sig){
   html+=advRow("Setup Confidence",(sc.score!=null?sc.score+" / 100":"--")+
     (sc.label?" <span class='bdg "+(sc.score>=65?"bg":sc.score>=35?"bo":"br")+"'>"+advEsc(sc.label)+"</span>":""));
   if(sc.note) html+="<div style='font-size:8px;color:var(--text3);margin-top:3px'>"+advEsc(sc.note)+"</div>";
-  if(isWait){
-    html+="<div class='adv-warn' style='margin-top:8px'><b style='letter-spacing:1px'>WAIT REASON</b>"+
-      "<div style='margin-top:3px'>"+advEsc(sig.wait_reason||"No high-quality setup right now — standing aside.")+"</div></div>";
-  } else {
-    var ez=sig.entry_zone||{};
-    html+="<div style='margin-top:6px'><b style='font-size:8px;letter-spacing:1px;color:var(--text3)'>TRADE LEVELS</b></div>";
-    html+=advRow("Entry Zone",(ez.low!=null&&ez.high!=null)?"$"+ez.low+" – $"+ez.high:"--");
-    html+=advRow("Invalidation",sig.invalidation!=null?"$"+sig.invalidation:"--");
-    html+=advRow("Stop Loss",sig.stop_loss!=null?"$"+sig.stop_loss:"--");
-    html+=advRow("TP1",sig.target_1!=null?"$"+sig.target_1:"--");
-    html+=advRow("TP2",sig.target_2!=null?"$"+sig.target_2:"--");
-    html+=advRow("TP3",sig.target_3!=null?"$"+sig.target_3:"--");
-    html+=advRow("R:R",sig.reward_risk!=null?advEsc(sig.reward_risk):"--");
+  
+  if(valState === "WAIT" || valState === "BLOCKED" || isWait){
+    var blockReason = sig.blocked_reason || sig.wait_reason || "";
+    html+="<div class='adv-warn' style='margin-top:8px'><b style='letter-spacing:1px;color:var(--gold)'>VALIDATION WARNING</b>"+
+      "<div style='margin-top:3px'>"+advEsc(blockReason || "This setup does not currently satisfy all execution conditions.")+"</div></div>";
   }
+
+  var ez=sig.entry_zone||{};
+  html+="<div style='margin-top:6px'><b style='font-size:8px;letter-spacing:1px;color:var(--text3)'>TRADE LEVELS</b></div>";
+  html+=advRow("Entry Zone",(ez.low!=null&&ez.high!=null)?"$"+ez.low+" – $"+ez.high:"--");
+  html+=advRow("Invalidation",sig.invalidation!=null?"$"+sig.invalidation:"--");
+  html+=advRow("Stop Loss",sig.stop_loss!=null?"$"+sig.stop_loss:"--");
+  html+=advRow("TP1",sig.target_1!=null?"$"+sig.target_1:"--");
+  html+=advRow("TP2",sig.target_2!=null?"$"+sig.target_2:"--");
+  html+=sig.target_3!=null?advRow("TP3",sig.target_3):"";
+  html+=advRow("R:R",sig.reward_risk!=null?advEsc(sig.reward_risk):"--");
+
   html+=advListCard("Technical Reasons",sig.technical_reasons);
   html+=advListCard("Fundamental Reasons",sig.fundamental_reasons);
   html+=advTextCard("Offering Analysis",sig.offering_analysis);
@@ -4662,6 +4716,7 @@ function advRenderSignal(sig){
   if(!sig){ el.innerHTML=""; return; }
   var sc=sig.setup_confidence||{};
   var isWait=(sig.verdict||"").toUpperCase()==="WAIT";
+  var valState = (sig.validation_state || "VALID").toUpperCase();
   var html="";
 
   // Header card — bias / verdict / market condition / confidence
@@ -4675,22 +4730,23 @@ function advRenderSignal(sig){
   if(sc.note) html+="<div style='font-size:8px;color:var(--text3);margin-top:3px'>"+advEsc(sc.note)+"</div>";
   html+="</div>";
 
-  // WAIT — prominent reason, no entry/SL/TP details
-  if(isWait){
-    html+="<div class='adv-warn'><b style='letter-spacing:1px'>WAIT REASON</b>"+
-      "<div style='margin-top:3px'>"+advEsc(sig.wait_reason||"No high-quality setup right now — standing aside.")+"</div></div>";
-  } else {
-    var ez=sig.entry_zone||{};
-    html+="<div class='card' style='margin-bottom:10px'><div class='ct'>Trade Levels</div>";
-    html+=advRow("Entry Zone",(ez.low!=null&&ez.high!=null)?"$"+ez.low+" &ndash; $"+ez.high:"--");
-    html+=advRow("Invalidation",sig.invalidation!=null?"$"+sig.invalidation:"--");
-    html+=advRow("Stop Loss",sig.stop_loss!=null?"$"+sig.stop_loss:"--");
-    html+=advRow("TP1",sig.target_1!=null?"$"+sig.target_1:"--");
-    html+=advRow("TP2",sig.target_2!=null?"$"+sig.target_2:"--");
-    html+=advRow("TP3",sig.target_3!=null?"$"+sig.target_3:"--");
-    html+=advRow("R:R",sig.reward_risk!=null?advEsc(sig.reward_risk):"--");
-    html+="</div>";
+  if(valState === "WAIT" || valState === "BLOCKED" || isWait){
+    var blockReason = sig.blocked_reason || sig.wait_reason || "";
+    html+="<div class='adv-warn' style='margin-bottom:10px'><b style='letter-spacing:1px;color:var(--gold)'>VALIDATION WARNING</b>"+
+      "<div style='margin-top:3px'>"+advEsc(blockReason || "This setup does not currently satisfy all execution conditions.")+"</div></div>";
   }
+
+  var ez=sig.entry_zone||{};
+  html+="<div class='card' style='margin-bottom:10px'><div class='ct'>Trade Levels</div>";
+  html+=advRow("Entry Zone",(ez.low!=null&&ez.high!=null)?"$"+ez.low+" &ndash; $"+ez.high:"--");
+  html+=advRow("Invalidation",sig.invalidation!=null?"$"+sig.invalidation:"--");
+  html+=advRow("Stop Loss",sig.stop_loss!=null?"$"+sig.stop_loss:"--");
+  html+=advRow("TP1",sig.target_1!=null?"$"+sig.target_1:"--");
+  html+=advRow("TP2",sig.target_2!=null?"$"+sig.target_2:"--");
+  html+=sig.target_3!=null?advRow("TP3",sig.target_3):"";
+  html+=advRow("R:R",sig.reward_risk!=null?advEsc(sig.reward_risk):"--");
+  html+="</div>";
+
 
   html+=advListCard("Technical Reasons",sig.technical_reasons);
   html+=advListCard("Fundamental Reasons",sig.fundamental_reasons);

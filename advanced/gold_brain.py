@@ -297,12 +297,12 @@ def run_gold_brain_analysis(*, user_note="", parent_signal_num=None):
         log.error("[Gold Brain] Signal extraction/validation failed: %s", e)
         return {"ok": False, "errors": [{"code": "signal_validation_error", "message": f"LLM output validation failed: {e}"}]}
         
-    # Force verdict to TRADE and directional bias to long/short
+    # Initialize default verdict/bias/status
     sig["verdict"] = "TRADE"
     if sig.get("bias") not in ("long", "short"):
         sig["bias"] = "long"
     sig["status"] = "ACTIVE"
-    _fix_signal_neutrality(sig)
+
 
 
     # Capture provenance boundary coordinates (post-validation/pre-geometry)
@@ -356,6 +356,10 @@ def run_gold_brain_analysis(*, user_note="", parent_signal_num=None):
         _warn = sig.get("quality_warning") or ""
         sig["quality_warning"] = (_warn + "; " if _warn else "") + "Scoring penalties: " + "; ".join(_reasons)
 
+    # Enforce quality/R:R/targets validation and route to WAIT if needed
+    from .lifecycle import validate_and_route_wait
+    validate_and_route_wait(sig, board, snap, gates=gates)
+
     # 9. Final Freshness Validation & Execution pre-screening
     execution_eligible, _exec_blockers = _compute_execution_eligibility(
         sig, {"gates": gates, "score_result": score_result, "data_freshness": snap.get("data_freshness")}
@@ -371,6 +375,11 @@ def run_gold_brain_analysis(*, user_note="", parent_signal_num=None):
         board["execution_blockers"] = sig["execution_blockers"]
         for field in ("entry_zone", "stop_loss", "invalidation", "target_1", "target_2", "target_3", "reward_risk", "rr_value", "rr_ok", "entry_kind", "entry_note"):
             board[field] = sig.get(field)
+
+    # Enforce neutrality on active signals
+    if sig["status"] == "ACTIVE":
+        _fix_signal_neutrality(sig)
+
 
 
     sig["_meta"] = {
