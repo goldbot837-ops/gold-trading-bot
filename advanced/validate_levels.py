@@ -295,7 +295,7 @@ def validate_levels(levels, *, side, price, atr, decimals, tf=None):
         risk = abs(entry_high - sl) if (entry_high is not None and sl is not None) else None
         reward = abs(t1 - entry_high) if (t1 is not None and entry_high is not None) else None
     else:
-        risk = abs(sl - entry_high) if (sl is not None and entry_high is not None) else None
+        risk = abs(sl - entry_low) if (sl is not None and entry_low is not None) else None
         reward = abs(entry_low - t1) if (t1 is not None and entry_low is not None) else None
 
     rr_val = round(reward / risk, 2) if (reward is not None and risk and risk > 0) else None

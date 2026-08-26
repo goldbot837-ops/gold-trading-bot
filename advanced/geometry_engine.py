@@ -80,11 +80,19 @@ def _anchor_entry(signal, snapshot, side, atr):
     brain_high = (signal.get("entry_zone") or {}).get("high")
     brain_kind = signal.get("entry_kind", "market")
 
-    # If Brain already has a structural entry, verify it's still in reach
-    if brain_kind != "market" and brain_low is not None and brain_high is not None:
+    # If Brain already has a structural entry zone, verify it's still in reach
+    if brain_low is not None and brain_high is not None:
         near_edge = brain_high if side == "buy" else brain_low
         if abs(price - near_edge) <= 1.4 * atr:
-            return (brain_low, brain_high, brain_kind,
+            kind = brain_kind if brain_kind != "market" else "brain_custom"
+            for lo, hi, zkind, zside, _tf in zones:
+                if (zside == side or 
+                    (side == "sell" and zside == "bearish") or 
+                    (side == "buy" and zside == "bullish")):
+                    if max(brain_low, lo) <= min(brain_high, hi):
+                        kind = zkind
+                        break
+            return (brain_low, brain_high, kind,
                     signal.get("entry_note", ""))
 
     # Pick the best zone from current snapshot
@@ -858,9 +866,8 @@ def build_geometry(signal, snapshot, board):
         geo.get("stop_loss"), geo, intraday)
     trace["whole_geometry"] = whole
 
-    if (whole.get("quality_downgrade")
-            and "re-anchored to alternative" in whole["quality_downgrade"]
-            and whole.get("best_entry_zone") and whole.get("best_entry_sl")):
+    if (whole.get("best_entry_zone") and whole.get("best_entry_sl")
+            and (whole["best_entry_zone"]["low"] != entry_low or whole["best_entry_zone"]["high"] != entry_high)):
         # Primary entry failed but an alternative structural entry clears
         # MIN_RR — adopt it wholesale (entry zone + its own anchored SL +
         # its own obstruction-aware ladder). SL is never tightened here:
