@@ -371,10 +371,10 @@ def test_gold_brain_direction_alignment():
         "setup_confidence": {"score": 85, "label": "HIGH"}
     }
     
-    # Merge should enforce BUY/bullish direction on signal
+    # Merge should enforce BUY/buy direction on signal
     merged = merge_board(signal_long, board_long)
     assert merged["direction_state"] == "BUY"
-    assert merged["direction"] == "bullish"
+    assert merged["direction"] == "buy"
     assert merged["bias"] == "long"
 
     # 2. Test SHORT Brain bias vs BUY board
@@ -403,10 +403,10 @@ def test_gold_brain_direction_alignment():
         "setup_confidence": {"score": 85, "label": "HIGH"}
     }
 
-    # Merge should enforce SELL/bearish direction on signal
+    # Merge should enforce SELL/sell direction on signal
     merged_s = merge_board(signal_short, board_short)
     assert merged_s["direction_state"] == "SELL"
-    assert merged_s["direction"] == "bearish"
+    assert merged_s["direction"] == "sell"
     assert merged_s["bias"] == "short"
 
     # 3. Test mathematical LONG geometry constraints

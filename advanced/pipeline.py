@@ -1112,6 +1112,11 @@ def _stage_finalize(ctx):
         ctx["board"]["original_verdict"] = ctx["board"].get("verdict")
         ctx["board"]["verdict"] = signal["verdict"]
         ctx["board"]["status"] = signal.get("status", signal["verdict"])
+        if "direction_state" in signal:
+            ctx["board"]["direction_state"] = signal["direction_state"]
+        if "direction" in signal:
+            ctx["board"]["direction"] = signal["direction"]
+
 
     # Compile full signal trace dictionary
     trace = {

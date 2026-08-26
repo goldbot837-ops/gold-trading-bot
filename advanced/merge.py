@@ -58,10 +58,10 @@ def merge_board(signal, board):
     if brain_verdict == "TRADE" and brain_bias in ("long", "short"):
         if brain_bias == "long":
             signal["direction_state"] = "BUY"
-            signal["direction"] = "bullish"
+            signal["direction"] = "buy"
         else:
             signal["direction_state"] = "SELL"
-            signal["direction"] = "bearish"
+            signal["direction"] = "sell"
         trace["direction_aligned_to_bias"] = brain_bias
 
     # Propagate other missing or non-conflicting fields from board
