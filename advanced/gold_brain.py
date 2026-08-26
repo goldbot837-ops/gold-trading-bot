@@ -316,6 +316,9 @@ def run_gold_brain_analysis(*, user_note="", parent_signal_num=None):
         "reward_risk": sig.get("reward_risk")
     }
 
+    # 7. Merge Board and Signal (LLM output)
+    sig = merge_board(sig, board)
+
     # 7. Geometry Engine V2 validation & repair
     try:
         from .geometry_engine import build_geometry
