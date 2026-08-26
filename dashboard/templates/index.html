@@ -5808,9 +5808,20 @@ function goldBrainRenderBoard(board, signal, runInfo) {
   var ps = d.price_status || {};
   var liveCls = ps.ok ? "ok" : ((ps.label || "").toUpperCase() === "UNAVAILABLE" ? "no" : "bad");
   var priceFmt = function(p) { return p != null ? String(p) : "--"; };
+  var isWait = (d.verdict || "").toUpperCase() === "WAIT";
+  var valState = (d.validation_state || "VALID").toUpperCase();
   
   var html = "<div class='sboard' style='border-left:3px solid " + col.hex + "'>";
   
+  // Blinking warning banner based on validation_state metadata
+  if(valState === "WAIT"){
+    html += "<div class='sboard-banner wait-banner'><i class='ti ti-alert-triangle'></i> WAIT — Setup conditions are not fully confirmed</div>";
+  } else if(valState === "BLOCKED"){
+    html += "<div class='sboard-banner blocked-banner'><i class='ti ti-ban'></i> BLOCKED — Trade conditions failed the execution safety gate</div>";
+  } else if(valState === "VALID"){
+    html += "<div class='sboard-banner valid-banner'><i class='ti ti-circle-check'></i> VALIDATED SETUP</div>";
+  }
+
   // Header
   html += "<div class='sboard-top'>";
   html += "<div class='sboard-inst'>" + advEsc(d.instrument || "--") + " <span class='bdg bc' style='border-color:var(--gold);color:var(--gold);font-size:7px'>G-BRAIN</span></div>";
@@ -5827,7 +5838,7 @@ function goldBrainRenderBoard(board, signal, runInfo) {
   html += "</div></div>";
   
   // Hero
-  var dirConf = d.directional_confidence || "MODERATE";
+  var dirConf = d.directional_confidence || ((isWait || valState === "WAIT") ? "NONE" : "MODERATE");
   var dirConfCls = (dirConf === "HIGH" || dirConf === "VERY HIGH") ? "pos" : (dirConf === "NONE" || dirConf === "LOW") ? "neg" : "";
   html += "<div class='sboard-hero'>";
   html += "<div style='text-align:center;flex-shrink:0'>" +
@@ -5849,6 +5860,20 @@ function goldBrainRenderBoard(board, signal, runInfo) {
   
   // Market context
   html += advMarketContextLine(d);
+
+  // ── Validation Warning / Wait reason (WAIT/BLOCKED verdict) ───────────────────────────────
+  if(valState === "WAIT" || valState === "BLOCKED" || isWait){
+    var wChips=advWaitChips(d.wait_codes || d.execution_blockers);
+    var blockReason = d.blocked_reason || d.wait_reason || "";
+    if(!blockReason && d.execution_blockers && d.execution_blockers.length) {
+      blockReason = "Failed gates: " + d.execution_blockers.join(", ");
+    }
+    html+="<div class='sboard-block' style='background:var(--gdim)'>"+
+      "<div class='bl' style='color:var(--gold)'><i class='ti ti-hand-stop'></i> Validation Warning</div>"+
+      "<div class='sboard-risk'>"+advEsc(blockReason || "This setup does not currently satisfy all execution conditions.")+"</div>"+
+      (wChips?"<div style='margin-top:6px'>"+wChips+"</div>":"")+
+      "</div>";
+  }
   
   // Levels Grid
   var ez = d.entry_zone || {};
@@ -5868,13 +5893,18 @@ function goldBrainRenderBoard(board, signal, runInfo) {
   else { rrSub = (d.rr_value != null) ? "below 1:1.3 floor" : ""; rrCls = "neg"; }
   html += advLevelBox("R : R", d.reward_risk ? advEsc(d.reward_risk) : "--", rrSub, rrCls);
   html += "</div>";
+
+  // Disclaimer layer
+  html += "<div style='font-size:7.5px;color:var(--text3);margin-top:6px;padding:0 4px;font-style:italic'><i class='ti ti-info-circle'></i> Signal is displayed for market analysis only. Validation warning means the setup does not currently satisfy all execution conditions.</div>";
   
   // Signal-Only Warning Banner
   html += "<div class='sboard-block' style='border:1px solid var(--red);background:rgba(255,45,85,0.05);color:var(--red);margin-top:10px'>" +
     "<div class='bl' style='color:var(--red)'><i class='ti ti-lock'></i> SIGNAL-ONLY ENFORCEMENT</div>" +
     "<div class='sboard-risk'>Advanced Gold Brain runs strictly in signal-only mode. All automated and paper execution routes are blocked. Lot-sizing and risk management are disabled.</div>" +
     "</div>";
-    
+
+  
+
   // Strategy confluence
   var sup = (d.supporting_strategies || []);
   var con = (d.conflicting_strategies || []);
