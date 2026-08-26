@@ -51,17 +51,27 @@ def merge_board(signal, board):
         _log.warning("Brain-Board DISAGREE: Brain=%s %s, Board=%s %s",
                      brain_verdict, brain_bias, board_verdict, board_direction)
 
-    # ── Propagate board directional fields to signal ──
-    # The board computes directional_confidence, direction_state, and direction
-    # from evidence voting. The signal (from LLM) has bias but lacks these
-    # evidence-based fields. Copy them so the frontend and downstream consumers
-    # see the board's directional analysis alongside the Brain's bias.
+    # ── Align signal directional fields to Brain bias authority ──
+    # The board computes directional_confidence, direction_state, and direction from evidence voting.
+    # If the Brain verdict is TRADE, its directional bias (long/short) is authoritative.
+    # Ensure the signal's direction_state and direction reflect the Brain's bias.
+    if brain_verdict == "TRADE" and brain_bias in ("long", "short"):
+        if brain_bias == "long":
+            signal["direction_state"] = "BUY"
+            signal["direction"] = "bullish"
+        else:
+            signal["direction_state"] = "SELL"
+            signal["direction"] = "bearish"
+        trace["direction_aligned_to_bias"] = brain_bias
+
+    # Propagate other missing or non-conflicting fields from board
     for _field in ("directional_confidence", "direction_state", "direction"):
         if _field not in signal or signal.get(_field) is None:
             _val = board.get(_field)
             if _val is not None:
                 signal[_field] = _val
                 trace[f"board_{_field}"] = _val
+
 
     # ── Brain is TRADE → validate Brain's levels, use as primary ──
     if brain_verdict == "TRADE":

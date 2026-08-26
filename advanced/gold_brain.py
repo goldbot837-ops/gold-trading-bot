@@ -373,6 +373,10 @@ def run_gold_brain_analysis(*, user_note="", parent_signal_num=None):
         board["status"] = sig["status"]
         board["execution_eligible"] = False
         board["execution_blockers"] = sig["execution_blockers"]
+        if "direction_state" in sig:
+            board["direction_state"] = sig["direction_state"]
+        if "direction" in sig:
+            board["direction"] = sig["direction"]
         for field in ("entry_zone", "stop_loss", "invalidation", "target_1", "target_2", "target_3", "reward_risk", "rr_value", "rr_ok", "entry_kind", "entry_note"):
             board[field] = sig.get(field)
 

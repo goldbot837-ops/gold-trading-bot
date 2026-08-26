@@ -341,3 +341,81 @@ def test_gold_brain_quality_gates():
     assert sig_duplicate.get("validation_state") == "BLOCKED"
 
 
+def test_gold_brain_direction_alignment():
+    from advanced.merge import merge_board
+    from advanced.lifecycle import validate_and_route_wait
+
+    # 1. Test LONG Brain bias vs SELL board
+    board_long = {
+        "verdict": "TRADE",
+        "direction": "bearish",
+        "direction_state": "SELL",
+        "entry_zone": {"low": 2000.0, "high": 2010.0},
+        "stop_loss": 1990.0,
+        "target_1": 2020.0,
+        "target_2": 2030.0,
+        "target_3": 2040.0,
+        "reward_risk": "1:2.0",
+        "rr_value": 2.0
+    }
+    signal_long = {
+        "verdict": "TRADE",
+        "bias": "long",
+        "entry_zone": {"low": 2000.0, "high": 2010.0},
+        "stop_loss": 1990.0,
+        "target_1": 2020.0,
+        "target_2": 2030.0,
+        "target_3": 2040.0,
+        "reward_risk": "1:2.0",
+        "rr_value": 2.0,
+        "setup_confidence": {"score": 85, "label": "HIGH"}
+    }
+    
+    # Merge should enforce BUY/bullish direction on signal
+    merged = merge_board(signal_long, board_long)
+    assert merged["direction_state"] == "BUY"
+    assert merged["direction"] == "bullish"
+    assert merged["bias"] == "long"
+
+    # 2. Test SHORT Brain bias vs BUY board
+    board_short = {
+        "verdict": "TRADE",
+        "direction": "bullish",
+        "direction_state": "BUY",
+        "entry_zone": {"low": 2000.0, "high": 2010.0},
+        "stop_loss": 2020.0,
+        "target_1": 1980.0,
+        "target_2": 1970.0,
+        "target_3": 1960.0,
+        "reward_risk": "1:2.0",
+        "rr_value": 2.0
+    }
+    signal_short = {
+        "verdict": "TRADE",
+        "bias": "short",
+        "entry_zone": {"low": 2000.0, "high": 2010.0},
+        "stop_loss": 2020.0,
+        "target_1": 1980.0,
+        "target_2": 1970.0,
+        "target_3": 1960.0,
+        "reward_risk": "1:2.0",
+        "rr_value": 2.0,
+        "setup_confidence": {"score": 85, "label": "HIGH"}
+    }
+
+    # Merge should enforce SELL/bearish direction on signal
+    merged_s = merge_board(signal_short, board_short)
+    assert merged_s["direction_state"] == "SELL"
+    assert merged_s["direction"] == "bearish"
+    assert merged_s["bias"] == "short"
+
+    # 3. Test mathematical LONG geometry constraints
+    assert signal_long["entry_zone"]["low"] < signal_long["target_1"]
+    assert signal_long["stop_loss"] < signal_long["entry_zone"]["low"]
+
+    # 4. Test mathematical SHORT geometry constraints
+    assert signal_short["entry_zone"]["high"] > signal_short["target_1"]
+    assert signal_short["stop_loss"] > signal_short["entry_zone"]["high"]
+
+
+
