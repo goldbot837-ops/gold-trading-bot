@@ -29,7 +29,7 @@ from .board_levels import (
     _round_decimals,
     display_decimals,
 )
-from .config import INTRADAY_TARGET_ATR, MIN_RR
+from .config import INTRADAY_TARGET_ATR, MIN_RR, EXEC_MIN_RR
 
 log = logging.getLogger("advanced.geometry_engine")
 
@@ -652,7 +652,9 @@ def _compute_rr(entry_low, entry_high, sl, tp1, side):
     For BUY:  entry = entry_high, risk = entry_high - SL, reward = TP1 - entry_high
     For SELL: entry = entry_low,  risk = SL - entry_low,  reward = entry_low - TP1
 
-    Returns (rr_value, rr_str, rr_ok).
+    Returns (rr_value, rr_str, rr_ok, exec_rr_ok).
+      rr_ok      — geometry quality floor (MIN_RR 1.0): passes geometry repair gate.
+      exec_rr_ok — execution floor (EXEC_MIN_RR 1.3): used for UI "meets floor" display.
     """
     if side == "buy":
         entry = entry_high
@@ -660,17 +662,18 @@ def _compute_rr(entry_low, entry_high, sl, tp1, side):
         entry = entry_low
 
     if entry is None or sl is None or tp1 is None:
-        return None, None, False
+        return None, None, False, False
 
     risk = abs(entry - sl)
     reward = abs(tp1 - entry)
     if risk <= 0:
-        return None, None, False
+        return None, None, False, False
 
     rr_val = round(reward / risk, 2)
     rr_str = "1:%s" % rr_val
     rr_ok = rr_val >= MIN_RR
-    return rr_val, rr_str, rr_ok
+    exec_rr_ok = rr_val >= EXEC_MIN_RR
+    return rr_val, rr_str, rr_ok, exec_rr_ok
 
 
 def _reconstruct_geometry(geo, snapshot, side, atr, decimals):
@@ -750,7 +753,7 @@ def _reconstruct_geometry(geo, snapshot, side, atr, decimals):
         t1, t2, t3 = vals
 
     # Recalculate R:R
-    rr_val, rr_str, rr_ok = _compute_rr(entry_low, entry_high, sl, t1, side)
+    rr_val, rr_str, rr_ok, exec_rr_ok = _compute_rr(entry_low, entry_high, sl, t1, side)
 
     geo["entry_zone"] = {"low": entry_low, "high": entry_high}
     geo["stop_loss"] = sl
@@ -760,6 +763,7 @@ def _reconstruct_geometry(geo, snapshot, side, atr, decimals):
     geo["reward_risk"] = rr_str
     geo["rr_value"] = rr_val
     geo["rr_ok"] = rr_ok
+    geo["exec_rr_ok"] = exec_rr_ok
 
     return geo, issues
 

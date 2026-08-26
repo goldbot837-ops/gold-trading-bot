@@ -16,7 +16,7 @@ from .board_levels import (
     _round_decimals,
     display_decimals,
 )
-from .config import INTRADAY_TARGET_ATR, MIN_RR
+from .config import INTRADAY_TARGET_ATR, MIN_RR, EXEC_MIN_RR
 from .geometry_engine import (
     _SL_BUFFER,
     _SL_NOISE_FLOOR_ATR,
@@ -576,6 +576,7 @@ def _recalculate_rr(signal, side, entry_low, entry_high, atr, decimals):
         signal["reward_risk"] = None
         signal["rr_value"] = None
         signal["rr_ok"] = False
+        signal["exec_rr_ok"] = False
         return
 
     risk = abs(entry - sl)
@@ -584,12 +585,14 @@ def _recalculate_rr(signal, side, entry_low, entry_high, atr, decimals):
         signal["reward_risk"] = None
         signal["rr_value"] = None
         signal["rr_ok"] = False
+        signal["exec_rr_ok"] = False
         return
 
     rr_val = round(reward / risk, 2)
     signal["reward_risk"] = "1:%s" % rr_val
     signal["rr_value"] = rr_val
     signal["rr_ok"] = rr_val >= MIN_RR
+    signal["exec_rr_ok"] = rr_val >= EXEC_MIN_RR
 
 
 def ensure_complete_geometry(signal, snapshot, board, side, atr, decimals):
