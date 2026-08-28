@@ -2295,7 +2295,7 @@ def adv_analyze():
         if not isinstance(vision_chart_data, dict) or not vision_chart_data.get("usable"):
             vision_chart_data = None
         chart_timeframe = data.get("chart_timeframe") or (
-            (vision_chart_data.get("timeframe") or "").strip() or None)
+            ((vision_chart_data.get("timeframe") or "").strip() or None) if vision_chart_data else None)
         # Rapid duplicate clicks coalesce onto a single pipeline run via the
         # in-flight dedupe keyed on the exact analysis inputs.
         key = analysis_key(instrument, user_note, vision_summary,
