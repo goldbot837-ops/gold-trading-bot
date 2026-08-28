@@ -78,7 +78,7 @@ PROVIDER_CHAIN = [
         "endpoint": "https://integrate.api.nvidia.com/v1/chat/completions",
         "key_env": "NVIDIA_API_KEY",
         "model_env": "NVIDIA_MODEL",
-        "default_model": "meta/llama-3.1-8b-instruct",
+        "default_model": "openai/gpt-oss-120b",
     },
     {
         "name": "grok",
@@ -110,7 +110,7 @@ PROVIDER_CHAIN = [
 # 402 (insufficient credits) is treated as recoverable too: a drained credit
 # balance should fall through to the next provider, not hard-fail the pipeline
 # (the user can top up and the chain returns to primary automatically).
-_RECOVERABLE_CODES = frozenset({402, 408, 429, 500, 502, 503, 504})
+_RECOVERABLE_CODES = frozenset({402, 408, 413, 429, 500, 502, 503, 504})
 _RATE_LIMIT_WAIT_RE = re.compile(r"please try again in (\d+(?:\.\d+)?)s", re.I)
 
 # ── Reliability budget ────────────────────────────────────────────────────────

@@ -294,7 +294,10 @@ def validate_and_route_wait(signal, board, snap, gates=None):
     if gates_blocked or rr_too_low or has_duplicate_targets:
         val_state = "BLOCKED"
         if gates_blocked:
-            reasons.append("failed execution safety gates")
+            if isinstance(gates, dict) and gates.get("reasons"):
+                reasons.extend(gates["reasons"])
+            else:
+                reasons.append("failed execution safety gates")
         if rr_too_low:
             reasons.append("R:R below execution floor")
         if has_duplicate_targets:

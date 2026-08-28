@@ -157,3 +157,72 @@ def test_status_for_active_without_expiry_stays_active():
     """No expiry recorded → never blindly expire an old signal format."""
     signal = {"status": "ACTIVE"}
     assert status_for(signal, now_ist=_now()) == "ACTIVE"
+
+
+def test_news_blackout_preserves_analysis():
+    """Valid technical analysis + active News Blackout must preserve analysis fields while blocking execution."""
+    from advanced.lifecycle import validate_and_route_wait
+
+    signal = {
+        "verdict": "TRADE",
+        "bias": "short",
+        "entry_zone": {"low": 2500.0, "high": 2505.0},
+        "stop_loss": 2515.0,
+        "target_1": 2480.0,
+        "target_2": 2460.0,
+        "target_3": 2440.0,
+        "reward_risk": "1:2.5",
+        "rr_value": 2.5,
+        "rr_ok": True,
+        "exec_rr_ok": True,
+        "thesis": "Bearish order block tap.",
+        "setup_confidence": {"score": 75, "label": "High"},
+    }
+
+    board = {
+        "instrument": "XAU/USD",
+        "live_price": 2502.0,
+        "timeframe": "1h",
+        "direction": "sell",
+        "direction_state": "SHORT",
+        "directional_confidence": "HIGH",
+        "trade_quality": 75,
+        "quality_label": "High",
+        "entry_zone": {"low": 2500.0, "high": 2505.0},
+        "stop_loss": 2515.0,
+        "target_1": 2480.0,
+        "target_2": 2460.0,
+        "target_3": 2440.0,
+        "confluence": ["fvg_1h", "ob_1h"],
+    }
+
+    gates = {
+        "allowed": False,
+        "codes": ["news_blackout"],
+        "reasons": ["NEWS_BLACKOUT (High impact USD Core CPI at 13:00 UTC)"],
+    }
+
+    validate_and_route_wait(signal, board, snap={}, gates=gates)
+
+    # 1. Validation state should be BLOCKED
+    assert signal["validation_state"] == "BLOCKED"
+    assert board["validation_state"] == "BLOCKED"
+
+    # 2. Blocked reasons should contain the specific news blackout reason
+    assert "NEWS_BLACKOUT" in signal["blocked_reason"]
+    assert "NEWS_BLACKOUT" in board["blocked_reason"]
+
+    # 3. Technical analysis fields must remain fully intact
+    assert signal["bias"] == "short"
+    assert signal["entry_zone"] == {"low": 2500.0, "high": 2505.0}
+    assert signal["stop_loss"] == 2515.0
+    assert signal["target_1"] == 2480.0
+    assert signal["setup_confidence"]["score"] == 75
+
+    assert board["instrument"] == "XAU/USD"
+    assert board["timeframe"] == "1h"
+    assert board["direction"] == "sell"
+    assert board["directional_confidence"] == "HIGH"
+    assert board["trade_quality"] == 75
+    assert board["confluence"] == ["fvg_1h", "ob_1h"]
+

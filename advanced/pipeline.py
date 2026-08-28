@@ -493,11 +493,10 @@ def _stage_board(ctx):
     gates = ctx.get("gates") or {}
     if board is not None and not gates.get("allowed"):
         reason = "; ".join(gates.get("reasons") or []) or "Market is blocked."
-        ctx["board"] = _neutral_board(
-            reason, ctx["snap"], ctx["instrument_label"], ctx["quote"],
-            ctx["decimals"])
+        board["blocked"] = True
+        board["blocked_reason"] = reason
+        board["wait_reason"] = reason
         ctx["gates_forced"] = True
-        board = ctx["board"]
         ctx["partial"]["board"] = board
 
     # ── Fundamental confluence: event-risk adjustment to trade_quality ────────

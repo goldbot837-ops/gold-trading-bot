@@ -230,7 +230,9 @@ def run_gold_brain_analysis(*, user_note="", parent_signal_num=None):
     # Check gates allowed: if blocked, force neutral board
     if board and not gates.get("allowed"):
         reason = "; ".join(gates.get("reasons") or []) or "Market is blocked."
-        board = _neutral_board(reason, snap, inst["label"], quote, decimals)
+        board["blocked"] = True
+        board["blocked_reason"] = reason
+        board["wait_reason"] = reason
         
     # Fundamental confluence
     tf = snap.get("chart_timeframe")

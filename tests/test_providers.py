@@ -392,7 +392,7 @@ def test_8b_fallback_tool_name_preservation():
     }
     
     # nvidia is an 8B model because default is meta/llama-3.1-8b-instruct
-    env = _clean_env({"NVIDIA_API_KEY": "fake-nvidia-key"})
+    env = _clean_env({"NVIDIA_API_KEY": "fake-nvidia-key", "NVIDIA_MODEL": "meta/llama-3.1-8b-instruct"})
     
     tools = [{
         "type": "function",
