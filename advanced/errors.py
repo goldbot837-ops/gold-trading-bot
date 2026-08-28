@@ -161,7 +161,7 @@ def _classify_error(exc) -> tuple[str, str]:
             "Live market data temporarily unavailable: "
             "G-BRAIN is cooling down Twelve Data requests after a recent error to avoid rate limits. "
             "Please try again in a minute, or update the Twelve Data API key in Railway.",
-            "market_data_error"
+            "market_data_unavailable"
         )
 
     # C. Twelve Data Rate Limit or Quota
