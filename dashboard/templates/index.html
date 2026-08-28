@@ -4997,10 +4997,20 @@ function runAdvAnalysis(){
           return;
         }
                 if(d.ok===false){
-          advShowErrors(d.errors||[]);
+          var errList = d.errors||[];
+          if(d.cached && errList.length > 0) {
+            errList = errList.map(function(e) {
+              return {
+                code: e.code,
+                message: e.message + " (Cached failure. If you recently replaced API keys in Railway, please wait for the deployment to finish or append a space/letter to your analyst note to bypass cache.)",
+                details: e.details
+              };
+            });
+          }
+          advShowErrors(errList);
           try {
             renderPartial((d.partial&&d.partial.board)||null,(d.partial&&d.partial.signal)||null,
-              "Analysis errored — no board available. "+((d.errors&&d.errors[0]&&d.errors[0].message)||""));
+              "Analysis errored — no board available. "+((errList[0]&&errList[0].message)||""));
           } catch(e) {
             console.error("renderPartial crashed after LLM error:", e);
           }
