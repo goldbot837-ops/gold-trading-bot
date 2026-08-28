@@ -310,6 +310,7 @@ def _post(provider, body):
             f"{provider['label']} rate limit hit — try again in a minute. "
             f"({resp.text[:160]})", provider=provider["name"])
     if resp.status_code == 400:
+        log.error("Provider HTTP 400 Raw Response: %s", resp.text)
         try:
             err_json = resp.json()
             err_msg = err_json.get("error", {}).get("message", "")
