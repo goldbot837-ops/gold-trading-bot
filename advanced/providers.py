@@ -328,6 +328,18 @@ def _post(provider, body):
             f"{provider['label']} rate limit hit — try again in a minute. "
             f"({resp.text[:160]})", provider=provider["name"])
     if resp.status_code == 400:
+        try:
+            err_json = resp.json()
+            err_msg = err_json.get("error", {}).get("message", "")
+            err_code = err_json.get("error", {}).get("code", "")
+            if err_code == "tool_use_failed" or "tool" in err_msg.lower():
+                raise ProviderError(
+                    f"{provider['label']} tool call failed: {err_msg}",
+                    provider=provider["name"], recoverable=True, code="tool_use_failed")
+        except ProviderError:
+            raise
+        except Exception:
+            pass
         raise ProviderError(
             f"{provider['label']} rejected the payload (HTTP 400: Bad Request). "
             f"The input might exceed context limits or violate content policies. "
