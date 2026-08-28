@@ -1907,7 +1907,7 @@ function loadReflection() {
   fetch("/reflection-status").then(function(r){return r.json()}).then(function(d){
     var el=document.getElementById("reflection-list"); if(!el) return;
     var reports=d.reports||[];
-    if(!reports.length){ el.innerHTML="<div style='font-size:9px;color:var(--text3)'>No daily reflection reports yet — generated automatically after 22:00 UTC each day</div>"; return; }
+    if(!reports.length){ el.innerHTML="<div style='font-size:9px;color:var(--text3)'>No daily reflection reports yet — generated automatically after 03:30 IST each day</div>"; return; }
     el.innerHTML=reports.map(function(r){
       var pnlCls=r.total_pnl>=0?"pos":"neg";
       var html="<div class='card' style='margin-bottom:8px'>";
@@ -3514,7 +3514,7 @@ function loadTradeSignal() {
       return;
     }
     el.innerHTML=alerts.map(function(a){
-      var t=new Date(a.time).toLocaleString();
+      var t=toIST(a.time);
       return "<div style='padding:4px 0;border-bottom:1px solid var(--border)'>"+
         "<div style='color:var(--text2)'>"+t+"</div>"+
         "<div style='color:var(--text3)'>"+JSON.stringify(a.payload)+"</div></div>";
