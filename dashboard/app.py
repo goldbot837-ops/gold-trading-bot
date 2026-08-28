@@ -2292,8 +2292,16 @@ def adv_analyze():
                 vision_chart_data=vision_chart_data,
                 user_note=user_note,
             ))
-        if isinstance(result, dict):
-            result["cached"] = _reused
+        if not isinstance(result, dict):
+            result = {
+                "ok": False,
+                "errors": [{
+                    "code": "pipeline_no_result",
+                    "message": "G-BRAIN analysis did not return a result. The pipeline may be starting up or restarting. Please try again in a moment.",
+                    "details": {}
+                }]
+            }
+        result["cached"] = _reused
         return jsonify(result)
     except Exception as e:
         return jsonify({"ok": False, "errors": [{"code":"unknown_error","message":str(e),"details":{}}]}), 500
