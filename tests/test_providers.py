@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 def _clean_env(extra):
-    base = {k: "" for k in ["XAI_API_KEY", "OPENROUTER_API_KEY"]}
+    base = {k: "" for k in ["GROQ_API_KEY", "XAI_API_KEY", "OPENROUTER_API_KEY"]}
     base.update(extra)
     return base
 
@@ -69,13 +69,13 @@ def test_success_returns_data_and_updates_health():
         "usage": {"prompt_tokens": 100, "completion_tokens": 50, "total_tokens": 150},
     }
     _PROVIDER_HEALTH.clear()
-    env = _clean_env({"XAI_API_KEY": "test-key-grok"})
+    env = _clean_env({"GROQ_API_KEY": "test-key-groq"})
     with patch.dict(os.environ, env, clear=False):
         with patch("advanced.providers.requests.post", return_value=fake_response) as mock_post:
             data, provider, model = chat_completion("sys", "usr")
     assert data["choices"][0]["message"]["content"] == "test"
-    assert provider == "grok"
-    assert "grok" in model.lower()  # grok model
+    assert provider == "groq"
+    assert "gpt-oss" in model.lower() or "openai" in model.lower()
     mock_post.assert_called_once()
     # Check timeout passed to requests
     call_kwargs = mock_post.call_args
@@ -83,7 +83,7 @@ def test_success_returns_data_and_updates_health():
     timeout_val = call_kwargs.kwargs.get("timeout") or (call_kwargs[1].get("timeout") if len(call_kwargs) > 1 else None) or (call_kwargs.args[2] if len(call_kwargs.args) > 2 else None)
     assert timeout_val == PER_PROVIDER_TIMEOUT_SECONDS, f"timeout should be {PER_PROVIDER_TIMEOUT_SECONDS}, got {timeout_val}"
     # Health state updated
-    h = provider_health()["grok"]
+    h = provider_health()["groq"]
     assert h["total_calls"] == 1
     assert h["errors"] == 0
     assert h["consecutive_failures"] == 0
@@ -105,7 +105,7 @@ def test_permanent_failure_raises_immediately():
     fake_response.status_code = 401
     fake_response.ok = False
     fake_response.text = "unauthorized"
-    env = _clean_env({"XAI_API_KEY": "bad-key", "OPENROUTER_API_KEY": "test-key"})
+    env = _clean_env({"GROQ_API_KEY": "bad-key", "XAI_API_KEY": "test-key"})
     with patch.dict(os.environ, env, clear=False):
         with patch("advanced.providers.requests.post", return_value=fake_response):
             try:
@@ -115,7 +115,7 @@ def test_permanent_failure_raises_immediately():
                 assert e.recoverable is False
                 assert e.code == "provider_error"
                 # Health shows the failure
-                h = provider_health()["grok"]
+                h = provider_health()["groq"]
                 assert h["errors"] == 1
                 assert h["consecutive_failures"] == 1
                 assert h["last_status"] == "error"
@@ -125,7 +125,7 @@ def test_permanent_failure_raises_immediately():
 # ── Transient failure → rotation ─────────────────────────────────────────────
 
 def test_transient_failure_rotates_to_next_provider():
-    """HTTP 429 on grok rotates to openrouter; health tracks both."""
+    """HTTP 429 on groq rotates to grok; health tracks both."""
     from advanced.providers import chat_completion, provider_health, _PROVIDER_HEALTH
     _PROVIDER_HEALTH.clear()
     call_count = 0
@@ -134,36 +134,36 @@ def test_transient_failure_rotates_to_next_provider():
         call_count += 1
         r = MagicMock()
         if call_count == 1:
-            # First call (grok, attempt 1): rate-limited
+            # First call (groq, attempt 1): rate-limited
             r.status_code = 429
             r.ok = False
             r.text = "please try again in 5s"
             return r
         if call_count == 2:
-            # First call (grok, attempt 2 after retry): still rate-limited
+            # First call (groq, attempt 2 after retry): still rate-limited
             r.status_code = 429
             r.ok = False
             r.text = "still rate limited"
             return r
-        # Third call (openrouter attempt 1): success
+        # Third call (grok attempt 1): success
         r.status_code = 200
         r.ok = True
         r.json.return_value = {"choices": [], "usage": {}}
         return r
 
-    env = _clean_env({"XAI_API_KEY": "test-key", "OPENROUTER_API_KEY": "test-key"})
+    env = _clean_env({"GROQ_API_KEY": "test-key", "XAI_API_KEY": "test-key"})
     with patch.dict(os.environ, env, clear=False):
         with patch("advanced.providers.time.sleep"):
             with patch("advanced.providers.requests.post", side_effect=side_effect):
                 data, provider, model = chat_completion("sys", "usr")
-    assert provider == "openrouter"
-    assert call_count == 3  # 2 grok attempts + 1 openrouter
+    assert provider == "grok"
+    assert call_count == 3  # 2 groq attempts + 1 grok
     # Both providers health updated
+    h_groq = provider_health()["groq"]
+    assert h_groq["errors"] >= 1
     h_grok = provider_health()["grok"]
-    assert h_grok["errors"] >= 1
-    h_openrouter = provider_health()["openrouter"]
-    assert h_openrouter["total_calls"] == 1
-    assert h_openrouter["last_status"] == "ok"
+    assert h_grok["total_calls"] == 1
+    assert h_grok["last_status"] == "ok"
 
 
 # ── All providers transient → aggregate error ────────────────────────────────
@@ -180,7 +180,7 @@ def test_all_transient_raises_aggregate_error():
         r.text = "server error"
         return r
 
-    env = _clean_env({"XAI_API_KEY": "test-key"})
+    env = _clean_env({"GROQ_API_KEY": "test-key"})
     with patch.dict(os.environ, env, clear=False):
         with patch("advanced.providers.requests.post", side_effect=always_500):
             try:
@@ -211,7 +211,7 @@ def test_total_timeout_breaks_chain():
         r.json.return_value = {"choices": [], "usage": {}}
         return r
 
-    env = _clean_env({"XAI_API_KEY": "test-key", "OPENROUTER_API_KEY": "test-key"})
+    env = _clean_env({"GROQ_API_KEY": "test-key", "XAI_API_KEY": "test-key"})
     # Simulate time passing by patching monotonic
     times = iter([0, 100])  # starts at 0, next check finds budget exceeded
     with patch.dict(os.environ, env, clear=False):
@@ -222,7 +222,7 @@ def test_total_timeout_breaks_chain():
                 except ProviderError as e:
                     # Should timeout before trying any providers
                     assert "LLM timeout" in str(e) or "exceeded" in str(e)
-    # Only grok was attempted (before timeout triggered)
+    # Only groq was attempted (before timeout triggered)
     assert call_count <= 2
 
 
@@ -252,7 +252,7 @@ def test_rate_limit_wait_is_capped():
         r.json.return_value = {"choices": [], "usage": {}}
         return r
 
-    env = {"XAI_API_KEY": "test-key"}
+    env = {"GROQ_API_KEY": "test-key"}
     with _patch.dict(os.environ, env, clear=False):
         with _patch("advanced.providers.time.sleep", side_effect=capture_sleep):
             with _patch("advanced.providers.requests.post", side_effect=rate_limited_then_ok):
@@ -278,12 +278,12 @@ def test_health_accumulates_tokens_across_calls():
         "choices": [],
         "usage": {"prompt_tokens": 100, "completion_tokens": 50, "total_tokens": 150},
     }
-    env = _clean_env({"XAI_API_KEY": "test-key"})
+    env = _clean_env({"GROQ_API_KEY": "test-key"})
     with patch.dict(os.environ, env, clear=False):
         with patch("advanced.providers.requests.post", return_value=r):
             chat_completion("sys", "u1")
             chat_completion("sys", "u2")
-    h = provider_health()["grok"]
+    h = provider_health()["groq"]
     assert h["total_calls"] == 2
     assert h["prompt_tokens"] == 200
     assert h["completion_tokens"] == 100
@@ -341,12 +341,12 @@ def test_circuit_half_open_after_cooldown():
     )
     _reset_health()
     for _ in range(3):
-        _note_failure("openrouter", 503, "down", 100, recoverable=True)
-    _PROVIDER_HEALTH["openrouter"]["circuit_opened_at"] = (
+        _note_failure("grok", 503, "down", 100, recoverable=True)
+    _PROVIDER_HEALTH["grok"]["circuit_opened_at"] = (
         datetime.now(timezone.utc) - timedelta(seconds=_CIRCUIT_COOLDOWN + 1)
     ).isoformat()
-    assert _circuit_open("openrouter") is False  # cooldown elapsed → half-open
-    h = _PROVIDER_HEALTH["openrouter"]
+    assert _circuit_open("grok") is False  # cooldown elapsed → half-open
+    h = _PROVIDER_HEALTH["grok"]
     assert h["circuit_state"] == "half-open"
 
 
@@ -357,24 +357,25 @@ def test_circuit_open_provider_skipped_in_chain():
         chat_completion, provider_health, _PROVIDER_HEALTH,
         _note_failure, _ensure_health,
     )
-    # Trip Grok's circuit
+    # Trip Groq's circuit
     for _ in range(3):
-        _note_failure("grok", 503, "down", 100, recoverable=True)
+        _note_failure("groq", 503, "down", 100, recoverable=True)
     r = MagicMock()
     r.status_code = 200
     r.ok = True
     r.json.return_value = {"choices": [], "usage": {}}
-    env = _clean_env({"XAI_API_KEY": "fake", "OPENROUTER_API_KEY": "fake"})
+    env = _clean_env({"GROQ_API_KEY": "fake", "XAI_API_KEY": "fake"})
     with patch.dict(os.environ, env):
         with patch("advanced.providers.requests.post", return_value=r):
             data, provider, model = chat_completion("sys", "usr")
-    assert provider == "openrouter"
-    h_grok = provider_health()["grok"]
-    assert h_grok["circuit_skipped"] >= 1
+    assert provider == "grok"
+    h_groq = provider_health()["groq"]
+    assert h_groq["circuit_skipped"] >= 1
 
 
 def test_8b_fallback_tool_name_preservation():
     """Verify that when calling an 8b model, the synthesized tool call dynamically matches the requested tool name."""
+    _reset_health()
     from advanced.providers import chat_completion
     r = MagicMock()
     r.status_code = 200
@@ -384,8 +385,8 @@ def test_8b_fallback_tool_name_preservation():
         "usage": {}
     }
     
-    # openrouter is mocked as an 8B model
-    env = _clean_env({"OPENROUTER_API_KEY": "fake-openrouter-key", "OPENROUTER_MODEL": "meta/llama-3.1-8b-instruct"})
+    # groq is mocked as an 8B model by setting its model to meta/llama-3.1-8b-instruct
+    env = _clean_env({"GROQ_API_KEY": "fake-groq-key", "GROQ_MODEL": "meta/llama-3.1-8b-instruct"})
     
     tools = [{
         "type": "function",
@@ -403,7 +404,7 @@ def test_8b_fallback_tool_name_preservation():
                 tool_choice={"type": "function", "function": {"name": "produce_gold_brain_signal"}}
             )
             
-    assert provider == "openrouter"
+    assert provider == "groq"
     tool_calls = data["choices"][0]["message"]["tool_calls"]
     assert len(tool_calls) == 1
     assert tool_calls[0]["function"]["name"] == "produce_gold_brain_signal"

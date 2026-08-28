@@ -63,6 +63,14 @@ log = logging.getLogger("advanced.providers")
 #   default_model
 PROVIDER_CHAIN = [
     {
+        "name": "groq",
+        "label": "Groq",
+        "endpoint": "https://api.groq.com/openai/v1/chat/completions",
+        "key_env": "GROQ_API_KEY",
+        "model_env": "GROQ_MODEL",
+        "default_model": "openai/gpt-oss-120b",
+    },
+    {
         "name": "grok",
         "label": "Grok/xAI",
         "endpoint": "https://api.x.ai/v1/chat/completions",
@@ -357,8 +365,9 @@ def chat_completion(system, user, *, tools=None, tool_choice=None,
     providers = list(configured_providers())
     if not providers:
         raise ConfigError(
-            "No LLM provider configured. Set XAI_API_KEY (primary, Grok/xAI) "
-            "or OPENROUTER_API_KEY (fallback, Grok/xAI) in Railway, then redeploy.")
+            "No LLM provider configured. Set XAI_API_KEY (primary, Grok/xAI), "
+            "GROQ_API_KEY (Groq), or OPENROUTER_API_KEY (fallback, Grok/xAI) "
+            "in Railway, then redeploy.")
 
     body = {
         "model": None,  # filled per provider
@@ -495,7 +504,7 @@ def chat_completion(system, user, *, tools=None, tool_choice=None,
 
     # Every provider failed with a recoverable error.
     raise ProviderError(
-        "All LLM providers are currently unavailable — Grok/xAI and "
+        "All LLM providers are currently unavailable — Grok/xAI, Groq and "
         "OpenRouter failed transiently. The most recent attempt "
         "is reported below; the underlying failures are in details.",
         provider="all", recoverable=True,
