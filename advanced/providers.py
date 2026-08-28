@@ -357,9 +357,8 @@ def chat_completion(system, user, *, tools=None, tool_choice=None,
     providers = list(configured_providers())
     if not providers:
         raise ConfigError(
-            "No LLM provider configured. Set XAI_API_KEY (primary, Grok/xAI), "
-            "GEMINI_API_KEY (Gemini), or OPENROUTER_API_KEY / GROQ_API_KEY "
-            "in Railway, then redeploy.")
+            "No LLM provider configured. Set XAI_API_KEY (primary, Grok/xAI) "
+            "or OPENROUTER_API_KEY (fallback, Grok/xAI) in Railway, then redeploy.")
 
     body = {
         "model": None,  # filled per provider
@@ -496,8 +495,8 @@ def chat_completion(system, user, *, tools=None, tool_choice=None,
 
     # Every provider failed with a recoverable error.
     raise ProviderError(
-        "All LLM providers are currently unavailable — Grok/xAI, Gemini, "
-        "OpenRouter and Groq all failed transiently. The most recent attempt "
+        "All LLM providers are currently unavailable — Grok/xAI and "
+        "OpenRouter failed transiently. The most recent attempt "
         "is reported below; the underlying failures are in details.",
         provider="all", recoverable=True,
         details={"attempts": attempts})
