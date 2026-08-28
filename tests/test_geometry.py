@@ -201,9 +201,11 @@ class TestMapTargets:
             price=2350.0, atr=15.0,
             key_levels=[{"price": 2360.0}, {"price": 2375.0},
                         {"price": 2390.0}, {"price": 2400.0}])
-        t1, t2, t3, issues = _map_targets(snap, "buy", 2340.0, 2345.0, 15.0, 2)
+        t1, t2, t3, issues, tsrc = _map_targets(snap, "buy", 2340.0, 2345.0, 15.0, 2)
         assert t1 is not None and t2 is not None and t3 is not None
         assert t1 < t2 < t3  # ascending for buy
+        # Structural key levels carry provenance, never passed as atr_fallback
+        assert tsrc.get("target_1") == "key_level"
 
     def test_marks_blocked_tps_in_issues(self):
         from advanced.geometry_engine import _map_targets
@@ -212,7 +214,7 @@ class TestMapTargets:
             key_levels=[{"price": 2360.0}, {"price": 2380.0}, {"price": 2400.0}],
             ob_1h={"bullish": [],
                    "bearish": [{"bottom": 2365.0, "top": 2375.0}]})
-        t1, t2, t3, issues = _map_targets(snap, "buy", 2340.0, 2345.0, 15.0, 2)
+        t1, t2, t3, issues, tsrc = _map_targets(snap, "buy", 2340.0, 2345.0, 15.0, 2)
         # At least one TP was blocked
         assert any("blocked" in i for i in issues)
 
@@ -222,7 +224,7 @@ class TestMapTargets:
             price=2350.0, atr=15.0,
             key_levels=[{"price": 2340.0}, {"price": 2325.0},
                         {"price": 2310.0}, {"price": 2290.0}])
-        t1, t2, t3, issues = _map_targets(snap, "sell", 2348.0, 2352.0, 15.0, 2)
+        t1, t2, t3, issues, tsrc = _map_targets(snap, "sell", 2348.0, 2352.0, 15.0, 2)
         assert t1 > t2 > t3  # descending for sell
 
     def test_intraday_cap_applied(self):
@@ -231,7 +233,7 @@ class TestMapTargets:
             price=2350.0, atr=15.0,
             key_levels=[{"price": 2400.0}, {"price": 2420.0},
                         {"price": 2450.0}, {"price": 2500.0}])
-        t1, t2, t3, issues = _map_targets(snap, "buy", 2340.0, 2345.0, 15.0, 2,
+        t1, t2, t3, issues, tsrc = _map_targets(snap, "buy", 2340.0, 2345.0, 15.0, 2,
                                            intraday=True)
         # All TPs should be within 2.5×ATR = 37.5 of entry_high
         assert t1 - 2345.0 <= 37.5 + 0.1
@@ -241,10 +243,12 @@ class TestMapTargets:
     def test_fills_missing_tps_with_atr(self):
         from advanced.geometry_engine import _map_targets
         snap = _make_snapshot(price=2350.0, atr=15.0)
-        t1, t2, t3, issues = _map_targets(snap, "buy", 2340.0, 2345.0, 15.0, 2)
+        t1, t2, t3, issues, tsrc = _map_targets(snap, "buy", 2340.0, 2345.0, 15.0, 2)
         assert t1 is not None
         assert t2 is not None
         assert t3 is not None
+        # No structural data → every TP is an explicit atr_fallback
+        assert tsrc.get("target_1") == "atr_fallback"
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -687,12 +691,14 @@ class TestWholeGeometry:
                         {"price": 4640.0, "type": "resistance"}],
             fvg_1h=[{"bottom": 4555.28, "top": 4558.72, "side": "bullish"}])
 
-    def test_repair_rr_extends_tp1_via_atr_to_min_rr(self):
-        """Audited case: TP1 extension must consider ATR projections.
+    def test_repair_rr_keeps_honest_subfloor_geometry(self):
+        """Audited case: sub-floor R:R (0.61) is left honest — geometry is
+        NEVER mutated to reach MIN_RR.
 
-        Before the fix, _repair_rr only considered key_prices + liquidity;
-        with no structural level between TP1 and MIN_RR reach, the gap stayed
-        open and R:R 0.61 shipped.  Now entry_high + 1.0×ATR closes it.
+        The R:R-manufacture directive forbids tightening SL, extending TP1
+        along an ATR ladder, or moving any level purely to hit the floor.
+        validate_and_repair now reports the honest sub-floor R:R, keeps SL
+        and TP1 exactly where the engine placed them, and marks rr_ok False.
         """
         from advanced.geometry_intelligence import validate_and_repair
         snap = self._audited_buy_snapshot()
@@ -702,15 +708,21 @@ class TestWholeGeometry:
             sl=4525.89, t1=4578.89, t2=4600.0, t3=4640.0)
         out, issues, repaired = validate_and_repair(
             sig, snap, _make_board(atr=33.62))
-        # risk = 4558.72 − 4525.89 = 32.83; original reward = 20.17 → 0.61
-        assert out["rr_value"] >= 1.0, (
-            "audited R:R 0.61 must be repaired to ≥ MIN_RR, got %s"
-            % out["rr_value"])
+        # risk = 4558.72 − 4525.89 = 32.83; reward = 4578.89 − 4558.72 = 20.17
+        assert out["rr_value"] == 0.61, (
+            "R:R must stay honest at 0.61, got %s — geometry was mutated to "
+            "manufacture the ratio" % out["rr_value"])
+        assert out["rr_ok"] is False  # sub-floor flagged, not fabricated
         # SL must NOT have been tightened to manufacture the improvement
-        assert out["stop_loss"] <= 4525.89 + 0.01, (
-            "SL tightened from %s — R:R must never come from stop shrinkage"
+        assert abs(out["stop_loss"] - 4525.89) < 0.01, (
+            "SL moved from %s — R:R must never come from stop shrinkage"
             % out["stop_loss"])
-        assert any("T1 extended" in i for i in issues)
+        # TP1 must NOT have been extended along an ATR ladder to hit MIN_RR
+        assert abs(out["target_1"] - 4578.89) < 0.01, (
+            "TP1 moved from %s — R:R must never come from target inflation"
+            % out["target_1"])
+        assert any("below" in i and "honest" in i for i in issues), \
+            "expected an honest sub-floor R:R report in issues: %s" % issues
 
     def test_whole_geometry_primary_ok_no_downgrade(self):
         """When primary geometry already clears MIN_RR, no re-anchor/downgrade."""
@@ -781,8 +793,8 @@ class TestWholeGeometry:
             assert geo["stop_loss"] < geo["entry_zone"]["low"]
 
     def test_sell_mirror_sl_never_tightened_for_rr(self):
-        """SHORT mirror of the audited pattern: sub-floor R:R repaired via
-        TP1 extension downward, SL untouched."""
+        """SHORT mirror of the audited pattern: sub-floor R:R (0.61) left
+        honest — SL and TP1 untouched, rr_ok False."""
         from advanced.geometry_intelligence import validate_and_repair
         snap = _make_snapshot(
             price=4550.0, atr=33.62,
@@ -797,12 +809,16 @@ class TestWholeGeometry:
         out, issues, repaired = validate_and_repair(
             sig, snap, _make_board(atr=33.62))
         # risk = 4574.11 − 4541.28 = 32.83; reward = 4541.28 − 4521.11 = 20.17
-        assert out["rr_value"] >= 1.0, (
-            "mirrored R:R 0.61 must be repaired to ≥ MIN_RR, got %s"
+        assert out["rr_value"] == 0.61, (
+            "mirrored R:R must stay honest at 0.61, got %s — geometry mutated"
             % out["rr_value"])
-        assert out["stop_loss"] >= 4574.11 - 0.01, (
-            "SL tightened from %s on SHORT — forbidden" % out["stop_loss"])
-        assert any("T1 extended" in i for i in issues)
+        assert out["rr_ok"] is False
+        assert abs(out["stop_loss"] - 4574.11) < 0.01, (
+            "SL moved from %s on SHORT — forbidden" % out["stop_loss"])
+        assert abs(out["target_1"] - 4521.11) < 0.01, (
+            "TP1 moved from %s on SHORT — forbidden" % out["target_1"])
+        assert any("below" in i and "honest" in i for i in issues), \
+            "expected an honest sub-floor R:R report: %s" % issues
 
     def test_trace_records_joint_rr(self):
         """whole_geometry trace carries joint_rr for observability."""

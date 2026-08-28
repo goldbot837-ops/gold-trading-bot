@@ -42,7 +42,7 @@ def get_agent_consensus(symbol: str = "XAU/USD") -> Dict[str, Any]:
             except Exception:
                 risk = {}
             res = {
-                "decision": "WAIT",
+                "decision": "HOLD_OFF",
                 "consensus_bias": mkt.get("bias", "NEUTRAL"),
                 "confidence": mkt.get("confidence", 50.0),
                 "agent_votes": {
@@ -74,7 +74,7 @@ def get_agent_consensus(symbol: str = "XAU/USD") -> Dict[str, Any]:
             "bearish_votes": bears,
             "total_agents_polled": total,
             "agent_votes": votes,
-            "decision": res.get("decision", "WAIT"),
+            "decision": res.get("decision", "HOLD_OFF"),
             "summary": f"Agent consensus: {consensus_bias.upper()} ({consensus_pct}% agreement across {total} agents)"
         }
     except Exception as e:
@@ -88,6 +88,6 @@ def get_agent_consensus(symbol: str = "XAU/USD") -> Dict[str, Any]:
             "bearish_votes": 0,
             "total_agents_polled": 0,
             "agent_votes": {},
-            "decision": "WAIT",
+            "decision": "HOLD_OFF",
             "summary": "Agent consensus: NEUTRAL (fallback — offline)"
         }

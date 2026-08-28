@@ -422,7 +422,11 @@ def _map_targets(snapshot, side, entry_low, entry_high, atr, decimals,
     the next unblocked structural level or ATR extension.  Guarantees a full
     3-target ladder with proper ordering.
 
-    Returns (tp1, tp2, tp3, tp_issues).
+    Returns (tp1, tp2, tp3, tp_issues, target_sources).
+    target_sources : dict {"target_1": src, ...} — market-provenance tag for
+    each TP: "key_level", "liquidity", the FVG/OB kind, or "atr_fallback"
+    when the price is a fixed ATR extension (explicitly labeled so the
+    frontend never presents an ATR-projected target as a structural one).
     """
     issues = []
     zones = _collect_zones(snapshot)
@@ -432,9 +436,15 @@ def _map_targets(snapshot, side, entry_low, entry_high, atr, decimals,
     candidates = _build_target_candidates(
         side, entry_low, entry_high, key_prices, zones,
         snapshot, atr, decimals, intraday)
+    # Map the final price → its provenance source, in candidate order, so a
+    # price filled from structure keeps its (price, source) provenance.
+    _src_by_price = {}
+    for _p, _src in candidates:
+        _src_by_price.setdefault(_round(_p, decimals), _src)
 
     entry_ref = entry_high if side == "buy" else entry_low
     tps = []
+    tp_sources = {}
     blocked_count = 0
 
     for price, source in candidates:
@@ -451,37 +461,45 @@ def _map_targets(snapshot, side, entry_low, entry_high, atr, decimals,
             continue
         tps.append(price)
 
-    # Fill missing TPs with ATR extensions
+    # Fill missing TPs with ATR extensions — explicitly ATR-projected
+    # (target_source="atr_fallback"), never presented as structural levels.
+    _SLOT_KEYS = ("target_1", "target_2", "target_3")
+    def _fill_slot(idx, val, src="atr_fallback"):
+        while len(tps) <= idx:
+            tps.append(None)
+        tps[idx] = _round(val, decimals)
+        tp_sources.setdefault(_SLOT_KEYS[idx], src)
+
     if side == "buy":
         if len(tps) == 0:
-            tps = [_round(entry_high + 1.2 * atr, decimals),
-                   _round(entry_high + 2.0 * atr, decimals),
-                   _round(entry_high + 2.5 * atr, decimals)]
+            _fill_slot(0, entry_high + 1.2 * atr)
+            _fill_slot(1, entry_high + 2.0 * atr)
+            _fill_slot(2, entry_high + 2.5 * atr)
         elif len(tps) == 1:
-            tps.append(_round(tps[0] + atr, decimals))
-            tps.append(_round(tps[0] + 1.8 * atr, decimals))
+            _fill_slot(1, tps[0] + atr)
+            _fill_slot(2, tps[0] + 1.8 * atr)
         elif len(tps) == 2:
-            tps.append(_round(tps[1] + atr, decimals))
+            _fill_slot(2, tps[1] + atr)
         # Enforce ordering
         if tps[1] <= tps[0]:
-            tps[1] = _round(tps[0] + atr, decimals)
+            _fill_slot(1, tps[0] + atr)
         if tps[2] <= tps[1]:
-            tps[2] = _round(tps[1] + atr, decimals)
+            _fill_slot(2, tps[1] + atr)
     else:
         if len(tps) == 0:
-            tps = [_round(entry_low - 1.2 * atr, decimals),
-                   _round(entry_low - 2.0 * atr, decimals),
-                   _round(entry_low - 2.5 * atr, decimals)]
+            _fill_slot(0, entry_low - 1.2 * atr)
+            _fill_slot(1, entry_low - 2.0 * atr)
+            _fill_slot(2, entry_low - 2.5 * atr)
         elif len(tps) == 1:
-            tps.append(_round(tps[0] - atr, decimals))
-            tps.append(_round(tps[0] - 1.8 * atr, decimals))
+            _fill_slot(1, tps[0] - atr)
+            _fill_slot(2, tps[0] - 1.8 * atr)
         elif len(tps) == 2:
-            tps.append(_round(tps[1] - atr, decimals))
+            _fill_slot(2, tps[1] - atr)
         # Enforce ordering
         if tps[1] >= tps[0]:
-            tps[1] = _round(tps[0] - atr, decimals)
+            _fill_slot(1, tps[0] - atr)
         if tps[2] >= tps[1]:
-            tps[2] = _round(tps[1] - atr, decimals)
+            _fill_slot(2, tps[1] - atr)
 
     # Apply intraday cap
     if intraday:
@@ -501,7 +519,16 @@ def _map_targets(snapshot, side, entry_low, entry_high, atr, decimals,
     if blocked_count:
         issues.append("%d target(s) blocked by opposing HTF structure" % blocked_count)
 
-    return tps[0], tps[1], tps[2], issues
+    # Record provenance for every real candidate that was accepted.  Prices
+    # filled by the ATR fallback / ordering fixes keep "atr_fallback".
+    for _i, _k in enumerate(_SLOT_KEYS):
+        if _k not in tp_sources:
+            _p = tps[_i]
+            if _p is not None:
+                tp_sources[_k] = _src_by_price.get(_round(_p, decimals),
+                                                   "atr_fallback")
+
+    return tps[0], tps[1], tps[2], issues, tp_sources
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -571,10 +598,10 @@ def _evaluate_whole_geometry(signal, snapshot, side, atr, round_dec,
                                if isinstance(lv.get("price"), (int, float))),
                         zones, atr)
                     sub_sl = _round(sub_sl, round_dec)
-                    sub_tps = _map_targets(
+                    sub_t1, sub_t2, sub_t3, _sub_issues, _sub_srcs = _map_targets(
                         snapshot, side, lo, hi, atr, round_dec, intraday)
                     cand_lo.append((lo, hi, kind, sub_sl,
-                                    (sub_tps[0], sub_tps[1], sub_tps[2])))
+                                    (sub_t1, sub_t2, sub_t3)))
         candidates = cand_lo
     else:
         entry_ref = el
@@ -592,10 +619,10 @@ def _evaluate_whole_geometry(signal, snapshot, side, atr, round_dec,
                                if isinstance(lv.get("price"), (int, float))),
                         zones, atr)
                     sub_sl = _round(sub_sl, round_dec)
-                    sub_tps = _map_targets(
+                    sub_t1, sub_t2, sub_t3, _sub_issues, _sub_srcs = _map_targets(
                         snapshot, side, lo, hi, atr, round_dec, intraday)
                     cand_hi.append((lo, hi, kind, sub_sl,
-                                    (sub_tps[0], sub_tps[1], sub_tps[2])))
+                                    (sub_t1, sub_t2, sub_t3)))
         candidates = cand_hi
 
     # Score each candidate by the R:R of its FIRST target (TP1).
@@ -837,10 +864,11 @@ def build_geometry(signal, snapshot, board):
     trace["sl_kind"] = sl_kind
 
     # ── Sub-component 2: Obstruction & Target Mapping ────────────────
-    t1, t2, t3, tp_issues = _map_targets(
+    t1, t2, t3, tp_issues, tp_sources = _map_targets(
         snapshot, side, entry_low, entry_high, atr, round_dec, intraday)
     issues.extend(tp_issues)
     trace["tp_obstructions"] = len(tp_issues)
+    trace["target_sources"] = tp_sources
 
     # ── Build geometry dict ──────────────────────────────────────────
     geo = {
@@ -897,6 +925,16 @@ def build_geometry(signal, snapshot, board):
         geo.setdefault("quality_downgrade", whole["quality_downgrade"])
     if whole.get("joint_rr") is not None:
         trace["joint_rr"] = whole["joint_rr"]
+
+    # Provenance: every level carries a market-aware target_source.  Prices
+    # that came from structure keep their source; anything the reconstruction
+    # substituted reverts to an explicit atr_fallback label — the frontend must
+    # never present an ATR-projected target as a structural one.
+    geo["target_source"] = {}
+    _final_key = {"target_1": "target_1", "target_2": "target_2",
+                  "target_3": "target_3"}
+    for _k, _key in _final_key.items():
+        geo["target_source"][_k] = tp_sources.get(_k) or "atr_fallback"
 
     log.info("[Geometry] %s %s — entry_kind=%s sl_kind=%s repairs=%d "
              "obstructions=%d joint_rr=%s downgrade=%s",

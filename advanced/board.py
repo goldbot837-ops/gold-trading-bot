@@ -24,13 +24,14 @@ Design contract
     computed from structure: ATR-relative stop below the demand / above
     supply, targets at opposing liquidity / key levels / ATR extension. R:R
     is reported and flagged against the RISK_MODEL floor.
-  * NEUTRAL / WAIT is returned ONLY when no defensible direction survives the
-    vote (no evidence or perfectly balanced) — or when penalties push a
-    marginal direction below the tradeable floor, which is a genuine "wait
-    for a better setup" case, not an invented signal.
+  * The verdict is ALWAYS TRADE with a LONG/SHORT direction. When no price or
+    no directional evidence is available the board is marked blocked /
+    unavailable (blocked=True) rather than returned NEUTRAL — the absence of a
+    tradeable setup is surfaced as a blocked, degraded signal, never as a "wait"
+    verdict. Direction is the tie-breaker's best answer even on thin evidence.
 
 This module never raises — every missing-data path produces a structured
-neutral / unavailable result so the board is always visible.
+blocked / unavailable result so the board is always visible.
 """
 import math
 
@@ -372,7 +373,12 @@ def compute_board(snap, *, instrument="XAU/USD", quote=None,
     warnings = warnings or []
     price = snap.get("live_price")
     if price is None:
-        return _neutral_board("No price data — board cannot be computed.",
+        # No price → the board cannot compute directionally, but it must NOT
+        # return a WAIT verdict. Return a BLOCKED / unavailable board (blocked
+        # and degraded, direction_state "UNAVAILABLE") so downstream execution
+        # eligibility rejects it while the Brain stays free to act on whatever
+        # other evidence exists.
+        return _blocked_board("No price data — board cannot be computed.",
                               snap, instrument, quote, decimals)
 
     # ── Evidence & direction ────────────────────────────────────────────────
@@ -536,6 +542,7 @@ def compute_board(snap, *, instrument="XAU/USD", quote=None,
         "target_1": tp1,
         "target_2": tp2,
         "target_3": tp3,
+        "target_source": (levels_dict or {}).get("target_source") or {},
         "reward_risk": rr_str,
         "rr_value": rr_val,
         "rr_ok": rr_ok,
@@ -562,8 +569,15 @@ def compute_board(snap, *, instrument="XAU/USD", quote=None,
     }
 
 
-def _neutral_board(reason, snap, instrument, quote, decimals=2):
-    """NEUTRAL / WAIT board when no price or no directional evidence."""
+def _blocked_board(reason, snap, instrument, quote, decimals=2):
+    """BLOCKED / unavailable board when no price or no directional evidence.
+
+    This is NOT a WAIT verdict. The board stays verdict-agnostic (verdict
+    "TRADE" so downstream verdict checks pass, but direction UNAVAILABLE and
+    blocked=True) and every level field is None. Execution eligibility rejects
+    blocked boards; the lifecycle marks the signal BLOCKED. Direction may be
+    back-filled downstream from other evidence — never from here.
+    """
     return {
         "instrument": instrument,
         "live_price": _round(snap.get("live_price"), decimals),
@@ -574,7 +588,7 @@ def _neutral_board(reason, snap, instrument, quote, decimals=2):
         "ist_time": snap.get("ist_time"),
         "current_session": snap.get("current_session"),
         "direction": None,
-        "direction_state": "NEUTRAL",
+        "direction_state": "UNAVAILABLE",
         "directional_confidence": "NONE",
         "directional_agreement_pct": 0.0,
         "strength": "neutral",
@@ -607,7 +621,7 @@ def _neutral_board(reason, snap, instrument, quote, decimals=2):
         "session_rvol": None,
         "macro": snap.get("macro") or {},
         "ict": snap.get("ict") or {},
-        "verdict": "WAIT",
+        "verdict": "TRADE",
         "blocked_reason": reason,
         "blocked": True,
     }
@@ -654,7 +668,7 @@ def board_for_prompt(board):
         if isinstance(_cf, dict):
             _cf_parts = list(_cf.get("flags") or [])
             if _cf.get("wait"):
-                _cf_parts.append("WAIT")
+                _cf_parts.append("EVENT_RISK")
             lines.append("confluence: " + ", ".join(_cf_parts) if _cf_parts else "confluence: neutral")
         else:
             # Defensive: legacy list-of-dicts shape (should not occur now).
@@ -688,7 +702,7 @@ def board_as_evidence(board):
         return "BOARD ASSESSMENT: unavailable"
 
     instrument = board.get("instrument", "XAU/USD")
-    direction = board.get("direction_state", board.get("side", "WAIT"))
+    direction = board.get("direction_state", board.get("side", "UNAVAILABLE"))
     quality = board.get("trade_quality", board.get("trade_quality", 0))
     quality_label = board.get("quality_label", "?")
     live_price = board.get("live_price", "?")
@@ -737,7 +751,7 @@ def board_as_evidence(board):
     if isinstance(confluence, dict):
         cf_flags = list(confluence.get("flags") or [])
         if confluence.get("wait"):
-            cf_flags.append("WAIT")
+            cf_flags.append("EVENT_RISK")
         if cf_flags:
             lines.append("Confluence flags: " + ", ".join(cf_flags))
 

@@ -185,7 +185,7 @@ STALE_AFTER_SECONDS = {"5m": 1200, "1h": 14400, "4h": 57600, "1d": 345600}
 # ── LLM providers (providers.py) ──────────────────────────────────────────────
 # Total budget for the ENTIRE provider chain. A single healthy call is 5-15s,
 # so 60s allows one provider a full attempt plus a retry of a second, but
-# bounds worst-case cascading failure (4 providers x long timeouts) to a
+# bounds worst-case cascading failure (5 providers x long timeouts) to a
 # meaningful error instead of an open-ended wait.
 TOTAL_TIMEOUT_SECONDS = _env_float("ADV_LLM_TOTAL_TIMEOUT", 60)
 # Per-provider request timeout. Must stay well under the total budget.

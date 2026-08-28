@@ -86,19 +86,20 @@ def test_board_returns_coherent_directional_read():
         assert set(e) >= {"name", "side", "weight", "detail"}
 
 
-def test_board_neutral_when_no_price():
-    """Internal hard-block: no price data → _neutral_board() returns WAIT+blocked.
+def test_board_blocked_when_no_price():
+    """No price data → _blocked_board() is BLOCKED + UNAVAILABLE, never a WAIT
+    verdict. The board must never return WAIT/NEUTRAL: blocked signals stay
+    directional elsewhere (the Brain provides direction), and downstream
+    execution eligibility + lifecycle mark the block.
 
     ARCHITECTURE: This is an INTERNAL state, not a user-facing signal.
     The pipeline boundary (lifecycle.enrich_signal) converts blocked=True →
-    status=BLOCKED, so this NEVER reaches the frontend as an ACTIVE signal.
-    The WAIT/NEUTRAL/NONE elimination only applies to ACTIVE signals —
-    legitimate internal safety/error states retain WAIT for clarity.
+    status=BLOCKED, and the directional verdict is preserved.
     """
     board = compute_board({"live_price": None})
     assert board["direction"] is None
-    assert board["direction_state"] == "NEUTRAL"
-    assert board["verdict"] == "WAIT"  # internal — not user-facing
+    assert board["direction_state"] == "UNAVAILABLE"
+    assert board["verdict"] == "TRADE"  # never WAIT/NEUTRAL
     assert board.get("blocked") is True  # lifecycle will set status=BLOCKED
 
 
@@ -656,7 +657,12 @@ def test_merge_board_propagates_directional_confidence():
 
 def test_merge_board_does_not_overwrite_existing_fields():
     """merge_board must NOT overwrite directional_confidence if the signal
-    already has a value — only fill when missing/None."""
+    already has a value — only fill when missing/None.
+
+    direction_state is the exception: when the Brain verdict is TRADE with an
+    authoritative long/short bias, merge_board normalises direction_state to
+    the canonical BUY / SELL (per the permanent no-WAIT directive the signal
+    must carry a definitive LONG/SHORT state, never a stale value)."""
     from advanced.merge import merge_board
 
     snap, board = _board_from_trending()
@@ -676,13 +682,15 @@ def test_merge_board_does_not_overwrite_existing_fields():
 
     result = merge_board(signal, board)
 
-    # Existing values should be preserved, not overwritten by board
+    # directional_confidence preserved (only filled when missing/None)
     assert result["directional_confidence"] == "HIGH", (
         f"Should keep existing directional_confidence, got {result['directional_confidence']!r}"
     )
-    assert result["direction_state"] == "STRONG BUY", (
-        f"Should keep existing direction_state, got {result['direction_state']!r}"
+    # direction_state normalised to canonical BUY from Brain bias (authoritative)
+    assert result["direction_state"] == "BUY", (
+        f"Should normalise direction_state to BUY from Brain long bias, got {result['direction_state']!r}"
     )
+    assert result["direction"] == "buy"
 
 
 def test_merge_board_fills_none_directional_confidence():

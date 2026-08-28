@@ -36,10 +36,11 @@ def _wait_codes(board, gates, confluence=None):
         codes.append(WAIT_CODE_FUNDA_CONFLICT)
     if not isinstance(board, dict):
         codes.append(WAIT_CODE_DATA_UNAVAILABLE)
-    elif board.get("verdict") == "WAIT":
-        if board.get("direction"):
-            codes.append(WAIT_CODE_QUALITY_FELL)
-        else:
+    elif board.get("blocked"):
+        # A blocked board is a degraded/unavailable state, NOT a WAIT verdict.
+        # The signal stays directional; the code communicates the block reason.
+        codes.append(WAIT_CODE_DATA_UNAVAILABLE)
+        if not board.get("direction"):
             codes.append(WAIT_CODE_NO_CONFLUENCE)
     # Stable order, no duplicates.
     seen, out = set(), []
@@ -66,7 +67,10 @@ def enrich_signal(signal, board, snap, gates=None, fundamental=None,
     expires, hold_hours = expiry_for(chart_tf, ist_now=now)
 
     verdict = (signal.get("verdict") or (board or {}).get("verdict") or "TRADE")
-    # Verdict is always TRADE now. Status is ACTIVE unless gates blocked execution.
+    # Verdict is always TRADE and the signal always carries a direction. A gate
+    # block (market closed / news blackout) sets status=BLOCKED but never
+    # changes the verdict or discards the directional signal — the user still
+    # sees the best-available LONG/SHORT analysis, flagged BLOCKED + degraded.
     if isinstance(board, dict) and board.get("blocked"):
         status = "BLOCKED"
         codes = _wait_codes(board, gates, confluence)
@@ -238,9 +242,12 @@ def get_lifecycle_state(signal_trace_id: str) -> dict:
 
 def validate_and_route_wait(signal, board, snap, gates=None):
     """Enforce quality/safety contract before final signal emission.
-    Sets the validation_state metadata to VALID, WAIT, or BLOCKED based on
-    directional confluence, R:R floor, or target uniqueness rules, while
-    leaving the signal and board verdict as TRADE and status as ACTIVE.
+
+    PERMANENT DIRECTIVE: G-BRAIN never emits a WAIT / NO_TRADE verdict. This
+    function sets validation_state to VALID or BLOCKED only. Low-quality or
+    time-frame-conflicting setups degrade to a BLOCKED (degraded) state so the
+    directional signal and its safety gates stay intact — never a wait.
+    The signal and board verdict remain TRADE and status ACTIVE.
     """
     from .config import QUALITY_WEAK_FLOOR, EXEC_MIN_RR, WAIT_CODE_QUALITY_FELL
 
@@ -284,14 +291,12 @@ def validate_and_route_wait(signal, board, snap, gates=None):
     if gates and not gates.get("allowed", True):
         gates_blocked = True
 
-    # Determine validation state
+    # Determine validation state. Per the permanent directive there is no WAIT
+    # state: low-quality / time-frame-conflicting setups degrade to BLOCKED so
+    # the directional signal and its safety gates stay intact.
     val_state = "VALID"
     reasons = []
-    if is_low_quality:
-        val_state = "WAIT"
-        reasons.append("low quality score" if quality_score < QUALITY_WEAK_FLOOR else "timeframe directional conflict")
-    
-    if gates_blocked or rr_too_low or has_duplicate_targets:
+    if gates_blocked or rr_too_low or has_duplicate_targets or is_low_quality:
         val_state = "BLOCKED"
         if gates_blocked:
             if isinstance(gates, dict) and gates.get("reasons"):
@@ -302,6 +307,9 @@ def validate_and_route_wait(signal, board, snap, gates=None):
             reasons.append("R:R below execution floor")
         if has_duplicate_targets:
             reasons.append("duplicate targets")
+        if is_low_quality:
+            reasons.append("low quality score" if quality_score < QUALITY_WEAK_FLOOR
+                           else "timeframe directional conflict — setup kept directional but degraded")
 
     # Set metadata
     signal["validation_state"] = val_state

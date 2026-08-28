@@ -28,11 +28,22 @@ def _sell(entry_low=1900.0, entry_high=1902.0, sl=1907.0, tp1=1892.0):
     return _compute_rr(entry_low, entry_high, sl, tp1, "sell")
 
 
+# _compute_rr returns (rr_value, rr_str, rr_ok, exec_rr_ok).
+def _buy3(*args, **kwargs):
+    rr_val, rr_str, rr_ok, _exec = _buy(*args, **kwargs)
+    return rr_val, rr_str, rr_ok
+
+
+def _sell3(*args, **kwargs):
+    rr_val, rr_str, rr_ok, _exec = _sell(*args, **kwargs)
+    return rr_val, rr_str, rr_ok
+
+
 # ── BUY side-awareness ───────────────────────────────────────────────────────
 
 def test_buy_uses_entry_high():
     """BUY risk/reward measured from entry_high (worst fill), not midpoint."""
-    rr_val, rr_str, rr_ok = _buy()
+    rr_val, rr_str, rr_ok = _buy3()
     # entry=1902, risk=7, reward=8 → 8/7 = 1.14
     assert rr_val == 1.14
     assert rr_str == "1:1.14"
@@ -52,14 +63,14 @@ def test_buy_boundary_matrix():
         (1895.0, 1920.0, 2.57),   # comfortably above
     ]
     for sl, tp1, expected in cases:
-        rr_val, _, rr_ok = _buy(sl=sl, tp1=tp1)
+        rr_val, _, rr_ok = _buy3(sl=sl, tp1=tp1)
         assert rr_val == expected, f"SL={sl} TP1={tp1}: got {rr_val}, want {expected}"
         assert rr_ok == (rr_val >= 1.0)
 
 
 def test_sell_uses_entry_low():
     """SELL risk/reward measured from entry_low (worst fill)."""
-    rr_val, rr_str, rr_ok = _sell()
+    rr_val, rr_str, rr_ok = _sell3()
     # entry=1900, risk=7, reward=8 → 1.14
     assert rr_val == 1.14
     assert rr_ok is True
@@ -76,19 +87,19 @@ def test_sell_mirror_of_buy():
 
 def test_missing_levels_return_not_ok():
     for kwargs in ({"sl": None}, {"tp1": None}):
-        rr_val, rr_str, rr_ok = _buy(**kwargs)
+        rr_val, rr_str, rr_ok = _buy3(**kwargs)
         assert rr_val is None and rr_str is None and rr_ok is False
 
 
 def test_zero_risk_returns_not_ok():
     """SL equal to entry → zero risk must never divide or approve."""
-    rr_val, _, rr_ok = _buy(sl=1902.0)  # SL == entry_high
+    rr_val, _, rr_ok = _buy3(sl=1902.0)  # SL == entry_high
     assert rr_val is None and rr_ok is False
 
 
 def test_inverted_geometry_returns_honest_value():
     """TP1 below entry on a BUY still computes honestly (never fabricated)."""
-    rr_val, _, rr_ok = _buy(tp1=1898.0)
+    rr_val, _, rr_ok = _buy3(tp1=1898.0)
     # reward = |1898-1902| = 4, risk = 7 → 0.57, NOT ok
     assert rr_val == 0.57
     assert rr_ok is False

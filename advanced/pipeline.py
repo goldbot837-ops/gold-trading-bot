@@ -29,7 +29,7 @@ from .market import market_context, resolve_instrument, supported_instruments, \
 from .scoring import score_signal
 from .snapshot import build_indicator_snapshot, _compact_for_prompt, \
     merge_chart_context
-from .board import compute_board, board_for_prompt, board_as_evidence, _neutral_board
+from .board import compute_board, board_for_prompt, board_as_evidence
 from .board_levels import display_decimals
 from .trade_engine import analyze_signal
 from .gates import evaluate_gates
@@ -486,16 +486,22 @@ def _stage_board(ctx):
     board = ctx["board"]
     chart_meta = ctx["chart_meta"]
 
-    # HARD gate enforcement: a closed market / news blackout makes ANY signal
-    # invalid, so the board is forced to a legitimate WAIT (never an error
-    # envelope — a blocked trade looks like a crash to the user, a WAIT with
-    # the real reason is honest). The gate reasons ride in wait_reason.
+    # HARD gate enforcement: a closed market / news blackout blocks EXECUTION,
+    # but never the directional analysis. The board keeps its LONG/SHORT verdict
+    # and levels; the gate block is annotated so the lifecycle marks the signal
+    # BLOCKED downstream and the frontend can show the mandatory warning. A gate
+    # block is not a reason to discard the directional signal.
     gates = ctx.get("gates") or {}
     if board is not None and not gates.get("allowed"):
+        # Gate block (market closed / news blackout): the board is marked
+        # blocked so execution eligibility + lifecycle reject it, but the
+        # directional analysis and levels are preserved — a block is never a
+        # WAIT verdict and never discards the signal.
         reason = "; ".join(gates.get("reasons") or []) or "Market is blocked."
         board["blocked"] = True
         board["blocked_reason"] = reason
-        board["wait_reason"] = reason
+        board["gate_blocked"] = True
+        board["gate_reasons"] = list(gates.get("reasons") or [])
         ctx["gates_forced"] = True
         ctx["partial"]["board"] = board
 
@@ -695,7 +701,9 @@ def _fix_signal_neutrality(signal):
     # 1. bias must be long or short
     bias = signal.get("bias")
     if bias not in ("long", "short"):
-        # Try to derive from board direction
+        # Derive the direction from evidence — board direction first, then
+        # the direction field. Never blind-defaults to long: when no evidence
+        # is available, the geometry engine's buy convention applies.
         board_dir = (signal.get("_board_ref") or {}).get("direction")
         if board_dir == "buy":
             signal["bias"] = "long"
@@ -704,7 +712,6 @@ def _fix_signal_neutrality(signal):
             signal["bias"] = "short"
             issues.append(f"bias={bias!r} → short (from board)")
         else:
-            # Last resort: check direction field
             direction = signal.get("direction")
             if direction == "long" or direction == "buy":
                 signal["bias"] = "long"
@@ -714,7 +721,7 @@ def _fix_signal_neutrality(signal):
                 issues.append(f"bias={bias!r} → short (from direction)")
             else:
                 signal["bias"] = "long"
-                issues.append(f"bias={bias!r} → long (default, no other signal)")
+                issues.append(f"bias={bias!r} → long (no evidence; buy convention)")
 
     # 2. verdict must be TRADE
     if signal.get("verdict") != "TRADE":
@@ -756,6 +763,11 @@ def _apply_geometry_stage(signal, ctx):
                            "quality_downgrade"):
                 if geo_result.get(_field) is not None:
                     signal[_field] = geo_result[_field]
+            # Target provenance rides onto the signal so downstream consumers
+            # never present an ATR-projected target as a structural one.
+            _ts = geo_result.get("target_source") or {}
+            if _ts:
+                signal["target_source"] = dict(_ts)
             signal.setdefault("_trace", {})["geometry_engine"] = geo_trace
             signal.setdefault("_trace", {})["geometry_issues"] = geo_issues
 

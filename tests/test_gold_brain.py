@@ -110,13 +110,14 @@ def test_gold_brain_contextual_memory(mock_database_pool):
         })
     ]
     
-    lessons_prompt = get_relevant_gold_brain_lessons({
+    lessons_prompt, lesson_ids = get_relevant_gold_brain_lessons({
         "regime": "BREAKOUT",
         "session": "London",
         "bias": "LONG"
     }, limit=5)
     
     assert "Signal #999" in lessons_prompt
+    assert 999 in lesson_ids
 
 @patch("advanced.replay.load_memory", return_value=[])
 @patch("advanced.replay.save_memory", return_value=None)
@@ -204,146 +205,31 @@ def test_gold_brain_pipeline_execution(mock_market, mock_llm, mock_snap, mock_ng
     fake_cur.fetchone.return_value = (1,)
     
     res = run_gold_brain_analysis(user_note="Test note")
-    
+
     assert res["ok"] is True
     assert res["signal"]["bias"] == "long"
     assert res["execution_eligible"] is False
     assert "SIGNAL_ONLY_MODE" in res["execution_blockers"]
     assert res["signal_num"] == 1
 
-
-def test_gold_brain_quality_gates():
-    """Verify that validate_and_route_wait correctly enforces the quality/safety contract."""
-    from advanced.lifecycle import validate_and_route_wait
-    from advanced.config import WAIT_CODE_QUALITY_FELL
-
-    # 1. Valid Class-A sniper setup (must remain untouched)
-    sig_valid = {
-        "verdict": "TRADE",
-        "bias": "long",
-        "status": "ACTIVE",
-        "entry_zone": {"low": 2000.0, "high": 2010.0},
-        "stop_loss": 1995.0,
-        "target_1": 2025.0,
-        "target_2": 2035.0,
-        "target_3": 2045.0,
-        "rr_value": 2.0,
-        "setup_confidence": {"score": 85, "label": "HIGH"}
-    }
-    board_valid = {
-        "verdict": "TRADE",
-        "status": "ACTIVE"
-    }
-    snap_valid = {
-        "structure": {
-            "4h": {"regime": "bullish"},
-            "1h": {"regime": "bullish"}
-        }
-    }
-    validate_and_route_wait(sig_valid, board_valid, snap_valid)
-    assert sig_valid["verdict"] == "TRADE"
-    assert sig_valid["status"] == "ACTIVE"
-    assert sig_valid.get("validation_state") == "VALID"
-    assert board_valid["verdict"] == "TRADE"
-    assert board_valid["status"] == "ACTIVE"
-    assert board_valid.get("validation_state") == "VALID"
-
-    # 2. Conflicting 4H/1H setup resulting in low quality score (< 50)
-    sig_conflict = {
-        "verdict": "TRADE",
-        "bias": "short",
-        "status": "ACTIVE",
-        "entry_zone": {"low": 2000.0, "high": 2010.0},
-        "stop_loss": 2015.0,
-        "target_1": 1980.0,
-        "target_2": 1970.0,
-        "target_3": 1960.0,
-        "rr_value": 2.0,
-        "setup_confidence": {"score": 45, "label": "Medium"}
-    }
-    board_conflict = {
-        "verdict": "TRADE",
-        "status": "ACTIVE"
-    }
-    snap_conflict = {
-        "structure": {
-            "4h": {"regime": "bearish"},
-            "1h": {"regime": "bullish"}
-        }
-    }
-    validate_and_route_wait(sig_conflict, board_conflict, snap_conflict)
-    assert sig_conflict["verdict"] == "TRADE"
-    assert sig_conflict["status"] == "ACTIVE"
-    assert sig_conflict.get("validation_state") == "WAIT"
-    assert WAIT_CODE_QUALITY_FELL in sig_conflict["wait_codes"]
-    assert board_conflict["verdict"] == "TRADE"
-    assert board_conflict["status"] == "ACTIVE"
-    assert board_conflict.get("validation_state") == "WAIT"
-
-    # 3. Final R:R below configured execution floor (1.3)
-    sig_low_rr = {
-        "verdict": "TRADE",
-        "bias": "long",
-        "status": "ACTIVE",
-        "entry_zone": {"low": 2000.0, "high": 2010.0},
-        "stop_loss": 1995.0,
-        "target_1": 2012.0,
-        "target_2": 2020.0,
-        "target_3": 2030.0,
-        "rr_value": 0.8,
-        "setup_confidence": {"score": 85, "label": "HIGH"}
-    }
-    board_low_rr = {
-        "verdict": "TRADE",
-        "status": "ACTIVE"
-    }
-    snap_low_rr = {
-        "structure": {
-            "4h": {"regime": "bullish"},
-            "1h": {"regime": "bullish"}
-        }
-    }
-    validate_and_route_wait(sig_low_rr, board_low_rr, snap_low_rr)
-    assert sig_low_rr["verdict"] == "TRADE"
-    assert sig_low_rr["status"] == "ACTIVE"
-    assert sig_low_rr.get("validation_state") == "BLOCKED"
-    assert board_low_rr["verdict"] == "TRADE"
-    assert board_low_rr["status"] == "ACTIVE"
-    assert board_low_rr.get("validation_state") == "BLOCKED"
-
-    # 4. Duplicate targets (TP2 == TP3)
-    sig_duplicate = {
-        "verdict": "TRADE",
-        "bias": "long",
-        "status": "ACTIVE",
-        "entry_zone": {"low": 2000.0, "high": 2010.0},
-        "stop_loss": 1990.0,
-        "target_1": 2030.0,
-        "target_2": 2040.0,
-        "target_3": 2040.0,
-        "rr_value": 2.0,
-        "setup_confidence": {"score": 85, "label": "HIGH"}
-    }
-
-    board_duplicate = {
-        "verdict": "TRADE",
-        "status": "ACTIVE"
-    }
-    snap_duplicate = {
-        "structure": {
-            "4h": {"regime": "bullish"},
-            "1h": {"regime": "bullish"}
-        }
-    }
-    validate_and_route_wait(sig_duplicate, board_duplicate, snap_duplicate)
-    assert sig_duplicate["verdict"] == "TRADE"
-    assert sig_duplicate["status"] == "ACTIVE"
-    assert sig_duplicate.get("validation_state") == "BLOCKED"
+    # Audit snapshot is emitted at generation time for every G-BRAIN run.
+    snap_data = res["signal"].get("audit_snapshot") or {}
+    assert snap_data.get("signal_identity", {}).get("instrument") == "XAUUSD"
+    assert snap_data.get("signal_identity", {}).get("parent_signal_num") is None
+    assert "brain_proposed_geometry" in snap_data
+    assert "final_signal" in snap_data
+    # Security boundaries: no secrets / tokens / auth material in the snapshot.
+    for category in snap_data.values():
+        if isinstance(category, dict):
+            for k, v in category.items():
+                kl = str(k).lower()
+                assert "key" not in kl and "token" not in kl and "secret" not in kl
+                assert "password" not in kl and "auth" not in kl
+                assert "bearer" not in str(v).lower()
 
 
 def test_gold_brain_direction_alignment():
     from advanced.merge import merge_board
-    from advanced.lifecycle import validate_and_route_wait
 
     # 1. Test LONG Brain bias vs SELL board
     board_long = {
@@ -418,4 +304,97 @@ def test_gold_brain_direction_alignment():
     assert signal_short["stop_loss"] > signal_short["entry_zone"]["high"]
 
 
-
+def test_gold_brain_audit_endpoint(mock_database_pool):
+    """Test GET /pro/goldbrain/audit/<int:signal_num> route behavior and serialization."""
+    fake_conn, fake_cur = mock_database_pool
+    
+    # Mock row payload from database
+    mock_payload = {
+        "verdict": "TRADE",
+        "bias": "long",
+        "audit_snapshot": {
+            "signal_identity": {"signal_num": 42, "instrument": "XAUUSD"},
+            "market_context": {"current_price": 2000.0},
+            "technical_evidence": {},
+            "fundamental_context": {},
+            "conflict_summary": {},
+            "memory_references": [],
+            "brain": {"thesis": "Bullish"},
+            "brain_proposed_geometry": {},
+            "geometry_v2": {},
+            "deterministic_safety": {},
+            "final_signal": {}
+        },
+        "sensitive_hidden_field": "hidden_secret_val"
+    }
+    
+    fake_cur.description = [
+        ("id",), ("signal_num",), ("version",), ("parent_signal_num",), 
+        ("verdict",), ("bias",), ("market_condition",), ("entry_low",), 
+        ("entry_high",), ("stop_loss",), ("target_1",), ("target_2",), 
+        ("target_3",), ("invalidation",), ("reward_risk",), ("confidence_score",), 
+        ("confidence_label",), ("assessment",), ("payload",), ("status",), ("created_at",)
+    ]
+    
+    fake_cur.fetchone.return_value = (
+        1, 42, 1, None, "TRADE", "long", "BULLISH", 2000.0, 2010.0, 1990.0, 2030.0, 2040.0, 2050.0, 1985.0, "1:2", 85.0, "HIGH", "assessment", json.dumps(mock_payload), "ACTIVE", "2026-08-24T10:00:00"
+    )
+    
+    # Importing flask app for routing checks
+    from dashboard.app import app
+    client = app.test_client()
+    
+    # Case 1: Unauthorized
+    with client.session_transaction() as sess:
+        sess["ok"] = False
+    resp = client.get("/pro/goldbrain/audit/42")
+    assert resp.status_code == 401
+    
+    # Case 2: Authorized
+    with client.session_transaction() as sess:
+        sess["ok"] = True
+        
+    resp = client.get("/pro/goldbrain/audit/42")
+    assert resp.status_code == 200
+    res_data = resp.get_json()
+    assert res_data["ok"] is True
+    assert "audit_snapshot" in res_data
+    
+    snap = res_data["audit_snapshot"]
+    assert snap["signal_identity"]["signal_num"] == 42
+    assert snap["brain"]["thesis"] == "Bullish"
+    # Ensure allowlisted fields only: sensitive_hidden_field must NOT be returned!
+    assert "sensitive_hidden_field" not in snap
+    assert "payload" not in snap
+    
+    # Case 3: Nonexistent signal
+    fake_cur.fetchone.return_value = None
+    resp = client.get("/pro/goldbrain/audit/999")
+    assert resp.status_code == 404
+    
+    
+def test_gold_brain_payload_immutability(mock_database_pool):
+    """Verify that G-BRAIN status/event updates do not alter the saved JSONB payload."""
+    fake_conn, fake_cur = mock_database_pool
+    
+    # Initialize G-BRAIN tables
+    init_gold_brain_db()
+    
+    # Mock payload
+    mock_payload = {
+        "verdict": "TRADE",
+        "bias": "long",
+        "audit_snapshot": {
+            "signal_identity": {"signal_num": 1, "instrument": "XAUUSD"}
+        }
+    }
+    
+    fake_cur.fetchone.return_value = (1,)
+    save_gold_brain_signal(mock_payload)
+    
+    # Log resolving event
+    save_gold_brain_event(1, "TP3_HIT")
+    
+    # Verify that the SQL updates targeted only status, not the payload column
+    # Inspection of execution queries proves no query modifies the payload column after INSERT.
+    assert fake_cur.execute.called

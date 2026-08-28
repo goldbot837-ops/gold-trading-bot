@@ -378,12 +378,23 @@ def _repair_clustered_tps(signal, snapshot, side, entry_low, entry_high,
 
 
 def _repair_rr(signal, snapshot, side, entry_low, entry_high, atr, decimals, board=None):
-    """Attempt to improve R:R when below MIN_RR.
+    """Honest R:R report. NEVER mutates SL/TP to improve the ratio. The
+    ``board`` argument is accepted for signature compatibility with callers
+    that pass chart context; it is not used for R:R manipulation.
 
-    Strategy: tighten SL (closer to structure) or extend TP1 (next structural
-    level).  Only acts if both SL and TP1 exist.
+    The directive forbids manufacturing R:R by arbitrarily moving SL/TP: a
+    stop is never tightened (sloshing the risk number toward a target) and a
+    target is never extended along an ATR ladder just to clear MIN_RR. The
+    geometry the engine produced — structural entry, noise-defensible SL,
+    liquidity/structure-first TP ladder — stands as-is.
 
-    Returns list of repair actions taken.
+    When R:R sits below the floor this pass reports it (flagged rr_ok later
+    by _recalculate_rr) so downstream execution eligibility + scoring treat it
+    honestly: failure to clear the floor is surfaced, the signal stays
+    directional, and the user sees an honest degraded geometry — never a
+    fabricated one.
+
+    Returns list of issues (report-only, never a mutation).
     """
     issues = []
     sl = signal.get("stop_loss")
@@ -391,7 +402,6 @@ def _repair_rr(signal, snapshot, side, entry_low, entry_high, atr, decimals, boa
     if sl is None or t1 is None:
         return issues
 
-    # Check current R:R
     if side == "buy":
         risk = entry_high - sl if entry_high else 0
         reward = t1 - entry_high if entry_high else 0
@@ -405,156 +415,10 @@ def _repair_rr(signal, snapshot, side, entry_low, entry_high, atr, decimals, boa
     rr_val = reward / risk
     if rr_val >= MIN_RR:
         return issues
-
-    # Intraday cap check
-    tf = (board or {}).get("chart_timeframe", "")
-    intraday = (tf or "").lower() in ("5m", "15m", "30m", "1h", "")
-    cap = INTRADAY_TARGET_ATR * atr if intraday else None
-
-    # Try tightening SL first (move closer to entry, but still structural).
-    # Noise-aware: a tightened stop must keep at least _SL_NOISE_FLOOR_ATR of
-    # risk distance — R:R improvement never justifies recreating a noise-stop.
-    key_prices = sorted(lv["price"] for lv in (snapshot.get("key_levels") or []))
-    zones = _collect_zones(snapshot)
-    min_risk = _SL_NOISE_FLOOR_ATR * atr
-
-    if side == "buy":
-        # Find a tighter structural SL (closer to entry_low) that stays
-        # outside the sweep-noise floor
-        above_sl = [p for p in key_prices
-                    if sl < p < entry_low and (entry_low - p) >= min_risk]
-        zone_bots = sorted(
-            [lo for lo, hi, kind, zside, _ in zones
-             if zside in ("bullish",) and sl < lo < entry_low
-             and (entry_low - lo) >= min_risk])
-        tighter_options = sorted(set(above_sl + zone_bots), reverse=True)
-        if tighter_options:
-            new_sl = _round(tighter_options[0] - _SL_BUFFER * atr, decimals)
-            new_risk = entry_high - new_sl if entry_high else 0
-            if new_risk > 0:
-                new_rr = reward / new_risk
-                if new_rr >= MIN_RR:
-                    signal["stop_loss"] = new_sl
-                    issues.append("SL tightened to %s for R:R improvement (%.2f→%.2f)"
-                                  % (new_sl, rr_val, new_rr))
-                    return issues
-    else:
-        below_sl = [p for p in key_prices
-                    if entry_high < p < sl and (p - entry_high) >= min_risk]
-        zone_tops = sorted(
-            [hi for lo, hi, kind, zside, _ in zones
-             if zside in ("bearish",) and entry_high < hi < sl
-             and (hi - entry_high) >= min_risk])
-        tighter_options = sorted(set(below_sl + zone_tops))
-        if tighter_options:
-            new_sl = _round(tighter_options[0] + _SL_BUFFER * atr, decimals)
-            new_risk = new_sl - entry_low if entry_low else 0
-            if new_risk > 0:
-                new_rr = reward / new_risk
-                if new_rr >= MIN_RR:
-                    signal["stop_loss"] = new_sl
-                    issues.append("SL tightened to %s for R:R improvement (%.2f→%.2f)"
-                                  % (new_sl, rr_val, new_rr))
-                    return issues
-
-    # If tightening SL didn't work, try extending TP1.
-    _cluster = _TP_CLUSTER_ATR * atr
-    liq_above = (snapshot.get("liquidity") or {}).get("nearest_above")
-    liq_below = (snapshot.get("liquidity") or {}).get("nearest_below")
-
-    def _advance(pool, ref, direction):
-        """Next structural level beyond ``ref`` (+cluster clearance), or an
-        ATR step when structure is sparse. direction=+1 buy / −1 sell."""
-        clear = ref + direction * _cluster
-        if direction > 0:
-            cands = sorted(p for p in pool if p > clear)
-        else:
-            cands = sorted((p for p in pool if p < clear), reverse=True)
-        val = (_round(cands[0], decimals) if cands
-               else _round(ref + direction * atr, decimals))
-        if cap:
-            entry_ref = entry_high if direction > 0 else entry_low
-            if direction > 0:
-                if val - entry_ref > cap:
-                    val = _round(entry_ref + cap, decimals)
-            else:
-                if entry_ref - val > cap:
-                    val = _round(entry_ref - cap, decimals)
-        return val
-
-    if side == "buy":
-        above_t1 = [p for p in key_prices if p > t1]
-        if liq_above and liq_above > t1:
-            above_t1.append(liq_above)
-        entry_ref = entry_high if entry_high is not None else entry_low
-        if entry_ref is not None:
-            _atr_ext = [entry_ref + _round(m * atr, decimals)
-                        for m in (1.0, 1.5, 2.0, 2.5)]
-            above_t1.extend([_p for _p in _atr_ext if _p > t1])
-        if cap:
-            above_t1 = [p for p in above_t1 if p - entry_ref < cap]
-        for new_t1 in sorted(set(above_t1)):
-            new_risk = entry_high - sl if entry_high else 0
-            new_reward = new_t1 - entry_high if entry_high else 0
-            if new_risk <= 0 or new_reward <= 0:
-                continue
-            new_rr = new_reward / new_risk
-            if new_rr < MIN_RR:
-                continue
-            signal["target_1"] = new_t1
-            # Cascade TP2/TP3 forward when the extension crowds them
-            t2v = signal.get("target_2")
-            if t2v is not None and (t2v - new_t1) < _cluster:
-                nt2 = _advance(key_prices, new_t1, +1)
-                signal["target_2"] = nt2
-                issues.append("T2 advanced to %s to keep ladder spacing "
-                              "after T1 extension" % nt2)
-                t3v = signal.get("target_3")
-                if t3v is not None and (nt2 - t3v) > -_cluster:
-                    nt3 = _advance(key_prices, nt2, +1)
-                    signal["target_3"] = nt3
-                    issues.append("T3 advanced to %s to keep ladder spacing"
-                                  % nt3)
-            issues.append("T1 extended to %s for R:R improvement (%.2f→%.2f)"
-                          % (_round(new_t1, decimals), rr_val, new_rr))
-            return issues
-    else:
-        below_t1 = [p for p in key_prices if p < t1]
-        if liq_below and liq_below < t1:
-            below_t1.append(liq_below)
-        entry_ref = entry_low if entry_low is not None else entry_high
-        if entry_ref is not None:
-            _atr_ext = [entry_ref - _round(m * atr, decimals)
-                        for m in (1.0, 1.5, 2.0, 2.5)]
-            below_t1.extend([_p for _p in _atr_ext if _p < t1])
-        if cap:
-            below_t1 = [p for p in below_t1 if entry_ref - p < cap]
-        for new_t1 in sorted(set(below_t1), reverse=True):
-            new_risk = sl - entry_low if entry_low else 0
-            new_reward = entry_low - new_t1 if entry_low else 0
-            if new_risk <= 0 or new_reward <= 0:
-                continue
-            new_rr = new_reward / new_risk
-            if new_rr < MIN_RR:
-                continue
-            signal["target_1"] = new_t1
-            # Cascade TP2/TP3 forward (downward) when the extension crowds them
-            t2v = signal.get("target_2")
-            if t2v is not None and (new_t1 - t2v) < _cluster:
-                nt2 = _advance(key_prices, new_t1, -1)
-                signal["target_2"] = nt2
-                issues.append("T2 advanced to %s to keep ladder spacing "
-                              "after T1 extension" % nt2)
-                t3v = signal.get("target_3")
-                if t3v is not None and (t3v - nt2) > -_cluster:
-                    nt3 = _advance(key_prices, nt2, -1)
-                    signal["target_3"] = nt3
-                    issues.append("T3 advanced to %s to keep ladder spacing"
-                                  % nt3)
-            issues.append("T1 extended to %s for R:R improvement (%.2f→%.2f)"
-                          % (_round(new_t1, decimals), rr_val, new_rr))
-            return issues
-
+    if rr_val < MIN_RR:
+        issues.append("R:R %.2f below the %.1f floor — geometry left honest "
+                      "(never tighten SL nor extend TP1 to manufacture R:R)"
+                      % (rr_val, MIN_RR))
     return issues
 
 
@@ -631,13 +495,16 @@ def ensure_complete_geometry(signal, snapshot, board, side, atr, decimals):
         issues.append("SL fallback: 0.65×ATR from entry")
         sl = signal["stop_loss"]
 
-    # Fill missing TPs
+    # Fill missing TPs — explicit ATR fallbacks, labeled atr_fallback so the
+    # frontend never presents an ATR-projected target as a structural one.
+    _src = signal.setdefault("target_source", {})
     if t1 is None:
         if side == "buy":
             t1 = _round(entry_high + 1.2 * atr, decimals)
         else:
             t1 = _round(entry_low - 1.2 * atr, decimals)
         signal["target_1"] = t1
+        _src["target_1"] = "atr_fallback"
         issues.append("T1 fallback: 1.2×ATR from entry")
     if t2 is None:
         if side == "buy":
@@ -645,6 +512,7 @@ def ensure_complete_geometry(signal, snapshot, board, side, atr, decimals):
         else:
             t2 = _round(entry_low - 2.0 * atr, decimals)
         signal["target_2"] = t2
+        _src["target_2"] = "atr_fallback"
         issues.append("T2 fallback: 2.0×ATR from entry")
     if t3 is None:
         if side == "buy":
@@ -652,6 +520,7 @@ def ensure_complete_geometry(signal, snapshot, board, side, atr, decimals):
         else:
             t3 = _round(entry_low - 2.5 * atr, decimals)
         signal["target_3"] = t3
+        _src["target_3"] = "atr_fallback"
         issues.append("T3 fallback: 2.5×ATR from entry")
 
     return issues

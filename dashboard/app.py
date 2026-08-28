@@ -60,6 +60,24 @@ IST = timezone(timedelta(hours=5, minutes=30))
 def now_ist() -> datetime:
     return datetime.now(timezone.utc).astimezone(IST)
 
+# R (Return) eligibility — a single pure predicate shared by the history
+# annotation and the return endpoint, so the rolling 24-hour IST window is
+# defined exactly once. created_at comes from the DB as UTC (naive or aware);
+# ``now`` defaults to now_ist() but is injectable for deterministic tests.
+def _r_eligible_utc(created_at, now=None):
+    if now is None:
+        now = now_ist()
+    try:
+        if created_at is None:
+            return False
+        if isinstance(created_at, str):
+            created_at = datetime.fromisoformat(created_at.replace("Z", "+00:00"))
+        if created_at.tzinfo is None:
+            created_at = created_at.replace(tzinfo=timezone.utc)
+        return now.astimezone(timezone.utc) <= created_at + timedelta(hours=24)
+    except Exception:
+        return False
+
 gold_price   = 0.0
 gold_live    = False
 last_updated = "loading..."
@@ -2469,6 +2487,11 @@ def goldbrain_history():
         limit = request.args.get("limit", default=20, type=int)
         limit = max(1, min(limit, 100))
         rows = get_gold_brain_signals(limit=limit)
+        # Annotate each row with R (Return) eligibility — rolling 24-hour IST
+        # window from the SERVER-STORED created_at timestamp. Computed here,
+        # server-side, never from the browser clock. The R endpoint re-validates.
+        for r in rows:
+            r["r_eligible"] = _r_eligible_utc(r.get("created_at"))
         return jsonify({"ok": True, "signals": rows})
     except Exception as e:
         return jsonify({"ok": False, "errors": [{"code": "unknown_error", "message": str(e), "details": {}}]}), 500
@@ -2534,6 +2557,144 @@ def goldbrain_revalidate():
         return jsonify(result)
     except Exception as e:
         return jsonify({"ok": False, "errors": [{"code": "unknown_error", "message": str(e)}]}), 500
+        
+        
+def _serialize_audit_snapshot(snapshot):
+    """Explicit allowlisted serializer to prevent credential leakage."""
+    if not isinstance(snapshot, dict):
+        return {}
+    return {
+        "signal_identity": snapshot.get("signal_identity"),
+        "market_context": snapshot.get("market_context"),
+        "technical_evidence": snapshot.get("technical_evidence"),
+        "fundamental_context": snapshot.get("fundamental_context"),
+        "conflict_summary": snapshot.get("conflict_summary"),
+        "memory_references": snapshot.get("memory_references"),
+        "brain": snapshot.get("brain"),
+        "brain_proposed_geometry": snapshot.get("brain_proposed_geometry"),
+        "geometry_v2": snapshot.get("geometry_v2"),
+        "deterministic_safety": snapshot.get("deterministic_safety"),
+        "final_signal": snapshot.get("final_signal")
+    }
+
+
+@app.route("/pro/goldbrain/audit/<int:signal_num>", methods=["GET"])
+def goldbrain_audit(signal_num):
+    """Retrieve secure, sanitized audit snapshot for a G-BRAIN signal."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.gold_brain_db import get_gold_brain_signal_by_num
+        row = get_gold_brain_signal_by_num(signal_num)
+        if not row:
+            return jsonify({"ok": False, "error": "Signal not found"}), 404
+            
+        payload = row.get("payload") or {}
+        if isinstance(payload, str):
+            try:
+                payload = json.loads(payload)
+            except Exception:
+                payload = {}
+                
+        snapshot = payload.get("audit_snapshot")
+        if not snapshot:
+            return jsonify({"ok": False, "error": "Audit snapshot not found for this signal"}), 404
+            
+        sanitized = _serialize_audit_snapshot(snapshot)
+        return jsonify({"ok": True, "audit_snapshot": sanitized})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/pro/goldbrain/return/<int:signal_num>", methods=["GET"])
+def goldbrain_return(signal_num):
+    """R — Return: restore & display an ALREADY-STORED historical signal.
+
+    READ-ONLY. Redisplays the originally generated Signal Board for the given
+    signal_num. It never runs analysis, never calls any LLM / market-data /
+    provider API, never recomputes Entry/SL/TP, never creates a new signal or
+    journal record, and never modifies the stored record.
+
+    Eligibility: the signal must be inside its rolling 24-hour IST window
+    measured from the SERVER-STORED ``created_at`` timestamp (not the browser
+    clock), using the application's canonical IST handling (fixed UTC+5:30).
+    """
+    if not auth():
+        return jsonify({"error": "unauthorized"}), 401
+    try:
+        from advanced.gold_brain_db import get_gold_brain_signal_by_num
+        from advanced.indicators import IST
+
+        row = get_gold_brain_signal_by_num(signal_num)
+        if not row:
+            return jsonify({"ok": False, "error": "Signal not found",
+                            "code": "R_NOT_FOUND"}), 404
+
+        # 24-hour eligibility from the server-stored timestamp via the shared
+        # predicate (canonical rolling IST window). Postgres returns created_at
+        # as a naive timestamp in the app's UTC convention.
+        created_at = row.get("created_at")
+        eligible = _r_eligible_utc(created_at)
+        created_ist = None
+        try:
+            if created_at is not None:
+                if isinstance(created_at, str):
+                    created_at = datetime.fromisoformat(
+                        created_at.replace("Z", "+00:00"))
+                if created_at.tzinfo is None:
+                    created_at = created_at.replace(tzinfo=timezone.utc)
+                created_ist = created_at.astimezone(IST)
+        except Exception:
+            created_ist = None
+
+        payload = row.get("payload") or {}
+        if isinstance(payload, str):
+            try:
+                payload = json.loads(payload)
+            except Exception:
+                payload = {}
+
+        # Faithful board restore: use the stored finalized board snapshot when
+        # present; otherwise reconstruct a board render from the stored signal
+        # fields (legacy signals stored before the snapshot existed).
+        board = payload.get("_board_snapshot")
+        signal = {k: v for k, v in payload.items() if k != "_board_snapshot"}
+        if board is None:
+            board = {
+                "instrument": "XAU/USD",
+                "direction_state": ("BULLISH" if signal.get("bias") == "long"
+                                    else ("BEARISH" if signal.get("bias") == "short"
+                                          else "UNAVAILABLE")),
+                "direction": signal.get("bias"),
+                "verdict": signal.get("verdict", "TRADE"),
+                "entry_zone": signal.get("entry_zone"),
+                "stop_loss": signal.get("stop_loss"),
+                "invalidation": signal.get("invalidation"),
+                "target_1": signal.get("target_1"),
+                "target_2": signal.get("target_2"),
+                "target_3": signal.get("target_3"),
+                "reward_risk": signal.get("reward_risk"),
+                "rr_value": signal.get("rr_value"),
+                "rr_ok": signal.get("rr_ok"),
+                "entry_kind": signal.get("entry_kind"),
+                "status": signal.get("status", "ACTIVE"),
+                "execution_eligible": signal.get("execution_eligible", False),
+                "execution_blockers": signal.get("execution_blockers") or [],
+                "quality_label": (signal.get("setup_confidence") or {}).get("label"),
+                "trade_quality": (signal.get("setup_confidence") or {}).get("score"),
+                "directional_confidence": signal.get("directional_confidence"),
+            }
+
+        return jsonify({
+            "ok": True,
+            "eligible": eligible,
+            "signal_num": row.get("signal_num"),
+            "version": row.get("version"),
+            "created_ist": created_ist.isoformat() if created_ist else None,
+            "board": board,
+            "signal": signal,
+        })
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
 
 
 @app.route("/pro/chart-data", methods=["GET"])

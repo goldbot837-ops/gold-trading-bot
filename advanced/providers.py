@@ -1,12 +1,15 @@
 """
-LLM provider router for the advanced package — four-provider rotation:
-Grok/xAI → Gemini → OpenRouter → Groq.
+LLM provider router for the advanced package — ordered rotation:
+NVIDIA → Grok/xAI → Gemini → OpenRouter → Groq.
 
-  * Grok/xAI (XAI_API_KEY) is the PRIMARY reasoning provider.
-  * Gemini (GEMINI_API_KEY) is the second tier — same OpenAI-compatible
-    shape — and becomes the de-facto primary when Grok is unconfigured.
-  * OpenRouter (OPENROUTER_API_KEY) is the third tier.
+  * NVIDIA (NVIDIA_API_KEY) is the FIRST/primary provider in the chain.
+  * Grok/xAI (XAI_API_KEY) is the second tier — becomes the de-facto primary
+    when NVIDIA is unconfigured.
+  * Gemini (GEMINI_API_KEY) is the third tier — same OpenAI-compatible shape.
+  * OpenRouter (OPENROUTER_API_KEY) is the fourth tier.
   * Groq (GROQ_API_KEY) is the final optional tier; skipped when unconfigured.
+
+Order is authoritative in PROVIDER_CHAIN below; keep this doc in sync with it.
 
 Rotation semantics:
   * Transient failures (HTTP 402/408/429/5xx, connection error/timeout) rotate
@@ -366,9 +369,9 @@ def chat_completion(system, user, *, tools=None, tool_choice=None,
     providers = list(configured_providers())
     if not providers:
         raise ConfigError(
-            "No LLM provider configured. Set XAI_API_KEY (primary, Grok/xAI), "
-            "GROQ_API_KEY (Groq), or OPENROUTER_API_KEY (fallback, Grok/xAI) "
-            "in Railway, then redeploy.")
+            "No LLM provider configured. Set NVIDIA_API_KEY (primary, NVIDIA), "
+            "XAI_API_KEY (Grok/xAI), GEMINI_API_KEY (Gemini), "
+            "OPENROUTER_API_KEY, or GROQ_API_KEY in Railway, then redeploy.")
 
     body = {
         "model": None,  # filled per provider
@@ -435,8 +438,7 @@ def chat_completion(system, user, *, tools=None, tool_choice=None,
   "invalidation_conditions": ["1H candle closes below 95"],
   "assessment": "High probability mean reversion with multiple confluences aligned",
   "setup_confidence": {"score": 85, "label": "High", "note": "Clean structure — setup quality, not a win probability"},
-  "strategy_conflicts": ["Daily is slightly bearish"],
-  "wait_reason": ""
+  "strategy_conflicts": ["Daily is slightly bearish"]
 }'''
                 json_instructions = (
                     "\n\nCRITICAL INSTRUCTION: You are an AI trading analyst. You MUST output your final trading signal "

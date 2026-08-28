@@ -101,6 +101,10 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
 .live{display:flex;align-items:center;gap:7px;font-size:9px;color:var(--green);letter-spacing:1.5px;font-weight:700;background:var(--grdim);padding:4px 12px;border-radius:20px;border:1px solid rgba(48,217,138,0.25);box-shadow:0 0 12px rgba(48,217,138,0.1)}
 .dot{width:6px;height:6px;background:var(--green);border-radius:50%;box-shadow:0 0 10px var(--green);animation:blink 2s ease-in-out infinite}
 @keyframes blink{0%,100%{opacity:1;transform:scale(1)}50%{opacity:0.35;transform:scale(0.8)}}
+@keyframes sboardDegradedBlink{0%,100%{opacity:1}50%{opacity:0.35}}
+.sboard-degraded{border:2px solid var(--red,#ff2d55);background:linear-gradient(180deg,rgba(255,45,85,0.12),rgba(255,45,85,0.03));border-radius:var(--radius-sm,8px);padding:10px 12px;margin-bottom:12px;box-shadow:0 0 18px rgba(255,45,85,0.18)}
+.sboard-degraded-title{font-size:9px;letter-spacing:1.5px;font-weight:800;color:var(--red,#ff2d55);display:flex;align-items:center;gap:6px;animation:sboardDegradedBlink 1.1s step-end infinite}
+.sboard-degraded-body{font-size:8.5px;color:var(--text2);margin-top:5px;line-height:1.5}
 .wrap{display:flex;height:calc(100vh - 56px)}
 .side{width:66px;background:rgba(8,12,22,0.80);backdrop-filter:var(--glass-blur);-webkit-backdrop-filter:var(--glass-blur);border-right:1px solid var(--border);display:flex;flex-direction:column;align-items:center;padding:14px 0;gap:6px;flex-shrink:0;overflow-y:auto;box-shadow:1px 0 0 rgba(232,184,74,0.03)}
 .ni{width:44px;height:44px;border-radius:var(--radius-sm);display:flex;flex-direction:column;align-items:center;justify-content:center;cursor:none;border:1px solid transparent;transition:all 0.3s cubic-bezier(0.23,1,0.32,1);gap:3px;background:transparent;position:relative}
@@ -1198,8 +1202,9 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
       <div class="stitle">ADVANCED ANALYZING · LLM TRADE REASONING</div>
       <div style="font-size:9px;color:var(--text3);margin-bottom:10px">
         Runs the full Advanced Analyzing pipeline — live market snapshot, indicator SMC read, LLM
-        TRADE/WAIT reasoning (Grok &rarr; OpenRouter &rarr; Groq fallback), deterministic rule scoring, and
-        journaling. Advisory only — it never places trades.
+        directional LONG/SHORT reasoning (Grok &rarr; OpenRouter &rarr; Groq fallback), deterministic rule scoring, and
+        journaling. G-BRAIN always resolves a directional signal; degraded or blocked signals show a
+        visible warning and are never guaranteed. Advisory only — it never places trades.
       </div>
 
       <!-- Analyze controls -->
@@ -4264,6 +4269,45 @@ function advWaitChips(codes){
   }).join(" ");
 }
 
+// Blinking degraded / blocked / low-confidence disclaimer rendered directly
+// above the signal board/card. G-BRAIN ALWAYS resolves a directional LONG or
+// SHORT; this banner never changes the signal — it warns that a degraded or
+// blocked signal is not guaranteed, and that confidence is not a probability
+// of winning. The user must decide whether to act.
+function advDegradedBanner(d){
+  if(!d) return "";
+  var reasons=[];
+  // Execution blocked (market closed / news blackout / gate) — signal stays
+  // directional but cannot be executed right now.
+  if(d.gate_blocked) reasons.push("Execution is blocked (gate/market condition).");
+  var status=(d.status||((d.lifecycle&&d.lifecycle.status)||"")).toUpperCase();
+  if(status==="BLOCKED") reasons.push("Signal is marked BLOCKED — not executable right now.");
+  if(d.blocked) reasons.push("Data was unavailable — signal computed from limited evidence.");
+  // Low directional confidence (NONE / LOW).
+  var dc=String(d.directional_confidence||"").toUpperCase();
+  if(dc==="LOW"||dc==="NONE") reasons.push("Low directional confidence — alignment is weak.");
+  // Baggage quality / sub-floor honest R:R.
+  if(d.rr_ok===false) reasons.push("R:R is below the quality floor — geometry left honest.");
+  if(d.extreme_rr) reasons.push("Extreme R:R — stop very tight or target very distant.");
+  // Execution blockers surfaced from the lifecycle.
+  var blockers=(d.execution_blockers||[]);
+  if(blockers.length) blockers.forEach(function(b){
+    reasons.push("Execution blocked: "+advEsc(String(b&&b.reason||b)));
+  });
+  // Price feed unavailable — directional but prices may be stale/absent.
+  var ps=d.price_status||{};
+  if(!ps.ok) reasons.push("Live price feed is not OK — verify prices before acting.");
+
+  if(!reasons.length) return "";
+  return "<div class='sboard-degraded' role='alert'>"+
+    "<div class='sboard-degraded-title'><i class='ti ti-alert-triangle'></i> DEGRADED / NON-GUARANTEED SIGNAL</div>"+
+    "<div class='sboard-degraded-body'>This signal is still directional, but it is degraded or blocked: "+
+      reasons.join(" ")+
+      " It is NOT guaranteed and confidence is not a probability of winning. "+
+      "You must decide whether to act on it.</div>"+
+    "</div>";
+}
+
 function advClearStatus(){
   var e=document.getElementById("adv-errors"); if(e){e.innerHTML="";e.style.display="none";}
   var w=document.getElementById("adv-warnings"); if(w){w.innerHTML="";w.style.display="none";}
@@ -4400,15 +4444,13 @@ function advRenderBoard(board, signal, runInfo){
   var ps=d.price_status||{};
   var liveCls=ps.ok?"ok":((ps.label||"").toUpperCase()==="UNAVAILABLE"?"no":"bad");
   var priceFmt=function(p){ return p!=null ? String(p) : "--"; };
-  var isWait=(d.verdict||"").toUpperCase()==="WAIT";
+// G-BRAIN never emits a WAIT verdict — always directional LONG/SHORT.
   var valState = (d.validation_state || "VALID").toUpperCase();
 
   var html="<div class='sboard' style='border-left:3px solid "+col.hex+"'>";
 
-  // Blinking warning banner based on validation_state metadata
-  if(valState === "WAIT"){
-    html += "<div class='sboard-banner wait-banner'><i class='ti ti-alert-triangle'></i> WAIT — Setup conditions are not fully confirmed</div>";
-  } else if(valState === "BLOCKED"){
+  // Blinking warning banner based on validation_state metadata (no WAIT state)
+  if(valState === "BLOCKED"){
     html += "<div class='sboard-banner blocked-banner'><i class='ti ti-ban'></i> BLOCKED — Trade conditions failed the execution safety gate</div>";
   } else if(valState === "VALID"){
     html += "<div class='sboard-banner valid-banner'><i class='ti ti-circle-check'></i> VALIDATED SETUP</div>";
@@ -4431,7 +4473,7 @@ function advRenderBoard(board, signal, runInfo){
   html+="</div></div>";
 
   // ── Hero: direction state · quality gauge · why this signal ──────────────
-  var dirConf = d.directional_confidence || ((isWait || valState === "WAIT") ? "NONE" : "MODERATE");
+var dirConf = d.directional_confidence || "MODERATE";
   var dirConfCls = (dirConf==="HIGH"||dirConf==="VERY HIGH")?"pos":(dirConf==="NONE"||dirConf==="LOW")?"neg":"";
   html+="<div class='sboard-hero'>";
   html+="<div style='text-align:center;flex-shrink:0'>"+
@@ -4447,7 +4489,7 @@ function advRenderBoard(board, signal, runInfo){
     html+="<div class='sboard-why-evidence'>"+whyEvidence.map(function(s){return "<span class='sboard-why-ev-chip'>"+advEsc(s)+"</span>";}).join("")+"</div>";
   }
   html+="<div class='why-note'>Setup quality "+q+"/100 · Directional confidence: "+advEsc(dirConf)+" — not a probability of winning."+
-    "<span class='sboard-why-help' title='Trade Quality reflects deterministic setup evidence depth; Directional Confidence reflects BUY vs SELL alignment. A high setup score with low or no directional confidence correctly results in WAIT.'>&#8505;</span></div>";
+    "<span class='sboard-why-help' title='Trade Quality reflects deterministic setup evidence depth; Directional Confidence reflects BUY vs SELL alignment. G-BRAIN always resolves to a directional LONG or SHORT — lower confidence lowers quality, it never forces a wait.'>&#8505;</span></div>";
   html+="</div>";
   html+="</div>";
 
@@ -4474,23 +4516,14 @@ function advRenderBoard(board, signal, runInfo){
       "</div>";
   }
 
-  // ── Validation Warning / Wait reason (WAIT/BLOCKED verdict) ───────────────────────────────
-  if(valState === "WAIT" || valState === "BLOCKED" || isWait){
-    var wChips=advWaitChips(d.wait_codes || d.execution_blockers);
-    var blockReason = d.blocked_reason || d.wait_reason || "";
-    if(!blockReason && d.execution_blockers && d.execution_blockers.length) {
-      blockReason = "Failed gates: " + d.execution_blockers.join(", ");
-    }
-    html+="<div class='sboard-block' style='background:var(--gdim)'>"+
-      "<div class='bl' style='color:var(--gold)'><i class='ti ti-hand-stop'></i> Validation Warning</div>"+
-      "<div class='sboard-risk'>"+advEsc(blockReason || "This setup does not currently satisfy all execution conditions.")+"</div>"+
-      (wChips?"<div style='margin-top:6px'>"+wChips+"</div>":"")+
-      "</div>";
-  }
+// ── Degraded / blocked / low-confidence warning (blinking) ───────────────
+  // G-BRAIN stays directional even when blocked or degraded; this banner warns
+  // the user the signal is not guaranteed and they must decide whether to act.
+  html+=advDegradedBanner(d);
 
   // ── Trade levels grid (always show if entry/SL/TP coordinates exist) ───────────────
   var ez=d.entry_zone||{};
-  var hasLevels=(d.entry_zone||d.stop_loss||d.target_1);
+var hasLevels=!!(d.entry_zone||d.stop_loss||d.target_1);
   if(hasLevels){
     html+="<div class='sboard-levels'>";
     var ezSub=[d.entry_kind?advEsc(d.entry_kind).trim():"",d.entry_note?advEsc(d.entry_note).trim():""].filter(Boolean).join(" · ");
@@ -4659,7 +4692,7 @@ function advRenderBoard(board, signal, runInfo){
       "padding-top:6px;border-top:1px dashed var(--line,rgba(255,255,255,.08));"+
       "font-size:7.5px;color:var(--text3);letter-spacing:.5px'>"+
       "<i class='ti ti-hash'></i> Run "+advEsc(runInfo.analysis_id)+
-      (runInfo.analyzed_at?" &nbsp;·&nbsp; "+advEsc(runInfo.analyzed_at):"")+"</div>";
+      (runInfo.analyzed_at?" &nbsp;·&nbsp; "+advEsc(toIST(runInfo.analyzed_at)):"")+"</div>";
   }
 
   html+="</div>";
@@ -4674,8 +4707,6 @@ function advRenderBoard(board, signal, runInfo){
 function advBuildDetail(sig){
   if(!sig) return "<div style='font-size:9px;color:var(--text3)'>No LLM narrative for this run.</div>";
   var sc=sig.setup_confidence||{};
-  var isWait=(sig.verdict||"").toUpperCase()==="WAIT";
-  var valState = (sig.validation_state || "VALID").toUpperCase();
   var html="";
   html+="<div style='display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px'>"+
     advBiasBadge(sig.bias)+" "+advVerdictBadge(sig.verdict)+
@@ -4683,13 +4714,7 @@ function advBuildDetail(sig){
   html+=advRow("Setup Confidence",(sc.score!=null?sc.score+" / 100":"--")+
     (sc.label?" <span class='bdg "+(sc.score>=65?"bg":sc.score>=35?"bo":"br")+"'>"+advEsc(sc.label)+"</span>":""));
   if(sc.note) html+="<div style='font-size:8px;color:var(--text3);margin-top:3px'>"+advEsc(sc.note)+"</div>";
-  
-  if(valState === "WAIT" || valState === "BLOCKED" || isWait){
-    var blockReason = sig.blocked_reason || sig.wait_reason || "";
-    html+="<div class='adv-warn' style='margin-top:8px'><b style='letter-spacing:1px;color:var(--gold)'>VALIDATION WARNING</b>"+
-      "<div style='margin-top:3px'>"+advEsc(blockReason || "This setup does not currently satisfy all execution conditions.")+"</div></div>";
-  }
-
+// Directional trade levels always render — G-BRAIN always resolves LONG/SHORT.
   var ez=sig.entry_zone||{};
   html+="<div style='margin-top:6px'><b style='font-size:8px;letter-spacing:1px;color:var(--text3)'>TRADE LEVELS</b></div>";
   html+=advRow("Entry Zone",(ez.low!=null&&ez.high!=null)?"$"+ez.low+" – $"+ez.high:"--");
@@ -4697,9 +4722,8 @@ function advBuildDetail(sig){
   html+=advRow("Stop Loss",sig.stop_loss!=null?"$"+sig.stop_loss:"--");
   html+=advRow("TP1",sig.target_1!=null?"$"+sig.target_1:"--");
   html+=advRow("TP2",sig.target_2!=null?"$"+sig.target_2:"--");
-  html+=sig.target_3!=null?advRow("TP3",sig.target_3):"";
+html+=advRow("TP3",sig.target_3!=null?"$"+sig.target_3:"--");
   html+=advRow("R:R",sig.reward_risk!=null?advEsc(sig.reward_risk):"--");
-
   html+=advListCard("Technical Reasons",sig.technical_reasons);
   html+=advListCard("Fundamental Reasons",sig.fundamental_reasons);
   html+=advTextCard("Offering Analysis",sig.offering_analysis);
@@ -4715,8 +4739,6 @@ function advRenderSignal(sig){
   var el=document.getElementById("adv-signal"); if(!el) return;
   if(!sig){ el.innerHTML=""; return; }
   var sc=sig.setup_confidence||{};
-  var isWait=(sig.verdict||"").toUpperCase()==="WAIT";
-  var valState = (sig.validation_state || "VALID").toUpperCase();
   var html="";
 
   // Header card — bias / verdict / market condition / confidence
@@ -4730,11 +4752,17 @@ function advRenderSignal(sig){
   if(sc.note) html+="<div style='font-size:8px;color:var(--text3);margin-top:3px'>"+advEsc(sc.note)+"</div>";
   html+="</div>";
 
-  if(valState === "WAIT" || valState === "BLOCKED" || isWait){
-    var blockReason = sig.blocked_reason || sig.wait_reason || "";
-    html+="<div class='adv-warn' style='margin-bottom:10px'><b style='letter-spacing:1px;color:var(--gold)'>VALIDATION WARNING</b>"+
-      "<div style='margin-top:3px'>"+advEsc(blockReason || "This setup does not currently satisfy all execution conditions.")+"</div></div>";
-  }
+// Directional trade levels always render — G-BRAIN always resolves LONG/SHORT.
+  var ez=sig.entry_zone||{};
+  html+="<div class='card' style='margin-bottom:10px'><div class='ct'>Trade Levels</div>";
+  html+=advRow("Entry Zone",(ez.low!=null&&ez.high!=null)?"$"+ez.low+" &ndash; $"+ez.high:"--");
+  html+=advRow("Invalidation",sig.invalidation!=null?"$"+sig.invalidation:"--");
+  html+=advRow("Stop Loss",sig.stop_loss!=null?"$"+sig.stop_loss:"--");
+  html+=advRow("TP1",sig.target_1!=null?"$"+sig.target_1:"--");
+  html+=advRow("TP2",sig.target_2!=null?"$"+sig.target_2:"--");
+  html+=advRow("TP3",sig.target_3!=null?"$"+sig.target_3:"--");
+  html+=advRow("R:R",sig.reward_risk!=null?advEsc(sig.reward_risk):"--");
+  html+="</div>";
 
   var ez=sig.entry_zone||{};
   html+="<div class='card' style='margin-bottom:10px'><div class='ct'>Trade Levels</div>";
@@ -5588,10 +5616,20 @@ function loadGoldBrainHistory() {
             "</div>";
         }
         
+        // R — Return: restores & re-displays this exact stored signal board
+        // (read-only, never re-analyzes). Shown only for signals inside the
+        // rolling 24-hour IST window (server-set s.r_eligible). Missing
+        // r_eligible on older records is treated as ineligible.
+        var rBtn = (s.r_eligible === true)
+          ? "<button title='Return — restore this stored signal to the board' onclick='goldBrainReturn(" + s.signal_num + ")' " +
+            "style='cursor:pointer;border:none;border-radius:3px;color:#06121a;font-size:7.5px;font-weight:800;padding:2px 6px;background:var(--cyan);margin-right:2px'>R</button>"
+          : "";
+
         if (isResolved) {
           var oLabel = s.outcome ? s.outcome.toUpperCase() : "RESOLVED";
           var oBdg = oLabel.indexOf("SL") >= 0 ? "br" : oLabel.indexOf("TP") >= 0 ? "bg" : "bc";
-          outcomeCell = "<td><span class='bdg " + oBdg + "'>" + advEsc(oLabel) + "</span>" + seqHtml + "</td>";
+          outcomeCell = "<td style='white-space:nowrap'>" + rBtn +
+            "<span class='bdg " + oBdg + "'>" + advEsc(oLabel) + "</span>" + seqHtml + "</td>";
         } else {
           // Render inline event logs
           var btn = function(ev, label, color, title) {
@@ -5616,6 +5654,7 @@ function loadGoldBrainHistory() {
             "style='cursor:pointer;border:none;border-radius:3px;color:#06121a;font-size:7.5px;font-weight:800;padding:2px 5px;margin-left:4px;background:var(--gold)'>↻</button>";
             
           outcomeCell = "<td style='white-space:nowrap'>" +
+            rBtn +
             "<span class='bdg bo'>ACTIVE</span>" + revalBtn +
             actions +
             seqHtml +
@@ -5808,6 +5847,39 @@ function goldBrainRevalidate(signalNum) {
     });
 }
 
+// R — Return: restore & re-display an already-stored historical signal on the
+// board. READ-ONLY: it only fetches the stored record from the server and
+// re-renders via the existing render flow. It never runs analysis, never calls
+// any LLM / market-data / provider API, never recomputes Entry/SL/TP, and never
+// creates a new signal or journal record.
+function goldBrainReturn(signalNum) {
+  goldBrainClearStatus();
+  goldBrainRenderSignal(null);
+  goldBrainBoardUnavailable("Restoring stored signal #" + signalNum + "...");
+
+  fetch("/pro/goldbrain/return/" + signalNum)
+    .then(function(r) { return r.json(); })
+    .then(function(d) {
+      if (!d.ok) {
+        goldBrainShowErrors([{code: "return_error", message: (d.error || "Failed to restore signal.")}]);
+        goldBrainBoardUnavailable("Could not restore signal #" + signalNum + ".");
+        return;
+      }
+      var stored = d.signal || {};
+      // Preserve the ORIGINAL stored identity/timestamp — never a new one.
+      var runInfo = {
+        analysis_id: stored.analysis_id || ("#" + signalNum),
+        analyzed_at: stored.analyzed_at || d.created_ist || null
+      };
+      goldBrainRenderBoard(d.board || null, stored, runInfo);
+      if (stored) goldBrainRenderSignal(stored);
+    })
+    .catch(function(err) {
+      console.error("goldBrainReturn failed:", err);
+      goldBrainBoardUnavailable("Server connection error while restoring signal #" + signalNum + ".");
+    });
+}
+
 function goldBrainRenderBoard(board, signal, runInfo) {
   var el = document.getElementById("goldbrain-board"); if (!el) return;
   if (!board) { goldBrainBoardUnavailable("No deterministic board could be computed."); return; }
@@ -5818,19 +5890,10 @@ function goldBrainRenderBoard(board, signal, runInfo) {
   var ps = d.price_status || {};
   var liveCls = ps.ok ? "ok" : ((ps.label || "").toUpperCase() === "UNAVAILABLE" ? "no" : "bad");
   var priceFmt = function(p) { return p != null ? String(p) : "--"; };
-  var isWait = (d.verdict || "").toUpperCase() === "WAIT";
-  var valState = (d.validation_state || "VALID").toUpperCase();
-  
   var html = "<div class='sboard' style='border-left:3px solid " + col.hex + "'>";
-  
-  // Blinking warning banner based on validation_state metadata
-  if(valState === "WAIT"){
-    html += "<div class='sboard-banner wait-banner'><i class='ti ti-alert-triangle'></i> WAIT — Setup conditions are not fully confirmed</div>";
-  } else if(valState === "BLOCKED"){
-    html += "<div class='sboard-banner blocked-banner'><i class='ti ti-ban'></i> BLOCKED — Trade conditions failed the execution safety gate</div>";
-  } else if(valState === "VALID"){
-    html += "<div class='sboard-banner valid-banner'><i class='ti ti-circle-check'></i> VALIDATED SETUP</div>";
-  }
+// Blinking disclaimer for degraded / blocked / low-confidence directional
+  // signals — shown directly above the signal card, never alters the signal.
+  html += advDegradedBanner(d);
 
   // Header
   html += "<div class='sboard-top'>";
@@ -5848,7 +5911,7 @@ function goldBrainRenderBoard(board, signal, runInfo) {
   html += "</div></div>";
   
   // Hero
-  var dirConf = d.directional_confidence || ((isWait || valState === "WAIT") ? "NONE" : "MODERATE");
+  var dirConf = d.directional_confidence || "MODERATE";
   var dirConfCls = (dirConf === "HIGH" || dirConf === "VERY HIGH") ? "pos" : (dirConf === "NONE" || dirConf === "LOW") ? "neg" : "";
   html += "<div class='sboard-hero'>";
   html += "<div style='text-align:center;flex-shrink:0'>" +
@@ -5871,20 +5934,11 @@ function goldBrainRenderBoard(board, signal, runInfo) {
   // Market context
   html += advMarketContextLine(d);
 
-  // ── Validation Warning / Wait reason (WAIT/BLOCKED verdict) ───────────────────────────────
-  if(valState === "WAIT" || valState === "BLOCKED" || isWait){
-    var wChips=advWaitChips(d.wait_codes || d.execution_blockers);
-    var blockReason = d.blocked_reason || d.wait_reason || "";
-    if(!blockReason && d.execution_blockers && d.execution_blockers.length) {
-      blockReason = "Failed gates: " + d.execution_blockers.join(", ");
-    }
-    html+="<div class='sboard-block' style='background:var(--gdim)'>"+
-      "<div class='bl' style='color:var(--gold)'><i class='ti ti-hand-stop'></i> Validation Warning</div>"+
-      "<div class='sboard-risk'>"+advEsc(blockReason || "This setup does not currently satisfy all execution conditions.")+"</div>"+
-      (wChips?"<div style='margin-top:6px'>"+wChips+"</div>":"")+
-      "</div>";
-  }
-  
+  // ── Degraded / blocked / low-confidence warning (blinking) ───────────────
+  // G-BRAIN stays directional even when blocked or degraded; this banner warns
+  // the user the signal is not guaranteed and they must decide whether to act.
+  html += advDegradedBanner(d);
+
   // Levels Grid
   var ez = d.entry_zone || {};
   html += "<div class='sboard-levels'>";

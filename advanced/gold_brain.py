@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from .errors import AdvError, error_envelope
 from .market import resolve_instrument, market_context
 from .snapshot import build_indicator_snapshot, _compact_for_prompt
-from .board import compute_board, board_as_evidence, _neutral_board
+from .board import compute_board, board_as_evidence
 from .board_levels import display_decimals
 from .confluence import fundamental_confluence
 from .intraday import hold_horizon_hours
@@ -42,10 +42,35 @@ _GOLD_BRAIN_SIGNAL_TOOL = {
     "type": "function",
     "function": {
         "name": "produce_gold_brain_signal",
-        "description": "Emit the professional analysis signal for XAUUSD. ALWAYS select a direction (LONG or SHORT) — never return WAIT.",
+        "description": "Emit the professional analysis signal for XAUUSD. Always select the most defensible direction — LONG or SHORT — from the available market evidence.",
         "parameters": _SIGNAL_TOOL["function"]["parameters"]
     }
 }
+
+def _default_direction_from_evidence(snap, sig):
+    """Pick the most defensible direction from available evidence when the LLM
+    produced no usable bias. Never fabricates: prefers the board's evidence
+    direction, then 1H/4H structure, then momentum — otherwise long is chosen
+    only as the final tie-break (both the board tie-breaker and the geometry
+    engine use the same convention)."""
+    board_dir = (sig.get("_board_ref") or {}).get("direction")
+    if board_dir == "sell":
+        return "short"
+    if board_dir == "buy":
+        return "long"
+    st = (snap or {}).get("structure") or {}
+    for tf in ("1h", "4h"):
+        reg = (st.get(tf) or {}).get("regime")
+        if reg == "bullish":
+            return "long"
+        if reg == "bearish":
+            return "short"
+    rsi = ((snap or {}).get("rsi") or {}).get("1h") or {}
+    val = rsi.get("value")
+    if isinstance(val, (int, float)):
+        return "short" if val > 55 else "long"
+    return "long"
+
 
 def _extract_gold_brain_signal(data):
     """Extract tool arguments from produce_gold_brain_signal call."""
@@ -133,11 +158,14 @@ Step 6 — TRADE GEOMETRY (only if bias is bullish or bearish):
    - Calculate the R:R ratio from entry to stop_loss vs entry to target_1.
 
 Step 7 — DECISION:
-   ALWAYS select a direction (LONG or SHORT). Choose the direction with
-   the strongest evidence from ALL available data.
-   verdict = TRADE always. Direction = LONG or SHORT based on evidence.
-   The user sees your honest quality score — never inflate it.
-   If conditions are truly weak, set a quality_warning explaining why.
+   Always select the most defensible direction (LONG or SHORT). Weigh ALL
+   available evidence — structure, SMC/ICT, indicators, liquidity, confluence,
+   multi-timeframe alignment, and the rules you know — and name the side the
+   evidence most strongly supports. Missing or ambiguous evidence is not a
+   reason to blink: use the intelligence you DO have and pick the best
+   defensible side. verdict = TRADE. The user sees your honest quality score —
+   never inflate it. If the setup is degraded, blocked, or low-confidence, set
+   a quality_warning explaining why — the signal stays LONG/SHORT.
 
 ## Hard Rules (code-enforced)
 - thesis MUST be non-empty — write what you believe about this market RIGHT NOW
@@ -148,7 +176,8 @@ Step 7 — DECISION:
 - board_explanation MUST state what the board says and why you agree/disagree
 - Entry must be at a real structural level
 - stop_loss is the TIGHT risk-management exit; invalidation is the BROADER structural level.
-- verdict must always be TRADE. Direction is LONG or SHORT. Be honest about quality.
+- verdict is always TRADE. Direction is LONG or SHORT — the most defensible
+  side given the evidence. Never return WAIT/NEUTRAL/NONE. Be honest about quality.
 """
     if memory_context:
         prompt += f"""
@@ -227,13 +256,17 @@ def run_gold_brain_analysis(*, user_note="", parent_signal_num=None):
         strategy_winner=None
     )
     
-    # Check gates allowed: if blocked, force neutral board
-    if board and not gates.get("allowed"):
-        reason = "; ".join(gates.get("reasons") or []) or "Market is blocked."
+# Gates blocked (market closed / news blackout): the board KEEPS its
+    # directional analysis and levels. Execution is blocked downstream and the
+    # lifecycle marks the signal BLOCKED — the directional verdict is preserved.
+    # A gate block is never a reason to discard the directional signal and never
+    # reintroduces a WAIT verdict / wait_reason.
+    gate_blocked = bool(board) and not gates.get("allowed")
+    if gate_blocked:
         board["blocked"] = True
-        board["blocked_reason"] = reason
-        board["wait_reason"] = reason
-        
+        board["blocked_reason"] = "; ".join(gates.get("reasons") or []) or "Market is blocked."
+        board["gate_blocked"] = True
+        board["gate_reasons"] = list(gates.get("reasons") or [])
     # Fundamental confluence
     tf = snap.get("chart_timeframe")
     hh = hold_horizon_hours(tf)
@@ -254,7 +287,7 @@ def run_gold_brain_analysis(*, user_note="", parent_signal_num=None):
     current_session = snap.get("current_session", "London")
     current_bias = board.get("direction_state", "neutral") if board else "neutral"
     
-    memory_context = get_relevant_gold_brain_lessons({
+    memory_context_text, memory_lesson_ids = get_relevant_gold_brain_lessons({
         "regime": current_regime,
         "session": current_session,
         "bias": current_bias
@@ -266,7 +299,7 @@ def run_gold_brain_analysis(*, user_note="", parent_signal_num=None):
     
     system = _gold_brain_system_prompt(instrument=inst["label"],
                                        fundamental_text=fundamental_text,
-                                       memory_context=memory_context)
+                                       memory_context=memory_context_text)
     user_content = _gold_brain_user_content(
         snapshot_text=snapshot_text,
         board_evidence_text=board_evidence_text,
@@ -299,17 +332,27 @@ def run_gold_brain_analysis(*, user_note="", parent_signal_num=None):
         log.error("[Gold Brain] Signal extraction/validation failed: %s", e)
         return {"ok": False, "errors": [{"code": "signal_validation_error", "message": f"LLM output validation failed: {e}"}]}
         
-    # Initialize default verdict/bias/status
+# Verdict is TRADE and direction stays LONG/SHORT — the anti-neutrality
+    # invariant. If the LLM ever returns a missing/neutral bias, derive the
+    # most defensible side from the deterministic board's evidence vote rather
+    # than blindly defaulting to long. Never WAIT/NEUTRAL/NONE here.
     sig["verdict"] = "TRADE"
     if sig.get("bias") not in ("long", "short"):
-        sig["bias"] = "long"
+        _board_dir = (board or {}).get("direction")
+        if _board_dir == "sell":
+            sig["bias"] = "short"
+        else:
+            sig["bias"] = "long" if _board_dir == "buy" else _default_direction_from_evidence(snap, sig)
+        sig["set_direction_from"] = "board_or_evidence"
     sig["status"] = "ACTIVE"
+    _fix_signal_neutrality(sig)
 
-
-
-    # Capture provenance boundary coordinates (post-validation/pre-geometry)
-    sig.setdefault("_trace", {})["post_validation_pre_geometry_proposal"] = {
-        "entry_zone": sig.get("entry_zone"),
+    # Capture post-validation / pre-Geometry-V2 Brain proposal coordinates
+    proposed_geometry = {
+        "entry_zone": {
+            "low": sig.get("entry_zone", {}).get("low"),
+            "high": sig.get("entry_zone", {}).get("high")
+        } if isinstance(sig.get("entry_zone"), dict) else sig.get("entry_zone"),
         "stop_loss": sig.get("stop_loss"),
         "invalidation": sig.get("invalidation"),
         "target_1": sig.get("target_1"),
@@ -318,8 +361,10 @@ def run_gold_brain_analysis(*, user_note="", parent_signal_num=None):
         "reward_risk": sig.get("reward_risk")
     }
 
-    # 7. Merge Board and Signal (LLM output)
+    # 7. Merge Board and Signal (LLM output) — authoritative reconciliation
+    # of the deterministic board with the LLM's signal before Geometry V2.
     sig = merge_board(sig, board)
+    sig.setdefault("_trace", {})["post_validation_pre_geometry_proposal"] = proposed_geometry
 
     # 7. Geometry Engine V2 validation & repair
     try:
@@ -361,7 +406,7 @@ def run_gold_brain_analysis(*, user_note="", parent_signal_num=None):
         _warn = sig.get("quality_warning") or ""
         sig["quality_warning"] = (_warn + "; " if _warn else "") + "Scoring penalties: " + "; ".join(_reasons)
 
-    # Enforce quality/R:R/targets validation and route to WAIT if needed
+    # Enforce quality/R:R/targets validation (VALID or BLOCKED; no WAIT).
     from .lifecycle import validate_and_route_wait
     validate_and_route_wait(sig, board, snap, gates=gates)
 
@@ -397,6 +442,89 @@ def run_gold_brain_analysis(*, user_note="", parent_signal_num=None):
         "generated_at": analyzed_at
     }
     
+    # 9.5. Build structured Generation-Time Audit Snapshot
+    audit_snapshot = {
+        "signal_identity": {
+            "analysis_id": analysis_id,
+            "signal_num": None,  # Resolved dynamically inside save_gold_brain_signal
+            "signal_version": None,  # Resolved dynamically inside save_gold_brain_signal
+            "parent_signal_num": parent_signal_num,
+            "instrument": "XAUUSD",
+            "generation_timestamp": analyzed_at
+        },
+        "market_context": {
+            "current_price": snap.get("live_price"),
+            "relevant_timeframe": "1h",
+            "session": snap.get("current_session"),
+            "regime": snap.get("structure", {}).get("1h", {}).get("regime"),
+            "volatility": snap.get("volatility") or "HIGH",
+            "market_data_timestamp": analyzed_at,
+            "sources": snap.get("sources"),
+            "freshness": snap.get("data_freshness")
+        },
+        "technical_evidence": {
+            "structure_1h": snap.get("structure", {}).get("1h"),
+            "structure_4h": snap.get("structure", {}).get("4h"),
+            "atr_1h": snap.get("atr", {}).get("1h"),
+            "atr_4h": snap.get("atr", {}).get("4h"),
+            "rsi_1h": snap.get("rsi", {}).get("1h"),
+            "board_votes": board.get("votes") if board else None,
+            "board_consensus": board.get("direction_state") if board else None
+        },
+        "fundamental_context": {
+            "status": fundamental.get("status", "ok") if isinstance(fundamental, dict) else "ok",
+            "upcoming_events": fundamental.get("upcoming_events", []) if isinstance(fundamental, dict) else [],
+            "sources": fundamental.get("sources", []) if isinstance(fundamental, dict) else []
+        },
+        "conflict_summary": {
+            "strategy_conflicts": sig.get("strategy_conflicts", []),
+            "quality_warning": sig.get("quality_warning")
+        },
+        "memory_references": memory_lesson_ids,
+        "brain": {
+            "verdict": sig.get("verdict"),
+            "bias": sig.get("bias"),
+            "confidence_score": sig.get("setup_confidence", {}).get("score"),
+            "confidence_label": sig.get("setup_confidence", {}).get("label"),
+            "confidence_taxonomy_version": None,  # Omit fabricated identifiers
+            "warnings": warnings,
+            "thesis": sig.get("thesis"),
+            "board_explanation": sig.get("board_explanation"),
+            "board_agreement": sig.get("board_agreement"),
+            "concepts_used": sig.get("concepts_used")
+        },
+        "brain_proposed_geometry": proposed_geometry,
+        "geometry_v2": {
+            "geometry_repaired": sig.get("_trace", {}).get("geometry_repaired", False),
+            "geometry_issues": sig.get("_trace", {}).get("geometry_issues", []),
+            "geometry_intel_issues": sig.get("_trace", {}).get("geometry_intel_issues", []),
+            "geometry_engine_trace": sig.get("_trace", {}).get("geometry_engine")
+        },
+        "deterministic_safety": {
+            "allowed": gates.get("allowed", True),
+            "gate_reasons": gates.get("reasons", []),
+            "gate_codes": gates.get("codes", []),
+            "gate_warnings": gates.get("warnings", []),
+            "soft_flags": gates.get("soft_flags", []),
+            "scoring_checks": score_result.get("checks", []),
+            "score": score_result.get("score"),
+            "label": score_result.get("label")
+        },
+        "final_signal": {
+            "bias": sig.get("bias"),
+            "entry_zone": sig.get("entry_zone"),
+            "stop_loss": sig.get("stop_loss"),
+            "invalidation": sig.get("invalidation"),
+            "target_1": sig.get("target_1"),
+            "target_2": sig.get("target_2"),
+            "target_3": sig.get("target_3"),
+            "reward_risk": sig.get("reward_risk"),
+            "execution_eligible": False,
+            "signal_only_protection_state": sig["execution_blockers"]
+        }
+    }
+    sig["audit_snapshot"] = audit_snapshot
+    
     out = {
         "ok": True,
         "board": board,
@@ -427,6 +555,11 @@ def run_gold_brain_analysis(*, user_note="", parent_signal_num=None):
     out = clean_nan_values(out)
     
     # 10. Immutable Persistence (Save to gold_brain_signals)
+    # Persist a read-only copy of the finalized board alongside the signal so
+    # the "R — Return" restore feature can re-display the EXACT original board
+    # without recomputing it. This is additive recording only: it computes
+    # nothing new and leaves the returned signal / analysis behavior unchanged.
+    out["signal"]["_board_snapshot"] = out["board"]
     signal_num = save_gold_brain_signal(out["signal"], parent_signal_num=parent_signal_num)
     out["signal_num"] = signal_num
     out["journaled"] = signal_num is not None

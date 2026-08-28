@@ -92,6 +92,24 @@ def _pick_entry(zones, side, price, atr):
     return (None, None, None)
 
 
+def _t2_src(first, rest, liq_ref, key_prices):
+    """Provenance tag for the second target rung in _levels_for.
+
+    The second structural candidate could come from liquidity or a key level.
+    ``first`` / ``rest`` are the accepted candidate prices; ``liq_ref`` is the
+    side's liquidity pool price (liq_above for buy, liq_below for sell). Uses
+    the ``rest`` list to avoid over-classification: a price is only tagged
+    "liquidity" when it exactly matches the pool entry — otherwise the nearest
+    structural interpretation is a key level. Missing rung stays atr_fallback.
+    """
+    try:
+        if rest:
+            return "liquidity" if rest[0] == liq_ref else "key_level"
+        return "atr_fallback"
+    except Exception:
+        return "atr_fallback"
+
+
 def _levels_for(snap, side, price, atr, decimals, tf=None):
     """Compute structural Trade Levels for the given direction.
     Returns (levels_dict, None) or (None, reason).
@@ -118,6 +136,8 @@ def _levels_for(snap, side, price, atr, decimals, tf=None):
     zones = _collect_zones(snap)
     e_lo, e_hi, e_kind = _pick_entry(zones, side, price, atr)
     entry_note = ""
+    _src = {"target_1": "atr_fallback", "target_2": "atr_fallback",
+            "target_3": "atr_fallback"}
 
     if e_lo is None:
         # market entry at current price
@@ -181,18 +201,27 @@ def _levels_for(snap, side, price, atr, decimals, tf=None):
             rest = [p for p in candidates if p > first]
             if rest:
                 tps.append(min(rest))
+        # Provenance: structural/liquidity fills are key_level/liquidity;
+        # ATR-scaled fills are explicitly "atr_fallback".
         if not tps:
             tps = [_round(entry_high + 1.2 * atr, round_dec),
                    _round(entry_high + 2.0 * atr, round_dec)]
-        elif len(tps) == 1:
+            _src = {"target_1": "atr_fallback", "target_2": "atr_fallback"}
+        else:
+            _src = {"target_1": "liquidity" if first == liq_above else "key_level",
+                    "target_2": _t2_src(first, rest, liq_above, key_prices)}
+        if len(tps) == 1:
             tps.append(_round(min(tps[0] + atr,
                                   entry_high + 2.5 * atr), round_dec))
+            _src["target_2"] = "atr_fallback"
         tp1 = _round(tps[0], round_dec) if tps else None
         tp2 = _round(tps[1], round_dec) if len(tps) > 1 else None
         tp3 = _round(entry_high + 2.5 * atr, round_dec)
+        _src["target_3"] = "atr_fallback"
         highest = tp2 or tp1
         if tp3 and highest and tp3 <= highest:
             tp3 = _round(highest + atr, round_dec)
+            _src["target_3"] = "atr_fallback"
 
     else:  # sell — mirror
         entry_low, entry_high = _round(e_lo, round_dec), _round(e_hi, round_dec)
@@ -241,15 +270,22 @@ def _levels_for(snap, side, price, atr, decimals, tf=None):
         if not tps:
             tps = [_round(entry_low - 1.2 * atr, round_dec),
                    _round(entry_low - 2.0 * atr, round_dec)]
-        elif len(tps) == 1:
+            _src = {"target_1": "atr_fallback", "target_2": "atr_fallback"}
+        else:
+            _src = {"target_1": "liquidity" if first == liq_below else "key_level",
+                    "target_2": _t2_src(first, rest, liq_below, key_prices)}
+        if len(tps) == 1:
             tps.append(_round(max(tps[0] - atr,
                                   entry_low - 2.5 * atr), round_dec))
+            _src["target_2"] = "atr_fallback"
         tp1 = _round(tps[0], round_dec) if tps else None
         tp2 = _round(tps[1], round_dec) if len(tps) > 1 else None
         tp3 = _round(entry_low - 2.5 * atr, round_dec)
+        _src["target_3"] = "atr_fallback"
         lowest = tp2 or tp1
         if tp3 and lowest and tp3 >= lowest:
             tp3 = _round(lowest - atr, round_dec)
+            _src["target_3"] = "atr_fallback"
 
     # ── R:R ────────────────────────────────────────────────────────────────
     risk = abs(entry_high - sl)
@@ -272,4 +308,5 @@ def _levels_for(snap, side, price, atr, decimals, tf=None):
         "rr_value": rr_val,
         "rr_ok": rr_ok,
         "extreme_rr": rr_extreme,
+        "target_source": _src,
     }, None

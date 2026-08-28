@@ -92,6 +92,13 @@ def save_gold_brain_signal(sig: dict, parent_signal_num: int = None):
             sig["parent_signal_num"] = parent_signal_num
             sig["status"] = "ACTIVE"
             
+            # Sync database-resolved parameters to the internal audit_snapshot
+            if "audit_snapshot" in sig and isinstance(sig["audit_snapshot"], dict):
+                ident = sig["audit_snapshot"].setdefault("signal_identity", {})
+                ident["signal_num"] = sig_num
+                ident["signal_version"] = version
+                ident["parent_signal_num"] = parent_signal_num
+            
             cur.execute("""
                 INSERT INTO gold_brain_signals
                 (signal_num, version, parent_signal_num, verdict, bias, market_condition,
@@ -202,8 +209,8 @@ def save_gold_brain_lesson(signal_num: int, outcome: str, validation_state: str,
         log.error("[Gold Brain DB] save_gold_brain_lesson error: %s", e)
         return False
 
-def get_relevant_gold_brain_lessons(current_context: dict, limit: int = 6) -> str:
-    """Retrieve matching past lessons ranked by similarity."""
+def get_relevant_gold_brain_lessons(current_context: dict, limit: int = 6):
+    """Retrieve matching past lessons ranked by similarity. Returns (prompt_text, list_of_lesson_ids)."""
     try:
         with _pool_conn() as (conn, cur):
             cur.execute("""
@@ -215,7 +222,7 @@ def get_relevant_gold_brain_lessons(current_context: dict, limit: int = 6) -> st
             rows = cur.fetchall()
             
         if not rows:
-            return ""
+            return "", []
             
         scored_lessons = []
         for signal_num, outcome, notes, payload in rows:
@@ -261,11 +268,12 @@ def get_relevant_gold_brain_lessons(current_context: dict, limit: int = 6) -> st
             marker = "✓" if sl["is_win"] else "⚠️"
             lines.append(f"- {marker} Signal #{sl['signal_num']}: outcome={sl['outcome'].upper()} — {sl['notes']}")
             
-        return "\n".join(lines)
+        lesson_ids = [sl["signal_num"] for sl in selected]
+        return "\n".join(lines), lesson_ids
         
     except Exception as e:
         log.error("[Gold Brain DB] get_relevant_gold_brain_lessons error: %s", e)
-        return ""
+        return "", []
 
 def process_manual_outcome(signal_num: int):
     """Evaluate events to save a validated lesson in gold_brain_lessons."""

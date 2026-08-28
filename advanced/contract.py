@@ -22,7 +22,7 @@ class SignalContract:
     instrument: str
     timestamp: str
     direction: str                     # "BUY", "SELL", "NEUTRAL"
-    verdict: str                       # "TRADE", "WAIT", "REJECT"
+    verdict: str                       # "TRADE", "REJECT" (WAIT removed — always directional)
     entry_low: Optional[float] = None
     entry_high: Optional[float] = None
     stop_loss: Optional[float] = None
@@ -64,8 +64,8 @@ class SignalContract:
         """Build a SignalContract directly from the board & signal result dicts."""
         analysis_id = signal.get("analysis_id") or hashlib.sha256(str(datetime.now(timezone.utc)).encode()).hexdigest()[:12]
         inst = board.get("instrument") or signal.get("instrument") or "XAU/USD"
-        verdict = signal.get("verdict") or board.get("verdict") or "WAIT"
-        direction = "BUY" if board.get("direction") == "bullish" else ("SELL" if board.get("direction") == "bearish" else "NEUTRAL")
+        verdict = signal.get("verdict") or board.get("verdict") or "TRADE"
+        direction = "BUY" if board.get("direction") in ("bullish", "buy") else ("SELL" if board.get("direction") in ("bearish", "sell") else "NEUTRAL")
 
         # Entry bounds
         ez = board.get("entry_zone") or {}
@@ -114,7 +114,7 @@ class SignalContract:
                 "why_signal": board.get("why_signal") or ""
             },
             execution_status="VALIDATED" if verdict == "TRADE" else "REJECTED",
-            execution_reason=None if verdict == "TRADE" else (board.get("wait_reason") or "Referee enforced WAIT"),
+            execution_reason=None if verdict == "TRADE" else (board.get("blocked_reason") or "Signal blocked"),
             expiration_ist=exp_ist,
             source=source
         )

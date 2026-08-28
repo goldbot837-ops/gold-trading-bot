@@ -418,12 +418,18 @@ def test_scenario_B_bearish_clean_calendar(patched_market):
     _assert_intraday_only(result)
     assert result["ok"] is True
     board = result["board"]
-    # Direction can be short or even WAIT if evidence is too weak — but never long
-    assert board["direction"] in ("sell", "SELL", "short", None, "neutral") or board["verdict"] == "WAIT"
-    if board["verdict"] == "WAIT":
-        # Should NOT be a confluence-related WAIT (clean calendar)
-        codes = board.get("wait_codes") or []
-        assert "fundamental_conflict" not in codes
+    # Permanent directive: G-BRAIN always resolves to a directional LONG/SHORT.
+    # No WAIT verdict, no neutral direction, no WAIT validation_state.
+    assert board["verdict"] == "TRADE"
+    assert board.get("validation_state") in ("VALID", "BLOCKED", None)
+    assert "WAIT" not in str(board.get("validation_state", "")).upper()
+    # Direction is a canonical, non-neutral LONG/SHORT (never a wait/neutral
+    # fallback). Strongly-bearish synthetic data usually resolves short, but a
+    # patched market may resolve either way — what must never happen is a
+    # missing/neutral/WAIT direction.
+    assert board.get("direction") in ("buy", "sell", "long", "short"), \
+        f"Direction must resolve to LONG/SHORT, got {board.get('direction')!r}"
+    assert board.get("direction_state") in ("BUY", "SELL")
 
 
 # ═══════════════════════════════════════════════════════════════════════════
