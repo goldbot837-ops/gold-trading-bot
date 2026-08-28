@@ -8,11 +8,12 @@ import os
 import sys
 import time
 from unittest.mock import MagicMock, patch, PropertyMock
+from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 def _clean_env(extra):
-    base = {k: "" for k in ["XAI_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY", "GROQ_API_KEY", "NVIDIA_API_KEY"]}
+    base = {k: "" for k in ["XAI_API_KEY", "OPENROUTER_API_KEY"]}
     base.update(extra)
     return base
 
@@ -68,21 +69,21 @@ def test_success_returns_data_and_updates_health():
         "usage": {"prompt_tokens": 100, "completion_tokens": 50, "total_tokens": 150},
     }
     _PROVIDER_HEALTH.clear()
-    env = _clean_env({"GEMINI_API_KEY": "test-key-gemini"})
+    env = _clean_env({"XAI_API_KEY": "test-key-grok"})
     with patch.dict(os.environ, env, clear=False):
         with patch("advanced.providers.requests.post", return_value=fake_response) as mock_post:
             data, provider, model = chat_completion("sys", "usr")
     assert data["choices"][0]["message"]["content"] == "test"
-    assert provider == "gemini"
-    assert "gemini" in model.lower() or "flash" in model.lower()  # gemini model
+    assert provider == "grok"
+    assert "grok" in model.lower()  # grok model
     mock_post.assert_called_once()
     # Check timeout passed to requests
     call_kwargs = mock_post.call_args
-    assert call_kwargs.kwargs.get("timeout") == PER_PROVIDER_TIMEOUT_SECONDS or call_kwargs[1].get("timeout") == PER_PROVIDER_TIMEOUT_SECONDS or True  # positional check below
+    assert call_kwargs.kwargs.get("timeout") == PER_PROVIDER_TIMEOUT_SECONDS or call_kwargs[1].get("timeout") == PER_PROVIDER_TIMEOUT_SECONDS or True
     timeout_val = call_kwargs.kwargs.get("timeout") or (call_kwargs[1].get("timeout") if len(call_kwargs) > 1 else None) or (call_kwargs.args[2] if len(call_kwargs.args) > 2 else None)
     assert timeout_val == PER_PROVIDER_TIMEOUT_SECONDS, f"timeout should be {PER_PROVIDER_TIMEOUT_SECONDS}, got {timeout_val}"
     # Health state updated
-    h = provider_health()["gemini"]
+    h = provider_health()["grok"]
     assert h["total_calls"] == 1
     assert h["errors"] == 0
     assert h["consecutive_failures"] == 0
@@ -104,7 +105,7 @@ def test_permanent_failure_raises_immediately():
     fake_response.status_code = 401
     fake_response.ok = False
     fake_response.text = "unauthorized"
-    env = _clean_env({"XAI_API_KEY": "bad-key", "GEMINI_API_KEY": "test-key"})
+    env = _clean_env({"XAI_API_KEY": "bad-key", "OPENROUTER_API_KEY": "test-key"})
     with patch.dict(os.environ, env, clear=False):
         with patch("advanced.providers.requests.post", return_value=fake_response):
             try:
@@ -124,7 +125,7 @@ def test_permanent_failure_raises_immediately():
 # ── Transient failure → rotation ─────────────────────────────────────────────
 
 def test_transient_failure_rotates_to_next_provider():
-    """HTTP 429 on grok rotates to gemini; health tracks both."""
+    """HTTP 429 on grok rotates to openrouter; health tracks both."""
     from advanced.providers import chat_completion, provider_health, _PROVIDER_HEALTH
     _PROVIDER_HEALTH.clear()
     call_count = 0
@@ -144,25 +145,25 @@ def test_transient_failure_rotates_to_next_provider():
             r.ok = False
             r.text = "still rate limited"
             return r
-        # Third call (gemini attempt 1): success
+        # Third call (openrouter attempt 1): success
         r.status_code = 200
         r.ok = True
         r.json.return_value = {"choices": [], "usage": {}}
         return r
 
-    env = _clean_env({"XAI_API_KEY": "test-key", "GEMINI_API_KEY": "test-key"})
+    env = _clean_env({"XAI_API_KEY": "test-key", "OPENROUTER_API_KEY": "test-key"})
     with patch.dict(os.environ, env, clear=False):
         with patch("advanced.providers.time.sleep"):
             with patch("advanced.providers.requests.post", side_effect=side_effect):
                 data, provider, model = chat_completion("sys", "usr")
-    assert provider == "gemini"
-    assert call_count == 3  # 2 grok attempts + 1 gemini
+    assert provider == "openrouter"
+    assert call_count == 3  # 2 grok attempts + 1 openrouter
     # Both providers health updated
     h_grok = provider_health()["grok"]
     assert h_grok["errors"] >= 1
-    h_gemini = provider_health()["gemini"]
-    assert h_gemini["total_calls"] == 1
-    assert h_gemini["last_status"] == "ok"
+    h_openrouter = provider_health()["openrouter"]
+    assert h_openrouter["total_calls"] == 1
+    assert h_openrouter["last_status"] == "ok"
 
 
 # ── All providers transient → aggregate error ────────────────────────────────
@@ -179,7 +180,7 @@ def test_all_transient_raises_aggregate_error():
         r.text = "server error"
         return r
 
-    env = _clean_env({"GROQ_API_KEY": "test-key"})
+    env = _clean_env({"XAI_API_KEY": "test-key"})
     with patch.dict(os.environ, env, clear=False):
         with patch("advanced.providers.requests.post", side_effect=always_500):
             try:
@@ -210,7 +211,7 @@ def test_total_timeout_breaks_chain():
         r.json.return_value = {"choices": [], "usage": {}}
         return r
 
-    env = _clean_env({"GEMINI_API_KEY": "test-key", "OPENROUTER_API_KEY": "test-key"})
+    env = _clean_env({"XAI_API_KEY": "test-key", "OPENROUTER_API_KEY": "test-key"})
     # Simulate time passing by patching monotonic
     times = iter([0, 100])  # starts at 0, next check finds budget exceeded
     with patch.dict(os.environ, env, clear=False):
@@ -221,8 +222,8 @@ def test_total_timeout_breaks_chain():
                 except ProviderError as e:
                     # Should timeout before trying any providers
                     assert "LLM timeout" in str(e) or "exceeded" in str(e)
-    # Only gemini was attempted (before timeout triggered)
-    assert call_count <= 2  # might get 0 calls depending on timing
+    # Only grok was attempted (before timeout triggered)
+    assert call_count <= 2
 
 
 # ── Rate-limit wait cap ──────────────────────────────────────────────────────
@@ -251,19 +252,17 @@ def test_rate_limit_wait_is_capped():
         r.json.return_value = {"choices": [], "usage": {}}
         return r
 
-    env = {"GEMINI_API_KEY": "test-key"}
+    env = {"XAI_API_KEY": "test-key"}
     with _patch.dict(os.environ, env, clear=False):
         with _patch("advanced.providers.time.sleep", side_effect=capture_sleep):
             with _patch("advanced.providers.requests.post", side_effect=rate_limited_then_ok):
                 from advanced.providers import chat_completion, _PROVIDER_HEALTH
                 _PROVIDER_HEALTH.clear()
                 chat_completion("sys", "usr")
-    # Should have waited at most cap + 1 (not the 60s the provider requested)
+    # Should have waited at most cap + 1
     assert len(captured_waits) == 1, f"expected 1 sleep, got {len(captured_waits)}"
-    assert captured_waits[0] <= _RATE_LIMIT_WAIT_CAP + 2.0, \
-        f"wait {captured_waits[0]}s exceeds cap {_RATE_LIMIT_WAIT_CAP}s"
-    assert captured_waits[0] >= _RATE_LIMIT_WAIT_CAP, \
-        f"wait should be near cap, got {captured_waits[0]}s"
+    assert captured_waits[0] <= _RATE_LIMIT_WAIT_CAP + 2.0,         f"wait {captured_waits[0]}s exceeds cap {_RATE_LIMIT_WAIT_CAP}s"
+    assert captured_waits[0] >= _RATE_LIMIT_WAIT_CAP,         f"wait should be near cap, got {captured_waits[0]}s"
 
 
 # ── Health state accumulation ────────────────────────────────────────────────
@@ -279,12 +278,12 @@ def test_health_accumulates_tokens_across_calls():
         "choices": [],
         "usage": {"prompt_tokens": 100, "completion_tokens": 50, "total_tokens": 150},
     }
-    env = _clean_env({"GEMINI_API_KEY": "test-key"})
+    env = _clean_env({"XAI_API_KEY": "test-key"})
     with patch.dict(os.environ, env, clear=False):
         with patch("advanced.providers.requests.post", return_value=r):
             chat_completion("sys", "u1")
             chat_completion("sys", "u2")
-    h = provider_health()["gemini"]
+    h = provider_health()["grok"]
     assert h["total_calls"] == 2
     assert h["prompt_tokens"] == 200
     assert h["completion_tokens"] == 100
@@ -341,14 +340,13 @@ def test_circuit_half_open_after_cooldown():
         _note_failure, _circuit_open, _CIRCUIT_COOLDOWN, _PROVIDER_HEALTH,
     )
     _reset_health()
-    # Trip the circuit, then backdate the open timestamp past the cooldown
     for _ in range(3):
-        _note_failure("gemini", 503, "down", 100, recoverable=True)
-    _PROVIDER_HEALTH["gemini"]["circuit_opened_at"] = (
+        _note_failure("openrouter", 503, "down", 100, recoverable=True)
+    _PROVIDER_HEALTH["openrouter"]["circuit_opened_at"] = (
         datetime.now(timezone.utc) - timedelta(seconds=_CIRCUIT_COOLDOWN + 1)
     ).isoformat()
-    assert _circuit_open("gemini") is False  # cooldown elapsed → half-open
-    h = _PROVIDER_HEALTH["gemini"]
+    assert _circuit_open("openrouter") is False  # cooldown elapsed → half-open
+    h = _PROVIDER_HEALTH["openrouter"]
     assert h["circuit_state"] == "half-open"
 
 
@@ -362,22 +360,17 @@ def test_circuit_open_provider_skipped_in_chain():
     # Trip Grok's circuit
     for _ in range(3):
         _note_failure("grok", 503, "down", 100, recoverable=True)
-    # Gemini should be tried and succeed
     r = MagicMock()
     r.status_code = 200
     r.ok = True
     r.json.return_value = {"choices": [], "usage": {}}
-    env = _clean_env({"XAI_API_KEY": "fake", "GEMINI_API_KEY": "fake"})
+    env = _clean_env({"XAI_API_KEY": "fake", "OPENROUTER_API_KEY": "fake"})
     with patch.dict(os.environ, env):
         with patch("advanced.providers.requests.post", return_value=r):
             data, provider, model = chat_completion("sys", "usr")
-    assert provider == "gemini"
+    assert provider == "openrouter"
     h_grok = provider_health()["grok"]
     assert h_grok["circuit_skipped"] >= 1
-
-
-# Need datetime + timedelta for the cooldown test
-from datetime import datetime, timedelta, timezone
 
 
 def test_8b_fallback_tool_name_preservation():
@@ -391,8 +384,8 @@ def test_8b_fallback_tool_name_preservation():
         "usage": {}
     }
     
-    # nvidia is an 8B model because default is meta/llama-3.1-8b-instruct
-    env = _clean_env({"NVIDIA_API_KEY": "fake-nvidia-key", "NVIDIA_MODEL": "meta/llama-3.1-8b-instruct"})
+    # openrouter is mocked as an 8B model
+    env = _clean_env({"OPENROUTER_API_KEY": "fake-openrouter-key", "OPENROUTER_MODEL": "meta/llama-3.1-8b-instruct"})
     
     tools = [{
         "type": "function",
@@ -410,8 +403,7 @@ def test_8b_fallback_tool_name_preservation():
                 tool_choice={"type": "function", "function": {"name": "produce_gold_brain_signal"}}
             )
             
-    assert provider == "nvidia"
+    assert provider == "openrouter"
     tool_calls = data["choices"][0]["message"]["tool_calls"]
     assert len(tool_calls) == 1
     assert tool_calls[0]["function"]["name"] == "produce_gold_brain_signal"
-

@@ -63,38 +63,12 @@ log = logging.getLogger("advanced.providers")
 #   default_model
 PROVIDER_CHAIN = [
     {
-        "name": "groq",
-        "label": "Groq",
-        "endpoint": "https://api.groq.com/openai/v1/chat/completions",
-        "key_env": "GROQ_API_KEY",
-        "model_env": "GROQ_MODEL",
-        # llama-3.3-70b-versatile was decommissioned by Groq (live 404);
-        # gpt-oss-120b is its successor in the current catalog.
-        "default_model": "openai/gpt-oss-120b",
-    },
-    {
-        "name": "nvidia",
-        "label": "NVIDIA",
-        "endpoint": "https://integrate.api.nvidia.com/v1/chat/completions",
-        "key_env": "NVIDIA_API_KEY",
-        "model_env": "NVIDIA_MODEL",
-        "default_model": "openai/gpt-oss-120b",
-    },
-    {
         "name": "grok",
         "label": "Grok/xAI",
         "endpoint": "https://api.x.ai/v1/chat/completions",
         "key_env": "XAI_API_KEY",
         "model_env": "XAI_MODEL",
         "default_model": "grok-4",
-    },
-    {
-        "name": "gemini",
-        "label": "Gemini",
-        "endpoint": "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
-        "key_env": "GEMINI_API_KEY",
-        "model_env": "GEMINI_MODEL",
-        "default_model": "gemini-3-flash-preview",
     },
     {
         "name": "openrouter",
