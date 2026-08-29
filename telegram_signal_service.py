@@ -536,33 +536,60 @@ def _telegram_command_poller_loop():
         time.sleep(0.1)
 
 
-def run_cycle(slot_label: str = "manual"):
-    log.info(f"[SignalService] Running cycle ({slot_label}) at {datetime.now(timezone.utc).isoformat()}")
-    
-    # Check weekend market status
-    now_utc = datetime.now(timezone.utc)
-    is_weekend = (now_utc.weekday() == 5) or (now_utc.weekday() == 6 and now_utc.hour < 22)
-    if is_weekend:
-        msg = (
-            "⚠️ <b>XAUUSD Market Closed</b>\n\n"
-            "Gold markets (COMEX futures & Spot XAUUSD) are currently closed for the weekend.\n"
-            "Next live session opens Sunday @ 22:00 UTC (Monday 03:30 AM IST).\n\n"
-            "Live signal generation and continuous monitoring will resume automatically when markets open."
-        )
-        send_telegram(msg)
-        log.info("[SignalService] Market closed for weekend — sent notification to Telegram.")
-        return
+_cycle_running_lock = threading.Lock()
+_is_cycle_running = False
 
-    if not ANTHROPIC_API_KEY:
-        log.warning("[SignalService] ANTHROPIC_API_KEY not set — skipping cycle")
-        return
+
+def run_cycle(slot_label: str = "manual"):
+    global _is_cycle_running
+    t_start = time.perf_counter()
+    log.info(f"[SignalService] Running cycle ({slot_label}) at {datetime.now(timezone.utc).isoformat()}")
+
+    with _cycle_running_lock:
+        if _is_cycle_running:
+            log.info("[SignalService] Signal cycle already in progress — ignoring duplicate concurrent command.")
+            return
+        _is_cycle_running = True
+
     try:
+        # Check weekend market status
+        now_utc = datetime.now(timezone.utc)
+        is_weekend = (now_utc.weekday() == 5) or (now_utc.weekday() == 6 and now_utc.hour < 22)
+        if is_weekend:
+            msg = (
+                "⚠️ <b>XAUUSD Market Closed</b>\n\n"
+                "Gold markets (COMEX futures & Spot XAUUSD) are currently closed for the weekend.\n"
+                "Next live session opens Sunday @ 22:00 UTC (Monday 03:30 AM IST).\n\n"
+                "Live signal generation and continuous monitoring will resume automatically when markets open."
+            )
+            send_telegram(msg)
+            total_ms = round((time.perf_counter() - t_start) * 1000, 1)
+            log.info(f"[SignalService] [WEEKEND_FAST_PATH] Market closed notification sent in {total_ms}ms.")
+            return
+
+        if not ANTHROPIC_API_KEY:
+            log.warning("[SignalService] ANTHROPIC_API_KEY not set — skipping cycle")
+            return
+
+        # 1. Market Data Collection
+        t_data_start = time.perf_counter()
         digest = build_digest()
+        market_data_ms = round((time.perf_counter() - t_data_start) * 1000, 1)
+
+        # 2. LLM Analysis & Setup Generation
+        t_llm_start = time.perf_counter()
         setup = call_claude(digest)
+        llm_ms = round((time.perf_counter() - t_llm_start) * 1000, 1)
+
+        # 3. Telegram Publish & Validation
+        t_pub_start = time.perf_counter()
         header = f"XAUUSD 5m — {slot_label}\n{datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}\n\n"
         send_telegram(header + setup)
-
         parsed = parse_setup_text(setup)
+        telegram_ms = round((time.perf_counter() - t_pub_start) * 1000, 1)
+
+        # 4. Database Persistence & Engine Registration
+        t_db_start = time.perf_counter()
         if parsed:
             with _lock:
                 engine = SignalLifecycleEngine(parsed)
@@ -571,9 +598,20 @@ def run_cycle(slot_label: str = "manual"):
                 state_store[parsed["signal_id"]] = engine.get_state_summary()
                 _save_active_signals_state(state_store)
             log.info(f"[SignalService] Signal #{parsed['signal_id']} registered for continuous monitoring.")
+        db_ms = round((time.perf_counter() - t_db_start) * 1000, 1)
+
+        total_ms = round((time.perf_counter() - t_start) * 1000, 1)
+        log.info(
+            f"[SignalService] [LIVE_SIGNAL_PATH] Cycle complete in {total_ms}ms | "
+            f"Data: {market_data_ms}ms | LLM: {llm_ms}ms | "
+            f"Telegram: {telegram_ms}ms | DB: {db_ms}ms"
+        )
     except Exception as e:
         log.error(f"[SignalService] Cycle error: {e}")
         send_telegram(f"XAUUSD signal service error ({slot_label}): {e}")
+    finally:
+        with _cycle_running_lock:
+            _is_cycle_running = False
 
 
 def _scheduled(slot: str):
