@@ -20,6 +20,7 @@ import re
 import threading
 import logging
 import xml.etree.ElementTree as ET
+from typing import Dict, Any, List, Optional
 from datetime import datetime, timezone, timedelta
 
 import requests
