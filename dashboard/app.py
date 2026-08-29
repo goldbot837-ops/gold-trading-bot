@@ -113,6 +113,27 @@ def safe_cb_status():
                 "triggered_today":False,"triggered_week":False,
                 "max_daily_pct":1.5,"max_weekly_pct":4.0,"max_hourly_move":1.5}
 
+# ── Signal Lifecycle Monitoring Worker Initialization ──────────────────
+try:
+    from telegram_signal_service import _monitor_active_signals_loop, get_monitor_health_status
+    if not getattr(app, "_lifecycle_thread_started", False):
+        app._lifecycle_thread_started = True
+        _lt = threading.Thread(target=_monitor_active_signals_loop, daemon=True, name="LifecycleMonitorWorker")
+        _lt.start()
+        print("[Dashboard] Launched background Signal Lifecycle Monitor worker thread successfully.")
+except Exception as _e:
+    print(f"[Dashboard] Warning: Could not launch background lifecycle monitor worker: {_e}")
+
+
+@app.route("/api/health/monitor")
+def monitor_health_route():
+    try:
+        from telegram_signal_service import get_monitor_health_status
+        return jsonify(get_monitor_health_status())
+    except Exception as e:
+        return jsonify({"status": "error", "message": str(e)}), 500
+
+
 def update_prices():
     global gold_price, gold_live, last_updated, equity_history
     while True:
