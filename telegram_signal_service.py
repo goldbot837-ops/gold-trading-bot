@@ -315,9 +315,22 @@ def volume_profile(df: pd.DataFrame, bins: int = 30, value_area_pct: float = 0.7
             "vah": round(lo + (included[-1] + 1) * width, 2)}
 
 
+from concurrent.futures import ThreadPoolExecutor
+
+
 def build_digest() -> str:
-    df5 = fetch_5m()
-    dfd = fetch_daily()
+    with ThreadPoolExecutor(max_workers=5) as executor:
+        f_5m = executor.submit(fetch_5m)
+        f_daily = executor.submit(fetch_daily)
+        f_dxy = executor.submit(fetch_dxy)
+        f_news = executor.submit(fetch_gold_news)
+        f_cot = executor.submit(fetch_cot_gold)
+
+        df5 = f_5m.result()
+        dfd = f_daily.result()
+        dxy = f_dxy.result()
+        news = f_news.result()
+        cot = f_cot.result()
 
     closes = df5["Close"]
     ema9, ema20 = ema(closes, 9), ema(closes, 20)
@@ -327,9 +340,6 @@ def build_digest() -> str:
     fvgs = find_fvgs(df5)
     avp = volume_profile(df5)
     sweep = detect_sweep(df5, sh, sl)
-    dxy = fetch_dxy()
-    news = fetch_gold_news()
-    cot = fetch_cot_gold()
 
     today = df5.index[-1].date()
     session_df = df5[df5.index.date == today]
@@ -389,11 +399,11 @@ def call_claude(digest: str) -> str:
         },
         json={
             "model": ANTHROPIC_MODEL,
-            "max_tokens": 700,
+            "max_tokens": 400,
             "system": SYSTEM_PROMPT,
             "messages": [{"role": "user", "content": f"Live XAUUSD 5m data:\n{digest}"}],
         },
-        timeout=30,
+        timeout=15,
     )
     resp.raise_for_status()
     return resp.json()["content"][0]["text"]
@@ -511,16 +521,19 @@ def _telegram_command_poller_loop():
             if resp.status_code == 200:
                 data = resp.json()
                 if data.get("ok"):
-                    for result in data.get("result", []):
+                    results = data.get("result", [])
+                    for result in results:
                         last_update_id = result.get("update_id", last_update_id)
                         message = result.get("message") or result.get("channel_post") or {}
                         text = (message.get("text") or "").strip().lower()
                         if text in ("trade", "/trade", "signal", "/signal", "run", "/run"):
                             log.info(f"[SignalService] Received Telegram command '{text}' — triggering signal cycle.")
                             threading.Thread(target=run_cycle, args=(f"Telegram command ({text})",), daemon=True).start()
+                    if results:
+                        continue
         except Exception as e:
             log.debug(f"[SignalService] Command poller error: {e}")
-        time.sleep(2)
+        time.sleep(0.1)
 
 
 def run_cycle(slot_label: str = "manual"):
