@@ -408,6 +408,7 @@ def _validate_llm_response(data):
 def _extract_signal(data):
     """Pull the tool-call JSON out of a response. Raises TradeEngineError
     on any unparseable shape — never silent."""
+    from .gold_brain import _repair_and_load_json
     choices = data.get("choices") or []
     if not choices:
         raise TradeEngineError("LLM returned no choices — cannot reason.",
@@ -415,23 +416,21 @@ def _extract_signal(data):
     msg = choices[0].get("message") or {}
     tool_calls = msg.get("tool_calls") or []
     for call in tool_calls:
-        if (call.get("function") or {}).get("name") == "produce_signal":
+        fn_name = (call.get("function") or {}).get("name")
+        if fn_name in ("produce_signal", "produce_gold_brain_signal"):
             args = (call.get("function") or {}).get("arguments")
             try:
-                return json.loads(args)
-            except (TypeError, ValueError) as e:
+                return _repair_and_load_json(args)
+            except Exception as e:
                 raise TradeEngineError(
                     f"LLM returned unparseable signal JSON: {e}",
                     details={"raw": str(args)[:300]})
     
-    # Fallback for smaller models (like 8B) that ignore the tool_call array 
-    # and dump the JSON payload directly into the content string.
-    content = msg.get("content") or ""
-    content = content.strip()
-    if content.startswith("{") and "verdict" in content:
+    content = (msg.get("content") or msg.get("reasoning") or "").strip()
+    if content:
         try:
-            return json.loads(content)
-        except ValueError:
+            return _repair_and_load_json(content)
+        except Exception:
             pass
 
     raise TradeEngineError("LLM did not emit a produce_signal tool call or valid JSON content.",

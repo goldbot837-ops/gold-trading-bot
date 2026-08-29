@@ -72,6 +72,34 @@ def _default_direction_from_evidence(snap, sig):
     return "long"
 
 
+def _repair_and_load_json(text):
+    if not isinstance(text, str):
+        text = str(text)
+    text = text.strip()
+    if text.startswith("```"):
+        parts = text.split("```")
+        if len(parts) >= 2:
+            text = parts[1]
+            if text.startswith("json"):
+                text = text[4:]
+            text = text.strip()
+
+    start_idx = text.find("{")
+    end_idx = text.rfind("}")
+    if start_idx != -1 and end_idx != -1 and end_idx > start_idx:
+        text = text[start_idx:end_idx+1]
+
+    try:
+        return json.loads(text)
+    except Exception:
+        pass
+
+    import re
+    text = re.sub(r'("\s*|\d+|true|false|null|\]|\})\s*("\w+":)', r'\1, \2', text)
+    text = re.sub(r',\s*([\}\]])', r'\1', text)
+    return json.loads(text)
+
+
 def _extract_gold_brain_signal(data):
     """Extract tool arguments from produce_gold_brain_signal call."""
     choices = data.get("choices") or []
@@ -80,18 +108,18 @@ def _extract_gold_brain_signal(data):
     msg = choices[0].get("message") or {}
     tool_calls = msg.get("tool_calls") or []
     for call in tool_calls:
-        if (call.get("function") or {}).get("name") == "produce_gold_brain_signal":
+        fn_name = (call.get("function") or {}).get("name")
+        if fn_name in ("produce_gold_brain_signal", "produce_signal"):
             args = (call.get("function") or {}).get("arguments")
             try:
-                return json.loads(args)
-            except (TypeError, ValueError) as e:
+                return _repair_and_load_json(args)
+            except Exception as e:
                 raise AdvError(f"LLM returned unparseable signal JSON: {e}")
-    content = msg.get("content") or ""
-    content = content.strip()
-    if content.startswith("{") and "verdict" in content:
+    content = (msg.get("content") or msg.get("reasoning") or "").strip()
+    if content:
         try:
-            return json.loads(content)
-        except ValueError:
+            return _repair_and_load_json(content)
+        except Exception:
             pass
     raise AdvError("LLM did not emit a produce_gold_brain_signal tool call.")
 
