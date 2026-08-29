@@ -249,7 +249,7 @@ def validate_and_route_wait(signal, board, snap, gates=None):
     directional signal and its safety gates stay intact — never a wait.
     The signal and board verdict remain TRADE and status ACTIVE.
     """
-    from .config import QUALITY_WEAK_FLOOR, EXEC_MIN_RR, WAIT_CODE_QUALITY_FELL
+    from .config import QUALITY_WEAK_FLOOR, EXEC_MIN_RR, WAIT_CODE_QUALITY_FELL, WAIT_CODE_GEOMETRY_FAILED
 
     # 1. Directional conflict / Quality floor gating
     r4 = ((snap or {}).get("structure") or {}).get("4h", {}).get("regime")
@@ -291,13 +291,18 @@ def validate_and_route_wait(signal, board, snap, gates=None):
     if gates and not gates.get("allowed", True):
         gates_blocked = True
 
+    # 5. Geometry validation check — fail-closed on Geometry Engine failure
+    geometry_failed = signal.get("geometry_validated") is False
+
     # Determine validation state. Per the permanent directive there is no WAIT
     # state: low-quality / time-frame-conflicting setups degrade to BLOCKED so
     # the directional signal and its safety gates stay intact.
     val_state = "VALID"
     reasons = []
-    if gates_blocked or rr_too_low or has_duplicate_targets or is_low_quality:
+    if gates_blocked or rr_too_low or has_duplicate_targets or is_low_quality or geometry_failed:
         val_state = "BLOCKED"
+        if geometry_failed:
+            reasons.append("Geometry Engine V2 validation failed — raw Brain geometry is UNVALIDATED")
         if gates_blocked:
             if isinstance(gates, dict) and gates.get("reasons"):
                 reasons.extend(gates["reasons"])
@@ -310,6 +315,12 @@ def validate_and_route_wait(signal, board, snap, gates=None):
         if is_low_quality:
             reasons.append("low quality score" if quality_score < QUALITY_WEAK_FLOOR
                            else "timeframe directional conflict — setup kept directional but degraded")
+
+    # Append geometry-specific wait code when geometry validation failed
+    if geometry_failed and WAIT_CODE_GEOMETRY_FAILED not in (signal.get("wait_codes") or []):
+        _wc = signal.setdefault("wait_codes", [])
+        if WAIT_CODE_GEOMETRY_FAILED not in _wc:
+            _wc.append(WAIT_CODE_GEOMETRY_FAILED)
 
     # Set metadata
     signal["validation_state"] = val_state

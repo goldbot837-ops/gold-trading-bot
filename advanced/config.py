@@ -143,6 +143,7 @@ WAIT_CODE_LEGACY_NO_CONFLUENCE = "no_confluence"
 WAIT_CODE_QUALITY_FELL  = "quality_fell"
 WAIT_CODE_DATA_UNAVAILABLE = "data_unavailable"
 WAIT_CODE_FUNDA_CONFLICT = "fundamental_conflict"
+WAIT_CODE_GEOMETRY_FAILED = "geometry_validation_failed"
 
 # Statistical performance minimum sample size (journal/database.py)
 MIN_RESOLVED_SAMPLE_SIZE = 5

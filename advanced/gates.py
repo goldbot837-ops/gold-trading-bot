@@ -57,6 +57,10 @@ def market_hours_gate(inst_config):
         prof = PROFILES.get(inst_config.get("td"), {})
         mh = prof.get("market_hours", "")
         
+        # Unknown instrument — no profile to validate against → fail open
+        if not mh:
+            return {"allowed": True, "code": None, "reason": ""}
+        
         now = datetime.now(timezone.utc)
         
         if "24/7" in mh:

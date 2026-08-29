@@ -442,9 +442,17 @@ def run_gold_brain_analysis(*, user_note="", parent_signal_num=None):
                 sig.setdefault("_trace", {})["geometry_intel_issues"] = intel_issues
             if intel_repaired:
                 sig.setdefault("_trace", {})["geometry_repaired"] = True
+            sig["geometry_validated"] = True
     except Exception as geo_err:
-        log.warning("[Gold Brain] Geometry engine failed (fail-open): %s", geo_err)
-        
+        log.error("[Gold Brain] Geometry engine FAILED (fail-closed): %s", geo_err)
+        sig["geometry_validated"] = False
+        sig.setdefault("_trace", {})["geometry_engine"] = "FAILED: %s" % geo_err
+        sig.setdefault("_trace", {})["geometry_engine_failed"] = True
+        _gw = sig.get("quality_warning") or ""
+        sig["quality_warning"] = (
+            (_gw + "; " if _gw else "")
+            + "Geometry Engine V2 failed; raw Brain geometry is UNVALIDATED")
+    
     # 8. Deterministic safety gates / Scoring
     enrich_signal(sig, board, snap, gates=gates, fundamental=fundamental, confluence=conf)
     score_result = score_signal(sig, snap)

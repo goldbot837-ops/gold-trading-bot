@@ -777,10 +777,18 @@ def _apply_geometry_stage(signal, ctx):
                 signal.setdefault("_trace", {})["geometry_intel_issues"] = intel_issues
             if intel_repaired:
                 signal.setdefault("_trace", {})["geometry_repaired"] = True
+            signal["geometry_validated"] = True
         else:
             signal.setdefault("_trace", {})["geometry_engine"] = "no_repair_needed"
     except Exception as _geo_err:
-        log.warning("geometry_engine import/call failed (fail-open): %s", _geo_err)
+        log.error("geometry_engine FAILED (fail-closed): %s", _geo_err)
+        signal["geometry_validated"] = False
+        signal.setdefault("_trace", {})["geometry_engine"] = "FAILED: %s" % _geo_err
+        signal.setdefault("_trace", {})["geometry_engine_failed"] = True
+        _gw = signal.get("quality_warning") or ""
+        signal["quality_warning"] = (
+            (_gw + "; " if _gw else "")
+            + "Geometry Engine V2 failed; raw Brain geometry is UNVALIDATED")
 
 
 def _compute_execution_eligibility(signal, ctx):

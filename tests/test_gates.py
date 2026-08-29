@@ -24,9 +24,9 @@ from advanced.config import (
 
 def test_market_hours_gate_open():
     """Market hours gate returns allowed=True for 24/7 instruments."""
-    # XAU/USD futures (COMEX:GC1!) trade 24/7 in the instrument profile
-    inst = {"td": "XAU/USD"}
-    result = market_hours_gate(inst)
+    # Use a 24/7 instrument profile to test the open path regardless of day/time
+    with patch("advanced.instrument_profiles.PROFILES", {"TEST/247": {"market_hours": "24/7", "label": "Test"}}):
+        result = market_hours_gate({"td": "TEST/247"})
     assert result["allowed"] is True
     assert result["code"] is None
 
