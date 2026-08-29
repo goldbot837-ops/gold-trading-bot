@@ -494,8 +494,52 @@ def _monitor_active_signals_loop():
         time.sleep(10)
 
 
+# ── Telegram Command Poller Thread ────────────────────────────────
+def _telegram_command_poller_loop():
+    if not (TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID):
+        log.info("[SignalService] Telegram credentials not set — command poller disabled.")
+        return
+
+    log.info("[SignalService] Telegram command poller started (listening for 'trade' / '/trade').")
+    last_update_id = 0
+    url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/getUpdates"
+
+    while True:
+        try:
+            params = {"offset": last_update_id + 1, "timeout": 15}
+            resp = requests.get(url, params=params, timeout=20)
+            if resp.status_code == 200:
+                data = resp.json()
+                if data.get("ok"):
+                    for result in data.get("result", []):
+                        last_update_id = result.get("update_id", last_update_id)
+                        message = result.get("message") or result.get("channel_post") or {}
+                        text = (message.get("text") or "").strip().lower()
+                        if text in ("trade", "/trade", "signal", "/signal", "run", "/run"):
+                            log.info(f"[SignalService] Received Telegram command '{text}' — triggering signal cycle.")
+                            threading.Thread(target=run_cycle, args=(f"Telegram command ({text})",), daemon=True).start()
+        except Exception as e:
+            log.debug(f"[SignalService] Command poller error: {e}")
+        time.sleep(2)
+
+
 def run_cycle(slot_label: str = "manual"):
     log.info(f"[SignalService] Running cycle ({slot_label}) at {datetime.now(timezone.utc).isoformat()}")
+    
+    # Check weekend market status
+    now_utc = datetime.now(timezone.utc)
+    is_weekend = (now_utc.weekday() == 5) or (now_utc.weekday() == 6 and now_utc.hour < 22)
+    if is_weekend:
+        msg = (
+            "⚠️ <b>XAUUSD Market Closed</b>\n\n"
+            "Gold markets (COMEX futures & Spot XAUUSD) are currently closed for the weekend.\n"
+            "Next live session opens Sunday @ 22:00 UTC (Monday 03:30 AM IST).\n\n"
+            "Live signal generation and continuous monitoring will resume automatically when markets open."
+        )
+        send_telegram(msg)
+        log.info("[SignalService] Market closed for weekend — sent notification to Telegram.")
+        return
+
     if not ANTHROPIC_API_KEY:
         log.warning("[SignalService] ANTHROPIC_API_KEY not set — skipping cycle")
         return
@@ -534,8 +578,12 @@ def main():
         return
 
     # Start continuous background monitoring thread
-    t = threading.Thread(target=_monitor_active_signals_loop, daemon=True)
-    t.start()
+    t_mon = threading.Thread(target=_monitor_active_signals_loop, daemon=True)
+    t_mon.start()
+
+    # Start Telegram command polling thread
+    t_poll = threading.Thread(target=_telegram_command_poller_loop, daemon=True)
+    t_poll.start()
 
     for t_slot in SIGNAL_TIMES_UTC:
         schedule.every().day.at(t_slot).do(_scheduled, slot=t_slot)
