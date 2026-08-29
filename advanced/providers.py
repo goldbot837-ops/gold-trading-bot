@@ -458,12 +458,18 @@ def chat_completion(system, user, *, tools=None, tool_choice=None,
                     {"role": "system", "content": system + json_instructions},
                     {"role": "user", "content": user},
                 ]
-                active_body["response_format"] = {"type": "json_object"}
 
             data = _post(p, {**active_body, "model": p["model"]})
 
             if is_json_mode and tools:
-                raw_json = data.get("choices", [{}])[0].get("message", {}).get("content", "")
+                raw_json = (data.get("choices", [{}])[0].get("message", {}).get("content") or "").strip()
+                if raw_json.startswith("```"):
+                    parts = raw_json.split("```")
+                    if len(parts) >= 2:
+                        raw_json = parts[1]
+                        if raw_json.startswith("json"):
+                            raw_json = raw_json[4:]
+                        raw_json = raw_json.strip()
                 tool_name = tools[0].get("function", {}).get("name") if (isinstance(tools, list) and len(tools) > 0 and isinstance(tools[0], dict) and "function" in tools[0]) else "produce_signal"
                 data["choices"][0]["message"]["tool_calls"] = [{
                     "function": {
