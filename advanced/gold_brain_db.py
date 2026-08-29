@@ -291,18 +291,18 @@ def process_manual_outcome(signal_num: int):
             outcome_slug = "invalidated"
         elif "EXPIRED" in event_types:
             outcome_slug = "expired"
-        elif "SL_HIT" in event_types:
-            if "TP2_HIT" in event_types:
+        elif "TP3_HIT" in event_types or "TP3_REACHED" in event_types:
+            outcome_slug = "tp3_hit"
+        elif "SL_HIT" in event_types or "SIGNAL_EXITED" in event_types:
+            if "TP2_HIT" in event_types or "TP2_REACHED" in event_types:
                 outcome_slug = "tp2_and_sl"
-            elif "TP1_HIT" in event_types:
+            elif "TP1_HIT" in event_types or "TP1_REACHED" in event_types:
                 outcome_slug = "tp1_and_sl"
             else:
                 outcome_slug = "sl_hit"
-        elif "TP3_HIT" in event_types:
-            outcome_slug = "tp3_hit"
-        elif "TP2_HIT" in event_types:
+        elif "TP2_HIT" in event_types or "TP2_REACHED" in event_types:
             outcome_slug = "tp2_hit"
-        elif "TP1_HIT" in event_types:
+        elif "TP1_HIT" in event_types or "TP1_REACHED" in event_types:
             outcome_slug = "tp1_hit"
             
         notes = "Manual outcome: " + " -> ".join(event_types)
@@ -315,10 +315,7 @@ def process_manual_outcome(signal_num: int):
         direction = payload.get("bias", "").upper()
         
         is_win = False
-        if direction == "LONG":
-            if outcome_slug in ("tp1_hit", "tp2_hit", "tp3_hit", "tp1_and_sl", "tp2_and_sl"):
-                is_win = True
-        elif direction == "SHORT":
+        if direction in ("LONG", "SHORT"):
             if outcome_slug in ("tp1_hit", "tp2_hit", "tp3_hit", "tp1_and_sl", "tp2_and_sl"):
                 is_win = True
                 
@@ -328,6 +325,7 @@ def process_manual_outcome(signal_num: int):
             "outcome": outcome_slug,
             "sequence": event_types,
             "is_win": is_win,
+            "tp3_reached": outcome_slug == "tp3_hit",
             "market_regime": payload.get("market_regime"),
             "session": (payload.get("snapshot") or {}).get("session"),
             "entry_zone": payload.get("entry_zone"),

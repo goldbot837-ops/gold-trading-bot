@@ -1,35 +1,26 @@
 """
-telegram_signal_service.py — standalone XAUUSD 5m trade-setup signal service.
+telegram_signal_service.py — XAUUSD Live Signal Generation & Signal Lifecycle Service.
 
-Deliberately independent of gold_autotrader.py / dashboard / engine / agents /
-strategies: no imports from any of them, no shared database, no shared state.
-This is its own process, meant to run as its own Railway service. It does not
-place trades, read the bot's positions, or affect the bot in any way — it only
-reads public live gold price data and pushes a live discretionary trade
-read-out to Telegram, twice a day.
-
-Unlike a fixed if/else strategy, the actual trade judgment (direction, entry
-zone, stop loss, targets, risk read) is produced by a live call to the Claude
-API each cycle — the computed indicators below are the *inputs* to that
-judgment, not the judgment itself.
+Generates discretionary trade setups via Claude API, persists immutable signals,
+and continuously monitors active signals with a restart-safe SignalLifecycleEngine.
+Pushes verified lifecycle event updates (TP1, TP2, Protective Stop, Exit) to Telegram
+with strict self-consistency pre-send assertions.
 
 Required env vars:
   TELEGRAM_BOT_TOKEN   — from @BotFather
-  TELEGRAM_CHAT_ID     — from @userinfobot (or your own chat id)
-  ANTHROPIC_API_KEY    — from console.anthropic.com (separate from Claude Code)
-Optional:
-  ANTHROPIC_MODEL      — defaults to claude-sonnet-5
-  SIGNAL_TIMES_UTC     — comma-separated HH:MM in UTC, defaults to "07:00,12:00"
-                          (London open, New York open)
-
-Run once immediately (for testing a deploy) with: python telegram_signal_service.py --once
+  TELEGRAM_CHAT_ID     — from @userinfobot
+  ANTHROPIC_API_KEY    — from console.anthropic.com
 """
+
 import os
 import sys
 import time
 import json
+import re
+import threading
+import logging
 import xml.etree.ElementTree as ET
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 
 import requests
 import numpy as np
@@ -37,13 +28,115 @@ import pandas as pd
 import yfinance as yf
 import schedule
 
+from advanced.market_data_provider import CompositeMarketDataProvider
+from advanced.signal_lifecycle_engine import (
+    SignalLifecycleEngine,
+    POSITION_CLOSED,
+    EXIT_TP3,
+    EXIT_TRAILING_STOP_PROFIT,
+    EXIT_SL,
+)
+
+log = logging.getLogger("telegram_signal_service")
+logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
+
 TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
 TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "")
 ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "")
 ANTHROPIC_MODEL = os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-5")
 SIGNAL_TIMES_UTC = [t.strip() for t in os.environ.get("SIGNAL_TIMES_UTC", "07:00,12:00").split(",") if t.strip()]
 
-_sent_today = {}  # {"HH:MM": "YYYY-MM-DD"} — in-memory dedup guard, resets on restart
+_sent_today = {}
+_market_provider = CompositeMarketDataProvider()
+_active_engines: Dict[str, SignalLifecycleEngine] = {}
+_lock = threading.Lock()
+
+
+# ── Persistence Helpers ──────────────────────────────────────────
+def _load_active_signals_state() -> Dict[str, dict]:
+    try:
+        from database import load_memory
+        return load_memory("active_telegram_signals", default={})
+    except Exception as e:
+        log.warning(f"Failed to load active signals state: {e}")
+        return {}
+
+
+def _save_active_signals_state(state: Dict[str, dict]):
+    try:
+        from database import save_memory
+        save_memory("active_telegram_signals", state)
+    except Exception as e:
+        log.warning(f"Failed to save active signals state: {e}")
+
+
+# ── Consistency Guard ────────────────────────────────────────────
+def assert_telegram_message_consistency(text: str, state_summary: dict):
+    """Enforces that Telegram message text never contradicts engine state."""
+    text_upper = text.upper()
+    targets = state_summary.get("targets", {})
+    tp3_hit = targets.get("tp3", False)
+    exit_reason = state_summary.get("exit_reason", "")
+
+    # Check for positive claim of TP3 hit
+    is_claiming_tp3_positive = (
+        ("TP3 REACHED" in text_upper or "TP3 HIT" in text_upper)
+        and "TP3 REACHED: FALSE" not in text_upper
+        and "TP3 NOT REACHED" not in text_upper
+    )
+
+    if is_claiming_tp3_positive and not tp3_hit:
+        raise ValueError(
+            f"Consistency Assertion Violation: Message claims TP3 hit, but state summary proves tp3={tp3_hit}"
+        )
+
+    if "WIN" in text_upper and exit_reason == EXIT_SL and not (targets.get("tp1") or targets.get("tp2")):
+        raise ValueError(
+            "Consistency Assertion Violation: Message claims WIN on pure SL exit without target progress"
+        )
+
+
+# ── Setup Text Parser ───────────────────────────────────────────
+def parse_setup_text(setup_text: str) -> Optional[dict]:
+    """Parse generated setup text into structured parameters."""
+    if "NO SETUP" in setup_text.upper():
+        return None
+
+    try:
+        dir_match = re.search(r"Direction:\s*(BUY|SELL|LONG|SHORT)", setup_text, re.I)
+        direction = "LONG" if dir_match and ("BUY" in dir_match.group(1).upper() or "LONG" in dir_match.group(1).upper()) else "SHORT"
+
+        entry_match = re.search(r"Entry zone:\s*\$?([\d.]+)\s*-\s*\$?([\d.]+)", setup_text, re.I)
+        sl_match = re.search(r"Stop loss:\s*\$?([\d.]+)", setup_text, re.I)
+        tp1_match = re.search(r"TP1:\s*\$?([\d.]+)", setup_text, re.I)
+        tp2_match = re.search(r"TP2:\s*\$?([\d.]+)", setup_text, re.I)
+        tp3_match = re.search(r"TP3:\s*\$?([\d.]+)", setup_text, re.I)
+
+        if not (entry_match and sl_match and tp1_match and tp2_match and tp3_match):
+            return None
+
+        e_low = min(float(entry_match.group(1)), float(entry_match.group(2)))
+        e_high = max(float(entry_match.group(1)), float(entry_match.group(2)))
+
+        sig_id = f"SIG_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}"
+
+        return {
+            "signal_id": sig_id,
+            "version": 1,
+            "symbol": "XAUUSD",
+            "direction": direction,
+            "entry_zone": {"low": e_low, "high": e_high},
+            "initial_sl": float(sl_match.group(1)),
+            "current_sl": float(sl_match.group(1)),
+            "tp1": float(tp1_match.group(1)),
+            "tp2": float(tp2_match.group(1)),
+            "tp3": float(tp3_match.group(1)),
+            "setup_text": setup_text,
+            "created_at_utc": datetime.now(timezone.utc).isoformat()
+        }
+    except Exception as e:
+        log.error(f"Error parsing setup text: {e}")
+        return None
 
 
 # ── Data fetch ────────────────────────────────────────────────────
@@ -54,8 +147,11 @@ def _flatten(df):
 
 
 def fetch_5m():
-    df = yf.download("GC=F", period="5d", interval="5m", auto_adjust=True, progress=False)
-    return _flatten(df).tail(150)
+    df = _market_provider.get_candles_5m("GC=F", limit=150)
+    if df is None or df.empty:
+        df = yf.download("GC=F", period="5d", interval="5m", auto_adjust=True, progress=False)
+        df = _flatten(df).tail(150)
+    return df
 
 
 def fetch_daily():
@@ -63,7 +159,7 @@ def fetch_daily():
     return _flatten(df)
 
 
-# ── Indicators (self-contained — no shared code with the bot) ──────
+# ── Indicators ───────────────────────────────────────────────────
 def ema(series: pd.Series, period: int) -> pd.Series:
     return series.ewm(span=period, adjust=False).mean()
 
@@ -79,8 +175,6 @@ def rsi(series: pd.Series, period: int = 14) -> pd.Series:
 
 
 def daily_pivots(df_daily: pd.DataFrame) -> dict:
-    """Standard floor pivots from the previous COMPLETE day's OHLC —
-    df_daily's last row is today's still-forming bar, so use iloc[-2]."""
     prev = df_daily.iloc[-2]
     pdh, pdl, pdc = float(prev["High"]), float(prev["Low"]), float(prev["Close"])
     pp = (pdh + pdl + pdc) / 3
@@ -105,7 +199,6 @@ def swing_points(df: pd.DataFrame, w: int = 3, lookback: int = 60):
 
 
 def find_fvgs(df: pd.DataFrame, lookback: int = 30):
-    """3-candle fair value gaps, both directions, over the last `lookback` bars."""
     out = []
     n = len(df)
     start = max(1, n - lookback)
@@ -123,13 +216,9 @@ def find_fvgs(df: pd.DataFrame, lookback: int = 30):
 
 
 def detect_sweep(df: pd.DataFrame, sh, sl):
-    """Did the latest closed candle pierce the most recent swing high/low
-    and then close back inside it? Same liquidity-sweep definition the rest
-    of this project's strategies use — a probe beyond a level that fails to
-    hold, not just 'price went up'."""
     if len(df) < 2:
         return None
-    last = df.iloc[-2]  # last fully closed candle
+    last = df.iloc[-2]
     o, h, l, c = float(last["Open"]), float(last["High"]), float(last["Low"]), float(last["Close"])
     if sh:
         level = sh[-1][1]
@@ -143,8 +232,6 @@ def detect_sweep(df: pd.DataFrame, sh, sl):
 
 
 def fetch_dxy():
-    """US Dollar Index — free via yfinance, no API key. Returns last close and
-    % change vs the prior close, same style the bot's own dashboard reports."""
     try:
         df = yf.download("DX-Y.NYB", period="5d", interval="1d", auto_adjust=True, progress=False)
         df = _flatten(df)
@@ -153,12 +240,11 @@ def fetch_dxy():
         last, prev = float(df["Close"].iloc[-1]), float(df["Close"].iloc[-2])
         return {"last": round(last, 3), "pct_change": round((last - prev) / prev * 100, 3)}
     except Exception as e:
-        print(f"[SignalService] DXY fetch failed: {e}")
+        log.warning(f"DXY fetch failed: {e}")
         return None
 
 
 def fetch_gold_news(limit: int = 5):
-    """Free Yahoo Finance RSS headline feed for gold futures — no API key."""
     try:
         resp = requests.get(
             "https://feeds.finance.yahoo.com/rss/2.0/headline?s=GC=F&region=US&lang=en-US",
@@ -169,14 +255,11 @@ def fetch_gold_news(limit: int = 5):
         items = root.findall(".//item")[:limit]
         return [it.findtext("title") for it in items if it.findtext("title")]
     except Exception as e:
-        print(f"[SignalService] News fetch failed: {e}")
+        log.warning(f"News fetch failed: {e}")
         return None
 
 
 def fetch_cot_gold():
-    """CFTC's own public reporting API (Legacy COT, Gold - COMEX) — free,
-    no API key. 'Managed Money' = the large-speculator category, the same
-    institutional-positioning read the bot's dashboard shows."""
     try:
         resp = requests.get(
             "https://publicreporting.cftc.gov/resource/72hh-3qpy.json",
@@ -197,12 +280,11 @@ def fetch_cot_gold():
             out["week_over_week_change"] = net_long - prev_net
         return out
     except Exception as e:
-        print(f"[SignalService] COT fetch failed: {e}")
+        log.warning(f"COT fetch failed: {e}")
         return None
 
 
 def volume_profile(df: pd.DataFrame, bins: int = 30, value_area_pct: float = 0.70):
-    """Anchored on today's session (real GC=F futures volume, unlike spot FX)."""
     if "Volume" not in df.columns or df["Volume"].sum() <= 0:
         return None
     today = df.index[-1].date()
@@ -232,7 +314,6 @@ def volume_profile(df: pd.DataFrame, bins: int = 30, value_area_pct: float = 0.7
             "vah": round(lo + (included[-1] + 1) * width, 2)}
 
 
-# ── Build the live data digest fed to Claude ────────────────────────
 def build_digest() -> str:
     df5 = fetch_5m()
     dfd = fetch_daily()
@@ -254,9 +335,6 @@ def build_digest() -> str:
     session_high = float(session_df["High"].max()) if len(session_df) else None
     session_low = float(session_df["Low"].min()) if len(session_df) else None
 
-    # Raw recent candles, not just the last one — this is what actually lets
-    # the model trace momentum/exhaustion/structure the way a human reading
-    # the chart would, instead of reasoning off summary stats alone.
     recent = df5.tail(40)
     raw_candles = [
         {"time": str(idx), "open": round(float(r["Open"]), 2), "high": round(float(r["High"]), 2),
@@ -281,27 +359,12 @@ def build_digest() -> str:
         "dxy_us_dollar_index": dxy,
         "cot_institutional_positioning": cot,
         "recent_gold_news_headlines": news,
-        "note": "Any field above that is null means that data source failed "
-                "this cycle — say so explicitly rather than inventing a "
-                "number or headline for it.",
     }
     return json.dumps(digest, indent=2)
 
 
-# ── Claude call — the actual live reasoning ─────────────────────────
 SYSTEM_PROMPT = """You are a professional XAUUSD (gold) day-trading analyst. \
-You will be given live 5-minute market data: the last ~40 raw 5-minute \
-candles (read these yourself to judge momentum, exhaustion, and structure — \
-don't just rely on the summary fields), EMA9/EMA20, RSI14, daily pivot \
-levels, recent swing highs/lows, fair value gaps, a detected liquidity sweep \
-if one just occurred, an anchored volume profile if available, the US Dollar \
-Index (DXY) level and % change, CFTC COT institutional positioning, and \
-recent gold news headlines. Using liquidity sweep, market structure shift \
-(MSS — judge this yourself from the raw candles and swing points, the same \
-way you would by reading a chart), fair value gap (FVG), pivot levels, \
-support/resistance (from swing structure), anchored volume profile, trend \
-structure, EMA, RSI, and the fundamental context (DXY, COT, news), produce \
-ONE concrete 5-minute day-trade setup.
+Produce ONE concrete 5-minute day-trade setup.
 
 Reply in exactly this format, with real numbers, no placeholders:
 
@@ -312,13 +375,7 @@ TP1: $X
 TP2: $X
 TP3: $X
 Invalidation: <price/condition>
-Rationale: <2-3 sentences citing the specific structure — sweep, MSS, FVG, \
-pivot, EMA/RSI reading — that justifies this, and any caveat (e.g. overbought \
-RSI, unconfirmed MSS, thin data) a trader should know>
-
-If the data does not support a clean setup right now (e.g. inside a value \
-area with no structure edge), say so plainly instead of forcing a trade — \
-reply "NO SETUP: <why>" instead of the table."""
+Rationale: <2-3 sentences citing structure>"""
 
 
 def call_claude(digest: str) -> str:
@@ -341,31 +398,98 @@ def call_claude(digest: str) -> str:
     return resp.json()["content"][0]["text"]
 
 
-# ── Telegram push ────────────────────────────────────────────────
 def send_telegram(text: str):
     if not (TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID):
-        print("[SignalService] Telegram not configured — set TELEGRAM_BOT_TOKEN/TELEGRAM_CHAT_ID")
+        log.info("[SignalService] Telegram not configured — set TELEGRAM_BOT_TOKEN/TELEGRAM_CHAT_ID")
         return
     url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
     resp = requests.post(url, json={"chat_id": TELEGRAM_CHAT_ID, "text": text}, timeout=10)
     if resp.status_code != 200:
-        print(f"[SignalService] Telegram send failed: {resp.status_code} {resp.text}")
+        log.error(f"[SignalService] Telegram send failed: {resp.status_code} {resp.text}")
 
 
-# ── Cycle ────────────────────────────────────────────────────────
+# ── Signal Lifecycle Monitoring Background Loop ────────────────────
+def _monitor_active_signals_loop():
+    log.info("[SignalService] Persistent signal lifecycle monitoring worker started.")
+    while True:
+        try:
+            obs = _market_provider.get_latest_observation("XAUUSD")
+            if obs and obs.get("data_quality") == "VALID":
+                with _lock:
+                    state_store = _load_active_signals_state()
+                    
+                    # Instantiate any new engines from state
+                    for sig_id, sig_data in state_store.items():
+                        if sig_id not in _active_engines:
+                            _active_engines[sig_id] = SignalLifecycleEngine(sig_data)
+
+                    keys_to_remove = []
+                    for sig_id, engine in list(_active_engines.items()):
+                        events = engine.process_observation(obs)
+                        summary = engine.get_state_summary()
+
+                        for evt in events:
+                            event_type = evt["event_type"]
+                            px = evt["price"]
+                            
+                            # Construct Telegram notification
+                            if event_type == "TP1_REACHED":
+                                msg = f"🎯 <b>XAUUSD Signal #{sig_id} Update</b>\nTP1 Reached @ ${px:,.2f}!\nStop moved to Breakeven (${engine.current_sl:,.2f})."
+                            elif event_type == "TP2_REACHED":
+                                msg = f"🎯🎯 <b>XAUUSD Signal #{sig_id} Update</b>\nTP2 Reached @ ${px:,.2f}!\nStop locked at TP1 level (${engine.current_sl:,.2f})."
+                            elif event_type == "TP3_REACHED":
+                                msg = f"🏆 <b>XAUUSD Signal #{sig_id} FINAL TP3 HIT!</b>\nTarget 3 reached @ ${px:,.2f}.\nTrade Closed with Full Targets."
+                            elif event_type == "SIGNAL_EXITED":
+                                if engine.exit_reason == EXIT_TRAILING_STOP_PROFIT:
+                                    msg = f"🛡️ <b>XAUUSD Signal #{sig_id} Trade Closed</b>\nExit Reason: Protective Trailing Stop @ ${px:,.2f}\nFinal Outcome: PROFITABLE EXIT (TP1/TP2 Locked)\nTP3 Reached: FALSE"
+                                elif engine.exit_reason == EXIT_SL:
+                                    msg = f"❌ <b>XAUUSD Signal #{sig_id} Stop Loss Hit</b>\nExited @ ${px:,.2f}"
+                                else:
+                                    msg = f"ℹ️ <b>XAUUSD Signal #{sig_id} Closed</b>\nExit Reason: {engine.exit_reason} @ ${px:,.2f}"
+                            else:
+                                msg = None
+
+                            if msg:
+                                assert_telegram_message_consistency(msg, summary)
+                                send_telegram(msg)
+
+                        # Update persistent state
+                        state_store[sig_id] = summary
+                        if engine.position_state == POSITION_CLOSED:
+                            keys_to_remove.append(sig_id)
+
+                    _save_active_signals_state(state_store)
+                    for k in keys_to_remove:
+                        _active_engines.pop(k, None)
+
+        except Exception as e:
+            log.error(f"[SignalService] Error in lifecycle monitoring loop: {e}")
+
+        time.sleep(10)
+
+
 def run_cycle(slot_label: str = "manual"):
-    print(f"[SignalService] Running cycle ({slot_label}) at {datetime.now(timezone.utc).isoformat()}")
+    log.info(f"[SignalService] Running cycle ({slot_label}) at {datetime.now(timezone.utc).isoformat()}")
     if not ANTHROPIC_API_KEY:
-        print("[SignalService] ANTHROPIC_API_KEY not set — skipping cycle")
+        log.warning("[SignalService] ANTHROPIC_API_KEY not set — skipping cycle")
         return
     try:
         digest = build_digest()
         setup = call_claude(digest)
         header = f"XAUUSD 5m — {slot_label}\n{datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}\n\n"
         send_telegram(header + setup)
-        print("[SignalService] Sent.")
+
+        parsed = parse_setup_text(setup)
+        if parsed:
+            with _lock:
+                engine = SignalLifecycleEngine(parsed)
+                _active_engines[parsed["signal_id"]] = engine
+                state_store = _load_active_signals_state()
+                state_store[parsed["signal_id"]] = engine.get_state_summary()
+                _save_active_signals_state(state_store)
+            log.info(f"[SignalService] Signal #{parsed['signal_id']} registered for continuous monitoring.")
     except Exception as e:
-        print(f"[SignalService] Cycle error: {e}")
+        log.error(f"[SignalService] Cycle error: {e}")
         send_telegram(f"XAUUSD signal service error ({slot_label}): {e}")
 
 
@@ -383,9 +507,13 @@ def main():
         run_cycle("manual test")
         return
 
-    for t in SIGNAL_TIMES_UTC:
-        schedule.every().day.at(t).do(_scheduled, slot=t)
-        print(f"[SignalService] Scheduled daily run at {t} UTC")
+    # Start continuous background monitoring thread
+    t = threading.Thread(target=_monitor_active_signals_loop, daemon=True)
+    t.start()
+
+    for t_slot in SIGNAL_TIMES_UTC:
+        schedule.every().day.at(t_slot).do(_scheduled, slot=t_slot)
+        log.info(f"[SignalService] Scheduled daily run at {t_slot} UTC")
 
     while True:
         schedule.run_pending()
