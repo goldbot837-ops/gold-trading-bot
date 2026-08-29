@@ -85,9 +85,8 @@ def _repair_and_load_json(text):
             text = text.strip()
 
     start_idx = text.find("{")
-    end_idx = text.rfind("}")
-    if start_idx != -1 and end_idx != -1 and end_idx > start_idx:
-        text = text[start_idx:end_idx+1]
+    if start_idx != -1:
+        text = text[start_idx:]
 
     try:
         return json.loads(text)
@@ -95,8 +94,39 @@ def _repair_and_load_json(text):
         pass
 
     import re
+    # 1. Auto-close unclosed quote
+    quote_count = text.count('"') - text.count('\\"')
+    if quote_count % 2 != 0:
+        text += '"'
+
+    # 2. Fix missing commas between fields
     text = re.sub(r'("\s*|\d+|true|false|null|\]|\})\s*("\w+":)', r'\1, \2', text)
+
+    # 3. Fix trailing commas before closing braces
     text = re.sub(r',\s*([\}\]])', r'\1', text)
+
+    # 4. Auto-close unclosed brackets/braces
+    open_brackets = text.count("[") - text.count("]")
+    open_braces = text.count("{") - text.count("}")
+
+    if open_brackets > 0:
+        text += "]" * open_brackets
+    if open_braces > 0:
+        text += "}" * open_braces
+
+    try:
+        return json.loads(text)
+    except Exception:
+        pass
+
+    end_idx = text.rfind("}")
+    if end_idx != -1:
+        truncated = text[:end_idx+1]
+        open_b = truncated.count("{") - truncated.count("}")
+        if open_b > 0:
+            truncated += "}" * open_b
+        return json.loads(truncated)
+
     return json.loads(text)
 
 
