@@ -309,14 +309,14 @@ def run_gold_brain_analysis(*, user_note="", parent_signal_num=None):
     
     # Surface the token budget in system prompt
     total_chars = len(system) + len(user_content) + 5500
-    system = f"{system}\n\nToken budget info: system + user content ≈ {total_chars // 4} tokens. Max output is 1200 tokens."
+    system = f"{system}\n\nToken budget info: system + user content ≈ {total_chars // 4} tokens. Max output is 2500 tokens."
     
     try:
         data, provider_name, model = chat_completion(
             system, user_content,
             tools=[_GOLD_BRAIN_SIGNAL_TOOL],
             tool_choice={"type": "function", "function": {"name": "produce_gold_brain_signal"}},
-            max_tokens=1200
+            max_tokens=2500
         )
     except Exception as e:
         log.error("[Gold Brain] LLM chat_completion failed: %s", e)

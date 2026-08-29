@@ -34,7 +34,7 @@ log = logging.getLogger("advanced.trade_engine")
 # Input-size budget: keep the request comfortably inside each provider's
 # free-tier token ceiling. ~2.5 chars/token measured against LLMs in prod.
 _MAX_INPUT_CHARS = 26_000  # ~10,400 tokens
-_MAX_OUTPUT_TOKENS = 1200  # explicit ceiling so tool-call JSON can't truncate
+_MAX_OUTPUT_TOKENS = 2500  # explicit ceiling so reasoning models + tool JSON can't truncate
 
 # Numeric signal fields that get lenient coercion before validation.
 NUMERIC_FIELDS = ("entry_low", "entry_high", "stop_loss", "invalidation",

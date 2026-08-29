@@ -462,7 +462,8 @@ def chat_completion(system, user, *, tools=None, tool_choice=None,
             data = _post(p, {**active_body, "model": p["model"]})
 
             if is_json_mode and tools:
-                raw_json = (data.get("choices", [{}])[0].get("message", {}).get("content") or "").strip()
+                msg_obj = data.get("choices", [{}])[0].get("message", {})
+                raw_json = (msg_obj.get("content") or msg_obj.get("reasoning") or "").strip()
                 if raw_json.startswith("```"):
                     parts = raw_json.split("```")
                     if len(parts) >= 2:
@@ -470,6 +471,10 @@ def chat_completion(system, user, *, tools=None, tool_choice=None,
                         if raw_json.startswith("json"):
                             raw_json = raw_json[4:]
                         raw_json = raw_json.strip()
+                start_idx = raw_json.find("{")
+                end_idx = raw_json.rfind("}")
+                if start_idx != -1 and end_idx != -1 and end_idx > start_idx:
+                    raw_json = raw_json[start_idx:end_idx+1]
                 tool_name = tools[0].get("function", {}).get("name") if (isinstance(tools, list) and len(tools) > 0 and isinstance(tools[0], dict) and "function" in tools[0]) else "produce_signal"
                 data["choices"][0]["message"]["tool_calls"] = [{
                     "function": {
