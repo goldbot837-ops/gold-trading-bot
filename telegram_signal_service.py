@@ -408,13 +408,33 @@ def send_telegram(text: str):
         log.error(f"[SignalService] Telegram send failed: {resp.status_code} {resp.text}")
 
 
+_monitor_health = {
+    "started_at": datetime.now(timezone.utc).isoformat(),
+    "last_monitor_cycle_at": None,
+    "last_successful_observation_at": None,
+    "active_signal_count": 0,
+    "last_monitor_error": None
+}
+
+
+def get_monitor_health_status() -> dict:
+    """Return health metrics for the signal lifecycle monitor worker thread."""
+    with _lock:
+        status = dict(_monitor_health)
+        status["active_signal_count"] = len(_active_engines)
+        return status
+
+
 # ── Signal Lifecycle Monitoring Background Loop ────────────────────
 def _monitor_active_signals_loop():
     log.info("[SignalService] Persistent signal lifecycle monitoring worker started.")
     while True:
         try:
+            now_str = datetime.now(timezone.utc).isoformat()
+            _monitor_health["last_monitor_cycle_at"] = now_str
             obs = _market_provider.get_latest_observation("XAUUSD")
             if obs and obs.get("data_quality") == "VALID":
+                _monitor_health["last_successful_observation_at"] = obs.get("received_at_utc") or now_str
                 with _lock:
                     state_store = _load_active_signals_state()
                     
@@ -422,6 +442,8 @@ def _monitor_active_signals_loop():
                     for sig_id, sig_data in state_store.items():
                         if sig_id not in _active_engines:
                             _active_engines[sig_id] = SignalLifecycleEngine(sig_data)
+
+                    _monitor_health["active_signal_count"] = len(_active_engines)
 
                     keys_to_remove = []
                     for sig_id, engine in list(_active_engines.items()):
@@ -462,8 +484,11 @@ def _monitor_active_signals_loop():
                     for k in keys_to_remove:
                         _active_engines.pop(k, None)
 
+            _monitor_health["last_monitor_error"] = None
         except Exception as e:
-            log.error(f"[SignalService] Error in lifecycle monitoring loop: {e}")
+            err_msg = str(e)
+            log.error(f"[SignalService] Error in lifecycle monitoring loop: {err_msg}")
+            _monitor_health["last_monitor_error"] = err_msg
 
         time.sleep(10)
 

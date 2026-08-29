@@ -371,6 +371,31 @@ class SignalLifecycleEngine:
             "exited_at_utc": self.exited_at_utc,
             "mfe": round(self.mfe, 2),
             "mae": round(self.mae, 2),
+            "observed_mfe": round(self.mfe, 2),
+            "observed_mae": round(self.mae, 2),
             "event_count": len(self.events),
             "is_win": self.exit_reason == EXIT_TP3 or (self.exit_reason == EXIT_TRAILING_STOP_PROFIT and (self.target_tp1 or self.target_tp2))
         }
+
+
+def replay_signal(signal_record: Dict[str, Any], observations: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Replays a sequence of market observations against a signal to reconstruct its exact lifecycle."""
+    clean_record = dict(signal_record)
+    clean_record.pop("events", None)
+    clean_record["position_state"] = POSITION_WAITING_ENTRY
+    clean_record["target_tp1"] = False
+    clean_record["target_tp2"] = False
+    clean_record["target_tp3"] = False
+    clean_record["stop_state"] = STOP_INITIAL
+    clean_record["exit_reason"] = EXIT_NONE
+    clean_record["current_sl"] = clean_record.get("initial_sl") or clean_record.get("stop_loss")
+
+    engine = SignalLifecycleEngine(clean_record)
+    all_events = []
+    for obs in observations:
+        events = engine.process_observation(obs)
+        all_events.extend(events)
+
+    summary = engine.get_state_summary()
+    summary["reconstructed_events"] = engine.events
+    return summary
