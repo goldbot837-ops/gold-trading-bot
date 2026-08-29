@@ -409,8 +409,8 @@ def chat_completion(system, user, *, tools=None, tool_choice=None,
         attempt_start = time.monotonic()
         try:
             active_body = dict(body)
-            is_8b = "8b" in p["model"].lower()
-            if is_8b and tools:
+            is_json_mode = "8b" in p["model"].lower() or "gpt-oss" in p["model"].lower() or p["name"] == "groq"
+            if is_json_mode and tools:
                 active_body.pop("tools", None)
                 active_body.pop("tool_choice", None)
                 example_json = '''{
@@ -462,7 +462,7 @@ def chat_completion(system, user, *, tools=None, tool_choice=None,
 
             data = _post(p, {**active_body, "model": p["model"]})
 
-            if is_8b and tools:
+            if is_json_mode and tools:
                 raw_json = data.get("choices", [{}])[0].get("message", {}).get("content", "")
                 tool_name = tools[0].get("function", {}).get("name") if (isinstance(tools, list) and len(tools) > 0 and isinstance(tools[0], dict) and "function" in tools[0]) else "produce_signal"
                 data["choices"][0]["message"]["tool_calls"] = [{
