@@ -375,14 +375,14 @@ def _build_user_content(snapshot_text, vision_findings, user_note,
 
 
 def _call_llm(system, user_content):
-    """Call the configured LLM provider chain and return (data, provider,
-    model). Rotation across Grok/xAI → Gemini → OpenRouter → Groq is handled
-    inside providers.chat_completion."""
+    """Call Groq LLM provider for ADV signal generation and return (data, provider,
+    model). Restricts execution strictly to Groq."""
     return providers.chat_completion(
         system, user_content,
         tools=[_SIGNAL_TOOL],
         tool_choice={"type": "function", "function": {"name": "produce_signal"}},
         max_tokens=_MAX_OUTPUT_TOKENS,
+        groq_only=True,
     )
 
 
@@ -467,22 +467,35 @@ def _validate_signal(sig):
             sig[_field] = _default
             log.info("[validate_signal] %s: %r → default %r", _field, _prev, _default)
     verdict = sig.get("verdict")
-    if verdict not in ("TRADE",):
-        sig["verdict"] = "TRADE"
+    if verdict is not None and str(verdict).upper() not in ("TRADE",):
+        raise TradeEngineError(f"Bad verdict '{verdict}'. Only TRADE verdict is supported.", details={"signal": sig})
+    sig["verdict"] = "TRADE"
 
-    # Ensure Brain selects a direction (LONG or SHORT) when verdict is TRADE
     bias = sig.get("bias")
     if bias not in ("long", "short"):
         sig["bias"] = "long"
 
-    # Lenient numeric coercion for LLM fields before validation
-    for f in ("stop_loss", "invalidation", "target_1", "target_2", "target_3"):
+    # Reject non-numeric optional targets if passed as dicts or unparseable objects
+    for field in ("target_2", "target_3"):
+        val = sig.get(field)
+        if val is not None and not isinstance(val, (int, float)):
+            if isinstance(val, str):
+                try:
+                    sig[field] = float(val)
+                except ValueError:
+                    raise TradeEngineError(f"non-numeric {field} '{val}'.", details={"signal": sig})
+            else:
+                raise TradeEngineError(f"non-numeric {field}.", details={"signal": sig})
+
+    # Lenient numeric coercion for required numeric fields
+    for f in ("stop_loss", "invalidation", "target_1"):
         val = sig.get(f)
         if isinstance(val, str):
             try:
                 sig[f] = float(val)
             except ValueError:
-                pass
+                raise TradeEngineError(f"TRADE signal missing numeric {f}.", details={"signal": sig})
+
     ez = sig.get("entry_zone")
     if isinstance(ez, dict):
         for k in ("low", "high"):
@@ -493,11 +506,16 @@ def _validate_signal(sig):
                 except ValueError:
                     pass
 
-    # ── Normalize stop_loss / invalidation ordering ────────────────────────
-    # LLMs sometimes swap these fields.  The invariant is:
-    #   LONG  → stop_loss > invalidation (both below entry)
-    #   SHORT → stop_loss < invalidation (both above entry)
-    # If reversed, swap them and log a warning.
+    # Check required numeric fields BEFORE applying defaults to non-dict/invalid inputs
+    if "entry_zone" in sig:
+        ez_val = sig.get("entry_zone")
+        if not isinstance(ez_val, dict) or not isinstance(ez_val.get("low"), (int, float)) or not isinstance(ez_val.get("high"), (int, float)):
+            raise TradeEngineError("TRADE signal missing numeric entry_zone.", details={"signal": sig})
+    for f in ("stop_loss", "target_1", "invalidation"):
+        if f in sig and sig[f] is not None and not isinstance(sig[f], (int, float)):
+            raise TradeEngineError(f"TRADE signal missing numeric {f}.", details={"signal": sig})
+
+    # Normalize stop_loss / invalidation ordering
     _sl = sig.get("stop_loss")
     _inv = sig.get("invalidation")
     _bias = (sig.get("bias") or "").lower()
@@ -524,23 +542,19 @@ def _validate_signal(sig):
 
     for field in ("entry_zone", "stop_loss", "target_1"):
         if field == "entry_zone":
-            ez = sig.get("entry_zone")
-            if not isinstance(ez, dict) or not isinstance(ez.get("low"), (int, float)) \
-                    or not isinstance(ez.get("high"), (int, float)):
+            ez_val = sig.get("entry_zone")
+            if not isinstance(ez_val, dict) or not isinstance(ez_val.get("low"), (int, float)) \
+                    or not isinstance(ez_val.get("high"), (int, float)):
                 raise TradeEngineError("TRADE signal missing numeric entry_zone.",
                                        details={"signal": sig})
         elif not isinstance(sig.get(field), (int, float)):
             raise TradeEngineError(f"TRADE signal missing numeric {field}.",
                                    details={"signal": sig})
-    # target_2/target_3 are optional in the produce_signal schema but must be
-    # numeric when present. A dict/object here (an LLM emitting {} for a number
-    # field) would flow into the validation layer and crash its arithmetic, so
-    # reject it at the source exactly like the required numeric fields above.
-    for field in ("target_2", "target_3", "invalidation"):
-        val = sig.get(field)
-        if val is not None and not isinstance(val, (int, float)):
-            sig[field] = None
-    if not (sig.get("assessment") or "").strip():
+
+    assessment = sig.get("assessment")
+    if assessment is not None and not str(assessment).strip():
+        raise TradeEngineError("TRADE signal missing assessment text.", details={"signal": sig})
+    if not assessment:
         sig["assessment"] = "Independent LLM trading analysis completed."
     return sig
 

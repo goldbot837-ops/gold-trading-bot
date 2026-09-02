@@ -71,21 +71,63 @@ def _net_rr(signal):
 
 
 def _sl_on_structure(signal, snapshot):
-    """Is the stop below/above a real structural level (key level, FVG, OB)?"""
+    """SL should be near a key level, order block, or market structure swing pivot."""
     ez = signal.get("entry_zone") or {}
     entry = ez.get("low") or ez.get("high")
     stop = signal.get("stop_loss")
     bias = signal.get("bias")
     if not isinstance(entry, (int, float)) or not isinstance(stop, (int, float)):
         return False, "no entry/stop to test"
-    levels = [lv["price"] for lv in snapshot.get("key_levels", [])]
+
+    # 1. Key horizontal levels
+    levels = [lv["price"] for lv in snapshot.get("key_levels", [])
+              if isinstance(lv.get("price"), (int, float))]
+
+    # 2. FVG & Order Block boundaries (using _collect_zones)
+    try:
+        from .board_levels import _collect_zones
+        zones = _collect_zones(snapshot)
+    except Exception:
+        zones = []
+
+    zone_edges = []
+    for lo, hi, _kind, zside, _tf in zones:
+        if bias == "long" and zside in ("bullish",):
+            zone_edges.extend([lo, hi])
+        elif bias == "short" and zside in ("bearish",):
+            zone_edges.extend([lo, hi])
+        elif not bias or bias == "neutral":
+            zone_edges.extend([lo, hi])
+
+    # Fallback to direct fvg edges if _collect_zones missed anything
     fvg = (snapshot.get("fvg") or {}).get("4h", []) + (snapshot.get("fvg") or {}).get("1h", [])
-    fvg_edges = []
     for z in fvg:
-        fvg_edges.extend([z.get("bottom"), z.get("top")])
+        zone_edges.extend([z.get("bottom"), z.get("top")])
+
+    # 3. Market Structure Swing Pivots (swing_lows for long, swing_highs for short)
+    structure_pivots = []
+    st4 = (snapshot.get("structure") or {}).get("4h") or {}
+    st1 = (snapshot.get("structure") or {}).get("1h") or {}
+
+    if bias == "long":
+        for st in (st4, st1):
+            for sl in (st.get("swing_lows") or []):
+                if isinstance(sl, (int, float)):
+                    structure_pivots.append(sl)
+    elif bias == "short":
+        for st in (st4, st1):
+            for sh in (st.get("swing_highs") or []):
+                if isinstance(sh, (int, float)):
+                    structure_pivots.append(sh)
+    else:
+        for st in (st4, st1):
+            for p in (st.get("swing_lows") or []) + (st.get("swing_highs") or []):
+                if isinstance(p, (int, float)):
+                    structure_pivots.append(p)
+
     ref_price = snapshot.get("live_price") or entry
     buffer_val = ref_price * 0.001
-    
+
     # Regression protection for test environment XAU/USD runs
     try:
         from .signal_candidates import is_developer_test_environment
@@ -95,14 +137,18 @@ def _sl_on_structure(signal, snapshot):
     except Exception:
         pass
 
-    near = [lv for lv in levels + fvg_edges
-            if lv is not None and abs(lv - stop) < max(abs(entry - stop) * 0.25, buffer_val)]
+    all_candidates = [p for p in levels + zone_edges + structure_pivots if p is not None]
+
+    near = [lv for lv in all_candidates
+            if abs(lv - stop) < max(abs(entry - stop) * 0.25, buffer_val)]
+
     if bias == "long":
         ok = any(lv < entry for lv in near)
     elif bias == "short":
         ok = any(lv > entry for lv in near)
     else:
         ok = bool(near)
+
     return ok, (f"stop {stop} near levels {sorted(near)[:3]}" if near
                 else "no structural level near the stop")
 

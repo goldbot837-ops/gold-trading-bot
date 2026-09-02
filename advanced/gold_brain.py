@@ -374,7 +374,8 @@ def run_gold_brain_analysis(*, user_note="", parent_signal_num=None):
             system, user_content,
             tools=[_GOLD_BRAIN_SIGNAL_TOOL],
             tool_choice={"type": "function", "function": {"name": "produce_gold_brain_signal"}},
-            max_tokens=2500
+            max_tokens=2500,
+            groq_only=True
         )
     except Exception as e:
         log.error("[Gold Brain] LLM chat_completion failed: %s", e)

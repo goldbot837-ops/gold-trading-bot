@@ -101,9 +101,8 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
 .live{display:flex;align-items:center;gap:7px;font-size:9px;color:var(--green);letter-spacing:1.5px;font-weight:700;background:var(--grdim);padding:4px 12px;border-radius:20px;border:1px solid rgba(48,217,138,0.25);box-shadow:0 0 12px rgba(48,217,138,0.1)}
 .dot{width:6px;height:6px;background:var(--green);border-radius:50%;box-shadow:0 0 10px var(--green);animation:blink 2s ease-in-out infinite}
 @keyframes blink{0%,100%{opacity:1;transform:scale(1)}50%{opacity:0.35;transform:scale(0.8)}}
-@keyframes sboardDegradedBlink{0%,100%{opacity:1}50%{opacity:0.35}}
-.sboard-degraded{border:2px solid var(--red,#ff2d55);background:linear-gradient(180deg,rgba(255,45,85,0.12),rgba(255,45,85,0.03));border-radius:var(--radius-sm,8px);padding:10px 12px;margin-bottom:12px;box-shadow:0 0 18px rgba(255,45,85,0.18)}
-.sboard-degraded-title{font-size:9px;letter-spacing:1.5px;font-weight:800;color:var(--red,#ff2d55);display:flex;align-items:center;gap:6px;animation:sboardDegradedBlink 1.1s step-end infinite}
+.sboard-degraded{border:1px solid var(--border);background:rgba(255,255,255,0.02);border-radius:var(--radius-sm,8px);padding:10px 12px;margin-bottom:12px;box-shadow:none}
+.sboard-degraded-title{font-size:9px;letter-spacing:1px;font-weight:700;color:var(--gold,#e8b84a);display:flex;align-items:center;gap:6px}
 .sboard-degraded-body{font-size:8.5px;color:var(--text2);margin-top:5px;line-height:1.5}
 .wrap{display:flex;height:calc(100vh - 56px)}
 .side{width:66px;background:rgba(8,12,22,0.80);backdrop-filter:var(--glass-blur);-webkit-backdrop-filter:var(--glass-blur);border-right:1px solid var(--border);display:flex;flex-direction:column;align-items:center;padding:14px 0;gap:6px;flex-shrink:0;overflow-y:auto;box-shadow:1px 0 0 rgba(232,184,74,0.03)}
@@ -389,16 +388,14 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
   text-transform: uppercase;
 }
 .sboard-banner.wait-banner {
-  animation: sboard-blink 1.5s infinite;
-  background: rgba(232, 184, 74, 0.15);
+  background: rgba(232, 184, 74, 0.10);
   border: 1px solid var(--gold);
   color: var(--gold-bright);
 }
 .sboard-banner.blocked-banner {
-  animation: sboard-blink 1.5s infinite;
-  background: rgba(255, 45, 85, 0.15);
-  border: 1px solid var(--red);
-  color: var(--red);
+  background: rgba(232, 184, 74, 0.08);
+  border: 1px solid var(--gold);
+  color: var(--gold);
 }
 .sboard-banner.valid-banner {
   background: rgba(48, 217, 138, 0.15);
@@ -4272,39 +4269,33 @@ function advWaitChips(codes){
 // Blinking degraded / blocked / low-confidence disclaimer rendered directly
 // above the signal board/card. G-BRAIN ALWAYS resolves a directional LONG or
 // SHORT; this banner never changes the signal — it warns that a degraded or
-// blocked signal is not guaranteed, and that confidence is not a probability
-// of winning. The user must decide whether to act.
 function advDegradedBanner(d){
   if(!d) return "";
-  var reasons=[];
-  // Execution blocked (market closed / news blackout / gate) — signal stays
-  // directional but cannot be executed right now.
-  if(d.gate_blocked) reasons.push("Execution is blocked (gate/market condition).");
   var status=(d.status||((d.lifecycle&&d.lifecycle.status)||"")).toUpperCase();
-  if(status==="BLOCKED") reasons.push("Signal is marked BLOCKED — not executable right now.");
-  if(d.blocked) reasons.push("Data was unavailable — signal computed from limited evidence.");
-  // Low directional confidence (NONE / LOW).
+  var isBlocked = status==="BLOCKED" || d.gate_blocked || d.validation_state==="BLOCKED" || d.execution_eligible === false;
   var dc=String(d.directional_confidence||"").toUpperCase();
-  if(dc==="LOW"||dc==="NONE") reasons.push("Low directional confidence — alignment is weak.");
-  // Baggage quality / sub-floor honest R:R.
-  if(d.rr_ok===false) reasons.push("R:R is below the quality floor — geometry left honest.");
-  if(d.extreme_rr) reasons.push("Extreme R:R — stop very tight or target very distant.");
-  // Execution blockers surfaced from the lifecycle.
+  var isLowConf = (dc==="LOW"||dc==="NONE");
   var blockers=(d.execution_blockers||[]);
-  if(blockers.length) blockers.forEach(function(b){
-    reasons.push("Execution blocked: "+advEsc(String(b&&b.reason||b)));
-  });
-  // Price feed unavailable — directional but prices may be stale/absent.
-  var ps=d.price_status||{};
-  if(!ps.ok) reasons.push("Live price feed is not OK — verify prices before acting.");
 
-  if(!reasons.length) return "";
-  return "<div class='sboard-degraded' role='alert'>"+
-    "<div class='sboard-degraded-title'><i class='ti ti-alert-triangle'></i> DEGRADED / NON-GUARANTEED SIGNAL</div>"+
-    "<div class='sboard-degraded-body'>This signal is still directional, but it is degraded or blocked: "+
-      reasons.join(" ")+
-      " It is NOT guaranteed and confidence is not a probability of winning. "+
-      "You must decide whether to act on it.</div>"+
+  if(!isBlocked && !isLowConf && !d.blocked && d.rr_ok!==false && !d.extreme_rr && !blockers.length) return "";
+
+  var badges=[];
+  if(isBlocked) badges.push("<span class='sboard-ctx-tag' style='color:var(--gold);border-color:var(--gold)'>EXECUTION BLOCKED</span>");
+  if(d.wait_codes && d.wait_codes.indexOf("SIGNAL_ONLY_MODE")!==-1) badges.push("<span class='sboard-ctx-tag neu'>SIGNAL ONLY</span>");
+  if(d.rr_ok===false || (d.rr_value!=null && d.rr_value < 1.3)) badges.push("<span class='sboard-ctx-tag neg'>R:R BELOW FLOOR</span>");
+  if(isLowConf) badges.push("<span class='sboard-ctx-tag neg'>LOW CONFIDENCE</span>");
+
+  var detailLines=[];
+  if(isBlocked) detailLines.push("Execution disabled by safety gates — signal available for analysis.");
+  if(d.blocked) detailLines.push("Signal computed from limited data sources.");
+  if(blockers.length){
+    blockers.forEach(function(b){ detailLines.push(advEsc(String(b&&b.reason||b))); });
+  }
+
+  return "<div class='sboard-degraded' role='region' aria-label='Signal Status'>"+
+    "<div class='sboard-degraded-title'><i class='ti ti-info-circle'></i> ANALYSIS STATUS: Directional Signal Available</div>"+
+    "<div style='margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;align-items:center'>"+badges.join(" ")+"</div>"+
+    (detailLines.length ? "<details class='sboard-collapse' style='margin-top:6px'><summary><i class='ti ti-shield-lock'></i> View Validation Details</summary><div style='font-size:8px;color:var(--text3);margin-top:4px;line-height:1.4'>"+detailLines.map(function(l){ return "• "+l; }).join("<br>")+"</div></details>" : "")+
     "</div>";
 }
 
@@ -4449,16 +4440,17 @@ function advRenderBoard(board, signal, runInfo){
 
   var html="<div class='sboard' style='border-left:3px solid "+col.hex+"'>";
 
-  // Blinking warning banner based on validation_state metadata (no WAIT state)
   if(valState === "BLOCKED"){
-    html += "<div class='sboard-banner blocked-banner'><i class='ti ti-ban'></i> BLOCKED — Trade conditions failed the execution safety gate</div>";
+    html += "<div class='sboard-banner blocked-banner'><i class='ti ti-shield-lock'></i> EXECUTION BLOCKED (SIGNAL ONLY)</div>";
   } else if(valState === "VALID"){
     html += "<div class='sboard-banner valid-banner'><i class='ti ti-circle-check'></i> VALIDATED SETUP</div>";
   }
 
   // ── Header: instrument · price · status · timeframes ─────────────────────
   html+="<div class='sboard-top'>";
-  html+="<div class='sboard-inst'>"+advEsc(d.instrument||"--")+advModeBadge(_advHasScreenshot)+"</div>";
+  html+="<div class='sboard-inst'>"+advEsc(d.instrument||"--")+
+    (runInfo&&runInfo.signal_num?" <span style='font-size:11px;color:var(--gold,#d4af37);font-weight:700'>#"+runInfo.signal_num+"</span>":"")+
+    advModeBadge(_advHasScreenshot)+"</div>";
   html+="<div class='sboard-rhs'>";
   html+="<div style='text-align:center'><div class='sboard-price' style='color:"+col.hex+"'>"+priceFmt(d.live_price)+"</div>"+
     "<div style='font-size:7px;color:var(--text3);letter-spacing:1px;margin-top:2px'>"+
@@ -4476,9 +4468,13 @@ function advRenderBoard(board, signal, runInfo){
 var dirConf = d.directional_confidence || "MODERATE";
   var dirConfCls = (dirConf==="HIGH"||dirConf==="VERY HIGH")?"pos":(dirConf==="NONE"||dirConf==="LOW")?"neg":"";
   html+="<div class='sboard-hero'>";
+  var divTag = "";
+  if(d._trace && d._trace.board_divergence === "DISAGREE"){
+    divTag = "<div style='font-size:7px;color:var(--gold);margin-top:2px'>Board: " + advEsc(d.technical_evidence?.board_consensus || "SELL") + " · Brain: " + advEsc(state) + " <span class='bdg neg' style='font-size:6px'>DIVERGENCE</span></div>";
+  }
   html+="<div style='text-align:center;flex-shrink:0'>"+
     "<span class='bdg "+col.bdg+" sboard-dir-badge'><i class='ti "+col.icon+"'></i> "+advEsc(state)+"</span>"+
-    "<div style='font-size:7.5px;color:var(--text3);letter-spacing:1px;margin-top:4px'>Setup: "+advEsc(d.quality_label||"")+" · <span class='"+dirConfCls+"'>"+advEsc(dirConf)+" Conf</span></div></div>";
+    "<div style='font-size:7.5px;color:var(--text3);letter-spacing:1px;margin-top:4px'>Setup Quality: "+q+"/100 ("+advEsc(d.quality_label||"")+") · <span class='"+dirConfCls+"'>Directional Conf: "+advEsc(dirConf)+"</span></div>"+divTag+"</div>";
   html+=advBoardGauge(q,col.hex,col.var);
   var whyParts=(d.why_signal||"").split("; ").map(function(s){return s.trim();}).filter(Boolean);
   var whyThesis=whyParts[0]||"--";
@@ -4687,11 +4683,12 @@ var hasLevels=!!(d.entry_zone||d.stop_loss||d.target_1);
     "<div class='sboard-detail' id='adv-signal-inner'></div></details>";
 
   // ── Run identity footer — unique ID + timestamp for every analysis ───────
-  if(runInfo&&runInfo.analysis_id){
+  if(runInfo&&(runInfo.analysis_id||runInfo.signal_num)){
     html+="<div style='display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin-top:8px;"+
       "padding-top:6px;border-top:1px dashed var(--line,rgba(255,255,255,.08));"+
       "font-size:7.5px;color:var(--text3);letter-spacing:.5px'>"+
-      "<i class='ti ti-hash'></i> Run "+advEsc(runInfo.analysis_id)+
+      (runInfo.signal_num?"<span style='font-weight:800;color:var(--gold,#d4af37)'><i class='ti ti-hash'></i> Signal #"+runInfo.signal_num+"</span> &nbsp;·&nbsp; ":"")+
+      "<i class='ti ti-hash'></i> Run "+advEsc(runInfo.analysis_id||"--")+
       (runInfo.analyzed_at?" &nbsp;·&nbsp; "+advEsc(toIST(runInfo.analyzed_at)):"")+"</div>";
   }
 
@@ -5046,9 +5043,12 @@ function runAdvAnalysis(){
         }
         advShowWarnings(d.warnings||[]);
         advRenderBoard(d.board||null,d.signal||null,
-          {analysis_id:d.analysis_id, analyzed_at:d.analyzed_at});
+          {analysis_id:d.analysis_id, analyzed_at:d.analyzed_at, signal_num:d.signal_num});
         if(d.board) advRenderSignal(null);
         if(d.vision&&d.vision.summary) advRenderVision(d.vision.summary);
+        if(typeof loadAdvHistory === "function"){
+          try { loadAdvHistory(); } catch(hErr){ console.error("loadAdvHistory failed after analysis:", hErr); }
+        }
       })
       .catch(function(err){
         if(err&&err.message==="timeout"){
@@ -5888,14 +5888,13 @@ function goldBrainRenderBoard(board, signal, runInfo) {
   var col = advDirColors(state);
   var q = d.trade_quality != null ? d.trade_quality : 0;
   var ps = d.price_status || {};
-  var liveCls = ps.ok ? "ok" : ((ps.label || "").toUpperCase() === "UNAVAILABLE" ? "no" : "bad");
-  var priceFmt = function(p) { return p != null ? String(p) : "--"; };
+  var valState = (d.validation_state || "VALID").toUpperCase();
   var html = "<div class='sboard' style='border-left:3px solid " + col.hex + "'>";
-// Blinking disclaimer for degraded / blocked / low-confidence directional
-  // signals — shown directly above the signal card, never alters the signal.
-  html += advDegradedBanner(d);
-
-  // Header
+  if(valState === "BLOCKED"){
+    html += "<div class='sboard-banner blocked-banner'><i class='ti ti-shield-lock'></i> EXECUTION BLOCKED (SIGNAL ONLY)</div>";
+  } else if(valState === "VALID"){
+    html += "<div class='sboard-banner valid-banner'><i class='ti ti-circle-check'></i> VALIDATED SETUP</div>";
+  }
   html += "<div class='sboard-top'>";
   html += "<div class='sboard-inst'>" + advEsc(d.instrument || "--") + " <span class='bdg bc' style='border-color:var(--gold);color:var(--gold);font-size:7px'>G-BRAIN</span></div>";
   html += "<div class='sboard-rhs'>";
@@ -5914,9 +5913,13 @@ function goldBrainRenderBoard(board, signal, runInfo) {
   var dirConf = d.directional_confidence || "MODERATE";
   var dirConfCls = (dirConf === "HIGH" || dirConf === "VERY HIGH") ? "pos" : (dirConf === "NONE" || dirConf === "LOW") ? "neg" : "";
   html += "<div class='sboard-hero'>";
+  var divTag2 = "";
+  if(d._trace && d._trace.board_divergence === "DISAGREE"){
+    divTag2 = "<div style='font-size:7px;color:var(--gold);margin-top:2px'>Board: " + advEsc(d.technical_evidence?.board_consensus || "SELL") + " · Brain: " + advEsc(state) + " <span class='bdg neg' style='font-size:6px'>DIVERGENCE</span></div>";
+  }
   html += "<div style='text-align:center;flex-shrink:0'>" +
     "<span class='bdg " + col.bdg + " sboard-dir-badge'><i class='ti " + col.icon + "'></i> " + advEsc(state) + "</span>" +
-    "<div style='font-size:7.5px;color:var(--text3);letter-spacing:1px;margin-top:4px'>Setup: " + advEsc(d.quality_label || "") + " · <span class='" + dirConfCls + "'>" + advEsc(dirConf) + " Conf</span></div></div>";
+    "<div style='font-size:7.5px;color:var(--text3);letter-spacing:1px;margin-top:4px'>Setup Quality: " + q + "/100 (" + advEsc(d.quality_label || "") + ") · <span class='" + dirConfCls + "'>Directional Conf: " + advEsc(dirConf) + "</span></div>" + divTag2 + "</div>";
   html += advBoardGauge(q, col.hex, col.var);
   
   var whyParts = (d.why_signal || "").split("; ").map(function(s) { return s.trim(); }).filter(Boolean);

@@ -74,12 +74,28 @@ PROVIDER_CHAIN = [
         "default_model": "openai/gpt-oss-120b",
     },
     {
+        "name": "nvidia",
+        "label": "NVIDIA NIM",
+        "endpoint": "https://integrate.api.nvidia.com/v1/chat/completions",
+        "key_env": "NVIDIA_API_KEY",
+        "model_env": "NVIDIA_MODEL",
+        "default_model": "meta/llama-3.3-70b-instruct",
+    },
+    {
         "name": "grok",
         "label": "Grok/xAI",
         "endpoint": "https://api.x.ai/v1/chat/completions",
         "key_env": "XAI_API_KEY",
         "model_env": "XAI_MODEL",
         "default_model": "grok-4",
+    },
+    {
+        "name": "gemini",
+        "label": "Gemini",
+        "endpoint": "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+        "key_env": "GEMINI_API_KEY",
+        "model_env": "GEMINI_MODEL",
+        "default_model": "gemini-2.5-flash",
     },
     {
         "name": "openrouter",
@@ -92,10 +108,9 @@ PROVIDER_CHAIN = [
 ]
 
 # Transient codes: rotate. Everything else 4xx is permanent config/request.
-# 402 (insufficient credits) is treated as recoverable too: a drained credit
-# balance should fall through to the next provider, not hard-fail the pipeline
-# (the user can top up and the chain returns to primary automatically).
-_RECOVERABLE_CODES = frozenset({402, 408, 413, 429, 500, 502, 503, 504})
+# 402 (insufficient credits) and 410 (model deprecated/gone) are treated as recoverable:
+# a drained balance or retired model falls through to the next provider instead of crashing.
+_RECOVERABLE_CODES = frozenset({402, 408, 410, 413, 429, 500, 502, 503, 504})
 _RATE_LIMIT_WAIT_RE = re.compile(r"please try again in (\d+(?:\.\d+)?)s", re.I)
 
 # ── Reliability budget ────────────────────────────────────────────────────────
@@ -254,9 +269,11 @@ def _provider_model(p):
     return (os.environ.get(p["model_env"]) or "").strip() or p["default_model"]
 
 
-def configured_providers():
+def configured_providers(groq_only=False):
     """Yield provider dicts that have a key configured, in priority order."""
     for p in PROVIDER_CHAIN:
+        if groq_only and p["name"] != "groq":
+            continue
         key = (os.environ.get(p["key_env"]) or "").strip()
         if key:
             yield {**p, "key": key, "model": _provider_model(p)}
@@ -350,7 +367,7 @@ def _post(provider, body):
 # ── Provider chain ────────────────────────────────────────────────────────────
 
 def chat_completion(system, user, *, tools=None, tool_choice=None,
-                    max_tokens=4000):
+                    max_tokens=4000, groq_only=False):
     """Call the LLM through the provider chain. Returns
     ``(data, provider_name, model)``.
 
@@ -361,17 +378,20 @@ def chat_completion(system, user, *, tools=None, tool_choice=None,
         clock latency even when all providers are slow.
       * Permanent failures (bad key / bad request) raise immediately — no
         rotation to mask the real config problem.
+      * When groq_only is True, restricts execution strictly to Groq without rotating.
 
     Raises ConfigError when no provider is configured at all, or the
     last / first permanent error otherwise (with every provider attempt in
     ``details``). Never silently degrades.
     """
-    providers = list(configured_providers())
+    providers = list(configured_providers(groq_only=groq_only))
     if not providers:
+        if groq_only:
+            raise ConfigError(
+                "Groq LLM provider is not configured. Set GROQ_API_KEY in Railway, then redeploy.")
         raise ConfigError(
-            "No LLM provider configured. Set NVIDIA_API_KEY (primary, NVIDIA), "
-            "XAI_API_KEY (Grok/xAI), GEMINI_API_KEY (Gemini), "
-            "OPENROUTER_API_KEY, or GROQ_API_KEY in Railway, then redeploy.")
+            "No LLM provider configured. Set GROQ_API_KEY (primary, Groq), "
+            "NVIDIA_API_KEY, XAI_API_KEY, GEMINI_API_KEY, or OPENROUTER_API_KEY in Railway, then redeploy.")
 
     body = {
         "model": None,  # filled per provider
@@ -501,6 +521,12 @@ def chat_completion(system, user, *, tools=None, tool_choice=None,
                 "elapsed_ms": elapsed_ms,
                 "message": e.message,
             })
+            if groq_only:
+                log.error("Groq provider failed in Groq-only mode: %s", e.message)
+                raise ProviderError(
+                    f"Groq LLM provider failed: {e.message}",
+                    provider="groq", recoverable=False,
+                    details={"attempts": attempts})
             if not getattr(e, "recoverable", False):
                 # Permanent (bad key/request) — rotating would mask the problem.
                 raise

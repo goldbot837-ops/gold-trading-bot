@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 def _clean_env(extra):
-    base = {k: "" for k in ["GROQ_API_KEY", "XAI_API_KEY", "OPENROUTER_API_KEY"]}
+    base = {k: "" for k in ["NVIDIA_API_KEY", "GROQ_API_KEY", "XAI_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY"]}
     base.update(extra)
     return base
 
@@ -408,3 +408,78 @@ def test_8b_fallback_tool_name_preservation():
     tool_calls = data["choices"][0]["message"]["tool_calls"]
     assert len(tool_calls) == 1
     assert tool_calls[0]["function"]["name"] == "produce_gold_brain_signal"
+
+
+def test_http_410_model_eol_rotates_to_next_provider():
+    """Verify HTTP 410 (Model EOL / Gone) is treated as recoverable and rotates to the next provider."""
+    from advanced.providers import chat_completion, _PROVIDER_HEALTH
+    _reset_health()
+    r_410 = MagicMock()
+    r_410.status_code = 410
+    r_410.ok = False
+    r_410.text = '{"type":"about:blank","title":"Gone","status":410,"detail":"The model meta/llama-3.1-8b-instruct has reached end of life"}'
+
+    r_200 = MagicMock()
+    r_200.status_code = 200
+    r_200.ok = True
+    r_200.json.return_value = {
+        "choices": [{"message": {"content": "ok"}}],
+        "usage": {}
+    }
+
+    env = _clean_env({"GROQ_API_KEY": "fake-groq-key", "NVIDIA_API_KEY": "fake-nvidia-key"})
+    with patch.dict(os.environ, env, clear=False):
+        with patch("advanced.providers.requests.post", side_effect=[r_410, r_200]):
+            data, provider, model = chat_completion("sys", "usr")
+    assert provider == "nvidia"
+    assert data["choices"][0]["message"]["content"] == "ok"
+
+
+def test_groq_only_mode_enforcement():
+    """Verify that when groq_only=True, only Groq is called even if other provider keys are configured."""
+    from advanced.providers import chat_completion
+    from advanced.errors import ProviderError
+    _reset_health()
+    r_200 = MagicMock()
+    r_200.status_code = 200
+    r_200.ok = True
+    r_200.json.return_value = {
+        "choices": [{"message": {"content": "groq ok"}}],
+        "usage": {}
+    }
+
+    env = _clean_env({"GROQ_API_KEY": "fake-groq-key", "NVIDIA_API_KEY": "fake-nvidia-key", "XAI_API_KEY": "fake-xai-key"})
+    with patch.dict(os.environ, env, clear=False):
+        with patch("advanced.providers.requests.post", return_value=r_200) as mock_post:
+            data, provider, model = chat_completion("sys", "usr", groq_only=True)
+    assert provider == "groq"
+    assert mock_post.call_count == 1
+    # Confirm endpoint called was Groq endpoint
+    assert "groq.com" in mock_post.call_args[0][0]
+
+
+def test_groq_only_mode_failure_no_fallback():
+    """Verify that when groq_only=True and Groq fails, the system fails immediately without rotating to other providers."""
+    from advanced.providers import chat_completion
+    from advanced.errors import ProviderError
+    _reset_health()
+    r_500 = MagicMock()
+    r_500.status_code = 500
+    r_500.ok = False
+    r_500.text = "Internal Server Error"
+
+    env = _clean_env({"GROQ_API_KEY": "fake-groq-key", "NVIDIA_API_KEY": "fake-nvidia-key", "XAI_API_KEY": "fake-xai-key"})
+    with patch.dict(os.environ, env, clear=False):
+        with patch("advanced.providers.requests.post", return_value=r_500) as mock_post:
+            try:
+                chat_completion("sys", "usr", groq_only=True)
+                assert False, "Should have raised ProviderError in groq_only mode"
+            except ProviderError as e:
+                assert "Groq" in str(e)
+                assert e.details.get("provider") == "groq"
+    # Confirm mock_post was ONLY called for Groq (2 attempts max for Groq, zero for NVIDIA/Grok)
+    assert mock_post.call_count <= 2
+    for call_arg in mock_post.call_args_list:
+        assert "groq.com" in call_arg[0][0]
+
+
