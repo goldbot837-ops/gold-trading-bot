@@ -2270,6 +2270,69 @@ function goldBrainRenderBoard(board, signal, runInfo){
   `;
 }
 
+/* ---------- PORT & STRS Interactive Handlers ---------- */
+function runPortSimulation(simType){
+  toast(`Running portfolio simulation ${simType}...`, 'ok');
+  fetch('/pro/portfolio/simulation', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ sim_type: simType })
+  }).then(r=>r.json()).then(d=>{
+    if(d.ok && d.result){
+      const el = $('port-sim-results');
+      if(el) el.innerHTML = `<div class="text-[#D8FF3E]">✓ ${d.result.impact}</div><div class="text-[#8A877F]">Projected DD: ${d.result.projected_dd} | Status: ${d.result.status}</div>`;
+      toast(`Simulation ${simType} completed`, 'ok');
+    }
+  }).catch(()=>{ toast('Simulation API error', 'bad'); });
+}
+
+function toggleInjectedFailure(failureType){
+  fetch('/pro/stress/inject-failure', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ failure_type: failureType })
+  }).then(r=>r.json()).then(d=>{
+    if(d.ok){
+      const el = $('active-injected-failures');
+      if(el) el.textContent = d.active_failures.length ? d.active_failures.join(', ') : 'None';
+      toast(`Failure ${failureType} ${d.state}`, d.state === 'ACTIVATED' ? 'bad' : 'ok');
+    }
+  }).catch(()=>{ toast('Failure injection API error', 'bad'); });
+}
+
+function authorizeLiveStaging(){
+  const token = ($('operator-token') ? $('operator-token').value : '').trim();
+  if(!token){ toast('Please enter operator token', 'bad'); return; }
+  fetch('/pro/stress/authorize', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token: token })
+  }).then(r=>r.json()).then(d=>{
+    if(d.ok){
+      const badge = $('stress-cert-badge');
+      if(badge){ badge.textContent = 'STAGING_AUTHORIZED'; badge.className = 'sboard-ctx-tag pos'; }
+      toast('Operator token authorized for staging', 'ok');
+    } else {
+      toast('Operator authorization failed', 'bad');
+    }
+  }).catch(()=>{ toast('Authorization API error', 'bad'); });
+}
+
+function runStressScenario(scenario){
+  const consoleEl = $('stress-console');
+  if(consoleEl) consoleEl.textContent = `Executing scenario ${scenario}...`;
+  fetch('/pro/stress/run-scenario', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ scenario: scenario })
+  }).then(r=>r.json()).then(d=>{
+    if(d.ok && consoleEl){
+      consoleEl.textContent = d.output;
+      toast(`Stress scenario ${scenario} completed`, 'ok');
+    }
+  }).catch(()=>{ toast('Stress scenario API error', 'bad'); });
+}
+
 /* ---------- Global Polling Loop (loadAll) ---------- */
 function loadAll(){
   loadGoldBrainHistory();
