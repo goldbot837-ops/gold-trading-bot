@@ -2545,6 +2545,17 @@ def goldbrain_return(signal_num):
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
+@app.route("/pro/goldbrain/providers", methods=["GET"])
+def goldbrain_providers():
+    """Retrieve health and availability of configured LLM providers."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.providers import provider_health
+        return jsonify({"ok": True, "providers": provider_health()})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
 @app.route("/pro/chart-data", methods=["GET"])
 def adv_chart_data():
     """Dedicated real-time SMC chart data endpoint for Advanced Gold Bot terminal.

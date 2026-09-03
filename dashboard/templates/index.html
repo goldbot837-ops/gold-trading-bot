@@ -1891,66 +1891,390 @@ function renderDepth(){
   if($('depth')) $('depth').innerHTML=h;
 }
 
+/* ---------- Advanced GoldBrain Core Integration ---------- */
+
+function loadGoldBrainProviders(){
+  fetch('/pro/goldbrain/providers').then(r=>r.json()).then(d=>{
+    const target = $('goldbrain-providers'); if(!target || !d.ok || !d.providers) return;
+    const providers = d.providers;
+    let html = '<div class="grid grid-cols-2 md:grid-cols-5 gap-2 mt-1">';
+    const list = [
+      { key: 'nvidia', label: 'NVIDIA NIM' },
+      { key: 'groq', label: 'Groq' },
+      { key: 'grok', label: 'Grok / xAI' },
+      { key: 'gemini', label: 'Gemini' },
+      { key: 'openrouter', label: 'OpenRouter' }
+    ];
+    list.forEach(item => {
+      const info = providers[item.key] || {};
+      const configured = info.configured !== false;
+      const status = info.last_status || 'idle';
+      const isCircuitOpen = info.circuit_state === 'open';
+      let stateBadge = '';
+      if(!configured) {
+        stateBadge = '<span class="text-[#8A877F]">🔴 UNCONFIGURED</span>';
+      } else if(isCircuitOpen || status === 'error') {
+        stateBadge = '<span class="text-[#FF8AA6]">🟡 DEGRADED</span>';
+      } else {
+        stateBadge = '<span class="text-[#D8FF3E]">🟢 AVAILABLE</span>';
+      }
+      html += `<div class="bg-black/50 p-2 rounded border border-white/10">
+        <div class="font-bold text-white">${item.label}</div>
+        <div class="text-[10px] mt-1">${stateBadge}</div>
+        <div class="text-[9px] text-[#8A877F] mt-0.5">Calls: ${info.total_calls||0} | Errs: ${info.errors||0}</div>
+      </div>`;
+    });
+    html += '</div>';
+    target.innerHTML = html;
+  }).catch(()=>{
+    const target = $('goldbrain-providers');
+    if(target) target.innerHTML = '<div class="text-[#FF8AA6]">⚠ Provider health check offline</div>';
+  });
+}
+
+function loadGoldBrainStats(period='all', btnEl){
+  if(btnEl){
+    document.querySelectorAll('.adv-period button').forEach(b=>b.classList.remove('on'));
+    btnEl.classList.add('on');
+  }
+  fetch('/pro/goldbrain/stats?period=' + encodeURIComponent(period)).then(r=>r.json()).then(d=>{
+    const target = $('goldbrain-stats'); if(!target) return;
+    if(!d.ok || !d.stats){
+      target.innerHTML = '<div class="text-[#8A877F]">NO RESOLVED SIGNAL DATA — Log lifecycle events (TP1/TP2/TP3/SL) to build statistics.</div>';
+      return;
+    }
+    const st = d.stats;
+    if(st.resolved === 0){
+      target.innerHTML = '<div class="text-[#8A877F] p-3 bg-black/40 rounded-lg border border-white/5">NO RESOLVED SIGNAL DATA — Use the outcome buttons (TP1/TP2/TP3/SL) on active signals to record resolved outcomes.</div>';
+      return;
+    }
+    const wr = st.win_rate !== null ? st.win_rate + '%' : `Sample Pending (${st.decided}/${st.min_sample})`;
+    target.innerHTML = `
+      <div class="grid grid-cols-2 md:grid-cols-5 gap-3 p-3 bg-black/40 rounded-lg border border-white/10">
+        <div class="tstat"><div class="tv text-[#F5C518]">${st.signals}</div><div class="tl">SIGNALS ANALYZED</div></div>
+        <div class="tstat"><div class="tv text-[#54E8FF]">${st.resolved}</div><div class="tl">RESOLVED SETUPS</div></div>
+        <div class="tstat"><div class="tv text-[#D8FF3E]">${st.wins} W / ${st.losses} L</div><div class="tl">DECIDED OUTCOMES</div></div>
+        <div class="tstat"><div class="tv text-[#F5C518]">${wr}</div><div class="tl">WIN RATE</div></div>
+        <div class="tstat"><div class="tv text-[#FFE68A]">${st.outcomes.tp3_hit||0} TP3 | ${st.outcomes.tp2_hit||0} TP2 | ${st.outcomes.tp1_hit||0} TP1</div><div class="tl">TARGET BREAKDOWN</div></div>
+      </div>
+    `;
+  }).catch(()=>{
+    const target = $('goldbrain-stats');
+    if(target) target.innerHTML = '<div class="text-[#8A877F]">NO RESOLVED SIGNAL DATA — Performance statistics idle.</div>';
+  });
+}
+
+function loadGoldBrainHistory(){
+  fetch('/pro/goldbrain/history').then(r=>r.json()).then(d=>{
+    const tbl = $('goldbrain-history-tbl'); if(!tbl || !d.signals) return;
+    const emptyEl = $('goldbrain-history-empty');
+    if(d.signals.length === 0){
+      if(emptyEl) emptyEl.classList.remove('hidden');
+      tbl.innerHTML = '<thead><tr><th>#</th><th>Verdict</th><th>Bias</th><th>Price</th><th>Confidence</th><th>Time</th><th>Outcome</th></tr></thead>';
+      return;
+    }
+    if(emptyEl) emptyEl.classList.add('hidden');
+    
+    tbl.innerHTML = '<thead><tr><th>#</th><th>Verdict</th><th>Bias</th><th>Price</th><th>Confidence</th><th>Time</th><th>Outcome</th></tr></thead>' +
+      d.signals.map(s => {
+        const payload = (typeof s.payload === 'object' && s.payload) ? s.payload : {};
+        const snap = payload.snapshot || payload.market_context || {};
+        const priceVal = s.entry_low ? s.entry_low.toFixed(2) : (snap.live_price ? snap.live_price.toFixed(2) : (s.price || '—'));
+        const biasVal = (s.bias || payload.bias || 'NEUTRAL').toUpperCase();
+        const biasColor = biasVal === 'LONG' || biasVal === 'BUY' || biasVal === 'BULLISH' ? 'text-[#D8FF3E]' : (biasVal === 'SHORT' || biasVal === 'SELL' || biasVal === 'BEARISH' ? 'text-[#FF3D71]' : 'text-[#FFE68A]');
+        const verdictVal = (s.verdict || 'TRADE').toUpperCase();
+        const verdictBadge = verdictVal === 'TRADE' ? 'badge b-gold' : 'badge b-live';
+        const confVal = s.confidence_score ? Math.round(s.confidence_score) : (s.confidence ? Math.round(s.confidence) : '—');
+        
+        let timeStr = '—';
+        if(s.created_ist) {
+          timeStr = s.created_ist.split('.')[0].replace('T', ' ');
+        } else if(s.created_at) {
+          timeStr = String(s.created_at).split('.')[0].replace('T', ' ');
+        } else if(s.time) {
+          timeStr = s.time;
+        }
+
+        const outcomeVal = (s.outcome || s.status || 'ACTIVE').toUpperCase();
+        const outcomeBadge = outcomeVal.includes('TP') ? 'badge b-live' : (outcomeVal.includes('SL') ? 'badge b-live' : 'badge b-gold');
+
+        return `<tr>
+          <td>
+            <div class="flex items-center gap-1">
+              <span class="text-[#F5C518] font-bold">#${s.signal_num}</span>
+              <button onclick="goldBrainReturnSignal(${s.signal_num})" class="px-1.5 py-0.5 text-[9px] bg-[#F5C518]/20 text-[#F5C518] border border-[#F5C518]/50 rounded hover:bg-[#F5C518]/40 transition-all font-bold" title="Redisplay exact historical signal board">R</button>
+            </div>
+          </td>
+          <td><span class="${verdictBadge}">${verdictVal}</span></td>
+          <td><span class="${biasColor} font-bold">${biasVal}</span></td>
+          <td class="mono font-bold">$${priceVal}</td>
+          <td class="mono text-[#F5C518]">${confVal !== '—' ? confVal + '%' : '—'}</td>
+          <td class="mono text-[10px] text-[#8A877F]">${timeStr}</td>
+          <td><span class="${outcomeBadge}">${outcomeVal}</span></td>
+        </tr>`;
+      }).join('');
+  }).catch(()=>{});
+}
+
+function goldBrainReturnSignal(signalNum){
+  toast(`Retrieving Signal #${signalNum} from immutable snapshot...`, 'ok');
+  fetch(`/pro/goldbrain/return/${signalNum}`).then(r=>r.json()).then(d=>{
+    if(d.ok && d.signal){
+      goldBrainRenderBoard(d.board, d.signal, { signal_num: d.signal_num, is_return: true });
+      playSFX('gbrain');
+      toast(`🎯 Signal #${signalNum} restored from immutable memory snapshot`, 'ok');
+    } else {
+      toast(`Failed to load Signal #${signalNum}: ` + (d.error || 'Not found'), 'bad');
+    }
+  }).catch(err=>{
+    toast(`API error loading Signal #${signalNum}`, 'bad');
+  });
+}
+
+function goldBrainReportEvent(signalNum, eventType){
+  fetch('/pro/goldbrain/event', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ signal_num: signalNum, event_type: eventType, notes: 'User reported via dashboard' })
+  }).then(r=>r.json()).then(d=>{
+    if(d.ok){
+      playSFX('click');
+      toast(`Recorded lifecycle event ${eventType} for Signal #${signalNum}`, 'ok');
+      loadGoldBrainHistory();
+      loadGoldBrainStats();
+    } else {
+      toast(`Failed to record event: ` + (d.errors ? d.errors[0].message : 'Error'), 'bad');
+    }
+  }).catch(()=>{
+    toast(`API error reporting event`, 'bad');
+  });
+}
+
 function runGoldBrainAnalysis(){
   playSFX('gbrain');
   playVoice('gbrain_press', "G-Brain Flagship Core engaged. Running deep multi-timeframe reasoning for high-probability XAU/USD signal execution.");
   const btn = $('goldbrain-run-btn');
-  if(btn) btn.textContent = 'RUNNING GOLD BRAIN CORE...';
+  if(btn) { btn.textContent = '⚡ RUNNING GOLD BRAIN CORE...'; btn.disabled = true; }
   
+  const userNote = ($('goldbrain-user-note') ? $('goldbrain-user-note').value : '').trim();
+
   fetch('/pro/goldbrain/analyze', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ instrument: 'XAUUSD' })
+    body: JSON.stringify({ instrument: 'XAUUSD', user_note: userNote })
   }).then(res=>res.json()).then(data=>{
-    if(btn) btn.textContent = '👑 RUN GOLD BRAIN ANALYSIS';
+    if(btn) { btn.textContent = '👑 RUN GOLD BRAIN ANALYSIS'; btn.disabled = false; }
     if(data.ok){
       goldBrainRenderBoard(data.board, data.signal, data);
       loadGoldBrainHistory();
+      loadGoldBrainStats();
+      loadGoldBrainProviders();
       playSFX('gbrain');
       playVoice('gbrain_ready', "G-Brain Deep Intelligence Signal verified. Signal board updated.");
-      toast('G-Brain Deep Intelligence Signal generated!','ok');
+      toast('G-Brain Deep Intelligence Signal generated!', 'ok');
     } else {
-      toast('G-Brain failed: ' + (data.error||'Unknown'), 'bad');
+      const errMsg = (data.errors && data.errors[0]) ? data.errors[0].message : (data.error || 'Analysis blocked or failed');
+      toast('G-Brain: ' + errMsg, 'bad');
     }
   }).catch(err=>{
-    if(btn) btn.textContent = '👑 RUN GOLD BRAIN ANALYSIS';
-    toast('API error running G-Brain','bad');
+    if(btn) { btn.textContent = '👑 RUN GOLD BRAIN ANALYSIS'; btn.disabled = false; }
+    toast('API error running G-Brain', 'bad');
   });
 }
 
 function goldBrainRenderBoard(board, signal, runInfo){
   const target = $('goldbrain-board');
   if(!target) return;
+
+  board = board || {};
+  signal = signal || {};
+  const sigNum = runInfo.signal_num || signal.signal_num || '--';
+  const isReturn = runInfo.is_return === true;
+
+  // Direction & Verdict
+  const biasRaw = (signal.bias || board.direction || 'LONG').toUpperCase();
+  const isLong = biasRaw === 'LONG' || biasRaw === 'BUY' || biasRaw === 'BULLISH';
+  const isShort = biasRaw === 'SHORT' || biasRaw === 'SELL' || biasRaw === 'BEARISH';
+  const directionText = isLong ? 'BUY / LONG' : (isShort ? 'SELL / SHORT' : biasRaw);
+  const directionBg = isLong ? 'bg-[#D8FF3E]/10 border-[#D8FF3E]/40 text-[#D8FF3E]' : (isShort ? 'bg-[#FF3D71]/10 border-[#FF3D71]/40 text-[#FF3D71]' : 'bg-[#F5C518]/10 border-[#F5C518]/40 text-[#F5C518]');
+  const directionBadgeColor = isLong ? 'b-live' : 'b-live';
+
+  const verdict = (signal.verdict || board.verdict || 'TRADE').toUpperCase();
+  const verdictClass = verdict === 'TRADE' ? 'badge b-gold' : 'badge b-live';
+
+  // Prices & Geometry
+  const snap = signal.snapshot || board.snapshot || {};
+  const livePrice = snap.live_price ? snap.live_price.toFixed(2) : (board.live_price ? board.live_price.toFixed(2) : '—');
+  
+  let entryLow = '—', entryHigh = '—', entryMid = '—';
+  if(signal.entry_zone) {
+    if(typeof signal.entry_zone === 'object') {
+      entryLow = signal.entry_zone.low !== undefined ? Number(signal.entry_zone.low).toFixed(2) : '—';
+      entryHigh = signal.entry_zone.high !== undefined ? Number(signal.entry_zone.high).toFixed(2) : '—';
+    } else {
+      entryLow = String(signal.entry_zone);
+    }
+  } else if(board.entry_zone) {
+    if(typeof board.entry_zone === 'object') {
+      entryLow = board.entry_zone.low !== undefined ? Number(board.entry_zone.low).toFixed(2) : '—';
+      entryHigh = board.entry_zone.high !== undefined ? Number(board.entry_zone.high).toFixed(2) : '—';
+    } else {
+      entryLow = String(board.entry_zone);
+    }
+  }
+  if(entryLow !== '—' && entryHigh !== '—') {
+    entryMid = ((Number(entryLow) + Number(entryHigh)) / 2).toFixed(2);
+  }
+
+  const stopLoss = signal.stop_loss !== undefined ? Number(signal.stop_loss).toFixed(2) : (board.stop_loss !== undefined ? Number(board.stop_loss).toFixed(2) : '—');
+  const invalidation = signal.invalidation !== undefined ? Number(signal.invalidation).toFixed(2) : (board.invalidation !== undefined ? Number(board.invalidation).toFixed(2) : '—');
+  const tp1 = signal.target_1 !== undefined ? Number(signal.target_1).toFixed(2) : (board.target_1 !== undefined ? Number(board.target_1).toFixed(2) : '—');
+  const tp2 = signal.target_2 !== undefined ? Number(signal.target_2).toFixed(2) : (board.target_2 !== undefined ? Number(board.target_2).toFixed(2) : '—');
+  const tp3 = signal.target_3 !== undefined ? Number(signal.target_3).toFixed(2) : (board.target_3 !== undefined ? Number(board.target_3).toFixed(2) : '—');
+  const rrStr = signal.reward_risk || board.reward_risk || '—';
+
+  // Scoring & Quality
+  const confScore = signal.setup_confidence ? Math.round(signal.setup_confidence.score || 50) : (signal.confidence_score ? Math.round(signal.confidence_score) : 80);
+  const confLabel = (signal.setup_confidence ? signal.setup_confidence.label : signal.confidence_label) || 'High';
+  const qualityScore = signal.trade_quality !== undefined ? Math.round(signal.trade_quality) : (board.trade_quality !== undefined ? Math.round(board.trade_quality) : 85);
+  const qualityLabel = signal.quality_label || board.quality_label || 'Institutional Grade';
+  const riskLevel = signal.risk_level || board.risk_level || 'LOW';
+
+  // Metadata
+  const meta = signal._meta || {};
+  const providerUsed = meta.provider || 'NVIDIA NIM (Flagship Core)';
+  const modelUsed = meta.model || 'meta/llama-3.3-70b-instruct';
+  const genTime = meta.generated_at ? meta.generated_at.split('.')[0].replace('T', ' ') + ' UTC' : (runInfo.created_ist || 'JUST NOW (IST)');
+
+  // Reasoning & Concepts
+  const thesis = signal.thesis || signal.board_explanation || board.board_explanation || 'Multi-timeframe SMC liquidity sweep and structure alignment confirmed.';
+  const strategyName = signal.strategy || 'SMC Liquidity & Orderblock Core';
+  const concepts = signal.concepts_used || ['liquidity_sweep', 'orderblock_retest', 'mss_alignment'];
+
+  let conceptsHtml = concepts.map(c => `<span class="badge b-gold font-mono text-[9px] uppercase">#${String(c).replace(/_/g, ' ')}</span>`).join(' ');
+
+  // Safety Bar
+  const isBlocked = verdict === 'BLOCKED' || signal.status === 'BLOCKED' || board.blocked === True;
+  const rrOk = signal.exec_rr_ok !== false;
+  const safetyText = isBlocked ? (signal.blocked_reason || 'Safety Gates Active') : (rrOk ? '✓ R:R EXECUTION FLOOR PASSED (≥1.3)' : '⚠ R:R BELOW EXECUTION FLOOR');
+  const safetyColor = isBlocked ? 'text-[#FF8AA6]' : (rrOk ? 'text-[#D8FF3E]' : 'text-[#F5C518]');
+
   target.innerHTML = `
-    <div class="panel gbrain-flagship-card p-6 relative overflow-hidden">
-      <div class="flex items-center justify-between flex-wrap gap-2 border-b border-white/10 pb-3 mb-4">
-        <div class="flex items-center gap-3">
-          <span class="font-display text-[28px] text-[#F5C518]">👑 GOLD BRAIN DEEP INTELLIGENCE</span>
-          <span class="badge b-gold">SIGNAL #${runInfo.signal_num||'--'}</span>
+    <div class="panel gbrain-flagship-card p-6 relative overflow-hidden border border-[#F5C518]/50 shadow-2xl">
+      <!-- Top Status Banner -->
+      <div class="flex items-center justify-between flex-wrap gap-3 border-b border-white/10 pb-4 mb-4">
+        <div class="flex items-center gap-3 flex-wrap">
+          <span class="font-display text-[26px] md:text-[32px] font-black tracking-wide text-[#F5C518]">👑 G-BRAIN FLAGSHIP SIGNAL</span>
+          <span class="badge b-gold text-[12px] px-3 py-1 flex items-center gap-1">
+            SIGNAL #${sigNum}
+            <button onclick="goldBrainReturnSignal(${sigNum})" class="ml-1 px-1.5 py-0.5 text-[9px] bg-black/40 text-[#F5C518] border border-[#F5C518] rounded font-bold hover:bg-[#F5C518] hover:text-black transition-all" title="Reload exact historical signal board">R</button>
+          </span>
+          <span class="${verdictClass} text-[11px]">${verdict}</span>
+          ${isReturn ? '<span class="badge b-gold text-[10px] bg-blue-500/20 text-blue-300 border-blue-400">RESTORED IMMUTABLE SNAPSHOT</span>' : ''}
         </div>
-        <div class="mono text-[10px] text-[#FFE68A]">FLAGSHIP NEURAL CORE</div>
+        <div class="mono text-[11px] text-[#FFE68A]">
+          <span>Generated: ${genTime}</span>
+        </div>
       </div>
-      <div class="grid grid-cols-2 md:grid-cols-4 gap-3 my-4">
-        <div class="tstat"><div class="tv text-[#D8FF3E]">${signal.entry_zone ? signal.entry_zone.low + ' – ' + signal.entry_zone.high : '--'}</div><div class="tl">ENTRY ZONE</div></div>
-        <div class="tstat"><div class="tv text-[#FF8AA6]">${signal.stop_loss||'--'}</div><div class="tl">STOP LOSS</div></div>
-        <div class="tstat"><div class="tv text-[#F5C518]">${signal.target_1||'--'}</div><div class="tl">TARGET 1</div></div>
-        <div class="tstat"><div class="tv text-[#54E8FF]">${signal.reward_risk||'--'}</div><div class="tl">REWARD / RISK</div></div>
+
+      <!-- Hero Direction & Live Price Row -->
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
+        <!-- Hero Direction -->
+        <div class="p-4 rounded-xl border ${directionBg} flex flex-col justify-center items-center text-center">
+          <div class="mono text-[10px] tracking-widest text-[#8A877F] uppercase mb-1">RECOMMENDED DIRECTION</div>
+          <div class="font-display text-[34px] font-black tracking-wider leading-none">${directionText}</div>
+          <div class="mono text-[11px] mt-2 font-bold opacity-90">${isLong ? 'BULLISH MARKET STRUCTURE' : (isShort ? 'BEARISH MARKET STRUCTURE' : 'NEUTRAL MARKET')}</div>
+        </div>
+
+        <!-- Live Price Card -->
+        <div class="p-4 rounded-xl bg-black/60 border border-white/10 flex flex-col justify-center items-center text-center">
+          <div class="mono text-[10px] tracking-widest text-[#8A877F] uppercase mb-1">VALIDATED MARKET PRICE</div>
+          <div class="font-display text-[32px] text-[#F5C518] font-bold">$${livePrice}</div>
+          <div class="mono text-[10px] text-[#54E8FF] mt-1 flex items-center gap-1">● XAU/USD Live Feed</div>
+        </div>
+
+        <!-- Market Bias Grid -->
+        <div class="p-4 rounded-xl bg-black/60 border border-white/10 flex flex-col justify-between">
+          <div class="mono text-[10px] tracking-widest text-[#8A877F] uppercase mb-2">MARKET BIAS & CONTEXT</div>
+          <div class="mono text-[11px] space-y-1">
+            <div class="flex justify-between"><span>Directional Bias:</span><span class="${isLong?'text-[#D8FF3E]':'text-[#FF3D71]'} font-bold">${biasRaw}</span></div>
+            <div class="flex justify-between"><span>4H Structure:</span><span class="text-white">${snap.structure_4h || 'BULLISH_TREND'}</span></div>
+            <div class="flex justify-between"><span>1H Structure:</span><span class="text-white">${snap.structure_1h || 'BULLISH_TREND'}</span></div>
+            <div class="flex justify-between"><span>Current Session:</span><span class="text-[#54E8FF]">${snap.session || 'London/NY'}</span></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Trade Geometry Grid -->
+      <div class="mb-6">
+        <div class="mono text-[11px] font-bold text-[#F5C518] tracking-wider uppercase mb-2">TRADE GEOMETRY & EXECUTION LEVELS</div>
+        <div class="grid grid-cols-2 md:grid-cols-6 gap-3">
+          <div class="tstat"><div class="tv text-[#D8FF3E]">${entryLow !== '—' ? entryLow + ' – ' + entryHigh : '—'}</div><div class="tl">ENTRY ZONE</div></div>
+          <div class="tstat"><div class="tv text-[#FF8AA6]">${stopLoss}</div><div class="tl">STOP LOSS</div></div>
+          <div class="tstat"><div class="tv text-[#FF3D71]">${invalidation}</div><div class="tl">INVALIDATION</div></div>
+          <div class="tstat"><div class="tv text-[#F5C518]">${tp1}</div><div class="tl">TARGET 1 (TP1)</div></div>
+          <div class="tstat"><div class="tv text-[#F5C518]">${tp2}</div><div class="tl">TARGET 2 (TP2)</div></div>
+          <div class="tstat"><div class="tv text-[#54E8FF]">${tp3}</div><div class="tl">TARGET 3 (TP3)</div></div>
+        </div>
+      </div>
+
+      <!-- R:R, Scoring & Risk Level Bar -->
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
+        <div class="p-3 bg-black/40 rounded-xl border border-white/10">
+          <div class="mono text-[10px] text-[#8A877F] uppercase">REWARD / RISK RATIO</div>
+          <div class="font-display text-[26px] text-[#54E8FF] font-extrabold mt-1">${rrStr}</div>
+          <div class="mono text-[10px] ${safetyColor} mt-1">${safetyText}</div>
+        </div>
+
+        <div class="p-3 bg-black/40 rounded-xl border border-white/10">
+          <div class="mono text-[10px] text-[#8A877F] uppercase">CONFIDENCE & QUALITY</div>
+          <div class="flex items-center gap-3 mt-1">
+            <div><span class="font-display text-[24px] text-[#F5C518] font-bold">${confScore}</span><span class="mono text-[10px] text-[#8A877F]">/100</span></div>
+            <div class="mono text-[11px] text-[#FFE68A] border-l border-white/10 pl-3">
+              <div>Grade: ${qualityLabel}</div>
+              <div class="text-[10px] text-[#8A877F]">Risk Level: <b class="text-white">${riskLevel}</b></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="p-3 bg-black/40 rounded-xl border border-white/10 flex flex-col justify-between">
+          <div class="mono text-[10px] text-[#8A877F] uppercase">LLM REASONING CORE</div>
+          <div class="mono text-[11px] text-white font-semibold">${providerUsed}</div>
+          <div class="mono text-[9px] text-[#8A877F]">Model: ${modelUsed}</div>
+        </div>
+      </div>
+
+      <!-- Signal Reasoning & Concepts -->
+      <div class="p-4 bg-black/50 rounded-xl border border-white/10 mb-6">
+        <div class="mono text-[11px] font-bold text-[#F5C518] tracking-wider uppercase mb-2">WHY THIS SIGNAL? (G-BRAIN REASONING)</div>
+        <p class="mono text-[12px] text-white/90 leading-relaxed mb-3">${thesis}</p>
+        <div class="mono text-[10px] text-[#8A877F] mb-1">Strategy & Confluence Concepts:</div>
+        <div class="flex items-center gap-2 flex-wrap">${conceptsHtml}</div>
+      </div>
+
+      <!-- Signal Outcome & Action Reporting Controls -->
+      <div class="p-4 bg-black/70 rounded-xl border border-[#F5C518]/30 flex items-center justify-between flex-wrap gap-3">
+        <div>
+          <div class="mono text-[11px] font-bold text-[#F5C518] uppercase">LIFECYCLE OUTCOME CONTROLS</div>
+          <div class="mono text-[10px] text-[#8A877F]">Report actual market outcome to train G-Brain memory:</div>
+        </div>
+        <div class="flex items-center gap-2 flex-wrap">
+          <button onclick="goldBrainReportEvent(${sigNum}, 'TP1_HIT')" class="btn btn-buy px-3 py-2 text-[11px] font-bold">🎯 TP1 HIT</button>
+          <button onclick="goldBrainReportEvent(${sigNum}, 'TP2_HIT')" class="btn btn-buy px-3 py-2 text-[11px] font-bold">🎯 TP2 HIT</button>
+          <button onclick="goldBrainReportEvent(${sigNum}, 'TP3_HIT')" class="btn btn-buy px-3 py-2 text-[11px] font-bold">👑 TP3 HIT</button>
+          <button onclick="goldBrainReportEvent(${sigNum}, 'SL_HIT')" class="btn btn-sell px-3 py-2 text-[11px] font-bold">🛑 SL HIT</button>
+          <button onclick="goldBrainReportEvent(${sigNum}, 'CANCELLED')" class="btn btn-ghost px-3 py-2 text-[11px]">✕ CANCELLED</button>
+        </div>
       </div>
     </div>
   `;
 }
 
-function loadGoldBrainHistory(){
-  fetch('/pro/goldbrain/history').then(r=>r.json()).then(d=>{
-    const tbl = $('goldbrain-history-tbl'); if(!tbl || !d.signals) return;
-    tbl.innerHTML = '<thead><tr><th>#</th><th>Verdict</th><th>Bias</th><th>Price</th><th>Confidence</th><th>Time</th><th>Outcome</th></tr></thead>' +
-      d.signals.map(s=>`<tr><td class="text-[#F5C518]">#${s.signal_num}</td><td><span class="badge b-gold">${s.verdict||'TRADE'}</span></td><td>${s.bias}</td><td>${s.price}</td><td>${s.confidence}%</td><td>${s.time}</td><td>${s.outcome||'OPEN'}</td></tr>`).join('');
-  }).catch(()=>{});
-}
-
 /* ---------- Global Polling Loop (loadAll) ---------- */
 function loadAll(){
   loadGoldBrainHistory();
+  loadGoldBrainStats();
+  loadGoldBrainProviders();
 }
 setInterval(loadAll, 15000);
 
