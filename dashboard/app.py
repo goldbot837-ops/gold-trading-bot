@@ -203,9 +203,12 @@ def _set_security_headers(response):
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
     response.headers["Content-Security-Policy"] = (
         "default-src 'self'; "
-        "script-src 'self' 'unsafe-inline'; "
-        "style-src 'self' 'unsafe-inline'; "
-        "img-src 'self' data:; "
+        "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.tailwindcss.com https://unpkg.com; "
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://unpkg.com; "
+        "font-src 'self' https://fonts.gstatic.com https://unpkg.com data:; "
+        "media-src 'self' data:; "
+        "frame-src 'self' https://s.tradingview.com; "
+        "img-src 'self' data: https:; "
         "connect-src 'self'; "
         "frame-ancestors 'none'"
     )
