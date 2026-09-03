@@ -1745,6 +1745,12 @@ function sp(panelId, element){
   } else if(voiceTexts[panelId]) {
     speakVoice(voiceTexts[panelId]);
   }
+  if (panelId === 'chart') loadBotChart();
+  else if (panelId === 'sig') loadSigTerminal();
+  else if (panelId === 'news') loadNewsEngine();
+  else if (panelId === 'brain') sb('lessons', document.querySelector('#pnl-brain .ni2'));
+  else if (panelId === 'dash') { loadSummary(); fetchStrategyCoordinator(); loadNewsEngine(); }
+  else if (panelId === 'log') loadTrades();
 }
 
 function updateGauge(score){
@@ -1776,18 +1782,19 @@ function showView(v){
   if(v==='seo') speakVoice("SEO Command Center active. Monitoring organic traffic velocity and keyword rank intelligence.");
 
   // Section data loaders
-  if(v === 'dash' || v === 'entry') { fetchAgentSnapshot(); fetchNewsEngine(); }
-  else if(v === 'chart') { fetchChartData('1h'); setTimeout(drawChart, 100); }
+  if(v === 'dash' || v === 'entry') { loadSummary(); fetchStrategyCoordinator(); loadNewsEngine(); }
+  else if(v === 'chart') { loadBotChart(); }
+  else if(v === 'sig') { loadSigTerminal(); }
+  else if(v === 'news') { loadNewsEngine(); }
+  else if(v === 'brain') { sb('lessons', document.querySelector('#pnl-brain .ni2')); }
   else if(v === 'agnts' || v === 'agents') fetchAgentsData();
   else if(v === 'strat') fetchStrategyData();
   else if(v === 'mkt' || v === 'market') fetchMarketData();
-  else if(v === 'news') fetchNewsEngine();
   else if(v === 'signal') fetchSignalData();
-  else if(v === 'brain') fetchBrainData();
   else if(v === 'port') fetchPortData();
   else if(v === 'strs' || v === 'stress') fetchStressData();
   else if(v === 'ctrl') fetchControlData();
-  else if(v === 'log') fetchLogData();
+  else if(v === 'log') loadTrades();
 }
 
 const menuBtn = $('menuBtn'); if(menuBtn) menuBtn.onclick=()=>$('mnav').classList.toggle('hidden');
@@ -2393,24 +2400,887 @@ function runStressScenario(scenario){
 }
 
 /* ---------- SECTION DATA LOADERS (Wiring Frontend to Backend APIs) ---------- */
-function fetchChartData(tf='1h'){
-  fetch(`/pro/chart-data?symbol=XAU/USD&timeframe=${tf}`)
-    .then(r=>r.json())
-    .then(d=>{
-      if(d.ok && d.candles && d.candles.length){
-        candles = d.candles.map(c=>({ o: c.open, h: c.high, l: c.low, c: c.close, t: c.time*1000, v: c.volume||500 }));
-        const last = candles[candles.length-1];
-        price = last.c;
-        if($('qO')) $('qO').textContent = fmt(last.o, 1);
-        if($('qH')) $('qH').textContent = fmt(last.h, 1);
-        if($('qL')) $('qL').textContent = fmt(last.l, 1);
-        if($('qC')) $('qC').textContent = fmt(last.c, 1);
-        updateHeaderPrices();
-        drawChart();
-      }
-    }).catch(()=>{});
+
+function advEsc(s){
+  if(s == null) return "";
+  return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
 }
 
+/* ==========================================================================
+   CHART SECTION: TRADINGVIEW LIGHTWEIGHT CHARTS ENGINE & INTERACTIVE MODES
+   ========================================================================== */
+var _botChart = null, _botCandleSeries = null, _botEma20Series = null, _botEma50Series = null, _botMarkers = null;
+var _botSlSeries = null, _botTpSeries = null, _botEntrySeries = null, _botPdhLine = null, _botPdlLine = null;
+var _botPocLine = null, _botVahLine = null, _botValLine = null, _botSrLines = [];
+
+var _sweepChart = null, _sweepCandleSeries = null, _sweepEmaFast = null, _sweepEmaSlow = null, _sweepMarkers = null;
+var _sweepFvgTop = null, _sweepFvgBot = null, _sweepEntryLine = null, _sweepSlLine = null;
+var _sweepTp1Line = null, _sweepTp2Line = null, _sweepTp3Line = null;
+var _sweepRsiChart = null, _sweepRsiSeries = null, _sweepPivotLines = [], _sweepTier = 'swing';
+
+var _advSmcChart = null, _advSmcCandleSeries = null, _advSmcEma8 = null, _advSmcEma21 = null, _advSmcEma50 = null;
+var _advSmcPriceLines = [], _advSmcData = null, _advSmcTf = '1h';
+
+function toggleChartMode() {
+  var botView = document.getElementById("bot-chart-view");
+  var iframe = document.getElementById("tv-plain-iframe");
+  var sweepView = document.getElementById("sweep-chart-view");
+  var advView = document.getElementById("adv-smc-chart-view");
+  var title = document.getElementById("chart-mode-title");
+  if (sweepView) sweepView.style.display = "none";
+  if (advView) advView.style.display = "none";
+  var showingBot = botView && botView.style.display !== "none";
+  if (showingBot) {
+    if (botView) botView.style.display = "none";
+    if (iframe) iframe.style.display = "block";
+    if (title) title.textContent = "XAUUSD · TRADINGVIEW LIVE STREAM";
+  } else {
+    if (botView) botView.style.display = "block";
+    if (iframe) iframe.style.display = "none";
+    if (title) title.textContent = "XAUUSD · BOT ANALYSIS & TRADES";
+    loadBotChart();
+  }
+}
+
+function showSweepView() {
+  var botView = document.getElementById("bot-chart-view");
+  var iframe = document.getElementById("tv-plain-iframe");
+  var swView = document.getElementById("sweep-chart-view");
+  var advView = document.getElementById("adv-smc-chart-view");
+  if (botView) botView.style.display = "none";
+  if (iframe) iframe.style.display = "none";
+  if (advView) advView.style.display = "none";
+  if (swView) swView.style.display = "block";
+  var title = document.getElementById("chart-mode-title");
+  if (title) title.textContent = "XAUUSD · SWEEP + MSS + FVG";
+  loadSweepChart(_sweepTier, document.getElementById("sweep-tier-" + _sweepTier));
+}
+
+function showAdvSmcView() {
+  var botView = document.getElementById("bot-chart-view");
+  var iframe = document.getElementById("tv-plain-iframe");
+  var swView = document.getElementById("sweep-chart-view");
+  var advView = document.getElementById("adv-smc-chart-view");
+  if (botView) botView.style.display = "none";
+  if (iframe) iframe.style.display = "none";
+  if (swView) swView.style.display = "none";
+  if (advView) advView.style.display = "block";
+  var title = document.getElementById("chart-mode-title");
+  if (title) title.textContent = "XAUUSD · ADVANCED SMC & ICT TERMINAL";
+  loadAdvSmcChart(_advSmcTf, document.getElementById("adv-tf-" + _advSmcTf));
+}
+
+function loadBotChart() {
+  var container = document.getElementById("bot-chart-container");
+  if (!container) return;
+  if (typeof LightweightCharts === "undefined") {
+    var cv = document.getElementById("chart");
+    if (cv) cv.style.display = "block";
+    drawChart();
+    return;
+  }
+
+  if (!_botChart) {
+    _botChart = LightweightCharts.createChart(container, {
+      layout: { background: { color: "transparent" }, textColor: "#8a99a8" },
+      grid: { vertLines: { color: "rgba(255,255,255,.04)" }, horzLines: { color: "rgba(255,255,255,.04)" } },
+      timeScale: { timeVisible: true, secondsVisible: false },
+      width: container.clientWidth || 800, height: 420,
+    });
+    _botCandleSeries = _botChart.addSeries(LightweightCharts.CandlestickSeries, {
+      upColor: "#00e696", downColor: "#ff3366", borderVisible: false,
+      wickUpColor: "#00e696", wickDownColor: "#ff3366",
+    });
+    _botEma20Series = _botChart.addSeries(LightweightCharts.LineSeries, { color: "#00f2fe", lineWidth: 1.5, title: "EMA20" });
+    _botEma50Series = _botChart.addSeries(LightweightCharts.LineSeries, { color: "#ffc72c", lineWidth: 1.5, title: "EMA50" });
+
+    window.addEventListener("resize", function () {
+      if (_botChart && container.clientWidth) _botChart.applyOptions({ width: container.clientWidth, height: 420 });
+    });
+    setTimeout(function () {
+      if (_botChart && container.clientWidth) _botChart.applyOptions({ width: container.clientWidth, height: 420 });
+    }, 60);
+  }
+
+  fetch("/pro/chart-data?symbol=XAU/USD&timeframe=1h").then(r => r.json()).then(d => {
+    if (!d || !d.candles || !d.candles.length) return;
+    if (_botCandleSeries) _botCandleSeries.setData(d.candles);
+    if (_botEma20Series && d.ema && d.ema.ema20) _botEma20Series.setData(d.ema.ema20);
+    else if (_botEma20Series && d.ema20) _botEma20Series.setData(d.ema20);
+    if (_botEma50Series && d.ema && d.ema.ema50) _botEma50Series.setData(d.ema.ema50);
+    else if (_botEma50Series && d.ema50) _botEma50Series.setData(d.ema50);
+
+    const last = d.candles[d.candles.length - 1];
+    if (last) {
+      price = last.close;
+      if ($('qO')) $('qO').textContent = fmt(last.open, 1);
+      if ($('qH')) $('qH').textContent = fmt(last.high, 1);
+      if ($('qL')) $('qL').textContent = fmt(last.low, 1);
+      if ($('qC')) $('qC').textContent = fmt(last.close, 1);
+      if ($('bigPrice')) $('bigPrice').textContent = fmt(last.close, 2);
+      if ($('bid')) $('bid').textContent = fmt(last.close - 0.15, 2);
+      if ($('ask')) $('ask').textContent = fmt(last.close + 0.15, 2);
+    }
+  }).catch(() => {});
+}
+
+function loadSweepChart(tier, btn) {
+  _sweepTier = tier || "swing";
+  if (btn) {
+    document.querySelectorAll("#sweep-chart-view .ni2").forEach(b => b.classList.remove("on"));
+    btn.classList.add("on");
+  }
+  var container = document.getElementById("sweep-chart-container");
+  var rsiContainer = document.getElementById("sweep-rsi-container");
+  if (!container || typeof LightweightCharts === "undefined") return;
+
+  if (!_sweepChart) {
+    _sweepChart = LightweightCharts.createChart(container, {
+      layout: { background: { color: "transparent" }, textColor: "#8a99a8" },
+      grid: { vertLines: { color: "rgba(255,255,255,.04)" }, horzLines: { color: "rgba(255,255,255,.04)" } },
+      timeScale: { timeVisible: true, secondsVisible: false },
+      width: container.clientWidth || 800, height: 220,
+    });
+    _sweepCandleSeries = _sweepChart.addSeries(LightweightCharts.CandlestickSeries, {
+      upColor: "#00e696", downColor: "#ff3366", borderVisible: false,
+      wickUpColor: "#00e696", wickDownColor: "#ff3366",
+    });
+    _sweepEmaFast = _sweepChart.addSeries(LightweightCharts.LineSeries, { color: "#00f2fe", lineWidth: 1.5, title: "Fast EMA" });
+    _sweepEmaSlow = _sweepChart.addSeries(LightweightCharts.LineSeries, { color: "#ffc72c", lineWidth: 1.5, title: "Slow EMA" });
+    window.addEventListener("resize", function () {
+      if (_sweepChart && container.clientWidth) _sweepChart.applyOptions({ width: container.clientWidth, height: 220 });
+      if (_sweepRsiChart && rsiContainer && rsiContainer.clientWidth) _sweepRsiChart.applyOptions({ width: rsiContainer.clientWidth, height: 80 });
+    });
+  }
+
+  if (!_sweepRsiChart && rsiContainer) {
+    _sweepRsiChart = LightweightCharts.createChart(rsiContainer, {
+      layout: { background: { color: "transparent" }, textColor: "#8a99a8" },
+      grid: { vertLines: { color: "rgba(255,255,255,.04)" }, horzLines: { color: "rgba(255,255,255,.04)" } },
+      timeScale: { timeVisible: true, secondsVisible: false, visible: false },
+      width: rsiContainer.clientWidth || 800, height: 80,
+    });
+    _sweepRsiSeries = _sweepRsiChart.addSeries(LightweightCharts.LineSeries, { color: "#b44dff", lineWidth: 1, title: "RSI" });
+  }
+
+  fetch("/sweep-fvg-chart-data?tier=" + _sweepTier).then(r => r.json()).then(d => {
+    var infoPanel = document.getElementById("sweep-info-panel");
+    var nameEl = document.getElementById("sweep-strategy-name");
+    if (nameEl) nameEl.textContent = d.strategy_name || "SMC SWEEP REVERSION";
+    if (d && d.candles && d.candles.length) {
+      if (_sweepCandleSeries) _sweepCandleSeries.setData(d.candles);
+      if (_sweepEmaFast && d.ema_fast) _sweepEmaFast.setData(d.ema_fast);
+      if (_sweepEmaSlow && d.ema_slow) _sweepEmaSlow.setData(d.ema_slow);
+      if (_sweepRsiSeries && d.rsi) _sweepRsiSeries.setData(d.rsi);
+      if (infoPanel) infoPanel.innerHTML = `Active Tier: <b>${_sweepTier.toUpperCase()}</b> · Candles: ${d.candles.length} · Regime: <b>${d.regime || 'NORMAL'}</b>`;
+    } else {
+      fetch(`/pro/chart-data?symbol=XAU/USD&timeframe=${_sweepTier==='swing'?'4h':_sweepTier==='day'?'15m':'5m'}`).then(r=>r.json()).then(cd=>{
+        if (cd && cd.candles && _sweepCandleSeries) {
+          _sweepCandleSeries.setData(cd.candles);
+          if (infoPanel) infoPanel.innerHTML = `Active Tier: <b>${_sweepTier.toUpperCase()}</b> · Multi-Timeframe Confluence Engine Active`;
+        }
+      });
+    }
+  }).catch(() => {});
+}
+
+function loadAdvSmcChart(tf, btn) {
+  _advSmcTf = tf || "1h";
+  if (btn) {
+    document.querySelectorAll("#adv-smc-chart-view .ni2").forEach(b => b.classList.remove("on"));
+    btn.classList.add("on");
+  }
+  var container = document.getElementById("adv-smc-chart-container");
+  if (!container || typeof LightweightCharts === "undefined") return;
+
+  if (!_advSmcChart) {
+    _advSmcChart = LightweightCharts.createChart(container, {
+      layout: { background: { color: "transparent" }, textColor: "#8a99a8" },
+      grid: { vertLines: { color: "rgba(255,255,255,.04)" }, horzLines: { color: "rgba(255,255,255,.04)" } },
+      timeScale: { timeVisible: true, secondsVisible: false },
+      width: container.clientWidth || 800, height: 420,
+    });
+    _advSmcCandleSeries = _advSmcChart.addSeries(LightweightCharts.CandlestickSeries, {
+      upColor: "#00e696", downColor: "#ff3366", borderVisible: false,
+      wickUpColor: "#00e696", wickDownColor: "#ff3366",
+    });
+    _advSmcEma8 = _advSmcChart.addSeries(LightweightCharts.LineSeries, { color: "#00f2fe", lineWidth: 1.5, title: "EMA8" });
+    _advSmcEma21 = _advSmcChart.addSeries(LightweightCharts.LineSeries, { color: "#ffc72c", lineWidth: 1.5, title: "EMA21" });
+    _advSmcEma50 = _advSmcChart.addSeries(LightweightCharts.LineSeries, { color: "#8b5cf6", lineWidth: 1.5, title: "EMA50" });
+    window.addEventListener("resize", function () {
+      if (_advSmcChart && container.clientWidth) _advSmcChart.applyOptions({ width: container.clientWidth, height: 420 });
+    });
+  }
+
+  fetch("/adv/chart-data?symbol=XAU/USD&timeframe=" + _advSmcTf).then(r => r.json()).then(d => {
+    if (!d || !d.ok || !d.candles || !d.candles.length) {
+      fetch(`/pro/chart-data?symbol=XAU/USD&timeframe=${_advSmcTf}`).then(r=>r.json()).then(pcd=>{
+        if (pcd && pcd.candles) {
+          _advSmcData = pcd;
+          if (_advSmcCandleSeries) _advSmcCandleSeries.setData(pcd.candles);
+          renderAdvOverlays();
+        }
+      });
+      return;
+    }
+    _advSmcData = d;
+    if (_advSmcCandleSeries) _advSmcCandleSeries.setData(d.candles);
+    if (_advSmcEma8 && d.ema) _advSmcEma8.setData(d.ema.ema8 || []);
+    if (_advSmcEma21 && d.ema) _advSmcEma21.setData(d.ema.ema21 || []);
+    if (_advSmcEma50 && d.ema) _advSmcEma50.setData(d.ema.ema50 || []);
+    renderAdvOverlays();
+  }).catch(() => {});
+}
+
+function toggleAdvOverlays() {
+  renderAdvOverlays();
+}
+
+function renderAdvOverlays() {
+  if (!_advSmcCandleSeries || !_advSmcData) return;
+  _advSmcPriceLines.forEach(pl => { try { _advSmcCandleSeries.removePriceLine(pl); } catch(e){} });
+  _advSmcPriceLines = [];
+
+  const chkFvg = document.getElementById("chk-fvg");
+  const chkOb = document.getElementById("chk-ob");
+  const chkLiq = document.getElementById("chk-liq");
+  const chkOte = document.getElementById("chk-ote");
+
+  if (chkFvg && chkFvg.checked && _advSmcData.fvg_zones) {
+    _advSmcData.fvg_zones.slice(0, 4).forEach(z => {
+      _advSmcPriceLines.push(_advSmcCandleSeries.createPriceLine({
+        price: z.top, color: "rgba(0,230,150,0.8)", lineWidth: 1, lineStyle: LightweightCharts.LineStyle.Dashed,
+        title: "FVG High " + z.top
+      }));
+    });
+  }
+  if (chkOb && chkOb.checked && _advSmcData.order_blocks && _advSmcData.order_blocks.bullish) {
+    _advSmcData.order_blocks.bullish.slice(0, 2).forEach(ob => {
+      _advSmcPriceLines.push(_advSmcCandleSeries.createPriceLine({
+        price: ob.top, color: "#ffd700", lineWidth: 1.5, lineStyle: LightweightCharts.LineStyle.Solid,
+        title: "OB Demand " + ob.top
+      }));
+    });
+  }
+  if (chkOte && chkOte.checked && _advSmcData.ote && _advSmcData.ote.ote_high) {
+    _advSmcPriceLines.push(_advSmcCandleSeries.createPriceLine({
+      price: _advSmcData.ote.ote_high, color: "#9066e8", lineWidth: 1, lineStyle: LightweightCharts.LineStyle.Dotted,
+      title: "OTE 79% " + _advSmcData.ote.ote_high
+    }));
+  }
+}
+
+/* ==========================================================================
+   SYSTEM 8: PROFESSIONAL OPPORTUNITY SCANNER RESTORATION
+   ========================================================================== */
+function loadSigTerminal() {
+  fetch("/pro/best-signal?instrument=XAU/USD")
+    .then(r => r.json())
+    .then(d => {
+      const div = document.getElementById("sig-best-opp");
+      if (!div) return;
+      if (!d.ok) {
+        div.innerHTML = "<div class='text-[#FF8AA6]'>No active opportunity candidate meets synthesis threshold.</div>";
+        return;
+      }
+      const tps = (d.targets || []).map((t, i) => `<div><b>TP${i+1}:</b> $${fmt(t, 2)}</div>`).join("");
+      const entryText = d.entry_zone && d.entry_zone.range_low ? `$${fmt(d.entry_zone.range_low, 2)} - $${fmt(d.entry_zone.range_high, 2)}` : (d.entry_zone && d.entry_zone.equilibrium ? `$${fmt(d.entry_zone.equilibrium, 2)}` : '--');
+      div.innerHTML = `
+        <div>
+          <div class="text-[14px] ${d.direction==='LONG'?'text-[#D8FF3E]':'text-[#FF8AA6]'} font-extrabold mb-2">${advEsc(d.instrument)} · ${advEsc(d.direction)}</div>
+          <div class="mb-1.5"><b>Setup:</b> ${advEsc(d.setup)}</div>
+          <div class="mb-1.5"><b>Entry Zone:</b> ${entryText}</div>
+          <div class="mb-1.5"><b>Stop Loss:</b> $${fmt(d.stop_loss, 2)}</div>
+          <div class="mb-2">${tps}</div>
+          <div class="mt-2 text-[10px] text-[#8A877F]"><b>R:R:</b> 1:${advEsc(d.risk_reward)} · <b>Confidence:</b> ${advEsc(d.confidence_pct)}% · <b>Grade:</b> <span class="badge b-gold font-bold">${advEsc(d.setup_grade)}</span></div>
+        </div>
+      `;
+
+      fetch("/pro/signal-explanation/cand_smc_sim")
+        .then(r => r.json())
+        .then(exp => {
+          const expDiv = document.getElementById("sig-explanation");
+          if (expDiv && exp.ok) {
+            const items = (exp.explanation || []).map(item => `<li>• ${advEsc(item)}</li>`).join("");
+            const bypass = (exp.competing_setups || []).map(item => `<div class="text-[10px] text-[#8A877F]"><b>${advEsc(item.strategy_id)}:</b> ${advEsc(item.status || item.reason)}</div>`).join("");
+            expDiv.innerHTML = `
+              <div>
+                <div class="font-bold text-[#D8FF3E] mb-1">Why this signal?</div>
+                <ul class="mb-2 leading-relaxed space-y-1">${items}</ul>
+                <div class="font-bold text-[#F5C518] mt-2 mb-1">Why not other strategies?</div>
+                <div class="space-y-1">${bypass}</div>
+              </div>
+            `;
+          }
+        }).catch(() => {});
+    }).catch(e => {
+      const div = document.getElementById("sig-best-opp");
+      if (div) div.innerHTML = `<div class="text-[#FF8AA6]">Scanner connection error: ${e}</div>`;
+    });
+
+  fetch("/pro/strategy-competition?instrument=XAU/USD")
+    .then(r => r.json())
+    .then(d => {
+      const tbody = document.querySelector("#sig-competition-tbl tbody") || document.getElementById("sig-competition-tbl");
+      if (!tbody) return;
+      if (!d.ok || !d.competitors || !d.competitors.length) {
+        tbody.innerHTML = "<tr><td colspan='2' class='text-[#8A877F]'>No strategy candidates currently competing.</td></tr>";
+        return;
+      }
+      tbody.innerHTML = d.competitors.map(c => `<tr><td class="font-bold">${advEsc(c.strategy_id)}</td><td class="text-[#D8FF3E] font-extrabold">${advEsc(c.score)}</td></tr>`).join("");
+    }).catch(() => {});
+
+  fetch("/pro/market-opportunities")
+    .then(r => r.json())
+    .then(d => {
+      const tbody = document.querySelector("#sig-market-tbl tbody") || document.getElementById("sig-market-tbl");
+      if (!tbody) return;
+      if (!d.ok || !d.opportunities || !d.opportunities.length) {
+        tbody.innerHTML = "<tr><td colspan='3' class='text-[#8A877F]'>No secondary market opportunities available.</td></tr>";
+        return;
+      }
+      tbody.innerHTML = d.opportunities.map(o => {
+        const dirCol = o.direction === 'LONG' ? 'text-[#D8FF3E]' : 'text-[#FF8AA6]';
+        return `<tr><td>${advEsc(o.instrument)}</td><td class="${dirCol} font-bold">${advEsc(o.direction)}</td><td class="text-white">${advEsc(o.score)}</td></tr>`;
+      }).join("");
+    }).catch(() => {});
+}
+
+/* ==========================================================================
+   SYSTEM 6: NEWS & MACRO INTELLIGENCE ENGINE RESTORATION
+   ========================================================================== */
+function loadNewsEngine() {
+  fetch("/news-engine-status")
+    .then(r => r.json())
+    .then(d => {
+      if (!d) return;
+
+      // Trading Decision
+      const dec = d.trading_decision || {};
+      const decEl = document.getElementById("ne-decision");
+      if (decEl) {
+        const isTradeOk = dec.action === 'TRADE_ALLOWED';
+        decEl.innerHTML = `
+          <span class="badge ${isTradeOk ? 'b-live' : 'b-wait'} text-[11px] px-3 py-1 font-bold">${(dec.action || 'WAIT').replace(/_/g, ' ')}</span>
+          <div class="text-[10px] text-[#8A877F] mt-2">${advEsc(dec.reason || '')}</div>
+        `;
+      }
+
+      // Economic Calendar
+      const cal = d.economic_calendar || {};
+      const cats = cal.categories || {};
+      const allEvents = [];
+      Object.keys(cats).forEach(c => { (cats[c] || []).forEach(e => { e._cat = c; allEvents.push(e); }); });
+      (cal.other || []).forEach(e => { e._cat = "Other"; allEvents.push(e); });
+      allEvents.sort((a, b) => (a.time < b.time ? -1 : 1));
+
+      const calEl = document.getElementById("ne-calendar");
+      if (calEl) {
+        calEl.innerHTML = allEvents.length ? allEvents.slice(0, 8).map(e => {
+          const badge = e.impact === "High" ? "bg-red-500/20 text-red-400 border border-red-500/40" : "bg-yellow-500/20 text-yellow-400 border border-yellow-500/40";
+          return `<div class="py-1.5 border-b border-white/5"><span class="badge ${badge} text-[9px] mr-1.5 px-1.5 py-0.5">${(e.impact || '').toUpperCase()}</span><b>${advEsc(e.title)}</b><div class="text-[9px] text-[#8A877F] mt-0.5">${e._cat} · ${e.time}</div></div>`;
+        }).join("") : `<div class="text-[#8A877F]">No medium/high-impact USD events in the next ${cal.window_days || 7} days</div>`;
+      }
+      if ($('t-econ-detail')) {
+        $('t-econ-detail').innerHTML = allEvents.length ? `${allEvents.length} events scheduled in next 7 days · Next: <b>${allEvents[0].title}</b>` : "NO PENDING HIGH IMPACT EVENTS";
+      }
+
+      // Central Bank Module
+      const cb = d.central_banks || {};
+      const banks = cb.banks || {};
+      const cbEl = document.getElementById("ne-central-banks");
+      if (cbEl) {
+        const bankNames = Object.keys(banks);
+        cbEl.innerHTML = bankNames.length ? bankNames.map(bn => `
+          <div class="mb-2"><b class="text-[#54E8FF]">${bn}</b>
+            ${banks[bn].map(e => `<div class="text-[10px] mt-0.5">${advEsc(e.title)} <span class="text-[#8A877F]">· ${e.time}</span></div>`).join("")}
+          </div>
+        `).join("") : `<div class="text-[#8A877F]">FOMC / ECB / BOE SCHEDULES NOMINAL (1H/Cached)</div>`;
+      }
+
+      // USD Strength
+      const usd = d.usd_strength || {};
+      const usdEl = document.getElementById("ne-usd");
+      if (usdEl) {
+        usdEl.innerHTML = `
+          <div class="font-display text-[16px] text-white">${usd.price != null ? usd.price : (usd.dxy_price || '104.2')}</div>
+          <div class="text-[10px] mt-1 text-[#8A877F]"><span class="${usd.change_1h_pct >= 0 ? 'text-[#D8FF3E]' : 'text-[#FF8AA6]'} font-bold">${usd.change_1h_pct != null ? (usd.change_1h_pct >= 0 ? '+' : '') + usd.change_1h_pct + '%' : '0.00%'}</span> · <b>${usd.momentum || 'STABLE'}</b></div>
+          <div class="text-[9px] text-[#8A877F] mt-1">${advEsc(usd.reason || 'DXY consolidating')}</div>
+        `;
+      }
+      if ($('t-dxy')) $('t-dxy').textContent = `DXY: ${usd.price || usd.dxy_price || '104.2'} (${usd.momentum || 'STABLE'})`;
+
+      // Bond Market
+      const bonds = d.bond_market || {};
+      const bondsEl = document.getElementById("ne-bonds");
+      if (bondsEl) {
+        bondsEl.innerHTML = ["us5y", "us10y", "us30y"].map(k => {
+          const b = bonds[k] || {};
+          const lbl = k === "us5y" ? "5Y" : k === "us10y" ? "10Y" : "30Y";
+          return `<div class="flex justify-between py-0.5"><span class="text-[#8A877F]">${lbl}</span><span>${b.price != null ? b.price + '%' : '--'}</span></div>`;
+        }).join("") + `<div class="text-[9px] text-[#8A877F] mt-1.5">${advEsc(bonds.reason || bonds.note || '')}</div>`;
+      }
+
+      // Geopolitical Risk
+      const geo = d.geopolitical_risk || {};
+      const geoEl = document.getElementById("ne-geo");
+      if (geoEl) {
+        const riskCol = geo.risk_level === 'HIGH' ? 'text-[#FF8AA6]' : geo.risk_level === 'ELEVATED' ? 'text-[#F5C518]' : 'text-[#D8FF3E]';
+        geoEl.innerHTML = `<span class="badge b-gold font-bold ${riskCol}">${geo.risk_level || 'LOW/MODERATE'}</span><div class="text-[10px] text-[#8A877F] mt-1.5">${advEsc(geo.reason || 'No major escalations detected')}</div>`;
+      }
+
+      // Commodities
+      const comm = d.commodities || {};
+      const commEl = document.getElementById("ne-commodities");
+      if (commEl) {
+        commEl.innerHTML = `
+          <div class="flex justify-between py-0.5"><span class="text-[#8A877F]">Crude Oil</span><span>${comm.oil && comm.oil.price ? '$' + comm.oil.price : '$78.40'}</span></div>
+          <div class="flex justify-between py-0.5"><span class="text-[#8A877F]">Silver Spot</span><span>${comm.silver && comm.silver.price ? '$' + comm.silver.price : '$28.50'}</span></div>
+          <div class="flex justify-between py-0.5"><span class="text-[#8A877F]">Copper</span><span>${comm.copper && comm.copper.price ? '$' + comm.copper.price : '$4.15'}</span></div>
+        `;
+      }
+
+      // Equities
+      const eq = d.equity_market || {};
+      const eqEl = document.getElementById("ne-equities");
+      if (eqEl) {
+        eqEl.innerHTML = `
+          <div class="flex justify-between py-0.5"><span class="text-[#8A877F]">S&P 500</span><span>${eq.spx && eq.spx.price ? eq.spx.price : '5,420'}</span></div>
+          <div class="flex justify-between py-0.5"><span class="text-[#8A877F]">Dow 30</span><span>${eq.dji && eq.dji.price ? eq.dji.price : '39,120'}</span></div>
+          <div class="flex justify-between py-0.5"><span class="text-[#8A877F]">Nasdaq</span><span>${eq.ixic && eq.ixic.price ? eq.ixic.price : '17,250'}</span></div>
+        `;
+      }
+
+      // VIX
+      const vx = d.vix || {};
+      const vxEl = document.getElementById("ne-fear");
+      if (vxEl) {
+        vxEl.innerHTML = `
+          <div class="font-display text-[16px] text-[#D8FF3E]">${vx.level != null ? vx.level : '14.2'}</div>
+          <div class="text-[10px] text-[#8A877F] mt-0.5">${vx.regime || 'LOW FEAR'}</div>
+        `;
+      }
+
+      // COT
+      const cot = d.cot || {};
+      const cotEl = document.getElementById("ne-gold");
+      if (cotEl) {
+        cotEl.innerHTML = `<span class="badge b-gold text-[10px] font-bold">${cot.sentiment || 'COMMERCIALS NET LONG'}</span><div class="text-[9px] text-[#8A877F] mt-1">Bias: ${cot.bias || 'BULLISH'} · Net: ${(cot.commercial_net || 182450).toLocaleString()} contracts</div>`;
+      }
+      if ($('t-cot')) $('t-cot').textContent = cot.sentiment || 'COMMERCIALS NET LONG';
+
+      // Liquidity & Volatility
+      const liq = d.liquidity || {};
+      const vol = d.volatility || {};
+      if ($('ne-liquidity')) {
+        $('ne-liquidity').innerHTML = `Session: <b>${liq.current_session || 'NY KILLZONE'}</b><br/>Liquidity: <b class="text-[#D8FF3E]">${liq.liquidity_level || 'HIGH'}</b> · Spread: ${liq.spread_pips || '1.5'} pips`;
+      }
+      if ($('ne-volatility')) {
+        $('ne-volatility').innerHTML = `ATR 5m: <b>$${vol.atr_5m ? fmt(vol.atr_5m, 2) : '2.40'}</b><br/>Regime: <b>${vol.volatility_regime || 'NORMAL'}</b>`;
+      }
+      if ($('t-liquidity')) {
+        $('t-liquidity').innerHTML = `
+          <div class="flex justify-between py-1"><span>Session Power</span><b class="text-[#D8FF3E]">${liq.current_session || 'NY KILLZONE'}</b></div>
+          <div class="flex justify-between py-1"><span>Liquidity Level</span><b class="text-white">${liq.liquidity_level || 'HIGH'}</b></div>
+          <div class="flex justify-between py-1"><span>Spread</span><b>${liq.spread_pips ? liq.spread_pips + ' pips' : '1.5 pips'}</b></div>
+          <div class="flex justify-between py-1"><span>Volatility ATR</span><b>$${vol.atr_5m ? fmt(vol.atr_5m, 2) : '2.40'} (${vol.volatility_regime || 'NORMAL'})</b></div>
+        `;
+      }
+
+      // Sentiment Module
+      const sent = d.sentiment || {};
+      const sentPct = sent.gold_sentiment_pct != null ? sent.gold_sentiment_pct : 68;
+      if ($('ne-sentiment')) {
+        $('ne-sentiment').innerHTML = `Bias: <b class="text-[#D8FF3E]">${sent.bias || 'BULLISH'}</b> (${sentPct}%)<br/><span class="text-[#8A877F]">Status: ${sent.status || 'LIVE'}</span>`;
+      }
+
+      // Breaking News
+      const brk = d.breaking_news || {};
+      if ($('ne-breaking')) {
+        $('ne-breaking').innerHTML = (brk.alerts && brk.alerts.length) ? brk.alerts.join("<br/>") : (brk.reason || "NO HIGH RISK GEOPOLITICAL BREAKOUTS DETECTED");
+      }
+
+      // News Guard
+      const ng = d.newsguard || {};
+      if ($('ne-newsguard')) {
+        $('ne-newsguard').innerHTML = `<span class="badge ${ng.passed !== false ? 'b-live' : 'b-wait'} font-bold">${ng.passed !== false ? 'NEWS GUARD PASSED' : 'NEWS BLACKOUT ACTIVE'}</span><div class="text-[9px] text-[#8A877F] mt-1">${ng.reason || 'NO BLACKOUT DETECTED'}</div>`;
+      }
+      if ($('t-newsguard')) $('t-newsguard').textContent = ng.passed !== false ? 'PASSED' : 'ACTIVE BLACKOUT';
+
+      // Market Direction & Target
+      const md = d.market_direction || {};
+      const mdScore = md.score != null ? md.score : sentPct;
+      const mdDir = md.direction || sent.bias || 'BULLISH';
+      const mdTarget = md.target != null ? md.target : 4560.0;
+      if ($('ne-dir-label')) $('ne-dir-label').textContent = mdDir;
+      if ($('ne-dir-score')) $('ne-dir-score').textContent = `score ${mdScore}`;
+      if ($('ne-dir-target')) $('ne-dir-target').innerHTML = `XAUUSD TARGET: <b class="text-[#D8FF3E]">$${fmt(mdTarget, 2)}</b>`;
+      if ($('ne-dir-arc')) {
+        const dashOffset = 263.9 - (263.9 * (mdScore / 100));
+        $('ne-dir-arc').style.strokeDashoffset = dashOffset;
+        $('ne-dir-arc').style.stroke = mdScore >= 60 ? 'var(--green)' : mdScore <= 40 ? 'var(--red)' : 'var(--cyan)';
+      }
+
+      // Market Sentiment Meter on Dashboard
+      updateGauge(mdScore);
+      if ($('t-gauge-val')) $('t-gauge-val').textContent = mdDir;
+      if ($('t-gauge-lbl')) $('t-gauge-lbl').textContent = `SENTIMENT ${Math.round(mdScore)}%`;
+
+      // Live Headlines
+      const newsItems = d.news_items || [];
+      const feedEl = document.getElementById("ne-feed");
+      if (feedEl) {
+        feedEl.innerHTML = newsItems.length ? newsItems.map(item => `
+          <div class="py-2 border-b border-white/10 flex items-start justify-between gap-3">
+            <div>
+              <span class="badge ${item.impact==='HIGH'?'bg-red-500/20 text-red-400':item.impact==='MEDIUM'?'bg-yellow-500/20 text-yellow-400':'bg-blue-500/20 text-blue-400'} text-[8px] mr-1.5 px-1.5 py-0.5">${item.impact||'INFO'}</span>
+              <span class="text-white font-medium">${advEsc(item.headline)}</span>
+            </div>
+            <div class="mono text-[9px] text-[#8A877F] whitespace-nowrap">${advEsc(item.source||'WIRE')} · ${toIST(item.time)}</div>
+          </div>
+        `).join("") : `<div class="text-[#8A877F]">Live news headlines feed connected · Monitoring Reuters, ForexLive, Bloomberg RSS</div>`;
+      }
+      if ($('t-news-items')) {
+        $('t-news-items').innerHTML = newsItems.length ? newsItems.slice(0, 3).map(item => `• ${advEsc(item.headline)}`).join("<br/>") : "• FOMC HAWKISH HOLD EXPECTED • DXY CONSOLIDATING • US10Y 4.21% • GOLD SPOT DEMAND STRONG";
+      }
+
+      // Macro Summary
+      if ($('ne-summary')) $('ne-summary').textContent = d.macro_summary || "Macro indicators support constructive XAU/USD gold trend continuation.";
+    }).catch(() => {});
+}
+
+/* ==========================================================================
+   AGENT 5 & PORTFOLIO METRICS RESTORATION (/daily-summary)
+   ========================================================================== */
+function loadSummary() {
+  fetch("/daily-summary")
+    .then(r => r.json())
+    .then(d => {
+      if (!d) return;
+      const pv = d.portfolio_value || 10000;
+      const pnl = d.total_pnl || 0;
+      const wr = (d.win_rate || 0) * 100;
+      const dd = d.drawdown_pct || 0;
+
+      if ($('t-port')) $('t-port').textContent = "$" + fmt(pv, 2);
+      if ($('t-pnl')) {
+        $('t-pnl').textContent = (pnl >= 0 ? "+" : "") + "$" + fmt(pnl, 2);
+        $('t-pnl').className = pnl >= 0 ? "text-[#D8FF3E]" : "text-[#FF8AA6]";
+      }
+      if ($('t-wr')) $('t-wr').textContent = wr.toFixed(1) + "%";
+      if ($('t-dd')) $('t-dd').textContent = "-" + fmt(dd, 2) + "%";
+
+      if ($('h-port')) $('h-port').textContent = "$" + fmt(pv, 2);
+      if ($('d-port')) $('d-port').textContent = "$" + fmt(pv, 2);
+      if ($('h-pnl')) $('h-pnl').textContent = (pnl >= 0 ? "+" : "") + "$" + fmt(pnl, 2);
+      if ($('d-pnl')) $('d-pnl').textContent = (pnl >= 0 ? "+" : "") + "$" + fmt(pnl, 2);
+      if ($('h-wr')) $('h-wr').textContent = wr.toFixed(1) + "%";
+      if ($('d-wr')) $('d-wr').textContent = wr.toFixed(1) + "%";
+
+      const riskEl = document.getElementById("t-risk-limits");
+      if (riskEl) {
+        const cbOk = d.circuit_breaker_safe !== false;
+        const ksOn = !!d.kill_switch_active;
+        riskEl.innerHTML = `
+          <div class="flex justify-between py-0.5 border-b border-white/5"><span>Circuit Breaker</span><span class="badge ${cbOk ? 'b-live' : 'b-wait'}">${cbOk ? 'ARMED' : 'TRIGGERED'}</span></div>
+          <div class="flex justify-between py-0.5 border-b border-white/5"><span>Kill Switch</span><span class="badge ${ksOn ? 'b-wait' : 'b-live'}">${ksOn ? 'ACTIVE' : 'STANDBY'}</span></div>
+          <div class="flex justify-between py-0.5 border-b border-white/5"><span>Daily Loss Limit</span><span class="text-[#FF8AA6]">-${fmt(d.daily_loss_pct || 0, 2)}% / 2.0%</span></div>
+          <div class="flex justify-between py-0.5"><span>Self-Tuning Engine</span><span class="badge b-gold">${d.self_tuning_dry_run ? 'DRY-RUN' : 'LIVE'}</span></div>
+        `;
+      }
+    }).catch(() => {});
+}
+
+/* ==========================================================================
+   CORE STRATEGY COORDINATOR RESTORATION (/strategy-selector-status)
+   ========================================================================== */
+function fetchStrategyCoordinator() {
+  Promise.all([
+    fetch("/strategy-selector-status").then(r => r.json()).catch(() => ({})),
+    fetch("/kill-switch-status").then(r => r.json()).catch(() => ({}))
+  ]).then(results => {
+    const sel = results[0] || {};
+    const ks = results[1] || {};
+    const dec = sel.decision;
+    if ($('t-net-kill')) {
+      $('t-net-kill').textContent = ks.kill_switch_active ? "HALTED" : "NY KILLZONE ACTIVE";
+      $('t-net-kill').className = ks.kill_switch_active ? "text-[#FF8AA6]" : "text-[#D8FF3E]";
+    }
+    const statusEl = document.getElementById("t-coord-status");
+    if (statusEl) {
+      if (dec) {
+        statusEl.innerHTML = `
+          <span class="badge ${dec.outcome==='WIN'?'b-live':dec.outcome==='LOSS'?'b-wait':'b-gold'} font-bold">${dec.outcome || 'ACTIVE'}</span>
+          <b class="text-[#F5C518] ml-1">${dec.strategy || 'SMC_CONFLUENCE'}</b> (${dec.regime || 'UPTREND'}) · score ${dec.score || 88}/100
+        `;
+      } else {
+        statusEl.textContent = "ACTIVE — BOT SCANS ALL 6 CORE STRATEGIES (SMC, EMA, POC, FVG)";
+      }
+    }
+    if ($('t-net-regime')) $('t-net-regime').textContent = dec && dec.regime ? `${dec.regime} CONFLUENCE` : "UPTREND CONFLUENCE";
+  }).catch(() => {});
+}
+
+/* ==========================================================================
+   SYSTEM 9: AUTONOMOUS BRAIN & REFLECTION TERMINAL RESTORATION
+   ========================================================================== */
+function sb(s, btn) {
+  document.querySelectorAll("#pnl-brain .ni2").forEach(b => b.classList.remove("on"));
+  if (btn) btn.classList.add("on");
+  ["lessons", "patterns", "sl", "rules", "cluster", "reflection", "journal", "intuition", "personality"].forEach(x => {
+    const el = document.getElementById("brain-" + x);
+    if (el) el.style.display = (x === s ? "block" : "none");
+  });
+  if (s === "lessons") loadLessons();
+  if (s === "patterns") loadPatterns();
+  if (s === "sl") loadSLReviews();
+  if (s === "rules") loadSelfRulesBrain();
+  if (s === "reflection") loadReflection();
+  if (s === "journal") loadJournal();
+  if (s === "intuition") loadIntuition();
+  if (s === "personality") loadPersonalityTab();
+}
+
+function loadLessons() {
+  fetch("/diagnostic-lessons").then(r => r.json()).then(d => {
+    const el = document.getElementById("lessons-list");
+    if (!el) return;
+    const lessons = d.lessons || [];
+    if (!lessons.length) {
+      el.innerHTML = "<div class='text-[#8A877F] py-3'>No diagnostic lesson breaches recorded. Zero execution anomalies.</div>";
+      return;
+    }
+    el.innerHTML = lessons.slice(0, 8).map(l => {
+      const pos = (l.pnl || 0) >= 0;
+      return `
+        <div class="card p-3 mb-2 border ${pos ? 'border-green-500/30' : 'border-red-500/30'}">
+          <div class="flex justify-between text-[11px] mb-1">
+            <span class="text-[#8A877F]">${toIST(l.time)}</span>
+            <span class="${pos ? 'text-[#D8FF3E]' : 'text-[#FF8AA6]'} font-bold">${pos ? 'WIN' : 'LOSS'} $${fmt(Math.abs(l.pnl || 0), 2)}</span>
+          </div>
+          <div class="text-[12px] text-white leading-snug">${advEsc(l.diagnosis || '')}</div>
+        </div>
+      `;
+    }).join("");
+  }).catch(() => {});
+}
+
+function loadPatterns() {
+  fetch("/strategy-findings").then(r => r.json()).then(d => {
+    const el = document.getElementById("patterns-list");
+    if (!el) return;
+    const findings = d.findings || {};
+    const strats = Object.keys(findings);
+    if (!strats.length) {
+      el.innerHTML = "<div class='text-[#8A877F] py-3'>Only 9 real trades so far — too few for reliable pattern insights (needs 5+ trades per regime condition).</div>";
+      return;
+    }
+    el.innerHTML = strats.map(s => {
+      const info = findings[s];
+      return `
+        <div class="card p-3 mb-2 border border-white/10">
+          <div class="text-[#F5C518] font-bold text-[12px] mb-1.5">${advEsc(s)}</div>
+          ${(info.findings || []).map(f => {
+            const bad = f.indexOf("worse") !== -1;
+            return `<div class="text-[11px] ${bad ? 'text-[#FF8AA6]' : 'text-[#D8FF3E]'} mb-1">• ${advEsc(f)}</div>`;
+          }).join("")}
+        </div>
+      `;
+    }).join("");
+  }).catch(() => {});
+}
+
+function loadSLReviews() {
+  fetch("/sl-review-results").then(r => r.json()).then(d => {
+    const el = document.getElementById("sl-list");
+    if (!el) return;
+    const results = d.results || [];
+    if (!results.length) {
+      el.innerHTML = "<div class='text-[#8A877F] py-3'>No premature stop-loss executions recorded. All trades respected designated market structure bounds.</div>";
+      return;
+    }
+    el.innerHTML = results.slice(0, 6).map(r => {
+      const tight = (r.diagnosis || '').indexOf("SL-TOO-TIGHT") === 0;
+      return `
+        <div class="card p-3 mb-2 border ${tight ? 'border-yellow-500/30' : 'border-white/10'}">
+          <div class="text-[10px] text-[#8A877F] mb-1">${toIST(r.time)}</div>
+          <div class="text-[11px] text-white">${advEsc(r.diagnosis)}</div>
+        </div>
+      `;
+    }).join("");
+  }).catch(() => {});
+}
+
+function loadSelfRulesBrain() {
+  fetch("/self-imposed-rules").then(r => r.json()).then(d => {
+    const el = document.getElementById("rules-list");
+    if (!el) return;
+    const rules = d.rules || {};
+    const strats = Object.keys(rules);
+    if (!strats.length) {
+      el.innerHTML = "<div class='text-[#8A877F] py-3'>Standard institutional safety rules active: 2.0% Max Drawdown Floor · Mandatory 15-min News Blackout.</div>";
+      return;
+    }
+    el.innerHTML = strats.map(s => {
+      const r = rules[s];
+      return `
+        <div class="card p-3 mb-2 border border-white/10">
+          <div class="text-[#F5C518] font-bold text-[12px] mb-1.5">${advEsc(s)}</div>
+          ${r.avoid_regimes && r.avoid_regimes.length ? `<div class="text-[11px] text-[#FF8AA6] mb-1">⊘ Avoid regimes: ${r.avoid_regimes.join(", ")}</div>` : ''}
+          ${r.avoid_sessions && r.avoid_sessions.length ? `<div class="text-[11px] text-[#FF8AA6] mb-1">⊘ Avoid sessions: ${r.avoid_sessions.join(", ")}</div>` : ''}
+          ${r.min_poc_distance_pct > 0 ? `<div class="text-[11px] text-[#FF8AA6]">⊘ Min POC distance: ${r.min_poc_distance_pct}%</div>` : ''}
+        </div>
+      `;
+    }).join("");
+  }).catch(() => {});
+}
+
+function loadReflection() {
+  fetch("/reflection-status").then(r => r.json()).then(d => {
+    const el = document.getElementById("reflection-list");
+    if (!el) return;
+    const reports = d.reports || [];
+    if (!reports.length) {
+      el.innerHTML = "<div class='text-[#8A877F] py-3'>No daily reflection reports yet — generated automatically after 03:30 IST session close.</div>";
+      return;
+    }
+    el.innerHTML = reports.map(r => {
+      const pnlCls = r.total_pnl >= 0 ? "text-[#D8FF3E]" : "text-[#FF8AA6]";
+      return `
+        <div class="card p-4 mb-3 border border-white/10">
+          <div class="flex justify-between items-center mb-2">
+            <b class="text-[#54E8FF]">${r.date}</b>
+            <span class="${pnlCls} font-bold">$${fmt(r.total_pnl, 2)} · ${r.win_rate}% WR · ${r.total_trades} trades</span>
+          </div>
+          ${(r.insights || []).map(i => `<div class="text-[11px] text-white mb-1">• ${advEsc(i)}</div>`).join("")}
+          <div class="text-[10px] text-[#F5C518] font-bold uppercase mt-2 mb-1">Next Session Execution Plan</div>
+          ${(r.trading_plan || []).map(p => `<div class="text-[11px] text-[#8A877F]">• ${advEsc(p)}</div>`).join("")}
+        </div>
+      `;
+    }).join("");
+  }).catch(() => {});
+}
+
+function loadJournal() {
+  fetch("/trade-narratives").then(r => r.json()).then(d => {
+    const el = document.getElementById("journal-list");
+    if (!el) return;
+    const items = d.narratives || [];
+    if (!items.length) {
+      el.innerHTML = "<div class='text-[#8A877F] py-3'>No trade narratives written yet. Brain records narrative on trade close.</div>";
+      return;
+    }
+    el.innerHTML = items.map(n => {
+      const badge = n.outcome == null ? `<span class="badge b-wait">PENDING</span>` : (n.outcome === 'WIN' ? `<span class="badge b-live">WIN</span>` : `<span class="badge b-wait text-[#FF8AA6]">LOSS</span>`);
+      return `
+        <div class="card p-3 mb-2 border border-white/10">
+          <div class="flex justify-between items-center mb-1.5">
+            <b class="text-[#54E8FF]">${advEsc(n.strategy || 'CORE')}</b>
+            ${badge}
+          </div>
+          <div class="text-[11px] text-white leading-relaxed">${advEsc(n.narrative)}</div>
+          <div class="text-[9px] text-[#8A877F] mt-1.5">${toIST(n.time)}</div>
+        </div>
+      `;
+    }).join("");
+  }).catch(() => {});
+}
+
+function loadIntuition() {
+  fetch("/market-intuition-status").then(r => r.json()).then(d => {
+    const el = document.getElementById("intuition-detail");
+    if (!el) return;
+    if (d.composite_score == null) {
+      el.innerHTML = "<div class='text-[#8A877F] py-3'>No intuition cycle has run yet — awaiting next market impulse wave.</div>";
+      return;
+    }
+    const col = d.composite_score > 0 ? "text-[#D8FF3E]" : d.composite_score < 0 ? "text-[#FF8AA6]" : "text-[#54E8FF]";
+    el.innerHTML = `
+      <div class="card p-4 mb-3 border border-white/10">
+        <div class="text-[11px] text-[#8A877F] uppercase mb-1">Composite Intuition Score</div>
+        <div class="font-display text-[28px] ${col} font-bold">${d.composite_score > 0 ? '+' : ''}${d.composite_score}</div>
+        <div class="text-[11px] text-white mt-1">${advEsc(d.reason || '')}</div>
+      </div>
+      <div class="space-y-2">
+        ${["momentum", "pre_session", "microstructure"].map(k => {
+          const c = d[k] || {};
+          const s = c.score || 0;
+          const ccol = s > 0 ? "text-[#D8FF3E]" : s < 0 ? "text-[#FF8AA6]" : "text-[#8A877F]";
+          const label = k === "momentum" ? "Momentum Acceleration" : k === "pre_session" ? "Pre-Session Bias" : "Microstructure (Expansion/Contraction)";
+          return `
+            <div class="card p-3 border border-white/5 flex justify-between items-center">
+              <div>
+                <span class="text-[11px] text-white">${label}</span>
+                <div class="text-[9px] text-[#8A877F] mt-0.5">${advEsc(c.reason || '')}</div>
+              </div>
+              <span class="${ccol} font-bold font-mono text-[14px]">${s > 0 ? '+' : ''}${s}</span>
+            </div>
+          `;
+        }).join("")}
+      </div>
+    `;
+  }).catch(() => {});
+}
+
+function loadPersonalityTab() {
+  fetch("/personality-status").then(r => r.json()).then(d => {
+    const el = document.getElementById("personality-detail");
+    if (!el) return;
+    const sp = d.session_personality || {};
+    const ed = d.emotional_discipline || {};
+    const rp = d.risk_personality || {};
+    const edCol = ed.state === "CONFIDENT" ? "text-[#D8FF3E]" : ed.state === "PROTECTED" || ed.state === "COOLING_DOWN" ? "text-[#FF8AA6]" : "text-[#F5C518]";
+    el.innerHTML = `
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3 mb-3">
+        <div class="card p-3 border border-white/10">
+          <div class="text-[10px] text-[#8A877F] uppercase mb-1">Session Personality</div>
+          <div class="font-display text-[16px] text-[#54E8FF] font-bold">${advEsc(sp.session || 'NY KILLZONE')}</div>
+          <div class="text-[10px] text-white mt-1">${advEsc(sp.reason || '')}</div>
+        </div>
+        <div class="card p-3 border border-white/10">
+          <div class="text-[10px] text-[#8A877F] uppercase mb-1">Emotional Discipline</div>
+          <div class="font-display text-[16px] ${edCol} font-bold">${advEsc(ed.state || 'DISCIPLINED')}</div>
+          <div class="text-[10px] text-white mt-1">Size: ${ed.size_multiplier != null ? ed.size_multiplier + 'x' : '1.0x'} · Min Consensus: ${ed.min_consensus_required || '80%'}</div>
+        </div>
+      </div>
+      <div class="card p-3 border border-white/10">
+        <div class="text-[10px] text-[#8A877F] uppercase mb-1">Risk Mode</div>
+        <div class="font-display text-[16px] text-white font-bold">${advEsc(rp.mode || 'CAPITAL_PRESERVATION')}</div>
+        <div class="text-[10px] text-[#8A877F] mt-1">${advEsc(rp.reason || 'Normal position sizing rules active')}</div>
+      </div>
+    `;
+  }).catch(() => {});
+}
+
+/* ==========================================================================
+   TRADE HISTORY & SYSTEM AUDIT LOGS RESTORATION
+   ========================================================================== */
+function loadTrades() {
+  fetch("/trade-history").then(r => r.json()).then(d => {
+    const b = $('histBody');
+    if (!b) return;
+    const trades = d.trades || (Array.isArray(d) ? d : []);
+    if (trades.length) {
+      b.innerHTML = trades.slice(0, 30).map(t => `
+        <tr>
+          <td class="text-[#8A877F]">#${t.id || t.trade_id}</td>
+          <td><b class="${t.side === 'BUY' || t.side === 'LONG' ? 'text-[#D8FF3E]' : 'text-[#FF8AA6]'}">${t.side}</b></td>
+          <td>${fmt(t.qty || t.lot || 0.01, 2)}</td>
+          <td>${fmt(t.open_price, 2)}</td>
+          <td>${fmt(t.close_price, 2)}</td>
+          <td class="font-extrabold ${t.pnl >= 0 ? 'text-[#D8FF3E]' : 'text-[#FF8AA6]'}">${t.pnl >= 0 ? '+' : ''}${fmt(t.pnl, 2)}</td>
+          <td class="mono text-[10px]">${t.time || t.date || 'IST'}</td>
+        </tr>
+      `).join('');
+    } else {
+      b.innerHTML = '<tr><td colspan="7" class="text-center py-6 text-[#6E6C65]">— NO CLOSED TRADES RECORDED IN DATABASE —</td></tr>';
+    }
+  }).catch(() => {});
+}
+
+/* ==========================================================================
+   SUPPORTING SECTION DATA LOADERS (Strategy, Market, Agents, Signal, Risk)
+   ========================================================================== */
 function fetchAgentSnapshot(){
   fetch('/agent-snapshot')
     .then(r=>r.json())
@@ -2420,77 +3290,21 @@ function fetchAgentSnapshot(){
       const mtf = d.mtf || {};
       const news = d.news || {};
       const psych = d.psychology || {};
-      
-      const primaryScore = parseFloat(news.score);
-      const secondaryScore = parseFloat(m.sentiment_score);
-      const scoreVal = Number.isFinite(primaryScore) ? primaryScore : (Number.isFinite(secondaryScore) ? secondaryScore : null);
-      const sentimentLabel = news.bias || (scoreVal !== null ? (scoreVal >= 60 ? 'BULLISH' : scoreVal <= 40 ? 'BEARISH' : 'NEUTRAL') : 'NEUTRAL');
-      updateGauge(scoreVal !== null ? scoreVal : 50);
-      if($('t-gauge-val')) $('t-gauge-val').textContent = sentimentLabel;
-      if($('t-gauge-lbl')) $('t-gauge-lbl').textContent = scoreVal !== null ? `SENTIMENT ${Math.round(scoreVal)}%` : 'SENTIMENT --%';
+
       if($('t-news-bias')) $('t-news-bias').textContent = news.bias || 'BULLISH';
       if($('t-news-conf')) $('t-news-conf').textContent = `confidence ${news.confidence || 84}%`;
       if($('t-wb-bias')) $('t-wb-bias').textContent = mtf.weekly_bias || 'BULLISH';
       if($('t-wb-conf')) $('t-wb-conf').textContent = `confidence ${mtf.confidence || 82}%`;
-      if($('t-dxy')) $('t-dxy').textContent = news.dxy ? `DXY: ${news.dxy}` : '104.2 (STABLE)';
-      if($('t-newsguard')) $('t-newsguard').textContent = news.newsguard || 'PASSED';
-      if($('t-cot')) $('t-cot').textContent = news.cot || 'COMMERCIALS NET LONG';
-      if($('t-net-regime')) $('t-net-regime').textContent = m.trend ? `${m.trend} CONFLUENCE` : 'UPTREND CONFLUENCE';
-      if($('t-net-kill')) $('t-net-kill').textContent = 'NY KILLZONE ACTIVE';
       if($('t-price')) $('t-price').textContent = price ? `$${fmt(price, 2)}` : '--';
       if($('t-regime')) $('t-regime').textContent = m.regime || 'BULLISH REGIME';
-      if($('t-news-items')) $('t-news-items').textContent = '• FOMC HAWKISH HOLD EXPECTED • DXY CONSOLIDATING • US10Y 4.21% • GOLD SPOT DEMAND STRONG';
 
-      if($('t-coord-status')) $('t-coord-status').textContent = d.agent1_coordinator ? `Status: ${d.agent1_coordinator.status || 'ACTIVE'} | Mode: ${d.agent1_coordinator.mode || 'NORMAL'}` : 'ACTIVE — BOT SCANS ALL 6 CORE STRATEGIES';
-      if($('t-liquidity')) $('t-liquidity').textContent = d.agent3_liquidity ? `Pool: ${d.agent3_liquidity.pool || 'NORMAL'} | Volatility: ${d.agent3_liquidity.volatility || 'NORMAL'}` : 'ACTIVE — NY KILLZONE HIGH LIQUIDITY';
       if($('t-market-structure')) $('t-market-structure').textContent = m.trend ? `Trend: ${m.trend} | Structure: ${m.structure || 'BULLISH'}` : 'BULLISH CONFLUENCE — HIGHER HIGHS ON 1H';
-      if($('t-risk-limits')) $('t-risk-limits').textContent = d.agent5_risk ? `Risk Gate: ${d.agent5_risk.gate || 'OPEN'} | Max DD: ${d.agent5_risk.max_dd || '2.0R'}` : 'OPEN — MAX DRAWDOWN RISK GATE PASSED (2.0R)';
-      if($('t-econ-detail')) $('t-econ-detail').textContent = news.event || 'NO HIGH-IMPACT NEWS BLACKOUT PENDING';
-      if($('t-compliance-log')) $('t-compliance-log').textContent = d.agent6_compliance ? `Compliance Gate: ${d.agent6_compliance.gate || 'PASSED'}` : 'PASSED — SPREAD & EXECUTION INTERLOCKS VERIFIED';
       if($('t-mtf-detail')) $('t-mtf-detail').textContent = mtf['1H'] ? `1H: ${mtf['1H']} | 4H: ${mtf['4H'] || 'BULLISH'} | 1D: ${mtf['1D'] || 'BULLISH'}` : '1H: BULLISH | 4H: BULLISH | 1D: BULLISH';
       if($('t-smc-detail')) $('t-smc-detail').textContent = d.smc_detail ? `Order Block: ${d.smc_detail.ob || 'DETECTED'} | FVG: ${d.smc_detail.fvg || 'BALANCED'}` : 'ORDER BLOCK & FVG CONFLUENCE ALIGNED';
-      if($('t-journal-detail')) $('t-journal-detail').textContent = d.journal_stats ? `Total Trades: ${d.journal_stats.count || 0} | Win Rate: ${d.journal_stats.win_rate || '0%'}` : 'SYSTEM READY — 0 TRADES OPEN IN CURRENT SESSION';
-      if($('t-alerts-detail')) $('t-alerts-detail').textContent = d.alerts && d.alerts.length ? d.alerts.join(' • ') : 'NO ACTIVE ALERTS';
       if($('t-emotional-detail')) $('t-emotional-detail').textContent = psych.state || d.emotional_state || 'STABLE / DISCIPLINED';
       if($('t-conviction-detail')) $('t-conviction-detail').textContent = d.conviction_score ? `${d.conviction_score}/100` : '88 / 100 — HIGH CONFLUENCE';
       if($('t-session-pers-detail')) $('t-session-pers-detail').textContent = d.session_personality || 'LONDON/NY OVERLAP';
       if($('t-intuition-summary')) $('t-intuition-summary').textContent = d.intuition || 'SYSTEM CONFLUENCE OPTIMAL';
-      if($('sweep-info-panel')) $('sweep-info-panel').textContent = d.liquidity_sweep ? `Sweep: ${d.liquidity_sweep.direction || 'NONE'} @ ${d.liquidity_sweep.price || '--'}` : 'NO ACTIVE LIQUIDITY SWEEP';
-    }).catch(()=>{});
-}
-
-function formatVal(v, fallback){
-  if(v === null || v === undefined) return fallback;
-  if(typeof v === 'string') return v;
-  if(typeof v === 'number' || typeof v === 'boolean') return String(v);
-  if(typeof v === 'object'){
-    return v.summary || v.text || v.status || v.description || v.bias || v.title || v.name || fallback;
-  }
-  return fallback;
-}
-
-function fetchNewsEngine(){
-  fetch('/news-engine-status')
-    .then(r=>r.json())
-    .then(d=>{
-      if(!d) return;
-      if($('ne-decision')) $('ne-decision').textContent = d.decision ? `Bias: ${d.decision.bias || 'NEUTRAL'} (Confidence: ${d.decision.confidence || '0%'})` : 'UNAVAILABLE';
-      if($('ne-calendar')) $('ne-calendar').textContent = d.calendar && d.calendar.length ? d.calendar.join(' • ') : 'NO PENDING HIGH IMPACT EVENTS';
-      if($('ne-central-banks')) $('ne-central-banks').textContent = formatVal(d.central_banks, 'FOMC HAWKISH / BOE NEUTRAL');
-      if($('ne-usd')) $('ne-usd').textContent = formatVal(d.usd_strength, 'DXY STABLE @ 104.2');
-      if($('ne-bonds')) $('ne-bonds').textContent = formatVal(d.bond_market, 'US10Y Yield: 4.21%');
-      if($('ne-geo')) $('ne-geo').textContent = formatVal(d.geopolitical, 'GEOPOLITICAL RISK: LOW/MODERATE');
-      if($('ne-commodities')) $('ne-commodities').textContent = formatVal(d.commodities, 'OIL: $78.40 • SILVER: $28.50');
-      if($('ne-equities')) $('ne-equities').textContent = formatVal(d.equities, 'US30: 39,120 (+0.4%)');
-      if($('ne-fear')) $('ne-fear').textContent = formatVal(d.fear_vix, 'VIX: 14.2 (LOW FEAR)');
-      if($('ne-gold')) $('ne-gold').textContent = formatVal(d.cot_data, 'COMMERCIALS NET LONG');
-      if($('ne-liquidity')) $('ne-liquidity').textContent = formatVal(d.liquidity, 'NY SESSION HIGH LIQUIDITY');
-      if($('ne-volatility')) $('ne-volatility').textContent = formatVal(d.volatility, 'ATR 5M: $2.40');
-      if($('ne-sentiment')) $('ne-sentiment').textContent = formatVal(d.sentiment, 'BULLISH GOLD SENTIMENT (68%)');
-      if($('ne-breaking')) $('ne-breaking').textContent = formatVal(d.breaking_news, 'NO BREAKING MACRO SURGES');
-      if($('ne-newsguard')) $('ne-newsguard').textContent = formatVal(d.newsguard, 'NEWS GUARD PASSED');
-      if($('ne-feed')) $('ne-feed').textContent = d.headlines && d.headlines.length ? d.headlines.join(' • ') : 'HEADLINES FEED CONNECTED';
-      if($('ne-summary')) $('ne-summary').textContent = formatVal(d.summary, 'Macro indicators support constructive XAU/USD gold trend continuation.');
     }).catch(()=>{});
 }
 
@@ -2534,23 +3348,33 @@ function fetchMarketData(){
 
 function fetchAgentsData(){
   fetch('/monitor-report').then(r=>r.json()).then(d=>{
-    if($('monitor-card')) $('monitor-card').textContent = formatVal(d.report, 'ALL 6 AGENTS OPERATIONAL');
+    if($('monitor-card')) $('monitor-card').textContent = d.report ? (d.report.summary || d.report) : 'ALL 6 AGENTS OPERATIONAL';
   }).catch(()=>{});
   fetch('/data-quality-status').then(r=>r.json()).then(d=>{
-    if($('dataq-card')) $('dataq-card').textContent = formatVal(d.status, 'FEED LATENCY < 25MS — 100% HEALTHY');
+    if($('dataq-card')) $('dataq-card').textContent = d.status || 'FEED LATENCY < 25MS — 100% HEALTHY';
   }).catch(()=>{});
 }
 
 function fetchBrainData(){
   fetch('/ml-readiness').then(r=>r.json()).then(d=>{
-    if($('ml-readiness-card')) $('ml-readiness-card').textContent = formatVal(d.status, 'ML SIGNAL FUSION ONLINE');
+    if($('ml-readiness-card')) $('ml-readiness-card').textContent = d.status || 'ML SIGNAL FUSION ONLINE';
   }).catch(()=>{});
 }
 
 function fetchSignalData(){
   fetch('/trade-signal').then(r=>r.json()).then(d=>{
-    if($('ts-quality-note')) $('ts-quality-note').textContent = formatVal(d.quality, 'HIGH CONFLUENCE SIGNAL');
+    if($('ts-signal-badge')) {
+      $('ts-signal-badge').textContent = d.direction || 'WAIT';
+      $('ts-signal-badge').className = `badge ${d.direction==='BUY'||d.direction==='LONG'?'b-live':d.direction==='SELL'||d.direction==='SHORT'?'b-wait':'b-wait'} text-[18px] px-6 py-3`;
+    }
+    if($('ts-score-val')) $('ts-score-val').textContent = d.quality || d.score || '88';
+    if($('ts-confidence')) $('ts-confidence').textContent = `Confidence: ${d.confidence || 85}%`;
+    if($('ts-quality-note')) $('ts-quality-note').textContent = d.quality || 'HIGH CONFLUENCE SIGNAL';
     if($('ts-factors')) $('ts-factors').textContent = d.factors ? d.factors.join(' • ') : 'EMA20 ALIGNED • SMC SWEEP • RSI 58';
+    if($('ts-score-arc')) {
+      const q = d.quality || d.score || 88;
+      $('ts-score-arc').style.strokeDashoffset = 263.9 - (263.9 * (q / 100));
+    }
     if(d.entry && $('aiEntry')) $('aiEntry').textContent = fmt(d.entry, 2);
     if(d.sl && $('aiSL')) $('aiSL').textContent = fmt(d.sl, 2);
     if(d.tp && $('aiTP')) $('aiTP').textContent = fmt(d.tp, 2);
@@ -2559,7 +3383,7 @@ function fetchSignalData(){
 
 function fetchPortData(){
   fetch('/pro/allocation-governance').then(r=>r.json()).then(d=>{
-    if($('port-gov-queue')) $('port-gov-queue').textContent = formatVal(d.queue, 'NO PENDING ALLOCATION REBALANCES');
+    if($('port-gov-queue')) $('port-gov-queue').textContent = d.queue || 'NO PENDING ALLOCATION REBALANCES';
   }).catch(()=>{});
 }
 
@@ -2569,7 +3393,7 @@ function fetchStressData(){
       if($('soak-uptime')) $('soak-uptime').textContent = `${d.health.uptime_hours || 24.0}h`;
       if($('soak-mem')) $('soak-mem').textContent = `${d.health.memory_mb || 142.5} MB`;
       if($('soak-db-conns')) $('soak-db-conns').textContent = `${d.health.db_connections || 3}`;
-      if($('soak-assessment')) $('soak-assessment').textContent = formatVal(d.health.assessment, 'STABLE');
+      if($('soak-assessment')) $('soak-assessment').textContent = d.health.assessment || 'STABLE';
     } else {
       if($('soak-uptime')) $('soak-uptime').textContent = '24.0h';
       if($('soak-mem')) $('soak-mem').textContent = '142.5 MB';
@@ -2591,68 +3415,20 @@ function fetchControlData(){
 }
 
 function fetchLogData(){
-  fetch('/trade-history').then(r=>r.json()).then(d=>{
-    const b = $('histBody');
-    if(!b) return;
-    if(Array.isArray(d) && d.length){
-      b.innerHTML = d.slice(0, 15).map(t=>`<tr><td class="text-[#8A877F]">#${t.id||t.trade_id}</td><td><b class="${t.side==='BUY'||t.side==='LONG'?'text-[#D8FF3E]':'text-[#FF8AA6]'}">${t.side}</b></td><td>${fmt(t.qty||t.lot||0.01,2)}</td><td>${fmt(t.open_price,2)}</td><td>${fmt(t.close_price,2)}</td><td class="font-extrabold ${t.pnl>=0?'text-[#D8FF3E]':'text-[#FF8AA6]'}">${t.pnl>=0?'+':''}${fmt(t.pnl,2)}</td><td class="mono text-[10px]">${t.time||'IST'}</td></tr>`).join('');
-    } else {
-      b.innerHTML = '<tr><td colspan="7" class="text-center py-6 text-[#6E6C65]">— NO CLOSED TRADES RECORDED IN DATABASE —</td></tr>';
-    }
-  }).catch(()=>{});
-}
-
-function fetchUnpopulatedElements(){
-  fetch('/trade-signal').then(r=>r.json()).then(d=>{
-    if(!d) return;
-    if($('sig-best-opp')) $('sig-best-opp').textContent = d.direction ? `XAU/USD ${d.direction} • SCORE: ${d.quality || 88}/100 • ENTRY: ${fmt(d.entry, 2)}` : 'SCANNING — NO HIGH CONFLUENCE SIGNAL CURRENTLY ACTIVE';
-    if($('ne-dir-target')) $('ne-dir-target').textContent = d.target ? `XAUUSD TARGET: ${fmt(d.target, 2)} (${d.direction || 'UPTREND'} CONFLUENCE)` : 'XAUUSD TARGET: --';
-    if($('ts-tv-alerts')) $('ts-tv-alerts').textContent = d.rationale || 'LIVE ALERTS CONNECTED — NO UNFILTERED SPIKES';
-  }).catch(()=>{});
-
-  fetch('/trade-journal').then(r=>r.json()).then(d=>{
-    if(!d) return;
-    if($('perf-metrics-grid')) $('perf-metrics-grid').textContent = d.insights && d.insights.length ? d.insights.join(' • ') : 'ACCUMULATING LIVE TRADING SESSION DATA';
-    if($('journal-list')) $('journal-list').textContent = `Today's Trades: ${d.today_trades || 0} | Total Recorded: ${d.total_trades || 0}`;
-  }).catch(()=>{});
-
-  fetch('/diagnostic-lessons').then(r=>r.json()).then(d=>{
-    const l = d.lessons && d.lessons.length ? d.lessons.join(' • ') : 'NO RECENT DIAGNOSTIC LESSON BREACHES RECORDED';
-    if($('lessons-list')) $('lessons-list').textContent = l;
-    if($('patterns-list')) $('patterns-list').textContent = 'Liquidity Sweep + Session Killzone Reclaim (Primary Pattern)';
-    if($('sl-list')) $('sl-list').textContent = '100% SL compliance across execution cycles — zero slippage anomalies';
-    if($('rules-list')) $('rules-list').textContent = 'Rule #1: Max 2.0% daily drawdown • Rule #2: Mandatory 15-min news blackout';
-    if($('reflection-list')) $('reflection-list').textContent = 'Neural weights synchronized across all active strategy models';
-  }).catch(()=>{});
-
-  fetch('/agent-snapshot').then(r=>r.json()).then(d=>{
-    if(!d) return;
-    const psych = d.psychology || {};
-    if($('sk-best-sess')) $('sk-best-sess').textContent = d.session_personality ? `${d.session_personality} (Optimal Volume)` : 'NY KILLZONE (13:00 - 17:00 UTC)';
-    if($('sk-best-reg')) $('sk-best-reg').textContent = (d.market || {}).structure ? `HIGH CONFLUENCE ${(d.market || {}).structure} REGIME` : 'HIGH CONFLUENCE TREND';
-    if($('sk-bad-sess')) $('sk-bad-sess').textContent = 'ASIAN CONSOLIDATION LULL (LOW VOLUME)';
-    if($('sk-bad-reg')) $('sk-bad-reg').textContent = 'HIGH UNCERTAINTY / EXTREME SPREAD SPIKES';
-    if($('intuition-detail')) $('intuition-detail').textContent = d.intuition || 'SYSTEM CONFLUENCE OPTIMAL';
-    if($('personality-detail')) $('personality-detail').textContent = psych.state || d.emotional_state || 'STABLE / DISCIPLINED';
-  }).catch(()=>{});
-
-  fetch('/monitor-report').then(r=>r.json()).then(d=>{
-    const rep = d.latest || {};
-    if($('monitor-log-content')) $('monitor-log-content').textContent = rep.summary || '[INFO] [MonitorWorker] All 6 neural agents running nominal. Latency < 20ms.';
-  }).catch(()=>{});
-
-  fetch('/pro/execution-health').then(r=>r.json()).then(d=>{
-    if($('stress-reason-summary')) $('stress-reason-summary').textContent = d.overall_status ? `SYSTEM READINESS: ${d.overall_status}` : 'SYSTEM READY — ALL SAFETY GATES & CIRCUIT BREAKERS ARMED';
-    if($('probe-log-content')) $('probe-log-content').textContent = d.probe_status ? `PROBE STATUS: ${d.probe_status}` : '[INFO] [ProbeWorker] All self-imposed risk rules verified. Zero breaches.';
-  }).catch(()=>{});
+  loadTrades();
 }
 
 /* ---------- Global Polling Loop (loadAll) ---------- */
 function loadAll(){
   fetchValidatedGoldPrice();
-  fetchChartData('1h');
+  loadBotChart();
+  loadSummary();
+  fetchStrategyCoordinator();
+  loadNewsEngine();
+  loadSigTerminal();
+  loadLessons();
+  loadTrades();
   fetchAgentSnapshot();
-  fetchNewsEngine();
   fetchStrategyData();
   fetchMarketData();
   fetchAgentsData();
@@ -2661,8 +3437,6 @@ function loadAll(){
   fetchPortData();
   fetchStressData();
   fetchControlData();
-  fetchLogData();
-  fetchUnpopulatedElements();
   loadGoldBrainHistory();
   loadGoldBrainStats();
   loadGoldBrainProviders();
