@@ -1832,6 +1832,7 @@ def sweep_fvg_chart_data():
                         "signal": None, "reason": None, "fundamental": None, "error": str(e)})
 
 @app.route("/live-pnl")
+@app.route("/open-positions")
 def live_pnl():
     try:
         import psycopg2
