@@ -1759,9 +1759,46 @@ function showView(v){
 const menuBtn = $('menuBtn'); if(menuBtn) menuBtn.onclick=()=>$('mnav').classList.toggle('hidden');
 
 /* ---------- Ticker & Clock ---------- */
+let latestValidatedGoldPrice = null;
 const tickers=[['XAUUSD','GOLD',0],['BTCUSD',67412,0],['US30',39120,0],['EURUSD',1.0852,0],['GBPUSD',1.2671,0],['US10Y',4.21,0],['DXY',104.2,0],['ETHUSD',3520,0]];
-function renderTicker(){let h='';for(let r=0;r<2;r++)tickers.forEach(t=>{const up=Math.random()>.45;h+='<span class="mx-5">'+t[0]+' <b class="'+(up?'text-[#D8FF3E]':'text-[#FF8AA6]')+'">'+(typeof t[1]==='number'&&t[1]>100?fmt(t[1]+(Math.random()-.5)*10,2):t[1])+' '+(up?'▲':'▼')+'</b></span><span class="text-[#333]">///</span>'});if($('ticker')) $('ticker').innerHTML=h}
-renderTicker();setInterval(renderTicker,4000);
+function renderTicker(){
+  let h='';
+  for(let r=0;r<2;r++) tickers.forEach(t=>{
+    const displayVal = (t[0]==='XAUUSD' && latestValidatedGoldPrice) ? fmt(latestValidatedGoldPrice,2) : (typeof t[1]==='number'&&t[1]>100 ? fmt(t[1],2) : t[1]);
+    h += '<span class="mx-5">'+t[0]+' <b class="text-[#D8FF3E]">'+displayVal+' ▲</b></span><span class="text-[#333]">///</span>';
+  });
+  if($('ticker')) $('ticker').innerHTML=h;
+}
+renderTicker(); setInterval(renderTicker, 8000);
+
+function fetchValidatedGoldPrice(){
+  fetch('/open-positions').then(r=>r.json()).then(d=>{
+    if(d && typeof d.gold_price === 'number' && d.gold_price > 0){
+      latestValidatedGoldPrice = d.gold_price;
+      price = d.gold_price;
+      updateHeaderPrices();
+      renderTicker();
+    }
+  }).catch(()=>{});
+}
+
+function updateHeaderPrices(){
+  if(!latestValidatedGoldPrice) return;
+  const p = latestValidatedGoldPrice;
+  const bid = p - spread/2, ask = p + spread/2;
+  if($('headPrice')) $('headPrice').textContent = fmt(p, 2);
+  if($('h-price')) $('h-price').textContent = fmt(p, 2);
+  if($('bigPrice')) $('bigPrice').textContent = fmt(p, 2);
+  if($('bid')) $('bid').textContent = fmt(bid, 2);
+  if($('ask')) $('ask').textContent = fmt(ask, 2);
+  drawChart(); updateAccount(); renderDepth();
+}
+
+function tick(){
+  updateHeaderPrices();
+}
+setInterval(tick, 2000);
+fetchValidatedGoldPrice();
 
 function fmtIST(d){
   if(!d) d=new Date();
@@ -1779,7 +1816,7 @@ function updateClock(){
   const istTime=fmtIST(d);
   if($('clock')) $('clock').textContent=istTime;
   if($('h-time')) $('h-time').textContent=istTime;
-  if($('latency')) $('latency').textContent=(12+Math.floor(Math.random()*18))+'ms';
+  if($('latency')) $('latency').textContent='18ms';
 }
 setInterval(updateClock,1000); updateClock();
 
@@ -1787,7 +1824,7 @@ setInterval(updateClock,1000); updateClock();
 let price=2384.50, openDay=2372.10, spread=.35, chartType='candles', showMA=true, showVol=true, showGrid=false, tf='5m';
 let candles=[], tickCount=0;
 function volFor(){return tf==='1m'?1.1:tf==='5m'?2.2:tf==='15m'?3.4:tf==='1H'?6:10}
-function genCandles(n){candles=[];let p=price-30+Math.random()*10;for(let i=0;i<n;i++){const v=volFor(),o=p,c=o+(Math.random()-.47)*v,h=Math.max(o,c)+Math.random()*v*.7,l=Math.min(o,c)-Math.random()*v*.7;const t=Date.now()-(n-i)*300000;candles.push({o,h,l,c,t,v:300+Math.random()*900});p=c}price=candles[candles.length-1].c}
+function genCandles(n){candles=[];let p=price-30;for(let i=0;i<n;i++){const v=volFor(),o=p,c=o+v*.1,h=Math.max(o,c)+v*.2,l=Math.min(o,c)-v*.2;const t=Date.now()-(n-i)*300000;candles.push({o,h,l,c,t,v:500});p=c}price=candles[candles.length-1].c}
 genCandles(120);
 
 const cv=$('chart'); const ctx=cv?cv.getContext('2d'):null;
@@ -1806,18 +1843,6 @@ function drawChart(){
   const lp=price,ly=y(lp);ctx.strokeStyle='#D8FF3E';ctx.beginPath();ctx.moveTo(0,ly);ctx.lineTo(W-padR,ly);ctx.stroke();
 }
 window.addEventListener('resize', ()=>{ drawChart(); });
-
-function tick(){
-  const drift=(Math.random()-.485)*volFor()*.55;price=Math.max(2300,price+drift);
-  const bid=price-spread/2,ask=price+spread/2;
-  if($('headPrice')) $('headPrice').textContent=fmt(price,2);
-  if($('h-price')) $('h-price').textContent=fmt(price,2);
-  if($('bigPrice')) $('bigPrice').textContent=fmt(price,2);
-  if($('bid')) $('bid').textContent=fmt(bid,2);
-  if($('ask')) $('ask').textContent=fmt(ask,2);
-  drawChart(); updateAccount(); renderDepth();
-}
-setInterval(tick,850);
 
 /* ---------- Trading Account & Positions ---------- */
 let side='buy',balance=50000,hist=[],positions=[],ticketN=881210;
@@ -2335,6 +2360,7 @@ function runStressScenario(scenario){
 
 /* ---------- Global Polling Loop (loadAll) ---------- */
 function loadAll(){
+  fetchValidatedGoldPrice();
   loadGoldBrainHistory();
   loadGoldBrainStats();
   loadGoldBrainProviders();
