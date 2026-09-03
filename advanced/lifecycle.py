@@ -71,7 +71,7 @@ def enrich_signal(signal, board, snap, gates=None, fundamental=None,
     # block (market closed / news blackout) sets status=BLOCKED but never
     # changes the verdict or discards the directional signal — the user still
     # sees the best-available LONG/SHORT analysis, flagged BLOCKED + degraded.
-    if isinstance(board, dict) and board.get("blocked"):
+    if (isinstance(board, dict) and board.get("blocked")) or signal.get("geometry_validated") is False or (signal.get("rr_value") is not None and float(signal.get("rr_value")) < 1.0) or signal.get("rr_ok") is False:
         status = "BLOCKED"
         codes = _wait_codes(board, gates, confluence)
     else:
@@ -88,6 +88,7 @@ def enrich_signal(signal, board, snap, gates=None, fundamental=None,
     }
 
     signal["status"] = status
+    signal["validation_state"] = status
     signal["created_ist"] = lifecycle["created_ist"]
     signal["expires_ist"] = lifecycle["expires_ist"]
     signal["hold_horizon_hours"] = hold_hours
@@ -95,8 +96,6 @@ def enrich_signal(signal, board, snap, gates=None, fundamental=None,
     signal["lifecycle"] = lifecycle
     if isinstance(fundamental, dict):
         signal["fundamental_context"] = fundamental
-        # The LLM's fundamental_reasons field is not authoritative. Keep the
-        # schema happy, but replace it with real calendar-derived facts only.
         real_reasons = []
         if fundamental.get("blackout_reason"):
             real_reasons.append(fundamental["blackout_reason"])
@@ -106,6 +105,7 @@ def enrich_signal(signal, board, snap, gates=None, fundamental=None,
 
     if board is not None:
         board["status"] = status
+        board["validation_state"] = status
         board["created_ist"] = lifecycle["created_ist"]
         board["expires_ist"] = lifecycle["expires_ist"]
         board["hold_horizon_hours"] = hold_hours
@@ -327,12 +327,18 @@ def validate_and_route_wait(signal, board, snap, gates=None):
     if board:
         board["validation_state"] = val_state
 
-    # Always ensure verdict and status show the signal
+    # Always ensure verdict is TRADE, but set status to BLOCKED when validation fails
     signal["verdict"] = "TRADE"
-    signal["status"] = "ACTIVE"
-    if board:
-        board["verdict"] = "TRADE"
-        board["status"] = "ACTIVE"
+    if val_state == "BLOCKED":
+        signal["status"] = "BLOCKED"
+        if board:
+            board["verdict"] = "TRADE"
+            board["status"] = "BLOCKED"
+    else:
+        signal["status"] = "ACTIVE"
+        if board:
+            board["verdict"] = "TRADE"
+            board["status"] = "ACTIVE"
 
     if val_state != "VALID":
         reason_str = ", ".join(reasons)

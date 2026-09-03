@@ -137,9 +137,9 @@ def test_geometry_failure_fail_closed(
     # A. Direction is preserved (Brain proposed LONG)
     assert signal.get("bias") == "long", "Direction must be preserved on geometry failure"
 
-    # B. NO-WAIT invariant: validation_state is never "WAIT"
-    assert signal.get("validation_state") != "WAIT", "NO-WAIT invariant violated"
-    assert signal.get("validation_state") in ("VALID", "BLOCKED")
+    # B. NO-WAIT invariant: status is never "WAIT"
+    assert signal.get("status") != "WAIT", "NO-WAIT invariant violated"
+    assert signal.get("status") in ("ACTIVE", "BLOCKED")
 
     # C. Signal becomes BLOCKED (geometry failure triggers degradation)
     assert signal.get("validation_state") == "BLOCKED", \

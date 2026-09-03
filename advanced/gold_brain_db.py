@@ -90,7 +90,8 @@ def save_gold_brain_signal(sig: dict, parent_signal_num: int = None):
             sig["signal_num"] = sig_num
             sig["version"] = version
             sig["parent_signal_num"] = parent_signal_num
-            sig["status"] = "ACTIVE"
+            current_status = sig.get("status") or "ACTIVE"
+            sig["status"] = current_status
             
             # Sync database-resolved parameters to the internal audit_snapshot
             if "audit_snapshot" in sig and isinstance(sig["audit_snapshot"], dict):
@@ -116,7 +117,7 @@ def save_gold_brain_signal(sig: dict, parent_signal_num: int = None):
                 sig.get("reward_risk"), sc.get("score"), sc.get("label"),
                 sig.get("assessment"),
                 json.dumps(sig, default=str),
-                'ACTIVE'
+                current_status
             ))
         return sig_num
     except Exception as e:
