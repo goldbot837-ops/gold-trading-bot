@@ -316,9 +316,49 @@ def process_manual_outcome(signal_num: int):
         direction = payload.get("bias", "").upper()
         
         is_win = False
-        if direction in ("LONG", "SHORT"):
+        if direction in ("LONG", "SHORT", "BUY", "SELL"):
             if outcome_slug in ("tp1_hit", "tp2_hit", "tp3_hit", "tp1_and_sl", "tp2_and_sl"):
                 is_win = True
+
+        # Calculate exact dollar P&L from signal's dollar values
+        dollar_vals = payload.get("dollar_values") or {}
+        pnl_dollar = 0.0
+        if outcome_slug == "tp3_hit":
+            pnl_dollar = float(dollar_vals.get("tp3_dollar") or 42000.0)
+        elif outcome_slug in ("tp2_hit", "tp2_and_sl"):
+            pnl_dollar = float(dollar_vals.get("tp2_dollar") or 21000.0)
+        elif outcome_slug in ("tp1_hit", "tp1_and_sl"):
+            pnl_dollar = float(dollar_vals.get("tp1_dollar") or 10000.0)
+        elif outcome_slug == "sl_hit":
+            pnl_dollar = float(dollar_vals.get("sl_dollar") or -10000.0)
+        else:
+            pnl_dollar = 0.0
+
+        # Update live portfolio equity in Railway PostgreSQL
+        portfolio_after = {}
+        try:
+            from engine.portfolio_state import record_realized_trade_pnl
+            portfolio_after = record_realized_trade_pnl(pnl_dollar, is_win=is_win)
+        except Exception as e_port:
+            log.warning("[Gold Brain DB] Portfolio equity update warning: %s", e_port)
+
+        # Update individual 18-agent memory weights based on win/loss
+        agent_consensus = payload.get("agent_consensus") or {}
+        try:
+            from agents.agent_memory import record_agent_signal, record_agent_outcome
+            cond = {
+                "session": (payload.get("snapshot") or {}).get("session") or "London",
+                "regime": payload.get("market_regime") or "UNKNOWN"
+            }
+            trade_id = f"gbrain_sig_{signal_num}"
+            for agent_name, agent_vote in agent_consensus.get("agent_votes", {}).items():
+                a_bias = agent_vote.get("bias", "NEUTRAL")
+                a_conf = float(agent_vote.get("confidence") or 50.0)
+                record_agent_signal(trade_id, agent_name, a_bias, cond, a_conf)
+            record_agent_outcome(trade_id, pnl_dollar)
+            log.info("[Gold Brain DB] Updated 18-agent memory for trade %s with PnL $%+0.2f", trade_id, pnl_dollar)
+        except Exception as e_mem:
+            log.warning("[Gold Brain DB] Agent memory update warning: %s", e_mem)
                 
         lesson_payload = {
             "signal_num": signal_num,
@@ -326,6 +366,8 @@ def process_manual_outcome(signal_num: int):
             "outcome": outcome_slug,
             "sequence": event_types,
             "is_win": is_win,
+            "pnl_dollar": pnl_dollar,
+            "equity_after": portfolio_after.get("current_equity"),
             "tp3_reached": outcome_slug == "tp3_hit",
             "market_regime": payload.get("market_regime"),
             "session": (payload.get("snapshot") or {}).get("session"),

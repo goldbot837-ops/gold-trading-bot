@@ -1463,16 +1463,41 @@ def daily_summary():
         kill_switch = safe_load_memory("kill_switch", {"active": False})
         self_tuning = safe_load_memory("self_tuning_settings", {"dry_run": False})
 
+        # Integrate live dynamic portfolio state
+        pv = report["portfolio_value"]
+        tpnl = report["total_pnl"]
+        wr = round(report["win_rate_pct"] / 100, 4)
+        wins = report["wins"]
+        losses = report["losses"]
+        total_trades = report["total_trades"]
+        dd_pct = report.get("drawdown_pct", 0)
+        peak_cap = report.get("peak_capital", pv)
+
+        try:
+            from engine.portfolio_state import get_portfolio_state
+            ps = get_portfolio_state()
+            if ps and ps.get("starting_capital"):
+                pv = ps["current_equity"]
+                tpnl = ps["total_pnl"]
+                wr = ps["win_rate"]
+                wins = ps["wins"]
+                losses = ps["losses"]
+                total_trades = ps["total_trades"]
+                dd_pct = ps["drawdown_pct"]
+                peak_cap = ps["peak_equity"]
+        except Exception as e_ps:
+            log.debug("portfolio_state read error: %s", e_ps)
+
         return jsonify({
-            "portfolio_value": report["portfolio_value"],
-            "total_pnl":       report["total_pnl"],
-            "win_rate":        round(report["win_rate_pct"] / 100, 4),
-            "wins":            report["wins"],
-            "losses":          report["losses"],
-            "total_trades":    report["total_trades"],
+            "portfolio_value": pv,
+            "total_pnl":       tpnl,
+            "win_rate":        wr,
+            "wins":            wins,
+            "losses":          losses,
+            "total_trades":    total_trades,
             "regime":          regime,
-            "drawdown_pct":    report.get("drawdown_pct", 0),
-            "peak_capital":    report.get("peak_capital", report["portfolio_value"]),
+            "drawdown_pct":    dd_pct,
+            "peak_capital":    peak_cap,
             "equity_curve":    equity_curve,
             "today_pnl":       round(sum(today_trades), 2),
             "today_trades":    len(today_trades),
@@ -2381,6 +2406,32 @@ def goldbrain_stats():
         return jsonify({"ok": True, "stats": get_gold_brain_stats(period=period)})
     except Exception as e:
         return jsonify({"ok": False, "errors": [{"code": "unknown_error", "message": str(e)}]}), 500
+
+
+@app.route("/pro/goldbrain/equity", methods=["GET"])
+def goldbrain_equity():
+    """Retrieve the live dynamic portfolio equity, P&L, and starting capital."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from engine.portfolio_state import get_portfolio_state
+        state = get_portfolio_state()
+        return jsonify({"ok": True, "portfolio": state})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/pro/goldbrain/set-equity", methods=["POST"])
+def goldbrain_set_equity():
+    """Set or reset starting capital for the portfolio (e.g. $1,000,000)."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from engine.portfolio_state import set_starting_capital
+        data = request.get_json(silent=True) or {}
+        capital = float(data.get("capital") or 1000000.0)
+        state = set_starting_capital(capital)
+        return jsonify({"ok": True, "portfolio": state})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
 
 
 @app.route("/pro/goldbrain/revalidate", methods=["POST"])

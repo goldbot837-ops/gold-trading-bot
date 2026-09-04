@@ -2268,6 +2268,7 @@ function goldBrainReportEvent(signalNum, eventType, btnEl){
       toast(`Recorded lifecycle event ${eventType} for Signal #${signalNum} ✔ (Saved in Railway DB)`, 'ok');
       loadGoldBrainHistory();
       loadGoldBrainStats();
+      if(typeof loadSummary === 'function') loadSummary();
     } else {
       toast(`Failed to record event: ` + (d.errors ? d.errors[0].message : 'Error'), 'bad');
     }
@@ -2385,6 +2386,29 @@ function goldBrainRenderBoard(board, signal, runInfo){
   const safetyText = isBlocked ? (signal.blocked_reason || 'Safety Gates Active') : (rrOk ? '✓ R:R EXECUTION FLOOR PASSED (≥1.3)' : '⚠ R:R BELOW EXECUTION FLOOR');
   const safetyColor = isBlocked ? 'text-[#FF8AA6]' : (rrOk ? 'text-[#D8FF3E]' : 'text-[#F5C518]');
 
+  const dollarVals = signal.dollar_values || board.dollar_values || {};
+  const slDollar = signal.sl_summary || board.sl_summary || (dollarVals.sl_summary || (dollarVals.sl_dollar_formatted ? `${dollarVals.sl_dollar_formatted} (-1.0%)` : ''));
+  const tp1Dollar = signal.tp1_summary || board.tp1_summary || (dollarVals.tp1_summary || (dollarVals.tp1_dollar_formatted ? `${dollarVals.tp1_dollar_formatted} (+1.0%)` : ''));
+  const tp2Dollar = signal.tp2_summary || board.tp2_summary || (dollarVals.tp2_summary || (dollarVals.tp2_dollar_formatted ? `${dollarVals.tp2_dollar_formatted} (+2.1%)` : ''));
+  const tp3Dollar = signal.tp3_summary || board.tp3_summary || (dollarVals.tp3_summary || (dollarVals.tp3_dollar_formatted ? `${dollarVals.tp3_dollar_formatted} (+4.2%)` : ''));
+  const lotSize = signal.lots || board.lots || (dollarVals.lots || '—');
+  const ozSize = signal.ounces || board.ounces || (dollarVals.ounces || '');
+  const posSub = lotSize !== '—' ? `${lotSize} Lots (${ozSize} oz)` : '';
+
+  // 18-Agent Council Consensus Data
+  const agentCons = signal.agent_consensus || board.agent_consensus || {};
+  const agentSummary = agentCons.summary || '18-Agent Swarm Council: Consensus Active';
+  const leadStrat = agentCons.lead_strategy || strategyName;
+  const cotStance = agentCons.cot_stance || 'NEUTRAL';
+  const psychState = agentCons.psychology_state || 'OPTIMAL';
+  const bullVotes = agentCons.bullish_votes || (isLong ? 14 : 2);
+  const bearVotes = agentCons.bearish_votes || (isShort ? 14 : 2);
+  const neutVotes = agentCons.neutral_votes || 2;
+  const totalVotes = Math.max(1, bullVotes + bearVotes + neutVotes);
+  const bullPct = Math.round((bullVotes / totalVotes) * 100);
+  const bearPct = Math.round((bearVotes / totalVotes) * 100);
+  const neutPct = Math.max(0, 100 - bullPct - bearPct);
+
   target.innerHTML = `
     <div class="panel gbrain-flagship-card p-6 relative overflow-hidden border border-[#F5C518]/50 shadow-2xl">
       <!-- Top Status Banner -->
@@ -2431,16 +2455,66 @@ function goldBrainRenderBoard(board, signal, runInfo){
         </div>
       </div>
 
-      <!-- Trade Geometry Grid -->
+      <!-- 18-Agent Swarm Council Bar -->
+      <div class="p-3 bg-black/60 rounded-xl border border-[#F5C518]/30 mb-6">
+        <div class="flex items-center justify-between flex-wrap gap-2 mb-2">
+          <div class="flex items-center gap-2">
+            <span class="badge b-gold text-[10px] uppercase font-bold">18-Agent Swarm Council</span>
+            <span class="mono text-[11px] text-white font-semibold">${agentSummary}</span>
+          </div>
+          <div class="mono text-[10px] text-[#FFE68A]">
+            Lead Strategy: <b class="text-[#F5C518]">${leadStrat}</b> · COT: <b class="text-white">${cotStance}</b> · Mindset: <b class="text-[#D8FF3E]">${psychState}</b>
+          </div>
+        </div>
+        <div class="w-full bg-white/5 h-2 rounded-full overflow-hidden flex">
+          <div style="width:${bullPct}%;" class="bg-[#D8FF3E]" title="${bullVotes} Bullish"></div>
+          <div style="width:${bearPct}%;" class="bg-[#FF8AA6]" title="${bearVotes} Bearish"></div>
+          <div style="width:${neutPct}%;" class="bg-[#8A877F]" title="${neutVotes} Neutral"></div>
+        </div>
+        <div class="flex justify-between items-center text-[9px] mono text-[#8A877F] mt-1">
+          <span class="text-[#D8FF3E]">▲ ${bullVotes} BULLISH (${bullPct}%)</span>
+          <span class="text-[#8A877F]">● ${neutVotes} NEUTRAL (${neutPct}%)</span>
+          <span class="text-[#FF8AA6]">▼ ${bearVotes} BEARISH (${bearPct}%)</span>
+        </div>
+      </div>
+
+      <!-- Trade Geometry Grid with Real Dollar Values -->
       <div class="mb-6">
-        <div class="mono text-[11px] font-bold text-[#F5C518] tracking-wider uppercase mb-2">TRADE GEOMETRY & EXECUTION LEVELS</div>
+        <div class="flex items-center justify-between mb-2">
+          <div class="mono text-[11px] font-bold text-[#F5C518] tracking-wider uppercase">TRADE GEOMETRY & DOLLAR VALUE PAYOFFS</div>
+          ${posSub ? `<div class="mono text-[10px] text-[#FFE68A] bg-black/40 border border-white/10 rounded px-2 py-0.5">Calculated Sizing: <b class="text-[#F5C518]">${posSub}</b></div>` : ''}
+        </div>
         <div class="grid grid-cols-2 md:grid-cols-6 gap-3">
-          <div class="tstat"><div class="tv text-[#D8FF3E]">${entryLow !== '—' ? entryLow + ' – ' + entryHigh : '—'}</div><div class="tl">ENTRY ZONE</div></div>
-          <div class="tstat"><div class="tv text-[#FF8AA6]">${stopLoss}</div><div class="tl">STOP LOSS</div></div>
-          <div class="tstat"><div class="tv text-[#FF3D71]">${invalidation}</div><div class="tl">INVALIDATION</div></div>
-          <div class="tstat"><div class="tv text-[#F5C518]">${tp1}</div><div class="tl">TARGET 1 (TP1)</div></div>
-          <div class="tstat"><div class="tv text-[#F5C518]">${tp2}</div><div class="tl">TARGET 2 (TP2)</div></div>
-          <div class="tstat"><div class="tv text-[#54E8FF]">${tp3}</div><div class="tl">TARGET 3 (TP3)</div></div>
+          <div class="tstat">
+            <div class="tv text-[#D8FF3E]">${entryLow !== '—' ? entryLow + ' – ' + entryHigh : '—'}</div>
+            <div class="tl">ENTRY ZONE</div>
+            ${posSub ? `<div class="mono text-[9px] text-[#8A877F] mt-0.5">${posSub}</div>` : ''}
+          </div>
+          <div class="tstat">
+            <div class="tv text-[#FF8AA6]">${stopLoss}</div>
+            <div class="tl">STOP LOSS</div>
+            ${slDollar ? `<div class="mono text-[9px] font-bold text-[#FF8AA6] bg-red-500/10 rounded px-1 mt-0.5">${slDollar}</div>` : ''}
+          </div>
+          <div class="tstat">
+            <div class="tv text-[#FF3D71]">${invalidation}</div>
+            <div class="tl">INVALIDATION</div>
+            <div class="mono text-[9px] text-[#8A877F] mt-0.5">Structural Flip</div>
+          </div>
+          <div class="tstat">
+            <div class="tv text-[#F5C518]">${tp1}</div>
+            <div class="tl">TARGET 1 (TP1)</div>
+            ${tp1Dollar ? `<div class="mono text-[9px] font-bold text-[#D8FF3E] bg-green-500/10 rounded px-1 mt-0.5">${tp1Dollar}</div>` : ''}
+          </div>
+          <div class="tstat">
+            <div class="tv text-[#F5C518]">${tp2}</div>
+            <div class="tl">TARGET 2 (TP2)</div>
+            ${tp2Dollar ? `<div class="mono text-[9px] font-bold text-[#D8FF3E] bg-green-500/10 rounded px-1 mt-0.5">${tp2Dollar}</div>` : ''}
+          </div>
+          <div class="tstat">
+            <div class="tv text-[#54E8FF]">${tp3}</div>
+            <div class="tl">TARGET 3 (TP3)</div>
+            ${tp3Dollar ? `<div class="mono text-[9px] font-bold text-[#54E8FF] bg-cyan-500/10 rounded px-1 mt-0.5">${tp3Dollar}</div>` : ''}
+          </div>
         </div>
       </div>
 

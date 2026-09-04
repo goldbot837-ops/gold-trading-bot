@@ -486,6 +486,16 @@ def _monitor_active_signals_loop():
                                 assert_telegram_message_consistency(msg, summary)
                                 send_telegram(msg)
 
+                            # Auto-sync event to Gold Brain DB & Continuous Learning Engine (0 API calls)
+                            try:
+                                from advanced.gold_brain_db import save_gold_brain_event, process_manual_outcome
+                                s_num = int(sig_id) if str(sig_id).isdigit() else None
+                                if s_num:
+                                    save_gold_brain_event(s_num, event_type, f"Auto-detected tick hit at ${px:,.2f}")
+                                    process_manual_outcome(s_num)
+                            except Exception as e_gb:
+                                log.warning("[SignalService] Auto-outcome sync to Gold Brain DB warning: %s", e_gb)
+
                         # Update persistent state
                         state_store[sig_id] = summary
                         if engine.position_state == POSITION_CLOSED:

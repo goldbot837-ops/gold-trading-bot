@@ -449,6 +449,12 @@ def run_gold_brain_analysis(*, user_note="", parent_signal_num=None):
         
     board_evidence_text = board_as_evidence(board) if board else ""
     
+    # 4.5. Multi-Agent Council (18 Agents polled in-memory)
+    from .agent_adapter import get_agent_consensus
+    agent_res = get_agent_consensus(symbol=inst["label"], snap=snap)
+    if board:
+        board["agent_consensus"] = agent_res
+    
     # 5. Retrieve Contextually Relevant Brain Memory
     current_regime = snap.get("structure", {}).get("1h", {}).get("regime", "UNKNOWN")
     current_session = snap.get("current_session", "London")
@@ -473,6 +479,15 @@ def run_gold_brain_analysis(*, user_note="", parent_signal_num=None):
         knowledge_text=knowledge_text,
         user_note=user_note
     )
+    if agent_res:
+        user_content += (
+            f"\n\n=== 18-AGENT ADVISORY COUNCIL CONSENSUS ===\n"
+            f"{agent_res.get('summary')}\n"
+            f"Consensus Direction: {agent_res.get('consensus_bias')} ({agent_res.get('consensus_pct')}% agreement)\n"
+            f"Lead Strategy Winner: {agent_res.get('lead_strategy')} (Score: {agent_res.get('lead_strategy_score')}/100)\n"
+            f"COT Institutional Stance: {agent_res.get('cot_stance')}\n"
+            f"Psychology & Discipline State: {agent_res.get('psychology_state')}\n"
+        )
     
     total_chars = len(system) + len(user_content) + 5500
     system = f"{system}\n\nToken budget info: system + user content ≈ {total_chars // 4} tokens. Max output is 2500 tokens."
@@ -646,6 +661,9 @@ def run_gold_brain_analysis(*, user_note="", parent_signal_num=None):
             board["direction"] = sig["direction"]
         for field in ("entry_zone", "stop_loss", "invalidation", "target_1", "target_2", "target_3", "reward_risk", "rr_value", "rr_ok", "exec_rr_ok", "entry_kind", "entry_note"):
             board[field] = sig.get(field)
+        for field in ("dollar_values", "sl_dollar", "tp1_dollar", "tp2_dollar", "tp3_dollar", "sl_summary", "tp1_summary", "tp2_summary", "tp3_summary", "lots", "ounces", "target_risk_dollars", "agent_consensus"):
+            if field in board:
+                sig[field] = board[field]
 
     # Enforce neutrality on active signals
     if sig["status"] == "ACTIVE":
