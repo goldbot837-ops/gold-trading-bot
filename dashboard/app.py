@@ -547,28 +547,19 @@ def strategy_status():
 @app.route("/kill-switch", methods=["GET"])
 def kill_switch_get():
     try:
-        import psycopg2
-        from database import get_conn
-        conn = get_conn()
-        cur = conn.cursor()
-        cur.execute("SELECT value FROM bot_memory WHERE key='kill_switch'")
-        row = cur.fetchone()
-        cur.close(); conn.close()
-        state = row[0] if row and row[0] else {"active": False}
-        return jsonify({"kill_switch_active": state.get("active", False)})
+        from database import load_memory
+        state = load_memory("kill_switch", {"active": False})
+        return jsonify({"kill_switch_active": state.get("active", False) if isinstance(state, dict) else False})
     except Exception as e:
         return jsonify({"kill_switch_active": False, "error": str(e)})
 
 @app.route("/kill-switch", methods=["POST"])
 def kill_switch_post():
     try:
-        import psycopg2, json
-        data = request.get_json(force=True)
+        from database import save_memory
+        data = request.get_json(force=True) or {}
         activate = bool(data.get("activate", True))
-        conn = get_conn()
-        cur = conn.cursor()
-        cur.execute("INSERT INTO bot_memory (key, value, updated_at) VALUES (%s, %s, NOW()) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_at=NOW()", ("kill_switch", json.dumps({"active": activate})))
-        conn.commit(); cur.close(); conn.close()
+        save_memory("kill_switch", {"active": activate})
         return jsonify({"status": "ok", "kill_switch_active": activate})
     except Exception as e:
         return jsonify({"error": str(e)}), 500
@@ -576,28 +567,19 @@ def kill_switch_post():
 @app.route("/self-tuning-mode", methods=["GET"])
 def get_self_tuning_mode_status():
     try:
-        import psycopg2
-        from database import get_conn
-        conn = get_conn()
-        cur = conn.cursor()
-        cur.execute("SELECT value FROM bot_memory WHERE key='self_tuning_settings'")
-        row = cur.fetchone()
-        cur.close(); conn.close()
-        settings = row[0] if row and row[0] else {"dry_run": False}
-        return jsonify({"dry_run": settings.get("dry_run", False)})
+        from database import load_memory
+        settings = load_memory("self_tuning_settings", {"dry_run": False})
+        return jsonify({"dry_run": settings.get("dry_run", False) if isinstance(settings, dict) else False})
     except Exception as e:
         return jsonify({"dry_run": False, "error": str(e)})
 
 @app.route("/self-tuning-mode", methods=["POST"])
 def set_self_tuning_mode():
     try:
-        import psycopg2, json
-        data = request.get_json(force=True)
+        from database import save_memory
+        data = request.get_json(force=True) or {}
         dry_run = bool(data.get("dry_run", True))
-        conn = get_conn()
-        cur = conn.cursor()
-        cur.execute("INSERT INTO bot_memory (key, value, updated_at) VALUES (%s, %s, NOW()) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_at=NOW()", ("self_tuning_settings", json.dumps({"dry_run": dry_run})))
-        conn.commit(); cur.close(); conn.close()
+        save_memory("self_tuning_settings", {"dry_run": dry_run})
         return jsonify({"status": "saved", "dry_run": dry_run})
     except Exception as e:
         return jsonify({"error": str(e)}), 500
@@ -2117,15 +2099,12 @@ def tradingview_alerts():
 @app.route("/settings/lot-size", methods=["POST"])
 def set_lot_size():
     try:
-        import psycopg2, json
-        data = request.get_json(force=True)
+        from database import save_memory
+        data = request.get_json(force=True) or {}
         lot = float(data.get("lot_size", 0.02))
         if lot < 0.01 or lot > 1.0:
             return jsonify({"error": "Lot size must be between 0.01 and 1.0"}), 400
-        conn = get_conn()
-        cur = conn.cursor()
-        cur.execute("INSERT INTO bot_memory (key, value, updated_at) VALUES (%s, %s, NOW()) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_at=NOW()", ("user_settings", json.dumps({"lot_size": lot})))
-        conn.commit(); cur.close(); conn.close()
+        save_memory("user_settings", {"lot_size": lot})
         print(f"[Settings] Lot size updated to {lot}")
         return jsonify({"status": "saved", "lot_size": lot})
     except Exception as e:
@@ -2134,15 +2113,10 @@ def set_lot_size():
 @app.route("/settings/lot-size", methods=["GET"])
 def get_lot_size():
     try:
-        import psycopg2
-        from database import get_conn
-        conn = get_conn()
-        cur = conn.cursor()
-        cur.execute("SELECT value FROM bot_memory WHERE key='user_settings'")
-        row = cur.fetchone()
-        cur.close(); conn.close()
-        if row and row[0]:
-            return jsonify({"lot_size": row[0].get("lot_size", 0.02)})
+        from database import load_memory
+        row = load_memory("user_settings", {"lot_size": 0.02})
+        if isinstance(row, dict) and "lot_size" in row:
+            return jsonify({"lot_size": row.get("lot_size", 0.02)})
         return jsonify({"lot_size": 0.02})
     except Exception as e:
         return jsonify({"lot_size": 0.02})
