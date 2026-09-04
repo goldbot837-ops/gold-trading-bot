@@ -4153,10 +4153,10 @@ if($('gapList')) $('gapList').innerHTML=['“gold trading tax uk” — 8.1K vol
 if($('compList')) $('compList').innerHTML=[['goldsignals.io','Vis 72 • 3.1K kw'],['fxleaders-gold','Vis 68 • 2.8K kw'],['learn2trade-gold','Vis 61 • 2.2K kw'],['forexsignals.com','Vis 79 • 5.4K kw']].map(c=>'<div class="flex justify-between border border-white/20 rounded-[10px] px-3 py-2"><span>◍ '+c[0]+'</span><span class="text-[#D8FF3E]">'+c[1]+'</span></div>').join('')+'<div class="text-[#D8FF3E] font-extrabold mt-2">▲ YOU LEAD BY +8 PTS — PRESS HARDER.</div>';
 if($('srcList')) $('srcList').innerHTML=[['Organic Search 62%','#F5C518'],['Direct 18%','#D8FF3E'],['Social / YT 12%','#54E8FF'],['Referral 8%','#FF3D71']].map(s=>'<div class="flex items-center gap-2"><span class="w-3 h-3 rounded-sm" style="background:'+s[1]+'"></span>'+s[0]+'</div>').join('');
 
-/* ---------- Cursor-Synced High-Frequency Shining Mini Gold Biscuits ---------- */
-(function initShiningGoldBiscuitCursorTrail(){
+/* ---------- Cursor-Synced High-Frequency Crystal Clear Gold Shiny Trading Candles (Max 10) ---------- */
+(function initCrystalGoldCandleCursorTrail(){
   const canvas = document.createElement('canvas');
-  canvas.id = 'gold-biscuit-canvas';
+  canvas.id = 'crystal-gold-candle-canvas';
   canvas.setAttribute('aria-hidden', 'true');
   canvas.style.cssText = 'position:fixed;top:0;left:0;width:100vw;height:100vh;pointer-events:none;z-index:99999;';
   document.body.appendChild(canvas);
@@ -4179,28 +4179,30 @@ if($('srcList')) $('srcList').innerHTML=[['Organic Search 62%','#F5C518'],['Dire
   resizeCanvas();
   window.addEventListener('resize', resizeCanvas, { passive: true });
 
-  const biscuits = [];
-  const maxBiscuits = 50;
+  const candles = [];
+  const maxCandles = 10; // Strictly maximum 10 visible candles at any time
   let lastX = null;
   let lastY = null;
   let isAnimating = false;
 
-  class MiniGoldBiscuit {
-    constructor(x, y, angle) {
+  class CrystalGoldCandle {
+    constructor(x, y, isBullish) {
       this.x = Math.round(x);
       this.y = Math.round(y);
-      this.angle = angle || ((Math.random() - 0.5) * 0.35);
+      this.isBullish = isBullish;
 
-      // Proportional mini gold bullion bar dimensions (ingot shape)
-      this.width = Math.floor(Math.random() * 3 + 14);  // 14px - 17px
-      this.height = Math.floor(Math.random() * 2 + 8);   // 8px - 10px
+      // Authentic financial OHLC trading candlestick proportions
+      this.bodyWidth = 5.5;
+      this.bodyHeight = Math.floor(Math.random() * 8 + 10); // 10px - 18px
+      this.wickTop = Math.floor(Math.random() * 4 + 4);     // 4px - 8px
+      this.wickBottom = Math.floor(Math.random() * 4 + 4);  // 4px - 8px
 
-      // High-frequency specular shine phase
+      // High-frequency crystal shine shimmer phase
       this.shinePhase = Math.random() * Math.PI * 2;
-      this.shineSpeed = Math.random() * 0.3 + 0.35; // high frequency oscillation
+      this.shineSpeed = Math.random() * 0.25 + 0.35;
 
-      // Clean single-pass lifecycle (~26 frames, ~0.45s)
-      this.maxLife = 26;
+      // Clean single-pass lifecycle (~20 frames, ~0.35s fade)
+      this.maxLife = 20;
       this.life = this.maxLife;
     }
 
@@ -4213,110 +4215,109 @@ if($('srcList')) $('srcList').innerHTML=[['Organic Search 62%','#F5C518'],['Dire
       const alpha = Math.max(0, this.life / this.maxLife);
       if (alpha <= 0) return;
 
-      const w = this.width;
-      const h = this.height;
-      const halfW = w / 2;
-      const halfH = h / 2;
+      const halfW = this.bodyWidth / 2;
+      const halfH = this.bodyHeight / 2;
 
       ctx.save();
       ctx.translate(this.x, this.y);
-      ctx.rotate(this.angle);
       ctx.globalAlpha = alpha;
 
-      // Outer gold aura glow
-      ctx.shadowColor = 'rgba(245, 197, 24, 0.75)';
+      // Subtle radiant crystal gold aura
+      ctx.shadowColor = 'rgba(255, 215, 0, 0.75)';
       ctx.shadowBlur = 4;
 
-      // 1. Base Beveled Gold Ingot Body (Trapezoid bevel look)
-      const baseGrad = ctx.createLinearGradient(-halfW, -halfH, halfW, halfH);
-      baseGrad.addColorStop(0.0, '#FFF59D'); // Top corner light reflection
-      baseGrad.addColorStop(0.25, '#FFD700'); // Radiant 24K gold
-      baseGrad.addColorStop(0.7, '#E5A910');  // Deep bullion gold
-      baseGrad.addColorStop(1.0, '#8C6200');  // Bottom corner shadow bevel
-
-      const r = 1.2;
+      // 1. Crystal Clear Gold Upper & Lower Wicks (High / Low Shadows)
       ctx.beginPath();
-      ctx.moveTo(-halfW + r, -halfH);
-      ctx.lineTo(halfW - r, -halfH);
-      ctx.quadraticCurveTo(halfW, -halfH, halfW, -halfH + r);
-      ctx.lineTo(halfW, halfH - r);
-      ctx.quadraticCurveTo(halfW, halfH, halfW - r, halfH);
-      ctx.lineTo(-halfW + r, halfH);
-      ctx.quadraticCurveTo(-halfW, halfH, -halfW, halfH - r);
-      ctx.lineTo(-halfW, -halfH + r);
-      ctx.quadraticCurveTo(-halfW, -halfH, -halfW + r, -halfH);
-      ctx.closePath();
-      ctx.fillStyle = baseGrad;
-      ctx.fill();
-
-      // Sharp metallic rim
-      ctx.lineWidth = 0.75;
-      ctx.strokeStyle = '#FFE082';
+      ctx.strokeStyle = this.isBullish ? 'rgba(255, 235, 120, 0.95)' : 'rgba(240, 195, 80, 0.9)';
+      ctx.lineWidth = 1.0;
+      // Upper wick (high)
+      ctx.moveTo(0, -halfH);
+      ctx.lineTo(0, -halfH - this.wickTop);
+      // Lower wick (low)
+      ctx.moveTo(0, halfH);
+      ctx.lineTo(0, halfH + this.wickBottom);
       ctx.stroke();
 
-      // 2. Embossed Inner Bullion Face (Stamped top face of the gold bar)
-      const inset = 1.8;
-      const inW = w - inset * 2;
-      const inH = h - inset * 2;
-      const inHalfW = inW / 2;
-      const inHalfH = inH / 2;
+      // 2. Crystal Clear Gold Body (Glassy translucent 24K gold core)
+      const bodyGrad = ctx.createLinearGradient(-halfW, -halfH, halfW, halfH);
+      if (this.isBullish) {
+        // Radiant crystal electric gold
+        bodyGrad.addColorStop(0.0, 'rgba(255, 255, 255, 0.95)'); // Crystal facet reflection
+        bodyGrad.addColorStop(0.2, 'rgba(255, 235, 120, 0.85)'); // Crystal gold
+        bodyGrad.addColorStop(0.65, 'rgba(245, 197, 24, 0.75)');  // 24K translucent gold core
+        bodyGrad.addColorStop(1.0, 'rgba(195, 145, 15, 0.85)');  // Golden crystal shadow bevel
+      } else {
+        // Deep crystal champagne/amber gold
+        bodyGrad.addColorStop(0.0, 'rgba(255, 245, 210, 0.95)'); // Prismatic highlight
+        bodyGrad.addColorStop(0.2, 'rgba(240, 195, 90, 0.85)');  // Amber gold
+        bodyGrad.addColorStop(0.65, 'rgba(212, 160, 20, 0.75)');  // Deep gold body
+        bodyGrad.addColorStop(1.0, 'rgba(150, 100, 10, 0.85)');  // Crystal amber base
+      }
 
-      const faceGrad = ctx.createLinearGradient(-inHalfW, -inHalfH, inHalfW, inHalfH);
-      faceGrad.addColorStop(0.0, '#FFFDE7'); // Mirror shine
-      faceGrad.addColorStop(0.3, '#FFD700'); // Pure 24K
-      faceGrad.addColorStop(0.75, '#F5C518'); // GoldBot Gold
-      faceGrad.addColorStop(1.0, '#C68A0C'); // Ingot shadow
-
-      ctx.fillStyle = faceGrad;
-      ctx.fillRect(-inHalfW, -inHalfH, inW, inH);
-
-      // Fine inner engraved border
-      ctx.lineWidth = 0.5;
-      ctx.strokeStyle = 'rgba(140, 98, 0, 0.65)';
-      ctx.strokeRect(-inHalfW, -inHalfH, inW, inH);
-
-      // 3. Hallmark Stamp Line ("999.9" Micro-Bullion Stamp Bar)
-      ctx.fillStyle = 'rgba(120, 80, 0, 0.75)';
-      ctx.fillRect(-inHalfW + 2.5, -0.5, inW - 5, 1.0);
-      ctx.fillStyle = 'rgba(255, 255, 230, 0.8)';
-      ctx.fillRect(-inHalfW + 2.5, 0.5, inW - 5, 0.5);
-
-      // 4. High-Frequency Specular Sweep (Moving diagonal light beam across ingot)
-      ctx.save();
+      // Slightly rounded crystal glass rectangle
+      const rx = 1.0;
       ctx.beginPath();
-      ctx.rect(-inHalfW, -inHalfH, inW, inH);
+      ctx.moveTo(-halfW + rx, -halfH);
+      ctx.lineTo(halfW - rx, -halfH);
+      ctx.quadraticCurveTo(halfW, -halfH, halfW, -halfH + rx);
+      ctx.lineTo(halfW, halfH - rx);
+      ctx.quadraticCurveTo(halfW, halfH, halfW - rx, halfH);
+      ctx.lineTo(-halfW + rx, halfH);
+      ctx.quadraticCurveTo(-halfW, halfH, -halfW, halfH - rx);
+      ctx.lineTo(-halfW, -halfH + rx);
+      ctx.quadraticCurveTo(-halfW, -halfH, -halfW + rx, -halfH);
+      ctx.closePath();
+
+      ctx.fillStyle = bodyGrad;
+      ctx.fill();
+
+      // Sharp crystalline refractive edge
+      ctx.lineWidth = 0.75;
+      ctx.strokeStyle = 'rgba(255, 255, 235, 0.95)';
+      ctx.stroke();
+
+      // 3. Crystal Glass Diagonal Sheen (High-frequency refractive light sweep)
+      ctx.save();
       ctx.clip();
 
-      const sweepOffset = (Math.sin(this.shinePhase) * (inW + 8));
-      const shineGrad = ctx.createLinearGradient(sweepOffset - 6, -inHalfH, sweepOffset + 6, inHalfH);
-      shineGrad.addColorStop(0.0, 'rgba(255, 255, 255, 0.0)');
-      shineGrad.addColorStop(0.5, 'rgba(255, 255, 255, 0.85)');
-      shineGrad.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
-      ctx.fillStyle = shineGrad;
-      ctx.fillRect(-inHalfW, -inHalfH, inW, inH);
+      const shineOffset = Math.sin(this.shinePhase) * (this.bodyWidth + 6);
+      const glassSheen = ctx.createLinearGradient(shineOffset - 4, -halfH, shineOffset + 4, halfH);
+      glassSheen.addColorStop(0.0, 'rgba(255, 255, 255, 0.0)');
+      glassSheen.addColorStop(0.5, 'rgba(255, 255, 255, 0.75)');
+      glassSheen.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
+
+      ctx.fillStyle = glassSheen;
+      ctx.fillRect(-halfW, -halfH, this.bodyWidth, this.bodyHeight);
+
+      // Specular crystal edge reflection on left border
+      ctx.beginPath();
+      ctx.moveTo(-halfW + 0.8, -halfH + 1);
+      ctx.lineTo(-halfW + 0.8, halfH - 1);
+      ctx.lineWidth = 0.75;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.75)';
+      ctx.stroke();
       ctx.restore();
 
-      // 5. High-Frequency Corner Spark Glint (Diamond sparkle star on edge)
+      // 4. High-Frequency Diamond Glint Sparkle at Upper Wick Tip
       const glintIntensity = Math.max(0, Math.sin(this.shinePhase * 1.5));
-      if (glintIntensity > 0.6) {
-        const starAlpha = (glintIntensity - 0.6) / 0.4 * alpha;
+      if (glintIntensity > 0.55) {
+        const starAlpha = (glintIntensity - 0.55) / 0.45 * alpha;
         ctx.save();
         ctx.globalAlpha = starAlpha;
         ctx.fillStyle = '#FFFFFF';
-        ctx.shadowColor = '#FFF59D';
+        ctx.shadowColor = '#FFD700';
         ctx.shadowBlur = 5;
-        const starX = halfW - 2;
-        const starY = -halfH + 1.5;
-        const sSize = 1.4;
+        const tipY = -halfH - this.wickTop;
+        const sSize = 1.3;
         ctx.beginPath();
-        ctx.moveTo(starX, starY - sSize * 2);
-        ctx.lineTo(starX + sSize * 0.5, starY - sSize * 0.5);
-        ctx.lineTo(starX + sSize * 2, starY);
-        ctx.lineTo(starX + sSize * 0.5, starY + sSize * 0.5);
-        ctx.lineTo(starX, starY + sSize * 2);
-        ctx.lineTo(starX - sSize * 0.5, starY + sSize * 0.5);
-        ctx.lineTo(starX - sSize * 2, starY);
-        ctx.lineTo(starX - sSize * 0.5, starY - sSize * 0.5);
+        ctx.moveTo(0, tipY - sSize * 2);
+        ctx.lineTo(sSize * 0.4, tipY - sSize * 0.4);
+        ctx.lineTo(sSize * 2, tipY);
+        ctx.lineTo(sSize * 0.4, tipY + sSize * 0.4);
+        ctx.lineTo(0, tipY + sSize * 2);
+        ctx.lineTo(-sSize * 0.4, tipY + sSize * 0.4);
+        ctx.lineTo(-sSize * 2, tipY);
+        ctx.lineTo(-sSize * 0.4, tipY - sSize * 0.4);
         ctx.closePath();
         ctx.fill();
         ctx.restore();
@@ -4326,11 +4327,12 @@ if($('srcList')) $('srcList').innerHTML=[['Organic Search 62%','#F5C518'],['Dire
     }
   }
 
-  function addBiscuit(x, y, angle) {
-    if (biscuits.length >= maxBiscuits) {
-      biscuits.shift();
+  function addCandle(x, y, isBullish) {
+    // Strictly cap visible candles at exactly 10
+    while (candles.length >= maxCandles) {
+      candles.shift();
     }
-    biscuits.push(new MiniGoldBiscuit(x, y, angle));
+    candles.push(new CrystalGoldCandle(x, y, isBullish));
 
     if (!isAnimating) {
       isAnimating = true;
@@ -4341,16 +4343,16 @@ if($('srcList')) $('srcList').innerHTML=[['Organic Search 62%','#F5C518'],['Dire
   function renderLoop() {
     ctx.clearRect(0, 0, width, height);
 
-    for (let i = biscuits.length - 1; i >= 0; i--) {
-      const b = biscuits[i];
-      b.update();
-      b.draw(ctx);
-      if (b.life <= 0) {
-        biscuits.splice(i, 1);
+    for (let i = candles.length - 1; i >= 0; i--) {
+      const c = candles[i];
+      c.update();
+      c.draw(ctx);
+      if (c.life <= 0) {
+        candles.splice(i, 1);
       }
     }
 
-    if (biscuits.length > 0) {
+    if (candles.length > 0) {
       requestAnimationFrame(renderLoop);
     } else {
       isAnimating = false;
@@ -4373,18 +4375,17 @@ if($('srcList')) $('srcList').innerHTML=[['Organic Search 62%','#F5C518'],['Dire
     const dy = curY - lastY;
     const dist = Math.sqrt(dx * dx + dy * dy);
 
-    // High frequency spacing: spawn every 11px of movement
-    const step = 11;
+    // High frequency spacing: spawn every 14px of movement
+    const step = 14;
     if (dist >= step) {
-      const motionAngle = Math.atan2(dy, dx);
-      const biscuitAngle = motionAngle * 0.35;
+      const isBullish = dy < -1 ? true : (dy > 1 ? false : Math.random() > 0.5);
 
-      const count = Math.min(6, Math.floor(dist / step));
+      const count = Math.min(3, Math.floor(dist / step));
       for (let i = 1; i <= count; i++) {
         const t = i / count;
         const ix = lastX + dx * t;
         const iy = lastY + dy * t;
-        addBiscuit(ix, iy, biscuitAngle);
+        addCandle(ix, iy, isBullish);
       }
       lastX = curX;
       lastY = curY;
