@@ -1602,9 +1602,9 @@ let lockDialoguePlayed = false;
 let isLockDialogueStarting = false;
 
 function playLockScreenDialogue(force = false){
-  if(audioMuted) return;
+  if(audioMuted || isUnlocking) return;
   const lockEl = $('lock');
-  if(!lockEl || lockEl.classList.contains('hide')) return;
+  if(!lockEl || lockEl.classList.contains('hide') || lockEl.classList.contains('lock-exit')) return;
   if((lockDialoguePlayed || isLockDialogueStarting) && !force) return;
 
   isLockDialogueStarting = true;
@@ -1621,8 +1621,9 @@ function playLockScreenDialogue(force = false){
 // Global user interaction listener to guarantee trigger on first action if browser blocked autoplay
 (function armLockScreenFirstInteraction(){
   const triggerUnlockSpeech = () => {
+    if(isUnlocking) return;
     const lockEl = $('lock');
-    if(!lockDialoguePlayed && !isLockDialogueStarting && lockEl && !lockEl.classList.contains('hide')){
+    if(!lockDialoguePlayed && !isLockDialogueStarting && lockEl && !lockEl.classList.contains('hide') && !lockEl.classList.contains('lock-exit')){
       playLockScreenDialogue();
     }
   };
@@ -1643,6 +1644,7 @@ document.addEventListener('DOMContentLoaded', () => {
 function unlock(ok){
   if(isUnlocking) return;
   isUnlocking = true;
+  lockDialoguePlayed = true; // Lock screen dialogue is complete and must not re-trigger
 
   const lockEl = $('lock');
   const appWrapper = $('terminal-app-wrapper');
@@ -1650,7 +1652,6 @@ function unlock(ok){
   playSFX('chime');
   playVoice('unlock', 120);
   resetSectionDialogueState();
-  lockDialoguePlayed = false;
 
   toast(ok?'Welcome back, Founder Sameer — live feed connected':'View-only mode — execution simulated','ok');
 
@@ -1726,6 +1727,7 @@ if(lockBtn) lockBtn.onclick=()=>{
   const appWrapper = $('terminal-app-wrapper');
   if(appWrapper) appWrapper.className = '';
   resetSectionDialogueState();
+  lockDialoguePlayed = false;
   playLockScreenDialogue(true);
 };
 setTimeout(()=>pins[0]&&pins[0].focus(),400);
