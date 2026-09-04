@@ -2325,7 +2325,7 @@ def goldbrain_event():
     """Append a lifecycle event to a Gold Brain signal."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
     try:
-        from advanced.gold_brain_db import save_gold_brain_event, process_manual_outcome
+        from advanced.gold_brain_db import save_gold_brain_event, process_manual_outcome, get_gold_brain_events
         data = request.get_json(silent=True) or {}
         signal_num = data.get("signal_num")
         event_type = data.get("event_type")
@@ -2339,10 +2339,36 @@ def goldbrain_event():
         success = save_gold_brain_event(signal_num, event_type, notes)
         if success:
             process_manual_outcome(signal_num)
-            return jsonify({"ok": True})
+            all_events = get_gold_brain_events(signal_num)
+            event_types = [e.get("event_type") for e in all_events]
+            return jsonify({
+                "ok": True,
+                "signal_num": signal_num,
+                "event_type": event_type,
+                "events": event_types,
+                "active_outcome": event_types[-1] if event_types else event_type
+            })
         return jsonify({"ok": False, "errors": [{"code": "db_error", "message": "Failed to save event."}]}), 500
     except Exception as e:
         return jsonify({"ok": False, "errors": [{"code": "unknown_error", "message": str(e)}]}), 500
+
+
+@app.route("/pro/goldbrain/events/<int:signal_num>", methods=["GET"])
+def goldbrain_events(signal_num):
+    """Retrieve recorded lifecycle events for a specific signal."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from advanced.gold_brain_db import get_gold_brain_events
+        all_events = get_gold_brain_events(signal_num)
+        event_types = [e.get("event_type") for e in all_events]
+        return jsonify({
+            "ok": True,
+            "signal_num": signal_num,
+            "events": event_types,
+            "active_outcome": event_types[-1] if event_types else None
+        })
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
 
 
 @app.route("/pro/goldbrain/stats", methods=["GET"])
@@ -2444,7 +2470,7 @@ def goldbrain_return(signal_num):
     if not auth():
         return jsonify({"error": "unauthorized"}), 401
     try:
-        from advanced.gold_brain_db import get_gold_brain_signal_by_num
+        from advanced.gold_brain_db import get_gold_brain_signal_by_num, get_gold_brain_events
         from advanced.indicators import IST
 
         row = get_gold_brain_signal_by_num(signal_num)
@@ -2507,6 +2533,9 @@ def goldbrain_return(signal_num):
                 "directional_confidence": signal.get("directional_confidence"),
             }
 
+        all_events = get_gold_brain_events(signal_num)
+        event_types = [e.get("event_type") for e in all_events]
+
         return jsonify({
             "ok": True,
             "eligible": eligible,
@@ -2515,6 +2544,8 @@ def goldbrain_return(signal_num):
             "created_ist": created_ist.isoformat() if created_ist else None,
             "board": board,
             "signal": signal,
+            "events": event_types,
+            "active_outcome": event_types[-1] if event_types else None,
         })
     except Exception as e:
         return jsonify({"ok": False, "error": str(e)}), 500

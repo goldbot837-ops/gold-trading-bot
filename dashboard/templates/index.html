@@ -2185,7 +2185,7 @@ function goldBrainReturnSignal(signalNum){
   toast(`Retrieving Signal #${signalNum} from immutable snapshot...`, 'ok');
   fetch(`/pro/goldbrain/return/${signalNum}`).then(r=>r.json()).then(d=>{
     if(d.ok && d.signal){
-      goldBrainRenderBoard(d.board, d.signal, { signal_num: d.signal_num, is_return: true });
+      goldBrainRenderBoard(d.board, d.signal, { signal_num: d.signal_num, is_return: true, events: d.events });
       playSFX('gbrain');
       toast(`🎯 Signal #${signalNum} restored from immutable memory snapshot`, 'ok');
     } else {
@@ -2196,7 +2196,66 @@ function goldBrainReturnSignal(signalNum){
   });
 }
 
-function goldBrainReportEvent(signalNum, eventType){
+window.goldBrainSignalEvents = window.goldBrainSignalEvents || {};
+
+function goldBrainUpdateOutcomeUI(sigNum, events){
+  window.goldBrainSignalEvents = window.goldBrainSignalEvents || {};
+  window.goldBrainSignalEvents[sigNum] = events;
+  
+  const evList = Array.isArray(events) ? events : [events];
+  const isTp1 = evList.includes('TP1_HIT');
+  const isTp2 = evList.includes('TP2_HIT');
+  const isTp3 = evList.includes('TP3_HIT');
+  const isSl = evList.includes('SL_HIT');
+  const isCan = evList.includes('CANCELLED');
+  const latest = evList.length ? evList[evList.length - 1] : null;
+
+  const btnTp1 = $('gb-btn-' + sigNum + '-TP1_HIT');
+  const btnTp2 = $('gb-btn-' + sigNum + '-TP2_HIT');
+  const btnTp3 = $('gb-btn-' + sigNum + '-TP3_HIT');
+  const btnSl  = $('gb-btn-' + sigNum + '-SL_HIT');
+  const btnCan = $('gb-btn-' + sigNum + '-CANCELLED');
+
+  if(btnTp1){
+    btnTp1.innerHTML = isTp1 ? '🎯 TP1 HIT <span class="ml-1 font-black text-[#D8FF3E]">✔</span>' : '🎯 TP1 HIT';
+    btnTp1.className = isTp1 ? 'btn btn-buy px-3 py-2 text-[11px] font-black border-2 border-white ring-2 ring-[#D8FF3E] shadow-[0_0_15px_rgba(216,255,62,0.7)] !bg-[#15803d] text-white' : 'btn btn-buy px-3 py-2 text-[11px] font-bold opacity-75 hover:opacity-100';
+  }
+  if(btnTp2){
+    btnTp2.innerHTML = isTp2 ? '🎯 TP2 HIT <span class="ml-1 font-black text-[#D8FF3E]">✔</span>' : '🎯 TP2 HIT';
+    btnTp2.className = isTp2 ? 'btn btn-buy px-3 py-2 text-[11px] font-black border-2 border-white ring-2 ring-[#D8FF3E] shadow-[0_0_15px_rgba(216,255,62,0.7)] !bg-[#15803d] text-white' : 'btn btn-buy px-3 py-2 text-[11px] font-bold opacity-75 hover:opacity-100';
+  }
+  if(btnTp3){
+    btnTp3.innerHTML = isTp3 ? '👑 TP3 HIT <span class="ml-1 font-black text-[#F5C518]">✔</span>' : '👑 TP3 HIT';
+    btnTp3.className = isTp3 ? 'btn btn-buy px-3 py-2 text-[11px] font-black border-2 border-white ring-2 ring-[#F5C518] shadow-[0_0_15px_rgba(245,197,24,0.7)] !bg-[#ca8a04] text-black' : 'btn btn-buy px-3 py-2 text-[11px] font-bold opacity-75 hover:opacity-100';
+  }
+  if(btnSl){
+    btnSl.innerHTML = isSl ? '🛑 SL HIT <span class="ml-1 font-black text-white">✔</span>' : '🛑 SL HIT';
+    btnSl.className = isSl ? 'btn btn-sell px-3 py-2 text-[11px] font-black border-2 border-white ring-2 ring-[#FF3D71] shadow-[0_0_15px_rgba(255,61,113,0.7)] !bg-[#dc2626] text-white' : 'btn btn-sell px-3 py-2 text-[11px] font-bold opacity-75 hover:opacity-100';
+  }
+  if(btnCan){
+    btnCan.innerHTML = isCan ? '✕ CANCELLED <span class="ml-1 font-black text-white">✔</span>' : '✕ CANCELLED';
+    btnCan.className = isCan ? 'btn btn-ghost px-3 py-2 text-[11px] font-black border-2 border-white ring-2 ring-[#8A877F] shadow-[0_0_15px_rgba(255,255,255,0.5)] !bg-[#4b5563] text-white' : 'btn btn-ghost px-3 py-2 text-[11px] opacity-75 hover:opacity-100';
+  }
+
+  const banner = $('gb-outcome-banner-' + sigNum);
+  if(banner && latest){
+    const isLoss = latest === 'SL_HIT';
+    const isCancelled = latest === 'CANCELLED';
+    const badgeCol = isLoss ? 'b-sell !bg-[#FF3D71] text-white' : (isCancelled ? 'b-gold !bg-gray-600 text-white' : 'b-buy !bg-[#16a34a] text-white');
+    banner.innerHTML = `<span class="badge ${badgeCol} px-2 py-0.5 font-bold">✔ OUTCOME SAVED: ${latest.replace('_', ' ')}</span> <span class="text-[#D8FF3E] ml-1">● Saved in Railway Postgres & G-Brain memory active</span>`;
+    banner.style.display = 'flex';
+  }
+}
+
+function goldBrainReportEvent(signalNum, eventType, btnEl){
+  playSFX('click');
+  
+  // Instant visual feedback and checkmark
+  window.goldBrainSignalEvents = window.goldBrainSignalEvents || {};
+  const prevEvents = window.goldBrainSignalEvents[signalNum] || [];
+  const optimisticEvents = Array.from(new Set([...prevEvents, eventType]));
+  goldBrainUpdateOutcomeUI(signalNum, optimisticEvents);
+
   fetch('/pro/goldbrain/event', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -2204,7 +2263,9 @@ function goldBrainReportEvent(signalNum, eventType){
   }).then(r=>r.json()).then(d=>{
     if(d.ok){
       playSFX('click');
-      toast(`Recorded lifecycle event ${eventType} for Signal #${signalNum}`, 'ok');
+      const allEvents = d.events || optimisticEvents;
+      goldBrainUpdateOutcomeUI(signalNum, allEvents);
+      toast(`Recorded lifecycle event ${eventType} for Signal #${signalNum} ✔ (Saved in Railway DB)`, 'ok');
       loadGoldBrainHistory();
       loadGoldBrainStats();
     } else {
@@ -2319,7 +2380,7 @@ function goldBrainRenderBoard(board, signal, runInfo){
   let conceptsHtml = concepts.map(c => `<span class="badge b-gold font-mono text-[9px] uppercase">#${String(c).replace(/_/g, ' ')}</span>`).join(' ');
 
   // Safety Bar
-  const isBlocked = verdict === 'BLOCKED' || signal.status === 'BLOCKED' || board.blocked === True;
+  const isBlocked = verdict === 'BLOCKED' || signal.status === 'BLOCKED' || board.blocked === true;
   const rrOk = signal.exec_rr_ok !== false;
   const safetyText = isBlocked ? (signal.blocked_reason || 'Safety Gates Active') : (rrOk ? '✓ R:R EXECUTION FLOOR PASSED (≥1.3)' : '⚠ R:R BELOW EXECUTION FLOOR');
   const safetyColor = isBlocked ? 'text-[#FF8AA6]' : (rrOk ? 'text-[#D8FF3E]' : 'text-[#F5C518]');
@@ -2418,21 +2479,35 @@ function goldBrainRenderBoard(board, signal, runInfo){
       </div>
 
       <!-- Signal Outcome & Action Reporting Controls -->
-      <div class="p-4 bg-black/70 rounded-xl border border-[#F5C518]/30 flex items-center justify-between flex-wrap gap-3">
-        <div>
-          <div class="mono text-[11px] font-bold text-[#F5C518] uppercase">LIFECYCLE OUTCOME CONTROLS</div>
-          <div class="mono text-[10px] text-[#8A877F]">Report actual market outcome to train G-Brain memory:</div>
+      <div class="p-4 bg-black/70 rounded-xl border border-[#F5C518]/30 flex flex-col gap-3">
+        <div class="flex items-center justify-between flex-wrap gap-3">
+          <div>
+            <div class="mono text-[11px] font-bold text-[#F5C518] uppercase">LIFECYCLE OUTCOME CONTROLS</div>
+            <div class="mono text-[10px] text-[#8A877F]">Report actual market outcome to save in Railway DB & train G-Brain memory:</div>
+          </div>
+          <div class="flex items-center gap-2 flex-wrap">
+            <button id="gb-btn-${sigNum}-TP1_HIT" onclick="goldBrainReportEvent(${sigNum}, 'TP1_HIT', this)" class="btn btn-buy px-3 py-2 text-[11px] font-bold">🎯 TP1 HIT</button>
+            <button id="gb-btn-${sigNum}-TP2_HIT" onclick="goldBrainReportEvent(${sigNum}, 'TP2_HIT', this)" class="btn btn-buy px-3 py-2 text-[11px] font-bold">🎯 TP2 HIT</button>
+            <button id="gb-btn-${sigNum}-TP3_HIT" onclick="goldBrainReportEvent(${sigNum}, 'TP3_HIT', this)" class="btn btn-buy px-3 py-2 text-[11px] font-bold">👑 TP3 HIT</button>
+            <button id="gb-btn-${sigNum}-SL_HIT" onclick="goldBrainReportEvent(${sigNum}, 'SL_HIT', this)" class="btn btn-sell px-3 py-2 text-[11px] font-bold">🛑 SL HIT</button>
+            <button id="gb-btn-${sigNum}-CANCELLED" onclick="goldBrainReportEvent(${sigNum}, 'CANCELLED', this)" class="btn btn-ghost px-3 py-2 text-[11px]">✕ CANCELLED</button>
+          </div>
         </div>
-        <div class="flex items-center gap-2 flex-wrap">
-          <button onclick="goldBrainReportEvent(${sigNum}, 'TP1_HIT')" class="btn btn-buy px-3 py-2 text-[11px] font-bold">🎯 TP1 HIT</button>
-          <button onclick="goldBrainReportEvent(${sigNum}, 'TP2_HIT')" class="btn btn-buy px-3 py-2 text-[11px] font-bold">🎯 TP2 HIT</button>
-          <button onclick="goldBrainReportEvent(${sigNum}, 'TP3_HIT')" class="btn btn-buy px-3 py-2 text-[11px] font-bold">👑 TP3 HIT</button>
-          <button onclick="goldBrainReportEvent(${sigNum}, 'SL_HIT')" class="btn btn-sell px-3 py-2 text-[11px] font-bold">🛑 SL HIT</button>
-          <button onclick="goldBrainReportEvent(${sigNum}, 'CANCELLED')" class="btn btn-ghost px-3 py-2 text-[11px]">✕ CANCELLED</button>
-        </div>
+        <div id="gb-outcome-banner-${sigNum}" class="text-[11px] mono font-bold items-center gap-2 pt-1 border-t border-white/10" style="display:none;"></div>
       </div>
     </div>
   `;
+
+  // Restore recorded outcome states on render
+  const curEvs = runInfo.events || (window.goldBrainSignalEvents && window.goldBrainSignalEvents[sigNum]);
+  if(curEvs && curEvs.length){
+    goldBrainUpdateOutcomeUI(sigNum, curEvs);
+  } else if(sigNum && sigNum !== '--'){
+    fetch('/pro/goldbrain/events/' + sigNum)
+      .then(r=>r.json())
+      .then(d=>{ if(d.ok && d.events && d.events.length) goldBrainUpdateOutcomeUI(sigNum, d.events); })
+      .catch(()=>{});
+  }
 }
 
 /* ---------- PORT & STRS Interactive Handlers ---------- */
