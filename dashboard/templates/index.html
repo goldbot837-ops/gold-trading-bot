@@ -403,8 +403,8 @@ And sometimes the smartest trade is no trade.”
 </div>
 <div class="hidden md:block mono text-right leading-tight ml-2">
 <div class="text-[9px] tracking-[.2em] text-[#6E6C65]">EQUITY</div>
-<div id="headEquity" class="font-extrabold text-[#D8FF3E]">$50,000</div>
-<span id="h-port" class="hidden">$50,000</span>
+<div id="headEquity" class="font-extrabold text-[#D8FF3E]">$1,000,000</div>
+<span id="h-port" class="hidden">$1,000,000</span>
 <span id="h-pnl" class="hidden">$0.00</span>
 <span id="h-regime" class="hidden">TRENDING</span>
 <span id="h-wr" class="hidden">68%</span>
@@ -589,10 +589,10 @@ And sometimes the smartest trade is no trade.”
 
 <!-- STATS STRIP -->
 <div class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3 mb-4">
-<div class="panel p-4"><div class="hlabel">Balance</div><div id="sBal" class="mono font-extrabold text-[18px]">$50,000.00</div><div class="mono text-[10px] text-[#6E6C65]">USD • HEDGED</div></div>
-<div class="panel p-4"><div class="hlabel">Equity</div><div id="sEq" class="mono font-extrabold text-[18px] text-white">$50,000.00</div><div class="bar mt-2"><i id="eqBar" style="width:100%;background:linear-gradient(90deg,#F5C518,#D8FF3E)"></i></div></div>
+<div class="panel p-4"><div class="hlabel">Balance</div><div id="sBal" class="mono font-extrabold text-[18px]">$1,000,000.00</div><div class="mono text-[10px] text-[#6E6C65]">USD • HEDGED</div></div>
+<div class="panel p-4"><div class="hlabel">Equity</div><div id="sEq" class="mono font-extrabold text-[18px] text-white">$1,000,000.00</div><div class="bar mt-2"><i id="eqBar" style="width:100%;background:linear-gradient(90deg,#F5C518,#D8FF3E)"></i></div></div>
 <div class="panel p-4"><div class="hlabel">Floating P/L</div><div id="sFl" class="mono font-extrabold text-[18px] text-[#8A877F]">$0.00</div><div id="sFlP" class="mono text-[10px] font-bold">0.00%</div></div>
-<div class="panel p-4"><div class="hlabel">Margin Used / Free</div><div id="sMarg" class="mono font-extrabold text-[18px]">$0</div><div id="sMargF" class="mono text-[10px] text-[#6E6C65]">Free $50,000</div></div>
+<div class="panel p-4"><div class="hlabel">Margin Used / Free</div><div id="sMarg" class="mono font-extrabold text-[18px]">$0</div><div id="sMargF" class="mono text-[10px] text-[#6E6C65]">Free $1,000,000</div></div>
 <div class="panel p-4"><div class="hlabel">Margin Level</div><div id="sLvl" class="mono font-extrabold text-[18px] text-[#D8FF3E]">—</div><div class="mono text-[10px] text-[#6E6C65]">STOP-OUT 50%</div></div>
 <div class="panel gold-frame p-4"><div class="hlabel"><b>Session Power</b></div><div class="mono font-extrabold text-[18px]">NY KILLZONE <span class="text-[#D8FF3E]">●</span></div><div class="mono text-[10px] font-bold text-[#F5C518]">VOLATILITY 9.2 / 10</div></div>
 </div>
@@ -2178,6 +2178,12 @@ function loadGoldBrainHistory(){
           <td><span class="${outcomeBadge}">${outcomeVal}</span></td>
         </tr>`;
       }).join('');
+
+    // Auto-restore latest signal into board if board is currently idle
+    const boardEl = $('gbrain-result');
+    if (boardEl && (!boardEl.innerHTML || boardEl.innerHTML.includes('Click &quot;RUN ADVANCED ANALYZE&quot;') || boardEl.innerHTML.includes('Click \"RUN ADVANCED ANALYZE\"')) && d.signals.length > 0) {
+      goldBrainReturnSignal(d.signals[0].signal_num);
+    }
   }).catch(()=>{});
 }
 
@@ -2456,7 +2462,7 @@ function goldBrainRenderBoard(board, signal, runInfo){
       </div>
 
       <!-- 18-Agent Swarm Council Bar -->
-      <div class="p-3 bg-black/60 rounded-xl border border-[#F5C518]/30 mb-6">
+      <div id="gb-council-container" class="p-3 bg-black/60 rounded-xl border border-[#F5C518]/30 mb-6">
         <div class="flex items-center justify-between flex-wrap gap-2 mb-2">
           <div class="flex items-center gap-2">
             <span class="badge b-gold text-[10px] uppercase font-bold">18-Agent Swarm Council</span>
@@ -2493,7 +2499,7 @@ function goldBrainRenderBoard(board, signal, runInfo){
           <div class="tstat">
             <div class="tv text-[#FF8AA6]">${stopLoss}</div>
             <div class="tl">STOP LOSS</div>
-            ${slDollar ? `<div class="mono text-[9px] font-bold text-[#FF8AA6] bg-red-500/10 rounded px-1 mt-0.5">${slDollar}</div>` : ''}
+            ${slDollar ? `<div id="gb-sl-dollar" class="mono text-[9px] font-bold text-[#FF8AA6] bg-red-500/10 rounded px-1 mt-0.5">${slDollar}</div>` : ''}
           </div>
           <div class="tstat">
             <div class="tv text-[#FF3D71]">${invalidation}</div>
@@ -2503,17 +2509,17 @@ function goldBrainRenderBoard(board, signal, runInfo){
           <div class="tstat">
             <div class="tv text-[#F5C518]">${tp1}</div>
             <div class="tl">TARGET 1 (TP1)</div>
-            ${tp1Dollar ? `<div class="mono text-[9px] font-bold text-[#D8FF3E] bg-green-500/10 rounded px-1 mt-0.5">${tp1Dollar}</div>` : ''}
+            ${tp1Dollar ? `<div id="gb-tp1-dollar" class="mono text-[9px] font-bold text-[#D8FF3E] bg-green-500/10 rounded px-1 mt-0.5">${tp1Dollar}</div>` : ''}
           </div>
           <div class="tstat">
             <div class="tv text-[#F5C518]">${tp2}</div>
             <div class="tl">TARGET 2 (TP2)</div>
-            ${tp2Dollar ? `<div class="mono text-[9px] font-bold text-[#D8FF3E] bg-green-500/10 rounded px-1 mt-0.5">${tp2Dollar}</div>` : ''}
+            ${tp2Dollar ? `<div id="gb-tp2-dollar" class="mono text-[9px] font-bold text-[#D8FF3E] bg-green-500/10 rounded px-1 mt-0.5">${tp2Dollar}</div>` : ''}
           </div>
           <div class="tstat">
             <div class="tv text-[#54E8FF]">${tp3}</div>
             <div class="tl">TARGET 3 (TP3)</div>
-            ${tp3Dollar ? `<div class="mono text-[9px] font-bold text-[#54E8FF] bg-cyan-500/10 rounded px-1 mt-0.5">${tp3Dollar}</div>` : ''}
+            ${tp3Dollar ? `<div id="gb-tp3-dollar" class="mono text-[9px] font-bold text-[#54E8FF] bg-cyan-500/10 rounded px-1 mt-0.5">${tp3Dollar}</div>` : ''}
           </div>
         </div>
       </div>
@@ -3786,6 +3792,11 @@ function loadSummary() {
       if ($('d-pnl')) $('d-pnl').textContent = (pnl >= 0 ? "+" : "") + "$" + fmt(pnl, 2);
       if ($('h-wr')) $('h-wr').textContent = wr.toFixed(1) + "%";
       if ($('d-wr')) $('d-wr').textContent = wr.toFixed(1) + "%";
+
+      if ($('headEquity')) $('headEquity').textContent = "$" + fmt(pv, 0);
+      if ($('sBal')) $('sBal').textContent = "$" + fmt(pv, 2);
+      if ($('sEq')) $('sEq').textContent = "$" + fmt(pv, 2);
+      if ($('sMargF')) $('sMargF').textContent = "Free $" + fmt(pv, 0);
 
       const riskEl = document.getElementById("t-risk-limits");
       if (riskEl) {
