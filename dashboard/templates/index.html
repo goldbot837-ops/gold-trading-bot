@@ -4153,10 +4153,10 @@ if($('gapList')) $('gapList').innerHTML=['“gold trading tax uk” — 8.1K vol
 if($('compList')) $('compList').innerHTML=[['goldsignals.io','Vis 72 • 3.1K kw'],['fxleaders-gold','Vis 68 • 2.8K kw'],['learn2trade-gold','Vis 61 • 2.2K kw'],['forexsignals.com','Vis 79 • 5.4K kw']].map(c=>'<div class="flex justify-between border border-white/20 rounded-[10px] px-3 py-2"><span>◍ '+c[0]+'</span><span class="text-[#D8FF3E]">'+c[1]+'</span></div>').join('')+'<div class="text-[#D8FF3E] font-extrabold mt-2">▲ YOU LEAD BY +8 PTS — PRESS HARDER.</div>';
 if($('srcList')) $('srcList').innerHTML=[['Organic Search 62%','#F5C518'],['Direct 18%','#D8FF3E'],['Social / YT 12%','#54E8FF'],['Referral 8%','#FF3D71']].map(s=>'<div class="flex items-center gap-2"><span class="w-3 h-3 rounded-sm" style="background:'+s[1]+'"></span>'+s[0]+'</div>').join('');
 
-/* ---------- Cursor-Synced Red/Green Trading Candle Trail ---------- */
-(function initRedGreenCandleCursorTrail(){
+/* ---------- Cursor-Synced High-Frequency Shining Mini Gold Biscuits ---------- */
+(function initShiningGoldBiscuitCursorTrail(){
   const canvas = document.createElement('canvas');
-  canvas.id = 'candle-cursor-canvas';
+  canvas.id = 'gold-biscuit-canvas';
   canvas.setAttribute('aria-hidden', 'true');
   canvas.style.cssText = 'position:fixed;top:0;left:0;width:100vw;height:100vh;pointer-events:none;z-index:99999;';
   document.body.appendChild(canvas);
@@ -4179,131 +4179,158 @@ if($('srcList')) $('srcList').innerHTML=[['Organic Search 62%','#F5C518'],['Dire
   resizeCanvas();
   window.addEventListener('resize', resizeCanvas, { passive: true });
 
-  const candles = [];
-  const maxCandles = 40;
+  const biscuits = [];
+  const maxBiscuits = 50;
   let lastX = null;
   let lastY = null;
   let isAnimating = false;
 
-  class SyncedTradingCandle {
-    constructor(x, y, isBullish) {
+  class MiniGoldBiscuit {
+    constructor(x, y, angle) {
       this.x = Math.round(x);
       this.y = Math.round(y);
-      this.isBullish = isBullish;
+      this.angle = angle || ((Math.random() - 0.5) * 0.35);
 
-      // Realistic OHLC candlestick dimensions
-      this.bodyWidth = 5;
-      this.bodyHeight = Math.floor(Math.random() * 8 + 10); // 10px - 17px
-      this.wickTop = Math.floor(Math.random() * 4 + 4);     // 4px - 7px
-      this.wickBottom = Math.floor(Math.random() * 4 + 4);  // 4px - 7px
+      // Proportional mini gold bullion bar dimensions (ingot shape)
+      this.width = Math.floor(Math.random() * 3 + 14);  // 14px - 17px
+      this.height = Math.floor(Math.random() * 2 + 8);   // 8px - 10px
 
-      // Fast, clean single-pass lifecycle: ~24 frames (~0.4s)
-      this.maxLife = 24;
+      // High-frequency specular shine phase
+      this.shinePhase = Math.random() * Math.PI * 2;
+      this.shineSpeed = Math.random() * 0.3 + 0.35; // high frequency oscillation
+
+      // Clean single-pass lifecycle (~26 frames, ~0.45s)
+      this.maxLife = 26;
       this.life = this.maxLife;
     }
 
     update() {
+      this.shinePhase += this.shineSpeed;
       this.life--;
     }
 
     draw(ctx) {
-      // Linear single-pass fade out: 1.0 down to 0.0, strictly no repeats
       const alpha = Math.max(0, this.life / this.maxLife);
       if (alpha <= 0) return;
 
-      const halfW = this.bodyWidth / 2;
-      const halfH = this.bodyHeight / 2;
+      const w = this.width;
+      const h = this.height;
+      const halfW = w / 2;
+      const halfH = h / 2;
 
       ctx.save();
       ctx.translate(this.x, this.y);
+      ctx.rotate(this.angle);
       ctx.globalAlpha = alpha;
 
-      const greenPrimary = '#00E676';
-      const greenDark    = '#00A854';
-      const greenWick    = '#00E676';
-      const greenRim     = 'rgba(167, 243, 208, 0.85)';
+      // Outer gold aura glow
+      ctx.shadowColor = 'rgba(245, 197, 24, 0.75)';
+      ctx.shadowBlur = 4;
 
-      const redPrimary   = '#FF2D55';
-      const redDark      = '#C41230';
-      const redWick      = '#FF2D55';
-      const redRim       = 'rgba(254, 205, 211, 0.85)';
+      // 1. Base Beveled Gold Ingot Body (Trapezoid bevel look)
+      const baseGrad = ctx.createLinearGradient(-halfW, -halfH, halfW, halfH);
+      baseGrad.addColorStop(0.0, '#FFF59D'); // Top corner light reflection
+      baseGrad.addColorStop(0.25, '#FFD700'); // Radiant 24K gold
+      baseGrad.addColorStop(0.7, '#E5A910');  // Deep bullion gold
+      baseGrad.addColorStop(1.0, '#8C6200');  // Bottom corner shadow bevel
 
-      const isBull = this.isBullish;
-      const wickColor = isBull ? greenWick : redWick;
-
-      // 1. Candlestick Wicks (Upper & Lower Shadows) - Crisp, subtle 1px
+      const r = 1.2;
       ctx.beginPath();
-      ctx.strokeStyle = wickColor;
-      ctx.lineWidth = 1.0;
-      // High wick
-      ctx.moveTo(0, -halfH);
-      ctx.lineTo(0, -halfH - this.wickTop);
-      // Low wick
-      ctx.moveTo(0, halfH);
-      ctx.lineTo(0, halfH + this.wickBottom);
-      ctx.stroke();
-
-      // 2. Candlestick Body (Polished glass-like gradient)
-      const grad = ctx.createLinearGradient(-halfW, -halfH, halfW, halfH);
-      if (isBull) {
-        grad.addColorStop(0, '#00FF88');
-        grad.addColorStop(0.35, greenPrimary);
-        grad.addColorStop(1, greenDark);
-      } else {
-        grad.addColorStop(0, '#FF4B72');
-        grad.addColorStop(0.35, redPrimary);
-        grad.addColorStop(1, redDark);
-      }
-
-      // Rounded rectangle for clean glassy finish
-      const rx = 1.0;
-      ctx.beginPath();
-      ctx.moveTo(-halfW + rx, -halfH);
-      ctx.lineTo(halfW - rx, -halfH);
-      ctx.quadraticCurveTo(halfW, -halfH, halfW, -halfH + rx);
-      ctx.lineTo(halfW, halfH - rx);
-      ctx.quadraticCurveTo(halfW, halfH, halfW - rx, halfH);
-      ctx.lineTo(-halfW + rx, halfH);
-      ctx.quadraticCurveTo(-halfW, halfH, -halfW, halfH - rx);
-      ctx.lineTo(-halfW, -halfH + rx);
-      ctx.quadraticCurveTo(-halfW, -halfH, -halfW + rx, -halfH);
+      ctx.moveTo(-halfW + r, -halfH);
+      ctx.lineTo(halfW - r, -halfH);
+      ctx.quadraticCurveTo(halfW, -halfH, halfW, -halfH + r);
+      ctx.lineTo(halfW, halfH - r);
+      ctx.quadraticCurveTo(halfW, halfH, halfW - r, halfH);
+      ctx.lineTo(-halfW + r, halfH);
+      ctx.quadraticCurveTo(-halfW, halfH, -halfW, halfH - r);
+      ctx.lineTo(-halfW, -halfH + r);
+      ctx.quadraticCurveTo(-halfW, -halfH, -halfW + r, -halfH);
       ctx.closePath();
-
-      ctx.fillStyle = grad;
+      ctx.fillStyle = baseGrad;
       ctx.fill();
 
-      // Subtle crisp rim
+      // Sharp metallic rim
       ctx.lineWidth = 0.75;
-      ctx.strokeStyle = isBull ? greenRim : redRim;
+      ctx.strokeStyle = '#FFE082';
       ctx.stroke();
 
-      // 3. Glass-like top reflection sheen
+      // 2. Embossed Inner Bullion Face (Stamped top face of the gold bar)
+      const inset = 1.8;
+      const inW = w - inset * 2;
+      const inH = h - inset * 2;
+      const inHalfW = inW / 2;
+      const inHalfH = inH / 2;
+
+      const faceGrad = ctx.createLinearGradient(-inHalfW, -inHalfH, inHalfW, inHalfH);
+      faceGrad.addColorStop(0.0, '#FFFDE7'); // Mirror shine
+      faceGrad.addColorStop(0.3, '#FFD700'); // Pure 24K
+      faceGrad.addColorStop(0.75, '#F5C518'); // GoldBot Gold
+      faceGrad.addColorStop(1.0, '#C68A0C'); // Ingot shadow
+
+      ctx.fillStyle = faceGrad;
+      ctx.fillRect(-inHalfW, -inHalfH, inW, inH);
+
+      // Fine inner engraved border
+      ctx.lineWidth = 0.5;
+      ctx.strokeStyle = 'rgba(140, 98, 0, 0.65)';
+      ctx.strokeRect(-inHalfW, -inHalfH, inW, inH);
+
+      // 3. Hallmark Stamp Line ("999.9" Micro-Bullion Stamp Bar)
+      ctx.fillStyle = 'rgba(120, 80, 0, 0.75)';
+      ctx.fillRect(-inHalfW + 2.5, -0.5, inW - 5, 1.0);
+      ctx.fillStyle = 'rgba(255, 255, 230, 0.8)';
+      ctx.fillRect(-inHalfW + 2.5, 0.5, inW - 5, 0.5);
+
+      // 4. High-Frequency Specular Sweep (Moving diagonal light beam across ingot)
       ctx.save();
-      ctx.clip(); // clip to candle body
-      const glassGrad = ctx.createLinearGradient(0, -halfH, 0, 0);
-      glassGrad.addColorStop(0, 'rgba(255, 255, 255, 0.45)');
-      glassGrad.addColorStop(1, 'rgba(255, 255, 255, 0.05)');
-      ctx.fillStyle = glassGrad;
-      ctx.fillRect(-halfW, -halfH, this.bodyWidth, halfH);
-
-      // Specular shine streak on left edge
       ctx.beginPath();
-      ctx.moveTo(-halfW + 1, -halfH + 1);
-      ctx.lineTo(-halfW + 1, halfH - 1);
-      ctx.lineWidth = 0.75;
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.6)';
-      ctx.stroke();
+      ctx.rect(-inHalfW, -inHalfH, inW, inH);
+      ctx.clip();
+
+      const sweepOffset = (Math.sin(this.shinePhase) * (inW + 8));
+      const shineGrad = ctx.createLinearGradient(sweepOffset - 6, -inHalfH, sweepOffset + 6, inHalfH);
+      shineGrad.addColorStop(0.0, 'rgba(255, 255, 255, 0.0)');
+      shineGrad.addColorStop(0.5, 'rgba(255, 255, 255, 0.85)');
+      shineGrad.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
+      ctx.fillStyle = shineGrad;
+      ctx.fillRect(-inHalfW, -inHalfH, inW, inH);
       ctx.restore();
+
+      // 5. High-Frequency Corner Spark Glint (Diamond sparkle star on edge)
+      const glintIntensity = Math.max(0, Math.sin(this.shinePhase * 1.5));
+      if (glintIntensity > 0.6) {
+        const starAlpha = (glintIntensity - 0.6) / 0.4 * alpha;
+        ctx.save();
+        ctx.globalAlpha = starAlpha;
+        ctx.fillStyle = '#FFFFFF';
+        ctx.shadowColor = '#FFF59D';
+        ctx.shadowBlur = 5;
+        const starX = halfW - 2;
+        const starY = -halfH + 1.5;
+        const sSize = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(starX, starY - sSize * 2);
+        ctx.lineTo(starX + sSize * 0.5, starY - sSize * 0.5);
+        ctx.lineTo(starX + sSize * 2, starY);
+        ctx.lineTo(starX + sSize * 0.5, starY + sSize * 0.5);
+        ctx.lineTo(starX, starY + sSize * 2);
+        ctx.lineTo(starX - sSize * 0.5, starY + sSize * 0.5);
+        ctx.lineTo(starX - sSize * 2, starY);
+        ctx.lineTo(starX - sSize * 0.5, starY - sSize * 0.5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
 
       ctx.restore();
     }
   }
 
-  function addCandle(x, y, isBullish) {
-    if (candles.length >= maxCandles) {
-      candles.shift();
+  function addBiscuit(x, y, angle) {
+    if (biscuits.length >= maxBiscuits) {
+      biscuits.shift();
     }
-    candles.push(new SyncedTradingCandle(x, y, isBullish));
+    biscuits.push(new MiniGoldBiscuit(x, y, angle));
 
     if (!isAnimating) {
       isAnimating = true;
@@ -4314,16 +4341,16 @@ if($('srcList')) $('srcList').innerHTML=[['Organic Search 62%','#F5C518'],['Dire
   function renderLoop() {
     ctx.clearRect(0, 0, width, height);
 
-    for (let i = candles.length - 1; i >= 0; i--) {
-      const c = candles[i];
-      c.update();
-      c.draw(ctx);
-      if (c.life <= 0) {
-        candles.splice(i, 1);
+    for (let i = biscuits.length - 1; i >= 0; i--) {
+      const b = biscuits[i];
+      b.update();
+      b.draw(ctx);
+      if (b.life <= 0) {
+        biscuits.splice(i, 1);
       }
     }
 
-    if (candles.length > 0) {
+    if (biscuits.length > 0) {
       requestAnimationFrame(renderLoop);
     } else {
       isAnimating = false;
@@ -4331,7 +4358,7 @@ if($('srcList')) $('srcList').innerHTML=[['Organic Search 62%','#F5C518'],['Dire
     }
   }
 
-  // Pointer movement listener: Strictly movement-driven
+  // Pointer movement listener: High frequency, strictly movement-driven
   window.addEventListener('pointermove', (e) => {
     const curX = e.clientX;
     const curY = e.clientY;
@@ -4346,26 +4373,24 @@ if($('srcList')) $('srcList').innerHTML=[['Organic Search 62%','#F5C518'],['Dire
     const dy = curY - lastY;
     const dist = Math.sqrt(dx * dx + dy * dy);
 
-    // Only create a candle when cursor has moved at least 15px
-    const step = 15;
+    // High frequency spacing: spawn every 11px of movement
+    const step = 11;
     if (dist >= step) {
-      // Determine bullish (green) vs bearish (red) based on movement direction
-      // Moving up (dy < 0) = Bullish green; Moving down (dy > 0) = Bearish red
-      let isBullish = dy < -1 ? true : (dy > 1 ? false : Math.random() > 0.5);
+      const motionAngle = Math.atan2(dy, dx);
+      const biscuitAngle = motionAngle * 0.35;
 
-      const count = Math.min(5, Math.floor(dist / step));
+      const count = Math.min(6, Math.floor(dist / step));
       for (let i = 1; i <= count; i++) {
         const t = i / count;
         const ix = lastX + dx * t;
         const iy = lastY + dy * t;
-        addCandle(ix, iy, isBullish);
+        addBiscuit(ix, iy, biscuitAngle);
       }
       lastX = curX;
       lastY = curY;
     }
   }, { passive: true });
 
-  // Reset tracking when pointer leaves window
   window.addEventListener('pointerleave', () => {
     lastX = null;
     lastY = null;
