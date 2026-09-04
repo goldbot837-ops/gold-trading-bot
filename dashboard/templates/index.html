@@ -2393,12 +2393,41 @@ function goldBrainRenderBoard(board, signal, runInfo){
   const safetyColor = isBlocked ? 'text-[#FF8AA6]' : (rrOk ? 'text-[#D8FF3E]' : 'text-[#F5C518]');
 
   const dollarVals = signal.dollar_values || board.dollar_values || {};
-  const slDollar = signal.sl_summary || board.sl_summary || (dollarVals.sl_summary || (dollarVals.sl_dollar_formatted ? `${dollarVals.sl_dollar_formatted} (-1.0%)` : ''));
-  const tp1Dollar = signal.tp1_summary || board.tp1_summary || (dollarVals.tp1_summary || (dollarVals.tp1_dollar_formatted ? `${dollarVals.tp1_dollar_formatted} (+1.0%)` : ''));
-  const tp2Dollar = signal.tp2_summary || board.tp2_summary || (dollarVals.tp2_summary || (dollarVals.tp2_dollar_formatted ? `${dollarVals.tp2_dollar_formatted} (+2.1%)` : ''));
-  const tp3Dollar = signal.tp3_summary || board.tp3_summary || (dollarVals.tp3_summary || (dollarVals.tp3_dollar_formatted ? `${dollarVals.tp3_dollar_formatted} (+4.2%)` : ''));
-  const lotSize = signal.lots || board.lots || (dollarVals.lots || '—');
-  const ozSize = signal.ounces || board.ounces || (dollarVals.ounces || '');
+  let slDollar = signal.sl_summary || board.sl_summary || (dollarVals.sl_summary || (dollarVals.sl_dollar_formatted ? `${dollarVals.sl_dollar_formatted} (-1.0%)` : ''));
+  let tp1Dollar = signal.tp1_summary || board.tp1_summary || (dollarVals.tp1_summary || (dollarVals.tp1_dollar_formatted ? `${dollarVals.tp1_dollar_formatted} (+1.0%)` : ''));
+  let tp2Dollar = signal.tp2_summary || board.tp2_summary || (dollarVals.tp2_summary || (dollarVals.tp2_dollar_formatted ? `${dollarVals.tp2_dollar_formatted} (+2.1%)` : ''));
+  let tp3Dollar = signal.tp3_summary || board.tp3_summary || (dollarVals.tp3_summary || (dollarVals.tp3_dollar_formatted ? `${dollarVals.tp3_dollar_formatted} (+4.2%)` : ''));
+  let lotSize = signal.lots || board.lots || (dollarVals.lots || '—');
+  let ozSize = signal.ounces || board.ounces || (dollarVals.ounces || '');
+
+  // Dynamic calculation fallback for any signal (live or historical) without precomputed dollar values
+  if (!slDollar && stopLoss && stopLoss !== '—') {
+    const entryNum = parseFloat(String(entryLow || '').replace(/[^0-9.]/g, '')) || parseFloat(String(entryHigh || '').replace(/[^0-9.]/g, '')) || 2380;
+    const slNum = parseFloat(String(stopLoss || '').replace(/[^0-9.]/g, '')) || (entryNum - 10);
+    const riskPts = Math.max(0.1, Math.abs(entryNum - slNum));
+    const cap = (typeof balance === 'number' && balance > 0) ? balance : 1000000;
+    const targetRisk = cap * 0.01;
+    const oz = targetRisk / riskPts;
+    lotSize = (oz / 100).toFixed(2);
+    ozSize = oz.toFixed(1);
+    slDollar = `-$${fmt(targetRisk, 2)} (-1.0%)`;
+
+    const tp1Num = parseFloat(String(tp1 || '').replace(/[^0-9.]/g, ''));
+    if (tp1Num) {
+      const g = Math.abs(tp1Num - entryNum) * oz;
+      tp1Dollar = `+$${fmt(g, 2)} (+${((g / cap) * 100).toFixed(1)}%)`;
+    }
+    const tp2Num = parseFloat(String(tp2 || '').replace(/[^0-9.]/g, ''));
+    if (tp2Num) {
+      const g = Math.abs(tp2Num - entryNum) * oz;
+      tp2Dollar = `+$${fmt(g, 2)} (+${((g / cap) * 100).toFixed(1)}%)`;
+    }
+    const tp3Num = parseFloat(String(tp3 || '').replace(/[^0-9.]/g, ''));
+    if (tp3Num) {
+      const g = Math.abs(tp3Num - entryNum) * oz;
+      tp3Dollar = `+$${fmt(g, 2)} (+${((g / cap) * 100).toFixed(1)}%)`;
+    }
+  }
   const posSub = lotSize !== '—' ? `${lotSize} Lots (${ozSize} oz)` : '';
 
   // 18-Agent Council Consensus Data
