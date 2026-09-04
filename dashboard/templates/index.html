@@ -1541,13 +1541,20 @@ function playVoice(key, fallbackText, delayMs = 280){
 function speakVoice(text){
   if(audioMuted || !window.speechSynthesis) return;
   try {
+    if(currentVoiceAudio){
+      try {
+        currentVoiceAudio.pause();
+        currentVoiceAudio.currentTime = 0;
+      } catch(e){}
+    }
     window.speechSynthesis.cancel();
     const utter = new SpeechSynthesisUtterance(text);
     utter.rate = 0.88;
     utter.pitch = 0.72; // Deep, dark male tone
 
     const voices = window.speechSynthesis.getVoices();
-    const maleVoice = voices.find(v => (v.name.includes('Male') || v.name.includes('David') || v.name.includes('Guy') || v.name.includes('Daniel') || v.name.includes('Alex') || v.name.includes('Google UK English Male') || v.name.includes('Google US English Male')) && v.lang.startsWith('en'))
+    const maleVoice = voices.find(v => (v.name.includes('Male') || v.name.includes('David') || v.name.includes('Guy') || v.name.includes('Daniel') || v.name.includes('Alex') || v.name.includes('Google UK English Male') || v.name.includes('Google US English Male') || v.name.includes('Eddy') || v.name.includes('Reed') || v.name.includes('Rocko') || v.name.includes('Ralph') || v.name.includes('Fred') || v.name.includes('George') || v.name.includes('Arthur') || v.name.includes('Oliver') || v.name.includes('James')) && v.lang.startsWith('en'))
+                   || voices.find(v => !v.name.includes('Samantha') && !v.name.includes('Victoria') && !v.name.includes('Karen') && !v.name.includes('Kathy') && !v.name.includes('Moira') && !v.name.includes('Tessa') && !v.name.includes('Tara') && !v.name.includes('Zira') && !v.name.includes('Female') && !v.name.includes('Flo') && !v.name.includes('Shelley') && !v.name.includes('Sandy') && !v.name.includes('Grandma') && v.lang.startsWith('en'))
                    || voices.find(v => v.lang.startsWith('en'));
     if(maleVoice) utter.voice = maleVoice;
     
@@ -1589,6 +1596,39 @@ pins.forEach((p,i)=>{
   });
 });
 
+/* ---------- Lock Screen Speech & State Reset ---------- */
+let visitedSections = new Set();
+function resetSectionDialogueState(){
+  visitedSections.clear();
+}
+let lockDialoguePlayed = false;
+function playLockScreenDialogue(force = false){
+  if(audioMuted) return;
+  const lockEl = $('lock');
+  if(!lockEl || lockEl.classList.contains('hide')) return;
+  if(lockDialoguePlayed && !force) return;
+  lockDialoguePlayed = true;
+  setTimeout(()=>{
+    speakVoice("Enter your PIN to get access to Sameer's Trading Bot.");
+  }, 350);
+}
+
+window.addEventListener('load', () => {
+  setTimeout(() => playLockScreenDialogue(), 400);
+});
+
+document.addEventListener('DOMContentLoaded', () => {
+  const lockOverlay = $('lock');
+  if(lockOverlay){
+    const onFirstLockInteract = () => {
+      if(!lockDialoguePlayed) playLockScreenDialogue();
+    };
+    ['pointerdown', 'mousedown', 'keydown', 'touchstart'].forEach(evt => {
+      lockOverlay.addEventListener(evt, onFirstLockInteract, { once: true, passive: true });
+    });
+  }
+});
+
 function unlock(ok){
   if(isUnlocking) return;
   isUnlocking = true;
@@ -1597,7 +1637,9 @@ function unlock(ok){
   const appWrapper = $('terminal-app-wrapper');
 
   playSFX('chime');
-  playVoice('unlock', "Clearance verified. Welcome to Founder Sameer's ,GoldBot trading vault. 15-system neural trading ,environment engaged — system online.");
+  speakVoice("Clearance verified. Welcome to,Sameer's X,A,U,U,S,D, Gold trading Bot vault. 15-system neural trading environment engaged — system online.");
+  resetSectionDialogueState();
+  lockDialoguePlayed = false;
 
   toast(ok?'Welcome back, Founder Sameer — live feed connected':'View-only mode — execution simulated','ok');
 
@@ -1620,6 +1662,7 @@ function unlock(ok){
   // 3. Remove lock overlay from display after fast fade completes
   setTimeout(() => {
     lockEl.classList.add('hide');
+    isUnlocking = false;
   }, 460);
 
   // 4. Reset to settled state once voice ends (or failsafe timeout)
@@ -1664,13 +1707,15 @@ if(unlockBtn) unlockBtn.onclick=()=>{
 };
 const lockBtn = $('lockBtn');
 if(lockBtn) lockBtn.onclick=()=>{
-  if(isUnlocking) return;
+  isUnlocking = false;
   const lockEl = $('lock');
   lockEl.classList.remove('hide', 'lock-exit');
   pins.forEach(p=>p.value='');
   pins[0].focus();
   const appWrapper = $('terminal-app-wrapper');
   if(appWrapper) appWrapper.className = '';
+  resetSectionDialogueState();
+  playLockScreenDialogue(true);
 };
 setTimeout(()=>pins[0]&&pins[0].focus(),400);
 
@@ -1693,6 +1738,79 @@ function activateTerminal(){
   }, 850);
 }
 
+const sectionDisplayNames = {
+  'goldbrain': 'G-Brain',
+  'dash': 'Dashboard',
+  'chart': 'Chart',
+  'agents': 'Neural Agents',
+  'strat': 'Strategy',
+  'market': 'Market Intelligence',
+  'news': 'News',
+  'signal': 'Trade Signal',
+  'sig': 'Opportunity Scanner',
+  'brain': 'Reflection Engine',
+  'port': 'Portfolio Protection',
+  'stress': 'Stress Testing',
+  'ctrl': 'Mission Control',
+  'log': 'System Logs',
+  'seo': 'SEO Command Center',
+  'adv': 'Advanced AI'
+};
+
+const voiceKeys = {
+  'goldbrain': 'gbrain_tab',
+  'adv': 'adv_tab',
+  'dash': 'dash_tab',
+  'chart': 'chart_tab',
+  'agents': 'agents_tab',
+  'strat': 'strat_tab',
+  'market': 'market_tab',
+  'news': 'news_tab',
+  'signal': 'signal_tab',
+  'sig': 'sig_tab',
+  'brain': 'brain_tab',
+  'port': 'port_tab',
+  'stress': 'stress_tab',
+  'ctrl': 'ctrl_tab',
+  'log': 'log_tab',
+  'seo': 'seo_tab'
+};
+const voiceTexts = {
+  'goldbrain': "G-Brain Flagship Core activated. Deep reasoning engine inspecting multi-timeframe order blocks, market structure shifts, and institutional liquidity.",
+  'adv': "Advanced Groq AI reasoning engine online. Ready for custom market analysis.",
+  'dash': "Dashboard overview loaded. System health, market sentiment, and neural swarm status operational.",
+  'chart': "Live XAU/USD market terminal. Real-time price telemetry and candlestick charting active.",
+  'agents': "Neural Agent Network active. 18 autonomous agents monitoring market conditions.",
+  'strat': "Strategy Intelligence and Backtester Engine online. 6 core strategies loaded.",
+  'market': "Market Intelligence active. Multi-timeframe bias and currency correlation engines engaged.",
+  'news': "Macro News Engine active. Live economic calendar and central bank telemetry online.",
+  'signal': "Composite Trade Signal online.",
+  'sig': "Professional Opportunity Scanner active.",
+  'brain': "Autonomous Reflection Engine loaded. Machine learning readiness and historical trade clustering active.",
+  'port': "Portfolio Control and Exposure Analytics active. Capital protection systems operational.",
+  'stress': "Stress Testing and Readiness Certification module engaged.",
+  'ctrl': "Mission Control and Trading Interlocks active.",
+  'log': "Trade Journal and System Audit Logs loaded.",
+  'seo': "SEO Command Center active. Monitoring organic traffic velocity and keyword rank intelligence."
+};
+
+function playSectionAudio(secKey){
+  if(audioMuted) return;
+  const isFirstTime = !visitedSections.has(secKey);
+  visitedSections.add(secKey);
+
+  if(isFirstTime){
+    if(voiceKeys[secKey]){
+      playVoice(voiceKeys[secKey], voiceTexts[secKey]);
+    } else if(voiceTexts[secKey]){
+      speakVoice(voiceTexts[secKey]);
+    }
+  } else {
+    const secName = sectionDisplayNames[secKey] || (secKey.charAt(0).toUpperCase() + secKey.slice(1));
+    speakVoice(`${secName} Section Opened.`);
+  }
+}
+
 function sp(panelId, element){
   playSFX('select');
   document.querySelectorAll('.view').forEach(x=>x.classList.remove('active'));
@@ -1704,47 +1822,8 @@ function sp(panelId, element){
   
   window.scrollTo({top: $('view-terminal').offsetTop - 60, behavior: 'smooth'});
 
-  const voiceKeys = {
-    'goldbrain': 'gbrain_tab',
-    'adv': 'adv_tab',
-    'dash': 'dash_tab',
-    'chart': 'chart_tab',
-    'agents': 'agents_tab',
-    'strat': 'strat_tab',
-    'market': 'market_tab',
-    'news': 'news_tab',
-    'signal': 'signal_tab',
-    'sig': 'sig_tab',
-    'brain': 'brain_tab',
-    'port': 'port_tab',
-    'stress': 'stress_tab',
-    'ctrl': 'ctrl_tab',
-    'log': 'log_tab',
-    'seo': 'seo_tab'
-  };
-  const voiceTexts = {
-    'goldbrain': "G-Brain Flagship Core activated. Deep reasoning engine inspecting multi-timeframe order blocks, market structure shifts, and institutional liquidity.",
-    'adv': "Advanced Groq AI reasoning engine online. Ready for custom market analysis.",
-    'dash': "Dashboard overview loaded. System health, market sentiment, and neural swarm status operational.",
-    'chart': "Live XAU/USD market terminal. Real-time price telemetry and candlestick charting active.",
-    'agents': "Neural Agent Network active. 18 autonomous agents monitoring market conditions.",
-    'strat': "Strategy Intelligence and Backtester Engine online. 6 core strategies loaded.",
-    'market': "Market Intelligence active. Multi-timeframe bias and currency correlation engines engaged.",
-    'news': "Macro News Engine active. Live economic calendar and central bank telemetry online.",
-    'signal': "Composite Trade Signal online.",
-    'sig': "Professional Opportunity Scanner active.",
-    'brain': "Autonomous Reflection Engine loaded. Machine learning readiness and historical trade clustering active.",
-    'port': "Portfolio Control and Exposure Analytics active. Capital protection systems operational.",
-    'stress': "Stress Testing and Readiness Certification module engaged.",
-    'ctrl': "Mission Control and Trading Interlocks active.",
-    'log': "Trade Journal and System Audit Logs loaded.",
-    'seo': "SEO Command Center active. Monitoring organic traffic velocity and keyword rank intelligence."
-  };
-  if(voiceKeys[panelId]) {
-    playVoice(voiceKeys[panelId], voiceTexts[panelId]);
-  } else if(voiceTexts[panelId]) {
-    speakVoice(voiceTexts[panelId]);
-  }
+  playSectionAudio(panelId);
+
   if (panelId === 'chart') loadBotChart();
   else if (panelId === 'sig') loadSigTerminal();
   else if (panelId === 'news') loadNewsEngine();
@@ -1779,7 +1858,13 @@ function showView(v){
     targetView.classList.add('active');
     window.scrollTo({top: Math.max(0, targetView.offsetTop - 70), behavior: 'smooth'});
   }
-  if(v==='seo') playVoice('seo_tab', "SEO Command Center active. Monitoring organic traffic velocity and keyword rank intelligence.");
+
+  let secKey = v;
+  if(v === 'agnts' || v === 'agents') secKey = 'agents';
+  else if(v === 'mkt') secKey = 'market';
+  else if(v === 'strs') secKey = 'stress';
+  else if(v === 'entry') secKey = 'dash';
+  playSectionAudio(secKey);
 
   // Section data loaders
   if(v === 'dash' || v === 'entry') { loadSummary(); fetchStrategyCoordinator(); loadNewsEngine(); }
