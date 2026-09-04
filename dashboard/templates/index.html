@@ -1985,7 +1985,7 @@ function drawChart(){
 window.addEventListener('resize', ()=>{ drawChart(); });
 
 /* ---------- Trading Account & Positions ---------- */
-let side='buy',balance=50000,hist=[],positions=[],ticketN=881210;
+let side='buy',balance=1000000,hist=[],positions=[],ticketN=881210;
 const lotEl=$('lot');
 function lot(){return Math.max(.01,parseFloat(lotEl?lotEl.value:1)||1)}
 function setLot(v){if(lotEl) lotEl.value=fmt(Math.min(50,Math.max(.01,v)),2);calcTicket()}
@@ -3793,6 +3793,8 @@ function loadSummary() {
       if ($('h-wr')) $('h-wr').textContent = wr.toFixed(1) + "%";
       if ($('d-wr')) $('d-wr').textContent = wr.toFixed(1) + "%";
 
+      balance = pv;
+      if (typeof updateAccount === 'function') updateAccount();
       if ($('headEquity')) $('headEquity').textContent = "$" + fmt(pv, 0);
       if ($('sBal')) $('sBal').textContent = "$" + fmt(pv, 2);
       if ($('sEq')) $('sEq').textContent = "$" + fmt(pv, 2);
