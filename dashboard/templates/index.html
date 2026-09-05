@@ -1857,99 +1857,10 @@ function goldBrainReportEvent(sigNum, eventType, btnEl) {
 }
 
 /* ==========================================================================
-   PRO CANDLESTICK CHART ENGINE WITH DYNAMIC RAYS
+   PRO CANDLESTICK CHART ENGINE (UPGRADED TO TRADINGVIEW)
    ========================================================================== */
-function drawChartWithOverlay(entry=4385, sl=4395, tp1=4375.38, tp2=4357.93, tp3=4343.97) {
-  const canvas = $('pro-chart-canvas');
-  if(!canvas) return;
-  const ctx = canvas.getContext('2d');
-  
-  canvas.width = canvas.parentElement.clientWidth * window.devicePixelRatio;
-  canvas.height = canvas.parentElement.clientHeight * window.devicePixelRatio;
-  ctx.scale(window.devicePixelRatio, window.devicePixelRatio);
-  
-  const w = canvas.parentElement.clientWidth;
-  const h = canvas.parentElement.clientHeight;
-  ctx.clearRect(0, 0, w, h);
-
-  const minPrice = 4340.00;
-  const maxPrice = 4400.00;
-  const getY = p => h - ((p - minPrice) / (maxPrice - minPrice)) * (h - 20) - 10;
-
-  // Gridlines
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.03)';
-  ctx.lineWidth = 1;
-  for(let p = 4340; p <= 4400; p += 10) {
-    const y = getY(p);
-    ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(w, y);
-    ctx.stroke();
-  }
-
-  // Mock Candlesticks
-  const numCandles = 32;
-  const candleW = Math.max(3, (w - 60) / numCandles - 4);
-  let curP = 4370;
-  for(let i = 0; i < numCandles; i++) {
-    const delta = (Math.sin(i / 2.5) * 4) + (Math.random() * 6 - 2.8);
-    const openP = curP;
-    const closeP = curP + delta;
-    const highP = Math.max(openP, closeP) + Math.random() * 2.5;
-    const lowP = Math.min(openP, closeP) - Math.random() * 2.5;
-    curP = closeP;
-
-    const x = 15 + i * (candleW + 4);
-    const isBull = closeP >= openP;
-    ctx.strokeStyle = isBull ? '#00F59B' : '#FF3D71';
-    ctx.fillStyle = isBull ? '#00F59B' : '#FF3D71';
-
-    ctx.beginPath();
-    ctx.moveTo(x + candleW / 2, getY(highP));
-    ctx.lineTo(x + candleW / 2, getY(lowP));
-    ctx.stroke();
-
-    const topY = getY(Math.max(openP, closeP));
-    const botY = getY(Math.min(openP, closeP));
-    ctx.fillRect(x, topY, candleW, Math.max(2, botY - topY));
-  }
-
-  // Horizontal Ray Overlays
-  function drawRay(price, color, dashed=true) {
-    const y = getY(price);
-    ctx.save();
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 1.5;
-    if(dashed) ctx.setLineDash([5, 4]);
-    ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(w - 75, y);
-    ctx.stroke();
-    ctx.restore();
-    return y;
-  }
-
-  const ySL = drawRay(sl, '#FF3D71', true);
-  const yEntry = drawRay(entry, '#54E8FF', false);
-  const yTP1 = drawRay(tp1, '#00F59B', true);
-  const yTP2 = drawRay(tp2, '#00F59B', true);
-  const yTP3 = drawRay(tp3, '#F5C518', true);
-
-  // Position Price Ray Badges
-  const setBadge = (id, y, text) => {
-    const b = $(id);
-    if(b) {
-      b.style.top = Math.max(5, Math.min(h - 22, y - 10)) + 'px';
-      b.textContent = text;
-      b.classList.remove('hidden');
-    }
-  };
-
-  setBadge('chart-ray-sl', ySL, `🛑 SL: $${sl.toFixed(2)}`);
-  setBadge('chart-ray-entry', yEntry, `🎯 ENTRY: $${entry.toFixed(2)}`);
-  setBadge('chart-ray-tp1', yTP1, `💰 TP1: $${tp1.toFixed(2)}`);
-  setBadge('chart-ray-tp2', yTP2, `💰 TP2: $${tp2.toFixed(2)}`);
-  setBadge('chart-ray-tp3', yTP3, `👑 TP3: $${tp3.toFixed(2)}`);
+function drawChartWithOverlay(entry, sl, tp1, tp2, tp3) {
+  // Modern TradingView Advanced Real-Time Chart Widget handles visualization
 }
 
 function changeTimeframe(tf, btnEl) {
@@ -2849,7 +2760,6 @@ window.addEventListener('DOMContentLoaded', () => {
   });
   initRealtimeStream();
   setInterval(pollTerminalStatus, 5000);
-  drawChartWithOverlay();
   renderCouncilCards();
   loadGoldBrainHistory();
   setTimeout(() => playVoice('lock_screen', 75), 600);

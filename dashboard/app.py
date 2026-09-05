@@ -238,7 +238,7 @@ def terminal_status():
     """Real-time telemetry and vital statistics for the GoldBot Quantitative Neural Terminal."""
     if not auth(): return jsonify({"error": "unauthorized"}), 401
     try:
-        from advanced.gold_brain_db import get_portfolio_state
+        from engine.portfolio_state import get_portfolio_state
         port = get_portfolio_state()
     except Exception:
         port = {"equity": 1000000.0, "balance": 1000000.0, "daily_pnl": 0.0, "risk_pct": 1.0}
@@ -276,7 +276,7 @@ def terminal_stream():
     def event_stream():
         while True:
             try:
-                from advanced.gold_brain_db import get_portfolio_state
+                from engine.portfolio_state import get_portfolio_state
                 port = get_portfolio_state()
             except Exception:
                 port = {"equity": 1000000.0, "balance": 1000000.0, "daily_pnl": 0.0}
@@ -506,14 +506,23 @@ def close(pos_id):
 
 @app.route("/adjust-sl-tp", methods=["POST"])
 def adjust_sl_tp():
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    conn = None
+    cur = None
     try:
         import psycopg2, json
-        data = request.get_json(force=True)
+        data = request.get_json(silent=True) or {}
         pos_id = data.get("pos_id")
         new_sl = data.get("sl")
         new_tp = data.get("tp")
 
+        if not pos_id:
+            return jsonify({"ok": False, "error": "pos_id required"}), 400
+
         conn = get_conn()
+        if not conn:
+            return jsonify({"ok": False, "error": "database unavailable"}), 503
+
         cur = conn.cursor()
         cur.execute("SELECT value FROM bot_memory WHERE key='open_positions'")
         row = cur.fetchone()
@@ -525,12 +534,17 @@ def adjust_sl_tp():
                 positions[pos_id]["take_profit"] = float(new_tp)
             cur.execute("UPDATE bot_memory SET value=%s, updated_at=NOW() WHERE key='open_positions'", (json.dumps(positions),))
             conn.commit()
-            cur.close(); conn.close()
-            return jsonify({"status": "updated", "sl": positions[pos_id]["stop_loss"], "tp": positions[pos_id]["take_profit"]})
-        cur.close(); conn.close()
-        return jsonify({"error": "position not found"}), 404
+            return jsonify({"ok": True, "status": "updated", "sl": positions[pos_id]["stop_loss"], "tp": positions[pos_id]["take_profit"]})
+        return jsonify({"ok": False, "error": "position not found"}), 404
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return jsonify({"ok": False, "error": str(e)}), 400
+    finally:
+        if cur:
+            try: cur.close()
+            except Exception: pass
+        if conn:
+            try: conn.close()
+            except Exception: pass
 
 @app.route("/strategy-status")
 def strategy_status():
@@ -775,11 +789,20 @@ def paused_strategies():
 
 @app.route("/resume-strategy", methods=["POST"])
 def resume_strategy():
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    conn = None
+    cur = None
     try:
         import psycopg2, json
-        data = request.get_json(force=True)
+        data = request.get_json(silent=True) or {}
         strat = data.get("strategy")
+        if not strat:
+            return jsonify({"ok": False, "error": "strategy required"}), 400
+
         conn = get_conn()
+        if not conn:
+            return jsonify({"ok": False, "error": "database unavailable"}), 503
+
         cur = conn.cursor()
         cur.execute("SELECT value FROM bot_memory WHERE key='paused_strategies'")
         row = cur.fetchone()
@@ -788,10 +811,16 @@ def resume_strategy():
             del paused[strat]
             cur.execute("UPDATE bot_memory SET value=%s, updated_at=NOW() WHERE key='paused_strategies'", (json.dumps(paused),))
             conn.commit()
-        cur.close(); conn.close()
-        return jsonify({"status": "resumed", "strategy": strat})
+        return jsonify({"ok": True, "status": "resumed", "strategy": strat})
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return jsonify({"ok": False, "error": str(e)}), 400
+    finally:
+        if cur:
+            try: cur.close()
+            except Exception: pass
+        if conn:
+            try: conn.close()
+            except Exception: pass
 
 @app.route("/monitor-report")
 def monitor_report():

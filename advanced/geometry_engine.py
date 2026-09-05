@@ -686,17 +686,20 @@ def _compute_rr(entry_low, entry_high, sl, tp1, side):
       rr_ok      — geometry quality floor (MIN_RR 1.0): passes geometry repair gate.
       exec_rr_ok — execution floor (EXEC_MIN_RR 1.3): used for UI "meets floor" display.
     """
-    if side == "buy":
+    side_lower = str(side or "").lower()
+    if side_lower in ("buy", "long"):
         entry = entry_high
+        risk = (entry - sl) if (entry is not None and sl is not None) else None
+        reward = (tp1 - entry) if (entry is not None and tp1 is not None) else None
     else:
         entry = entry_low
+        risk = (sl - entry) if (entry is not None and sl is not None) else None
+        reward = (entry - tp1) if (entry is not None and tp1 is not None) else None
 
-    if entry is None or sl is None or tp1 is None:
+    if entry is None or sl is None or tp1 is None or risk is None or reward is None:
         return None, None, False, False
 
-    risk = abs(entry - sl)
-    reward = abs(tp1 - entry)
-    if risk <= 0:
+    if risk <= 0 or reward <= 0:
         return None, None, False, False
 
     rr_val = round(reward / risk, 2)
