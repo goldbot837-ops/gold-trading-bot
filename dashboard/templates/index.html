@@ -10,6 +10,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Anton&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700;800&family=Orbitron:wght@600;700;800;900&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="https://unpkg.com/@tabler/icons-webfont@2.47.0/dist/tabler-icons.min.css">
 <script src="https://cdn.tailwindcss.com"></script>
+<script type="text/javascript" src="https://s3.tradingview.com/tv.js"></script>
 <script>
 tailwind.config = {
   darkMode: 'class',
@@ -664,7 +665,7 @@ html, body {
 
         <!-- TradingView Advanced Real-Time Chart Widget Container -->
         <div class="relative w-full h-[370px] my-1 bg-void rounded border border-border-gold overflow-hidden group">
-          <div id="tradingview_xauusd" class="w-full h-full"></div>
+          <div id="tradingview_xauusd" class="w-full h-full" style="width: 100%; height: 100%; min-height: 370px;"></div>
           
           <!-- Interactive TP/SL Projection Overlay -->
           <div id="chart-tpsl-overlay" class="absolute top-2 right-2 max-w-[245px] p-2 rounded-lg bg-[#0C1017]/95 backdrop-blur-md border border-amber-500/30 text-white font-mono text-[10px] space-y-1.5 shadow-2xl z-10 transition-all pointer-events-auto">
@@ -1313,7 +1314,7 @@ function toast(msg, type='ok', sub='') {
 /* Studio Audio Player (ElevenLabs George) */
 let currentAudio = null;
 function playVoice(id, vol=80) {
-  if(!soundEnabled) return null;
+  if(!soundEnabled) return Promise.resolve(null);
   try {
     const src = (window.voiceAudioMap && window.voiceAudioMap[id]) ? window.voiceAudioMap[id] : `/static/audio/${id}.mp3`;
     if(src) {
@@ -1326,13 +1327,53 @@ function playVoice(id, vol=80) {
       const a = new Audio(src);
       a.volume = Math.min(1, Math.max(0, vol / 100));
       currentAudio = a;
-      a.play().catch(err => console.warn('[ElevenLabs George Audio] play error:', err));
-      return a;
+      const playPromise = a.play();
+      if (playPromise !== undefined) {
+        return playPromise.then(() => a).catch(err => {
+          console.warn('[ElevenLabs George Audio] play error:', err);
+          throw err;
+        });
+      }
+      return Promise.resolve(a);
     }
   } catch(e) {
     console.warn('[ElevenLabs George Audio] exception:', e);
+    return Promise.reject(e);
   }
-  return null;
+  return Promise.reject(new Error('Audio source not found: ' + id));
+}
+
+let lockDialoguePlayed = false;
+let isLockDialogueStarting = false;
+
+function playLockScreenDialogue(force = false) {
+  const lockEl = $('lock');
+  if(!lockEl || lockEl.classList.contains('hide') || lockEl.classList.contains('lock-exit')) return;
+  if((lockDialoguePlayed || isLockDialogueStarting) && !force) return;
+
+  isLockDialogueStarting = true;
+  playVoice('lock_screen', 90)
+    .then(() => {
+      lockDialoguePlayed = true;
+      isLockDialogueStarting = false;
+    })
+    .catch(err => {
+      lockDialoguePlayed = false;
+      isLockDialogueStarting = false;
+    });
+}
+
+function armLockScreenFirstInteraction() {
+  const triggerUnlockSpeech = () => {
+    const lockEl = $('lock');
+    if(!lockDialoguePlayed && !isLockDialogueStarting && lockEl && !lockEl.classList.contains('lock-exit')) {
+      playLockScreenDialogue();
+    }
+  };
+
+  ['pointerdown', 'mousedown', 'keydown', 'touchstart', 'click'].forEach(evt => {
+    window.addEventListener(evt, triggerUnlockSpeech, { passive: true });
+  });
 }
 
 function playSFX(type) {
@@ -1359,6 +1400,7 @@ let isBriefingPlaying = false;
 let isVerifyingPin = false;
 
 function focusPinInput() {
+  if(!lockDialoguePlayed) playLockScreenDialogue();
   const inp = $('pin-hidden-input');
   if(inp) {
     try { inp.focus(); } catch(e){}
@@ -1366,6 +1408,7 @@ function focusPinInput() {
 }
 
 function lockKeyPad(val) {
+  if(!lockDialoguePlayed) playLockScreenDialogue();
   if(isVerifyingPin) return;
   synthBeep(520, 0.03, 0.03);
   if(val === 'CLEAR') {
@@ -1736,7 +1779,12 @@ async function runGoldBrainAnalysis() {
   if(backendData && backendData.ok) {
     synthBeep(1040, 0.15, 0.06);
     playVoice('gbrain_ready', 85);
-    goldBrainRenderBoard(backendData.board, backendData.signal, backendData, true);
+    goldBrainCurrentSignal = backendData.signal || backendData;
+    goldBrainRenderBoard(backendData.board, backendData.signal, {
+      ...backendData,
+      is_live_generated: true,
+      is_return: false
+    }, true);
     loadGoldBrainHistory();
 
     const barVotes = $('gb-consensus-votes');
@@ -1760,6 +1808,7 @@ async function runGoldBrainAnalysis() {
 /* ==========================================================================
    STAGE 2: FLAGSHIP SIGNAL BOARD RENDERING WITH CASCADING REVEAL
    ========================================================================== */
+let goldBrainCurrentSignal = null;
 window.currentGoldBrainActiveSignal = {
   signal_num: 162,
   bias: 'SELL',
@@ -1770,7 +1819,8 @@ window.currentGoldBrainActiveSignal = {
   target_1: 4375.38,
   target_2: 4357.93,
   target_3: 4343.97,
-  official_lots: 100.00
+  official_lots: 0.01,
+  is_live_generated: false
 };
 
 function goldBrainRenderBoard(board, signal, runInfo, animate=false) {
@@ -1803,16 +1853,24 @@ function goldBrainRenderBoard(board, signal, runInfo, animate=false) {
   const tp2Dollar = (Math.abs(entryNum - tp2Num) * lotNum * 100);
   const tp3Dollar = (Math.abs(entryNum - tp3Num) * lotNum * 100);
 
+  const isFreshLiveSignal = runInfo.is_live_generated === true;
+  const isReturn = runInfo.is_return === true || !isFreshLiveSignal;
+  const animClass = animate ? 'level-row hide' : 'level-row';
+
   window.currentGoldBrainActiveSignal = {
     signal_num: sigNum, bias: isShort ? 'SELL' : 'BUY',
     entry_low: entryNum, entry_high: entryNum,
     stop_loss: slNum, invalidation: invNum,
     target_1: tp1Num, target_2: tp2Num, target_3: tp3Num,
-    official_lots: lotNum
+    official_lots: lotNum,
+    is_live_generated: isFreshLiveSignal
   };
 
-  const isReturn = runInfo.is_return === true;
-  const animClass = animate ? 'level-row hide' : 'level-row';
+  if (isFreshLiveSignal) {
+    goldBrainCurrentSignal = window.currentGoldBrainActiveSignal;
+  } else {
+    goldBrainCurrentSignal = null;
+  }
 
   // 1. Tactical Intel Banner computation
   const macro = signal.macro_confluence || board.macro_confluence || {};
@@ -2155,8 +2213,8 @@ function confirmExecuteWithDeviation() {
 }
 
 function executeCurrentSignal() {
-  if (!goldBrainCurrentSignal) {
-    toast('No active signal available to execute', 'bad');
+  if (!goldBrainCurrentSignal || !goldBrainCurrentSignal.is_live_generated) {
+    toast('Signal #162 is archived/historical. Run live analysis to generate an executable trade.', 'bad');
     return;
   }
   const s = goldBrainCurrentSignal;
@@ -2324,6 +2382,15 @@ function refreshActiveTradeHUD() {
           <span>LESSON: <b class="text-amber-300">COMMITTED TO RAILWAY MEMORY</b></span>
           <span class="text-emerald-400">TRADE RECORD IMMUTABLE ✔</span>
         </div>
+      </div>
+    `;
+  } else if (!goldBrainCurrentSignal || !goldBrainCurrentSignal.is_live_generated) {
+    // State 4: Archived Historical Signal or Cold Load
+    const sNum = (goldBrainCurrentSignal && goldBrainCurrentSignal.signal_num) || (window.currentGoldBrainActiveSignal && window.currentGoldBrainActiveSignal.signal_num) || 162;
+    container.innerHTML = `
+      <div class="w-full py-2.5 px-3 bg-slate-800/80 border border-white/10 text-slate-400 font-mono font-bold text-xs rounded-xl flex items-center justify-center gap-2">
+        <span>📜</span>
+        <span>HISTORICAL ARCHIVE — SIGNAL #${sNum} LOCKED</span>
       </div>
     `;
   } else {

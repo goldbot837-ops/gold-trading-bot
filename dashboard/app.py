@@ -203,13 +203,15 @@ def _set_security_headers(response):
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
     response.headers["Content-Security-Policy"] = (
         "default-src 'self'; "
-        "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.tailwindcss.com https://unpkg.com https://s3.tradingview.com https://*.tradingview.com; "
-        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://unpkg.com https://*.tradingview.com; "
+        "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.tailwindcss.com https://unpkg.com https://s3.tradingview.com https://*.tradingview.com https://*.tradingview-widget.com; "
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://unpkg.com https://*.tradingview.com https://*.tradingview-widget.com; "
         "font-src 'self' https://fonts.gstatic.com https://unpkg.com data:; "
         "media-src 'self' data:; "
-        "frame-src 'self' https://*.tradingview.com https://*.tradingview-widget.com; "
+        "frame-src 'self' https://*.tradingview.com https://*.tradingview-widget.com https://s3.tradingview.com; "
+        "worker-src 'self' blob: https://*.tradingview.com https://*.tradingview-widget.com; "
+        "child-src 'self' blob: https://*.tradingview.com https://*.tradingview-widget.com; "
         "img-src 'self' data: https:; "
-        "connect-src 'self' https://*.tradingview.com wss://*.tradingview.com; "
+        "connect-src 'self' https://*.tradingview.com https://*.tradingview-widget.com wss://*.tradingview.com wss://*.tradingview-widget.com; "
         "frame-ancestors 'none'"
     )
     return response
