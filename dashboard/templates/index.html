@@ -1272,19 +1272,26 @@ function toast(msg, type='ok', sub='') {
 /* Studio Audio Player (ElevenLabs George) */
 let currentAudio = null;
 function playVoice(id, vol=80) {
-  if(!soundEnabled) return;
+  if(!soundEnabled) return null;
   try {
-    if(window.voiceAudioMap && window.voiceAudioMap[id]) {
+    const src = (window.voiceAudioMap && window.voiceAudioMap[id]) ? window.voiceAudioMap[id] : `/static/audio/${id}.mp3`;
+    if(src) {
       if(currentAudio) {
-        currentAudio.pause();
-        currentAudio.currentTime = 0;
+        try {
+          currentAudio.pause();
+          currentAudio.currentTime = 0;
+        } catch(e) {}
       }
-      const a = new Audio(window.voiceAudioMap[id]);
+      const a = new Audio(src);
       a.volume = Math.min(1, Math.max(0, vol / 100));
       currentAudio = a;
-      a.play().catch(() => {});
+      a.play().catch(err => console.warn('[ElevenLabs George Audio] play error:', err));
+      return a;
     }
-  } catch(e) {}
+  } catch(e) {
+    console.warn('[ElevenLabs George Audio] exception:', e);
+  }
+  return null;
 }
 
 function playSFX(type) {
@@ -2248,9 +2255,9 @@ function calcApplyResultToLot() {
 
 /* ==========================================================================
    INSTITUTIONAL DAILY COGNITIVE DEBRIEF LOGIC (IST UTC+5:30)
+   STRICTLY USES UNIFIED ELEVENLABS GEORGE STUDIO VOICE
    ========================================================================== */
 let currentDebriefData = null;
-let debriefUtterance = null;
 
 async function playDailyDebrief() {
   synthBeep(720, 0.05, 0.04);
@@ -2283,9 +2290,8 @@ async function playDailyDebrief() {
 
     const speechText = data.executive_speech || `Good evening. Today's trading session concluded with ${data.tp_hits || 0} take-profit achievements and 0 unmanaged drawdowns. Capital preservation protocols intact.`;
     if($('debrief-transcript')) $('debrief-transcript').textContent = `"${speechText}"`;
-    if($('debrief-audio-state')) $('debrief-audio-state').textContent = 'SPEAKING EXECUTIVE BRIEF';
 
-    speakDebriefText(speechText);
+    playDebriefGeorgeVoice();
   } catch(err) {
     console.error('Debrief fetch failed:', err);
     if($('debrief-audio-state')) $('debrief-audio-state').textContent = 'STANDBY';
@@ -2293,42 +2299,40 @@ async function playDailyDebrief() {
   }
 }
 
-function speakDebriefText(text) {
+function playDebriefGeorgeVoice() {
   if(!soundEnabled) return;
   stopDebriefVoice();
-  if('speechSynthesis' in window) {
-    try {
-      const u = new SpeechSynthesisUtterance(text);
-      u.rate = 0.96;
-      u.pitch = 0.98;
-      const voices = window.speechSynthesis.getVoices();
-      const prefVoice = voices.find(v => v.lang && v.lang.startsWith('en') && (v.name.includes('Natural') || v.name.includes('Daniel') || v.name.includes('David') || v.name.includes('Google') || v.name.includes('Male')));
-      if(prefVoice) u.voice = prefVoice;
-      u.onend = () => {
-        if($('debrief-audio-state')) $('debrief-audio-state').textContent = 'COMPLETED';
-      };
-      u.onerror = () => {
-        if($('debrief-audio-state')) $('debrief-audio-state').textContent = 'STANDBY';
-      };
-      debriefUtterance = u;
-      window.speechSynthesis.speak(u);
-    } catch(e) {
-      console.warn('Speech synthesis err:', e);
-    }
+  if($('debrief-audio-state')) $('debrief-audio-state').textContent = 'SPEAKING (ELEVENLABS GEORGE)';
+
+  // Strictly ElevenLabs George voice: First play Trade Journal briefing, then Reflection Engine briefing
+  const aud = playVoice('log_tab', 90);
+  if(aud) {
+    aud.onended = () => {
+      const nextAud = playVoice('brain_tab', 85);
+      if(nextAud) {
+        nextAud.onended = () => {
+          if($('debrief-audio-state')) $('debrief-audio-state').textContent = 'COMPLETED (ELEVENLABS GEORGE)';
+        };
+      } else {
+        if($('debrief-audio-state')) $('debrief-audio-state').textContent = 'COMPLETED (ELEVENLABS GEORGE)';
+      }
+    };
+  } else {
+    if($('debrief-audio-state')) $('debrief-audio-state').textContent = 'READY (ELEVENLABS GEORGE)';
   }
 }
 
 function replayDebriefVoice() {
   synthBeep(640, 0.04, 0.03);
-  if(currentDebriefData && currentDebriefData.executive_speech) {
-    if($('debrief-audio-state')) $('debrief-audio-state').textContent = 'REPLAYING';
-    speakDebriefText(currentDebriefData.executive_speech);
-  }
+  playDebriefGeorgeVoice();
 }
 
 function stopDebriefVoice() {
-  if('speechSynthesis' in window) {
-    try { window.speechSynthesis.cancel(); } catch(e) {}
+  if(currentAudio) {
+    try {
+      currentAudio.pause();
+      currentAudio.currentTime = 0;
+    } catch(e) {}
   }
   if($('debrief-audio-state')) $('debrief-audio-state').textContent = 'MUTED';
 }
