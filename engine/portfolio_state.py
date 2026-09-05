@@ -38,7 +38,7 @@ def init_portfolio_state_table():
                     total_trades        INTEGER NOT NULL DEFAULT 0,
                     wins                INTEGER NOT NULL DEFAULT 0,
                     losses              INTEGER NOT NULL DEFAULT 0,
-                    updated_at          TIMESTAMP WITH TIMEZONE DEFAULT NOW()
+                    updated_at          TIMESTAMPTZ DEFAULT NOW()
                 );
             """)
             cur.execute("SELECT COUNT(*) FROM portfolio_state WHERE account_id='PRIMARY_VAULT'")
