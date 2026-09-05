@@ -68,6 +68,26 @@ def get_live_candle_series(timeframe: str = "15m", limit: int = 50, force_refres
     return _generate_fallback_candles(tf, limit)
 
 
+def get_live_candle_df(timeframe: str = "15m", limit: int = 50, force_refresh: bool = False):
+    """Fetch live candles and return as a pandas DataFrame with Open, High, Low, Close, Volume."""
+    import pandas as pd
+    bars = get_live_candle_series(timeframe, limit=limit, force_refresh=force_refresh)
+    if not bars:
+        return None
+    records = []
+    for b in bars:
+        records.append({
+            "timestamp": pd.to_datetime(b["timestamp"], unit="s", utc=True),
+            "Open": b["open"],
+            "High": b["high"],
+            "Low": b["low"],
+            "Close": b["close"],
+            "Volume": b.get("volume", 0.0)
+        })
+    df = pd.DataFrame(records).set_index("timestamp").sort_index()
+    return df
+
+
 def _fetch_binance_klines(timeframe: str, limit: int = 60) -> List[Dict[str, Any]]:
     """Fetch live klines from Binance public PAXG/USDT endpoint (zero keys, sub-50ms)."""
     binance_tf = _BINANCE_INTERVAL_MAP.get(timeframe, "15m")

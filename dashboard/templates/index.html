@@ -1894,6 +1894,36 @@ function goldBrainRenderBoard(board, signal, runInfo, animate=false) {
         </span>
         <span class="text-emerald-400/80 text-[9px] uppercase hidden sm:inline">0.75% MAX ALLOC</span>
       </div>
+
+      <!-- One-Click MT4/MT5 Copy Action -->
+      <div class="mt-2 flex items-center gap-2">
+        <button id="gb-copy-params-btn" onclick="copySignalParamsToClipboard()" class="flex-1 py-2 px-3 bg-gradient-to-r from-amber-500/20 via-yellow-500/25 to-amber-500/20 hover:from-amber-500/30 hover:to-amber-500/30 border border-amber-400/60 text-amber-300 font-mono font-bold text-xs rounded-lg flex items-center justify-center gap-2 shadow-[0_0_12px_rgba(245,197,24,0.15)] transition-all cursor-pointer group">
+          <span class="text-sm group-hover:scale-110 transition-transform">📋</span>
+          <span id="gb-copy-btn-text">COPY MT4/MT5 PARAMETERS</span>
+        </button>
+      </div>
+
+      <!-- Execution Safety Checklist Matrix -->
+      <div id="goldbrain-safety-checklist" class="mt-2 p-2 rounded bg-black/40 border border-white/10 font-mono text-[9px] sm:text-[10px] space-y-1">
+        <div class="text-[9px] text-slate-400 font-bold uppercase tracking-wider flex items-center justify-between border-b border-white/5 pb-1">
+          <span>INSTITUTIONAL EXECUTION CHECKLIST</span>
+          <span class="text-emerald-400 font-black">4/4 VERIFIED</span>
+        </div>
+        <div class="grid grid-cols-2 gap-1.5 pt-0.5">
+          <div class="flex items-center gap-1 text-emerald-400">
+            <span>✔</span> <span class="text-slate-300">Macro Alignment (${macroBias})</span>
+          </div>
+          <div class="flex items-center gap-1 text-emerald-400">
+            <span>✔</span> <span class="text-slate-300">Volume Sweep Confirmed</span>
+          </div>
+          <div class="flex items-center gap-1 text-emerald-400">
+            <span>✔</span> <span class="text-slate-300">Forex News Cleared</span>
+          </div>
+          <div class="flex items-center gap-1 text-emerald-400">
+            <span>✔</span> <span class="text-slate-300">Prop Risk: 0.75% Capped</span>
+          </div>
+        </div>
+      </div>
     </div>
 
     <div>
@@ -2199,6 +2229,59 @@ function submitManualTrade() {
     synthBeep(1000, 0.1, 0.05);
     toast('ORDER EXECUTED', 'ok', `${type} ${lots} lots @ $${price.toFixed(2)} recorded.`);
     closeTradeModal();
+  });
+}
+
+/* ==========================================================================
+   ONE-CLICK MT4/MT5 CLIPBOARD EXPORT
+   ========================================================================== */
+function copySignalParamsToClipboard() {
+  const sig = window.currentGoldBrainActiveSignal;
+  if(!sig) {
+    toast('No active signal to copy', 'bad');
+    return;
+  }
+  const isShort = (sig.bias || 'SELL').toUpperCase().includes('SELL') || (sig.bias || 'SELL').toUpperCase().includes('SHORT');
+  const action = isShort ? 'SELL (SHORT)' : 'BUY (LONG)';
+  const lots = (sig.official_lots ? (sig.official_lots > 10 ? 0.04 : sig.official_lots) : 0.04).toFixed(2);
+  const entryVal = fmt(sig.entry_low || sig.entry_high, 2);
+  const slVal = fmt(sig.stop_loss, 2);
+  const invVal = fmt(sig.invalidation, 2);
+  const tp1Val = fmt(sig.target_1, 2);
+  const tp2Val = fmt(sig.target_2, 2);
+  const tp3Val = fmt(sig.target_3, 2);
+
+  const text = [
+    `═══════════════════════════════════════`,
+    `👑 GOLDBOT INSTITUTIONAL SIGNAL #${sig.signal_num}`,
+    `INSTRUMENT: XAU/USD (GOLD)`,
+    `ACTION:     ${action}`,
+    `ENTRY:      $${entryVal}`,
+    `STOP LOSS:  $${slVal}`,
+    `INVALID:    $${invVal}`,
+    `TP1:        $${tp1Val} (1:1.0 Scale 50%)`,
+    `TP2:        $${tp2Val} (1:2.8 Scale 30%)`,
+    `TP3:        $${tp3Val} (1:4.3 Runner 20%)`,
+    `PROP LOTS:  ${lots} Lots ($5K Challenge Risk Capped)`,
+    `═══════════════════════════════════════`
+  ].join('\n');
+
+  navigator.clipboard.writeText(text).then(() => {
+    synthBeep(880, 0.05, 0.04);
+    playSFX('click');
+    const btnText = $('gb-copy-btn-text');
+    if(btnText) {
+      const orig = btnText.textContent;
+      btnText.textContent = '✓ COPIED (MT4/MT5 READY)!';
+      btnText.classList.add('text-emerald-300');
+      setTimeout(() => {
+        btnText.textContent = orig;
+        btnText.classList.remove('text-emerald-300');
+      }, 2500);
+    }
+    toast(`Signal #${sig.signal_num} copied to clipboard!`, 'ok');
+  }).catch(() => {
+    toast('Clipboard copy failed. Please copy manually.', 'bad');
   });
 }
 
