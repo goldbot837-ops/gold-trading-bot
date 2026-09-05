@@ -242,8 +242,8 @@ def get_gold_brain_lessons(limit: int = 50):
         log.error("[Gold Brain DB] get_gold_brain_lessons error: %s", e)
         return []
 
-def get_relevant_gold_brain_lessons(current_context: dict, limit: int = 6):
-    """Retrieve matching past lessons ranked by similarity. Returns (prompt_text, list_of_lesson_ids)."""
+def get_relevant_gold_brain_lessons(current_context: dict, limit: int = 6, return_policy: bool = False):
+    """Retrieve matching past lessons ranked by similarity. Returns (prompt_text, list_of_lesson_ids[, adaptive_policy])."""
     try:
         with _pool_conn() as (conn, cur):
             cur.execute("""
@@ -255,7 +255,13 @@ def get_relevant_gold_brain_lessons(current_context: dict, limit: int = 6):
             rows = cur.fetchall()
             
         if not rows:
-            return "", []
+            empty_policy = {
+                "total_relevant": 0, "loss_count": 0, "win_count": 0,
+                "recent_loss_signal_nums": [], "recent_win_signal_nums": [],
+                "widen_sl_buffer": False, "sl_buffer_multiplier": 1.0,
+                "require_discount_equilibrium": False, "enforce_conservative_tp1": False
+            }
+            return ("", [], empty_policy) if return_policy else ("", [])
             
         scored_lessons = []
         for signal_num, outcome, notes, payload in rows:
@@ -310,6 +316,21 @@ def get_relevant_gold_brain_lessons(current_context: dict, limit: int = 6):
         scored_lessons.sort(key=lambda x: (x["score"], x["signal_num"]), reverse=True)
         selected = scored_lessons[:limit]
         
+        losses = [sl for sl in selected if not sl["is_win"]]
+        wins = [sl for sl in selected if sl["is_win"]]
+        
+        adaptive_policy = {
+            "total_relevant": len(selected),
+            "loss_count": len(losses),
+            "win_count": len(wins),
+            "recent_loss_signal_nums": [sl["signal_num"] for sl in losses],
+            "recent_win_signal_nums": [sl["signal_num"] for sl in wins],
+            "widen_sl_buffer": bool(losses),
+            "sl_buffer_multiplier": 1.45 if losses else 1.0,
+            "require_discount_equilibrium": bool(losses),
+            "enforce_conservative_tp1": bool(losses)
+        }
+        
         lines = ["Contextually Relevant Historical Gold Brain Lessons (learn from these past outcomes):"]
         for sl in selected:
             marker = "✓" if sl["is_win"] else "⚠️"
@@ -318,12 +339,32 @@ def get_relevant_gold_brain_lessons(current_context: dict, limit: int = 6):
             concepts_str = f" | Concepts: {', '.join(sl['concepts'])}" if sl.get("concepts") else ""
             lines.append(f"- {marker} Signal #{sl['signal_num']} ({sl['direction']} in {sl['regime']}): outcome={sl['outcome'].upper()}{pnl_str}{thesis_str}{concepts_str}")
             
+        if losses:
+            lines.append("\n== MANDATORY ADAPTIVE LEARNING POLICY DERIVED FROM HISTORICAL OUTCOMES ==")
+            lines.append(f"• PAST LOSSES IN CURRENT REGIME/SESSION: Signals {', '.join(f'#{s}' for s in adaptive_policy['recent_loss_signal_nums'])} hit Stop Loss.")
+            lines.append("• ADAPTIVE SL ANCHORING: Do NOT place a tight noise stop. Historical data proves market wicks sweep premature stops. Widen Stop Loss beyond structural swing extremes with an expanded ATR noise buffer.")
+            lines.append("• ADAPTIVE ENTRY CALIBRATION: Do NOT front-run entry levels or chase price. Anchor entry into the deeper 50% discount/equilibrium zone of the FVG/Order Block, or wait for confirmed liquidity sweep rejection.")
+            lines.append("• ADAPTIVE TP1 STAGING: Stage TP1 conservatively at the nearest structural opposing liquidity rung (min 1:1.5 R:R) to secure initial profit and trigger break-even defense before runner targets.")
+            lines.append("• MANDATORY AUDIT: Populate 'memory_learnings_applied' explaining how these historical outcomes improved your calibrated Entry, Stop Loss, and Take Profit levels.")
+        elif wins:
+            lines.append("\n== ADAPTIVE EXECUTION POLICY DERIVED FROM PAST WINS ==")
+            lines.append(f"• PAST WINNING PATTERNS: Signals {', '.join(f'#{s}' for s in adaptive_policy['recent_win_signal_nums'])} successfully reached TP targets.")
+            lines.append("• Replicate high-confluence structural alignments and order block taps.")
+            
         lesson_ids = [sl["signal_num"] for sl in selected]
+        if return_policy:
+            return "\n".join(lines), lesson_ids, adaptive_policy
         return "\n".join(lines), lesson_ids
         
     except Exception as e:
         log.error("[Gold Brain DB] get_relevant_gold_brain_lessons error: %s", e)
-        return "", []
+        empty_policy = {
+            "total_relevant": 0, "loss_count": 0, "win_count": 0,
+            "recent_loss_signal_nums": [], "recent_win_signal_nums": [],
+            "widen_sl_buffer": False, "sl_buffer_multiplier": 1.0,
+            "require_discount_equilibrium": False, "enforce_conservative_tp1": False
+        }
+        return ("", [], empty_policy) if return_policy else ("", [])
 
 def process_manual_outcome(signal_num: int):
     """Evaluate events to save a validated lesson in gold_brain_lessons."""

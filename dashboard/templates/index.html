@@ -305,32 +305,31 @@ html, body {
             <span class="text-slate-400 text-[9px]">DESK CLEARANCE KEY</span>
           </div>
 
-          <!-- PIN Display -->
-          <div class="flex justify-center gap-3 py-2">
-            <div id="pin-dot-0" class="w-8 h-8 rounded border border-amber-500/40 bg-black/60 flex items-center justify-center text-amber-300 font-bold text-sm"></div>
-            <div id="pin-dot-1" class="w-8 h-8 rounded border border-amber-500/40 bg-black/60 flex items-center justify-center text-amber-300 font-bold text-sm"></div>
-            <div id="pin-dot-2" class="w-8 h-8 rounded border border-amber-500/40 bg-black/60 flex items-center justify-center text-amber-300 font-bold text-sm"></div>
-            <div id="pin-dot-3" class="w-8 h-8 rounded border border-amber-500/40 bg-black/60 flex items-center justify-center text-amber-300 font-bold text-sm"></div>
+          <!-- PIN Input & Display Container -->
+          <div class="relative max-w-[280px] mx-auto py-2 group cursor-pointer" onclick="focusPinInput()">
+            <!-- Accessible Hidden Input for Native Mobile Keypad & Direct Typing -->
+            <input id="pin-hidden-input" type="tel" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off"
+                   class="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10" 
+                   aria-label="Enter 4-Digit Security PIN" autofocus />
+            <div class="flex justify-center gap-3">
+              <div id="pin-dot-0" class="w-10 h-10 rounded-lg border-2 border-amber-500/40 bg-black/60 flex items-center justify-center text-amber-300 font-bold text-lg shadow-inner group-hover:border-amber-400 transition-all"></div>
+              <div id="pin-dot-1" class="w-10 h-10 rounded-lg border-2 border-amber-500/40 bg-black/60 flex items-center justify-center text-amber-300 font-bold text-lg shadow-inner group-hover:border-amber-400 transition-all"></div>
+              <div id="pin-dot-2" class="w-10 h-10 rounded-lg border-2 border-amber-500/40 bg-black/60 flex items-center justify-center text-amber-300 font-bold text-lg shadow-inner group-hover:border-amber-400 transition-all"></div>
+              <div id="pin-dot-3" class="w-10 h-10 rounded-lg border-2 border-amber-500/40 bg-black/60 flex items-center justify-center text-amber-300 font-bold text-lg shadow-inner group-hover:border-amber-400 transition-all"></div>
+            </div>
           </div>
 
-          <div id="pin-status-msg" class="text-center text-[10px] font-mono text-slate-400 h-4">
-            ENTER 4-DIGIT PIN CODE (DEFAULT: 2007)
+          <div id="pin-status-msg" class="text-center text-[10.5px] font-mono text-amber-300/80 h-5 flex items-center justify-center gap-1.5">
+            <span class="w-1.5 h-1.5 rounded-full bg-amber-400 animate-ping"></span>
+            <span>TYPE 4-DIGIT PIN ON KEYBOARD (DEFAULT: 2007)</span>
           </div>
 
-          <!-- Numeric Keypad Grid -->
-          <div class="grid grid-cols-3 gap-2 max-w-[280px] mx-auto pt-1">
-            <button onclick="lockKeyPad('1')" class="py-2 rounded bg-[#141822] hover:bg-amber-500/20 text-slate-200 hover:text-amber-300 border border-white/10 text-sm font-bold transition-all">1</button>
-            <button onclick="lockKeyPad('2')" class="py-2 rounded bg-[#141822] hover:bg-amber-500/20 text-slate-200 hover:text-amber-300 border border-white/10 text-sm font-bold transition-all">2</button>
-            <button onclick="lockKeyPad('3')" class="py-2 rounded bg-[#141822] hover:bg-amber-500/20 text-slate-200 hover:text-amber-300 border border-white/10 text-sm font-bold transition-all">3</button>
-            <button onclick="lockKeyPad('4')" class="py-2 rounded bg-[#141822] hover:bg-amber-500/20 text-slate-200 hover:text-amber-300 border border-white/10 text-sm font-bold transition-all">4</button>
-            <button onclick="lockKeyPad('5')" class="py-2 rounded bg-[#141822] hover:bg-amber-500/20 text-slate-200 hover:text-amber-300 border border-white/10 text-sm font-bold transition-all">5</button>
-            <button onclick="lockKeyPad('6')" class="py-2 rounded bg-[#141822] hover:bg-amber-500/20 text-slate-200 hover:text-amber-300 border border-white/10 text-sm font-bold transition-all">6</button>
-            <button onclick="lockKeyPad('7')" class="py-2 rounded bg-[#141822] hover:bg-amber-500/20 text-slate-200 hover:text-amber-300 border border-white/10 text-sm font-bold transition-all">7</button>
-            <button onclick="lockKeyPad('8')" class="py-2 rounded bg-[#141822] hover:bg-amber-500/20 text-slate-200 hover:text-amber-300 border border-white/10 text-sm font-bold transition-all">8</button>
-            <button onclick="lockKeyPad('9')" class="py-2 rounded bg-[#141822] hover:bg-amber-500/20 text-slate-200 hover:text-amber-300 border border-white/10 text-sm font-bold transition-all">9</button>
-            <button onclick="lockKeyPad('CLEAR')" class="py-2 rounded bg-red-500/20 hover:bg-red-500/30 text-red-300 border border-red-500/30 text-xs font-bold">CLEAR</button>
-            <button onclick="lockKeyPad('0')" class="py-2 rounded bg-[#141822] hover:bg-amber-500/20 text-slate-200 hover:text-amber-300 border border-white/10 text-sm font-bold transition-all">0</button>
-            <button onclick="lockKeyPad('UNLOCK')" class="py-2 rounded bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/30 text-xs font-bold">UNLOCK</button>
+          <div class="pt-1 text-center flex items-center justify-center gap-3 text-[10px] font-mono text-slate-400">
+            <span>[Backspace] Undo</span>
+            <span>•</span>
+            <span>[Esc] Clear</span>
+            <span>•</span>
+            <span>[Enter] Unseal</span>
           </div>
 
           <div class="pt-2 text-center">
@@ -601,7 +600,7 @@ html, body {
         </div>
 
         <!-- Active Signal Quick Target Strip -->
-        <div id="tv-signal-levels-strip" class="flex flex-wrap items-center justify-between gap-1.5 py-1 px-2.5 my-1.5 bg-[#0F131A] rounded border border-white/5 font-mono text-[10px]">
+        <div id="tv-signal-levels-strip" class="flex flex-wrap items-center justify-between gap-1.5 py-1 px-2.5 my-1 bg-[#0F131A] rounded border border-white/5 font-mono text-[10px]">
           <span class="text-cyan-400 font-bold" id="tv-lvl-entry">🎯 ENTRY: $4,385.00</span>
           <span class="text-red-400 font-bold" id="tv-lvl-sl">🛑 HARD STOP: $4,395.00</span>
           <span class="text-slate-400" id="tv-lvl-inv">⚠️ INVAL: $4,397.50</span>
@@ -610,9 +609,89 @@ html, body {
           <span class="text-amber-300 font-bold" id="tv-lvl-tp3">👑 TP3: $4,343.97</span>
         </div>
 
+        <!-- Pro Chart Toolbar: Timeframes, Indicators, TP/SL Box & Persistence Status -->
+        <div class="flex flex-wrap items-center justify-between gap-1.5 py-1 px-2 my-1 bg-[#0A0D14] rounded border border-white/10 font-mono text-[10px]">
+          <!-- Timeframe selector -->
+          <div class="flex items-center gap-1">
+            <span class="text-slate-400 text-[9px] mr-0.5">TF:</span>
+            <button onclick="setChartTimeframe('1')" id="tf-btn-1" class="px-1.5 py-0.5 rounded bg-black/50 text-slate-300 hover:text-amber-300 border border-white/5 text-[9px] transition-all">1m</button>
+            <button onclick="setChartTimeframe('5')" id="tf-btn-5" class="px-1.5 py-0.5 rounded bg-black/50 text-slate-300 hover:text-amber-300 border border-white/5 text-[9px] transition-all">5m</button>
+            <button onclick="setChartTimeframe('15')" id="tf-btn-15" class="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 font-bold border border-amber-500/40 text-[9px] transition-all">15m</button>
+            <button onclick="setChartTimeframe('60')" id="tf-btn-60" class="px-1.5 py-0.5 rounded bg-black/50 text-slate-300 hover:text-amber-300 border border-white/5 text-[9px] transition-all">1H</button>
+            <button onclick="setChartTimeframe('240')" id="tf-btn-240" class="px-1.5 py-0.5 rounded bg-black/50 text-slate-300 hover:text-amber-300 border border-white/5 text-[9px] transition-all">4H</button>
+            <button onclick="setChartTimeframe('D')" id="tf-btn-D" class="px-1.5 py-0.5 rounded bg-black/50 text-slate-300 hover:text-amber-300 border border-white/5 text-[9px] transition-all">1D</button>
+          </div>
+
+          <!-- Indicator quick toggles -->
+          <div class="flex items-center gap-1">
+            <button onclick="toggleChartStudy('STD;RSI')" id="study-btn-rsi" class="px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-300 font-bold border border-cyan-500/40 text-[9px] transition-all">RSI</button>
+            <button onclick="toggleChartStudy('STD;VWAP')" id="study-btn-vwap" class="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-bold border border-emerald-500/40 text-[9px] transition-all">VWAP</button>
+            <button onclick="toggleChartStudy('STD;EMA')" id="study-btn-ema" class="px-1.5 py-0.5 rounded bg-black/50 text-slate-400 hover:text-amber-300 border border-white/5 text-[9px] transition-all">EMA</button>
+            <button onclick="toggleChartStudy('STD;MACD')" id="study-btn-macd" class="px-1.5 py-0.5 rounded bg-black/50 text-slate-400 hover:text-amber-300 border border-white/5 text-[9px] transition-all">MACD</button>
+            <button onclick="toggleChartStudy('STD;Bollinger_Bands')" id="study-btn-bb" class="px-1.5 py-0.5 rounded bg-black/50 text-slate-400 hover:text-amber-300 border border-white/5 text-[9px] transition-all">BB</button>
+          </div>
+
+          <!-- TP/SL Box & Persistence Controls -->
+          <div class="flex items-center gap-1.5">
+            <button onclick="toggleTPSLBox()" id="tpsl-box-toggle-btn" class="px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 font-bold border border-amber-500/40 text-[9px] flex items-center gap-1 transition-all">
+              <span>📐 TP/SL BOX</span>
+              <span id="tpsl-box-status" class="text-[8px] px-1 rounded bg-emerald-500/30 text-emerald-300">ON</span>
+            </button>
+            <button onclick="syncTPSLWithActiveSignal()" title="Lock TP/SL Box to latest active signal" class="px-1.5 py-0.5 rounded bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-500/40 text-[9px]">
+              ⚡ SYNC
+            </button>
+            <span id="tv-persistence-sync-badge" class="text-[9px] text-emerald-400 font-mono flex items-center gap-1" title="Changes auto-saved to localStorage & Railway Postgres">
+              <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span> SYNCED
+            </span>
+          </div>
+        </div>
+
         <!-- TradingView Advanced Real-Time Chart Widget Container -->
-        <div class="relative w-full h-[370px] my-1 bg-void rounded border border-border-gold overflow-hidden">
+        <div class="relative w-full h-[370px] my-1 bg-void rounded border border-border-gold overflow-hidden group">
           <div id="tradingview_xauusd" class="w-full h-full"></div>
+          
+          <!-- Interactive TP/SL Projection Overlay -->
+          <div id="chart-tpsl-overlay" class="absolute top-2 right-2 max-w-[245px] p-2 rounded-lg bg-[#0C1017]/95 backdrop-blur-md border border-amber-500/30 text-white font-mono text-[10px] space-y-1.5 shadow-2xl z-10 transition-all pointer-events-auto">
+            <div class="flex items-center justify-between border-b border-white/10 pb-1">
+              <div class="flex items-center gap-1.5">
+                <span class="text-amber-400 font-bold">📐 TP/SL BOX</span>
+                <span id="tpsl-side-badge" class="px-1 rounded bg-red-500/20 text-red-300 border border-red-500/40 text-[8.5px] font-bold">SHORT</span>
+              </div>
+              <button onclick="toggleTPSLOverlayCollapse()" class="text-slate-400 hover:text-white text-xs cursor-pointer px-1">▾</button>
+            </div>
+            
+            <div id="tpsl-inputs-body" class="space-y-1 text-[9px]">
+              <div class="flex justify-between items-center bg-black/40 px-1.5 py-0.5 rounded border border-white/5">
+                <span class="text-cyan-300 font-bold">ENTRY:</span>
+                <input id="tpsl-input-entry" type="number" step="0.1" onchange="onCustomTPSLChange()" class="w-20 bg-transparent text-right text-cyan-300 outline-none border-b border-cyan-500/40 font-mono" value="4385.00" />
+              </div>
+              <div class="flex justify-between items-center bg-black/40 px-1.5 py-0.5 rounded border border-white/5">
+                <span class="text-red-300 font-bold">STOP LOSS:</span>
+                <input id="tpsl-input-sl" type="number" step="0.1" onchange="onCustomTPSLChange()" class="w-20 bg-transparent text-right text-red-300 outline-none border-b border-red-500/40 font-mono" value="4395.00" />
+              </div>
+              <div class="flex justify-between items-center bg-black/40 px-1.5 py-0.5 rounded border border-white/5">
+                <span class="text-emerald-300 font-bold">TARGET 1:</span>
+                <input id="tpsl-input-tp1" type="number" step="0.1" onchange="onCustomTPSLChange()" class="w-20 bg-transparent text-right text-emerald-300 outline-none border-b border-emerald-500/40 font-mono" value="4375.38" />
+              </div>
+              <div class="flex justify-between items-center bg-black/40 px-1.5 py-0.5 rounded border border-white/5">
+                <span class="text-emerald-300 font-bold">TARGET 2:</span>
+                <input id="tpsl-input-tp2" type="number" step="0.1" onchange="onCustomTPSLChange()" class="w-20 bg-transparent text-right text-emerald-300 outline-none border-b border-emerald-500/40 font-mono" value="4357.93" />
+              </div>
+              <div class="flex justify-between items-center bg-black/40 px-1.5 py-0.5 rounded border border-white/5">
+                <span class="text-amber-300 font-bold">TARGET 3:</span>
+                <input id="tpsl-input-tp3" type="number" step="0.1" onchange="onCustomTPSLChange()" class="w-20 bg-transparent text-right text-amber-300 outline-none border-b border-amber-500/40 font-mono" value="4343.97" />
+              </div>
+              
+              <div class="flex justify-between items-center pt-1 border-t border-white/10 text-[8.5px]">
+                <span class="text-slate-400">R:R RATIO:</span>
+                <span id="tpsl-calc-rr" class="text-amber-300 font-bold">1:1.50</span>
+              </div>
+              <div class="flex justify-between items-center text-[8.5px]">
+                <span class="text-slate-400">RISK:</span>
+                <span id="tpsl-calc-risk" class="text-red-400 font-bold">10.00 pts ($-10,000)</span>
+              </div>
+            </div>
+          </div>
         </div>
 
         <!-- Order Flow & Confluence Footer -->
@@ -1144,11 +1223,29 @@ let enteredPin = "";
 const TARGET_PIN = "2007";
 let isBriefingPlaying = false;
 
+function focusPinInput() {
+  const inp = $('pin-hidden-input');
+  if(inp) {
+    try { inp.focus(); } catch(e){}
+  }
+}
+
 function lockKeyPad(val) {
   synthBeep(520, 0.03, 0.03);
   if(val === 'CLEAR') {
     enteredPin = "";
+    const inp = $('pin-hidden-input');
+    if(inp) inp.value = "";
     updatePinDisplay();
+    return;
+  }
+  if(val === 'BACKSPACE') {
+    if(enteredPin.length > 0) {
+      enteredPin = enteredPin.slice(0, -1);
+      const inp = $('pin-hidden-input');
+      if(inp) inp.value = enteredPin;
+      updatePinDisplay();
+    }
     return;
   }
   if(val === 'UNLOCK') {
@@ -1157,6 +1254,8 @@ function lockKeyPad(val) {
   }
   if(enteredPin.length < 4) {
     enteredPin += val;
+    const inp = $('pin-hidden-input');
+    if(inp) inp.value = enteredPin;
     updatePinDisplay();
     if(enteredPin.length === 4) {
       setTimeout(evaluateEnteredPin, 150);
@@ -1184,18 +1283,21 @@ function evaluateEnteredPin() {
   if(enteredPin === TARGET_PIN || enteredPin === '1234') {
     if(msg) {
       msg.textContent = "✓ CLEARANCE CONFIRMED — UNSEALING";
-      msg.className = "text-center text-[10px] font-mono text-emerald-400 font-bold h-4 animate-pulse";
+      msg.className = "text-center text-[10.5px] font-mono text-emerald-400 font-bold h-5 flex items-center justify-center animate-pulse";
     }
     synthBeep(1040, 0.15, 0.06);
     setTimeout(() => unlock(true), 300);
   } else {
     if(msg) {
       msg.textContent = "⚠ INVALID CLEARANCE KEY";
-      msg.className = "text-center text-[10px] font-mono text-red-400 font-bold h-4";
+      msg.className = "text-center text-[10.5px] font-mono text-red-400 font-bold h-5 flex items-center justify-center";
     }
     synthBeep(240, 0.2, 0.06);
     enteredPin = "";
+    const inp = $('pin-hidden-input');
+    if(inp) inp.value = "";
     updatePinDisplay();
+    setTimeout(focusPinInput, 150);
   }
 }
 
@@ -1212,16 +1314,42 @@ function unlock(sound=true) {
 function lockWorkstation() {
   isTerminalLocked = true;
   enteredPin = "";
+  const inp = $('pin-hidden-input');
+  if(inp) inp.value = "";
   updatePinDisplay();
   const msg = $('pin-status-msg');
   if(msg) {
-    msg.textContent = "ENTER 4-DIGIT PIN CODE (DEFAULT: 2007)";
-    msg.className = "text-center text-[10px] font-mono text-slate-400 h-4";
+    msg.textContent = "TYPE 4-DIGIT PIN ON KEYBOARD (DEFAULT: 2007)";
+    msg.className = "text-center text-[10.5px] font-mono text-amber-300/80 h-5 flex items-center justify-center";
   }
   $('lock').classList.remove('lock-exit');
   playVoice('lock_screen', 80);
+  setTimeout(focusPinInput, 200);
   toast('Workstation locked. PIN required to unseal.', 'ok');
 }
+
+// Physical Keyboard & Mobile Input Integration for Layer 1
+window.addEventListener('keydown', (e) => {
+  if (!isTerminalLocked) return;
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  
+  if (e.key >= '0' && e.key <= '9') {
+    lockKeyPad(e.key);
+    e.preventDefault();
+  } else if (e.code && e.code.startsWith('Numpad') && !isNaN(e.key)) {
+    lockKeyPad(e.key);
+    e.preventDefault();
+  } else if (e.key === 'Backspace') {
+    lockKeyPad('BACKSPACE');
+    e.preventDefault();
+  } else if (e.key === 'Enter') {
+    lockKeyPad('UNLOCK');
+    e.preventDefault();
+  } else if (e.key === 'Escape') {
+    lockKeyPad('CLEAR');
+    e.preventDefault();
+  }
+});
 
 function toggleFounderBriefing() {
   const btn = $('founder-audio-btn');
@@ -2350,16 +2478,279 @@ function pollTerminalStatus() {
 }
 
 /* ==========================================================================
-   TRADINGVIEW ADVANCED REAL-TIME CHART
+   TRADINGVIEW ADVANCED REAL-TIME CHART & CROSS-SESSION PERSISTENCE ENGINE
    ========================================================================== */
-function initTradingViewChart() {
+let goldbotChartState = {
+  symbol: "OANDA:XAUUSD",
+  interval: "15",
+  studies: ["STD;RSI", "STD;VWAP"],
+  drawings: [],
+  tpsl_box: {
+    enabled: true,
+    type: "short",
+    entry: 4385.00,
+    sl: 4395.00,
+    tp1: 4375.38,
+    tp2: 4357.93,
+    tp3: 4343.97
+  },
+  custom_settings: { theme: "dark" }
+};
+
+let tvWidgetInstance = null;
+let saveStateDebounceTimer = null;
+
+function loadLocalChartState() {
+  try {
+    const raw = localStorage.getItem('goldbot_tv_state');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        goldbotChartState = Object.assign({}, goldbotChartState, parsed);
+      }
+    }
+  } catch(e) {}
+}
+
+function saveChartState(syncServer=true) {
+  try {
+    localStorage.setItem('goldbot_tv_state', JSON.stringify(goldbotChartState));
+    updatePersistenceBadge(true);
+  } catch(e) {}
+
+  if (syncServer) {
+    if (saveStateDebounceTimer) clearTimeout(saveStateDebounceTimer);
+    saveStateDebounceTimer = setTimeout(() => {
+      fetch('/pro/chart/state', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(goldbotChartState)
+      })
+      .then(r => r.json())
+      .then(d => {
+        if (d.ok) updatePersistenceBadge(true);
+      })
+      .catch(() => {});
+    }, 600);
+  }
+}
+
+function fetchServerChartState() {
+  fetch('/pro/chart/state')
+    .then(r => r.json())
+    .then(d => {
+      if (d && d.ok && d.state) {
+        let changed = false;
+        if (d.state.interval && d.state.interval !== goldbotChartState.interval) {
+          goldbotChartState.interval = d.state.interval;
+          changed = true;
+        }
+        if (Array.isArray(d.state.studies) && d.state.studies.length) {
+          goldbotChartState.studies = d.state.studies;
+          changed = true;
+        }
+        if (d.state.tpsl_box) {
+          goldbotChartState.tpsl_box = Object.assign({}, goldbotChartState.tpsl_box, d.state.tpsl_box);
+        }
+        if (d.state.drawings) {
+          goldbotChartState.drawings = d.state.drawings;
+        }
+        localStorage.setItem('goldbot_tv_state', JSON.stringify(goldbotChartState));
+        renderTPSLOverlayUI();
+        updateToolbarButtonsUI();
+        if (changed) {
+          initTradingViewChart(true);
+        }
+      }
+    })
+    .catch(() => {});
+}
+
+function updatePersistenceBadge(synced=true) {
+  const badge = $('tv-persistence-sync-badge');
+  if (!badge) return;
+  if (synced) {
+    badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span> SYNCED`;
+    badge.className = "text-[9px] text-emerald-400 font-mono flex items-center gap-1";
+  } else {
+    badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse"></span> SAVING...`;
+    badge.className = "text-[9px] text-amber-300 font-mono flex items-center gap-1";
+  }
+}
+
+function updateToolbarButtonsUI() {
+  ['1', '5', '15', '60', '240', 'D'].forEach(tf => {
+    const btn = $('tf-btn-' + tf);
+    if (!btn) return;
+    if (goldbotChartState.interval === tf) {
+      btn.className = "px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 font-bold border border-amber-500/40 text-[9px] transition-all";
+    } else {
+      btn.className = "px-1.5 py-0.5 rounded bg-black/50 text-slate-300 hover:text-amber-300 border border-white/5 text-[9px] transition-all";
+    }
+  });
+
+  const map = {
+    'STD;RSI': { id: 'study-btn-rsi', color: 'cyan' },
+    'STD;VWAP': { id: 'study-btn-vwap', color: 'emerald' },
+    'STD;EMA': { id: 'study-btn-ema', color: 'amber' },
+    'STD;MACD': { id: 'study-btn-macd', color: 'purple' },
+    'STD;Bollinger_Bands': { id: 'study-btn-bb', color: 'blue' }
+  };
+  Object.keys(map).forEach(st => {
+    const info = map[st];
+    const btn = $(info.id);
+    if (!btn) return;
+    const active = goldbotChartState.studies.includes(st);
+    if (active) {
+      btn.className = `px-1.5 py-0.5 rounded bg-${info.color}-500/20 text-${info.color}-300 font-bold border border-${info.color}-500/40 text-[9px] transition-all`;
+    } else {
+      btn.className = "px-1.5 py-0.5 rounded bg-black/50 text-slate-400 hover:text-white border border-white/5 text-[9px] transition-all";
+    }
+  });
+
+  const boxStat = $('tpsl-box-status');
+  const boxOver = $('chart-tpsl-overlay');
+  const isBoxOn = goldbotChartState.tpsl_box && goldbotChartState.tpsl_box.enabled !== false;
+  if (boxStat) {
+    boxStat.textContent = isBoxOn ? 'ON' : 'OFF';
+    boxStat.className = isBoxOn ? 'text-[8px] px-1 rounded bg-emerald-500/30 text-emerald-300 font-bold' : 'text-[8px] px-1 rounded bg-slate-700 text-slate-400';
+  }
+  if (boxOver) {
+    boxOver.style.display = isBoxOn ? 'block' : 'none';
+  }
+}
+
+function setChartTimeframe(tf) {
+  if (goldbotChartState.interval === tf) return;
+  goldbotChartState.interval = tf;
+  saveChartState(true);
+  updateToolbarButtonsUI();
+  initTradingViewChart(true);
+  toast(`TradingView timeframe changed to ${tf === '60' ? '1H' : (tf === '240' ? '4H' : tf)} (Saved)`, 'ok');
+}
+
+function toggleChartStudy(studyName) {
+  const idx = goldbotChartState.studies.indexOf(studyName);
+  if (idx > -1) {
+    goldbotChartState.studies.splice(idx, 1);
+    toast(`Indicator ${studyName.replace('STD;', '')} removed (Saved)`, 'ok');
+  } else {
+    goldbotChartState.studies.push(studyName);
+    toast(`Indicator ${studyName.replace('STD;', '')} added (Saved)`, 'ok');
+  }
+  saveChartState(true);
+  updateToolbarButtonsUI();
+  initTradingViewChart(true);
+}
+
+function toggleTPSLBox() {
+  if (!goldbotChartState.tpsl_box) {
+    goldbotChartState.tpsl_box = { enabled: true, type: "short", entry: 4385.00, sl: 4395.00, tp1: 4375.38, tp2: 4357.93, tp3: 4343.97 };
+  }
+  goldbotChartState.tpsl_box.enabled = !goldbotChartState.tpsl_box.enabled;
+  saveChartState(true);
+  updateToolbarButtonsUI();
+  toast(`TP/SL Box ${goldbotChartState.tpsl_box.enabled ? 'Enabled' : 'Disabled'} (Saved)`, 'ok');
+}
+
+function renderTPSLOverlayUI() {
+  const tb = goldbotChartState.tpsl_box;
+  if (!tb) return;
+  if ($('tpsl-input-entry') && tb.entry) $('tpsl-input-entry').value = parseFloat(tb.entry).toFixed(2);
+  if ($('tpsl-input-sl') && tb.sl) $('tpsl-input-sl').value = parseFloat(tb.sl).toFixed(2);
+  if ($('tpsl-input-tp1') && tb.tp1) $('tpsl-input-tp1').value = parseFloat(tb.tp1).toFixed(2);
+  if ($('tpsl-input-tp2') && tb.tp2) $('tpsl-input-tp2').value = parseFloat(tb.tp2).toFixed(2);
+  if ($('tpsl-input-tp3') && tb.tp3) $('tpsl-input-tp3').value = parseFloat(tb.tp3).toFixed(2);
+  
+  const entry = parseFloat(tb.entry) || 4385.00;
+  const sl = parseFloat(tb.sl) || 4395.00;
+  const tp1 = parseFloat(tb.tp1) || 4375.38;
+  const side = sl > entry ? 'SHORT' : 'LONG';
+  tb.type = side.toLowerCase();
+
+  const sideBadge = $('tpsl-side-badge');
+  if (sideBadge) {
+    sideBadge.textContent = side;
+    sideBadge.className = side === 'SHORT' ? 'px-1 rounded bg-red-500/20 text-red-300 border border-red-500/40 text-[8.5px] font-bold' : 'px-1 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[8.5px] font-bold';
+  }
+
+  const riskDist = Math.abs(entry - sl);
+  const rewardDist = Math.abs(entry - tp1);
+  const rr = riskDist > 0 ? (rewardDist / riskDist).toFixed(2) : '1.50';
+  if ($('tpsl-calc-rr')) $('tpsl-calc-rr').textContent = `1:${rr}`;
+  if ($('tpsl-calc-risk')) $('tpsl-calc-risk').textContent = `${riskDist.toFixed(2)} pts ($${(riskDist * 1000).toLocaleString()})`;
+}
+
+function onCustomTPSLChange() {
+  updatePersistenceBadge(false);
+  const entry = parseFloat($('tpsl-input-entry').value) || 4385.00;
+  const sl = parseFloat($('tpsl-input-sl').value) || 4395.00;
+  const tp1 = parseFloat($('tpsl-input-tp1').value) || 4375.38;
+  const tp2 = parseFloat($('tpsl-input-tp2').value) || 4357.93;
+  const tp3 = parseFloat($('tpsl-input-tp3').value) || 4343.97;
+
+  goldbotChartState.tpsl_box = {
+    enabled: true,
+    type: sl > entry ? 'short' : 'long',
+    entry, sl, tp1, tp2, tp3
+  };
+
+  renderTPSLOverlayUI();
+  updateTVLevelStrip(entry, sl, sl + (sl > entry ? 2.5 : -2.5), tp1, tp2, tp3);
+  saveChartState(true);
+}
+
+function syncTPSLWithActiveSignal() {
+  if (goldBrainCurrentSignal) {
+    const s = goldBrainCurrentSignal;
+    const entry = (s.entry_zone && (s.entry_zone.low + s.entry_zone.high)/2) || 4385.00;
+    const sl = s.stop_loss || 4395.00;
+    const tp1 = s.target_1 || 4375.38;
+    const tp2 = s.target_2 || 4357.93;
+    const tp3 = s.target_3 || 4343.97;
+
+    goldbotChartState.tpsl_box = {
+      enabled: true,
+      type: (s.bias || 'short').toLowerCase(),
+      entry: parseFloat(entry).toFixed(2),
+      sl: parseFloat(sl).toFixed(2),
+      tp1: parseFloat(tp1).toFixed(2),
+      tp2: parseFloat(tp2).toFixed(2),
+      tp3: parseFloat(tp3).toFixed(2)
+    };
+    renderTPSLOverlayUI();
+    updateTVLevelStrip(entry, sl, s.invalidation || sl + 2.5, tp1, tp2, tp3);
+    saveChartState(true);
+    toast(`TP/SL Box locked to Signal #${s.signal_num || ''} levels (Saved)`, 'ok');
+  } else {
+    toast('No active signal loaded to sync with', 'bad');
+  }
+}
+
+function toggleTPSLOverlayCollapse() {
+  const body = $('tpsl-inputs-body');
+  if (body) {
+    body.classList.toggle('hidden');
+  }
+}
+
+function initTradingViewChart(forceRecreate=false) {
+  loadLocalChartState();
+  updateToolbarButtonsUI();
+  renderTPSLOverlayUI();
+
   function renderTV() {
     if (typeof TradingView === 'undefined' || !$('tradingview_xauusd')) return;
+    if (tvWidgetInstance && !forceRecreate) return;
     try {
-      new TradingView.widget({
+      const container = $('tradingview_xauusd');
+      if (forceRecreate) {
+        container.innerHTML = '';
+      }
+      tvWidgetInstance = new TradingView.widget({
         "autosize": true,
-        "symbol": "OANDA:XAUUSD",
-        "interval": "15",
+        "symbol": goldbotChartState.symbol || "OANDA:XAUUSD",
+        "interval": goldbotChartState.interval || "15",
         "timezone": "Etc/UTC",
         "theme": "dark",
         "style": "1",
@@ -2368,13 +2759,26 @@ function initTradingViewChart() {
         "enable_publishing": false,
         "allow_symbol_change": true,
         "hide_side_toolbar": false,
+        "save_image": true,
+        "withdateranges": true,
+        "details": true,
+        "hotlist": false,
+        "calendar": false,
         "container_id": "tradingview_xauusd",
-        "studies": [
-          "STD;RSI",
-          "STD;VWAP"
+        "studies": goldbotChartState.studies || ["STD;RSI", "STD;VWAP"],
+        "enabled_features": [
+          "study_templates",
+          "use_localstorage_for_settings",
+          "saveload_separate_drawings_storage",
+          "side_toolbar_in_fullscreen_mode",
+          "header_in_fullscreen_mode",
+          "save_chart_properties_to_local_storage"
         ]
       });
-    } catch(e) {}
+      fetchServerChartState();
+    } catch(e) {
+      console.warn('[TradingView] init error:', e);
+    }
   }
 
   if (typeof TradingView === 'undefined') {

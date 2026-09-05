@@ -111,7 +111,7 @@ def _anchor_entry(signal, snapshot, side, atr):
             "market", "no demand/supply zone within ATR — market entry")
 
 
-def _find_structural_sl(side, entry_low, entry_high, key_prices, zones, atr):
+def _find_structural_sl(side, entry_low, entry_high, key_prices, zones, atr, buffer_multiplier=1.0):
     """Find the best structural SL level and its invalidation reference.
 
     Priority: key level → FVG/OB zone edge → ATR fallback.
@@ -126,7 +126,7 @@ def _find_structural_sl(side, entry_low, entry_high, key_prices, zones, atr):
     actually approaches genuine invalidation rather than floating inside the
     noise band ahead of it.
     """
-    buffer = _SL_BUFFER * atr
+    buffer = _SL_BUFFER * atr * buffer_multiplier
 
     if side == "buy":
         # Key levels below entry, far enough to be noise-defensible,
@@ -220,8 +220,10 @@ def _anchor_sl(signal, snapshot, side, entry_low, entry_high, atr, decimals):
         # Risk distance of a candidate stop from the entry edge
         return (entry_low - p) if side == "buy" else (p - entry_high)
 
+    adapt = signal.get("adaptive_policy") or {}
+    buf_mult = adapt.get("sl_buffer_multiplier", 1.0)
     struct_sl, sl_kind, inv_level = _find_structural_sl(
-        side, entry_low, entry_high, key_prices, zones, atr)
+        side, entry_low, entry_high, key_prices, zones, atr, buffer_multiplier=buf_mult)
 
     sl = struct_sl
 
@@ -255,9 +257,10 @@ def _anchor_sl(signal, snapshot, side, entry_low, entry_high, atr, decimals):
                 else:
                     shortfall = inv_level - brain_sl
                 if shortfall > _SL_NOISE_GAP_ATR * atr:
-                    sl = (inv_level - _SL_BUFFER * atr if side == "buy"
-                          else inv_level + _SL_BUFFER * atr)
-                    sl_kind = "structural_noise_guard"
+                    effective_buffer = _SL_BUFFER * buf_mult * atr
+                    sl = (inv_level - effective_buffer if side == "buy"
+                          else inv_level + effective_buffer)
+                    sl_kind = "structural_noise_guard" if buf_mult == 1.0 else "structural_noise_guard_adaptive"
                     issues.append(
                         "SL %s sits %.2f×ATR short of structural invalidation "
                         "%s — widened to survive normal noise"
