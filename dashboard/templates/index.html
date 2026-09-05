@@ -1346,33 +1346,45 @@ function playVoice(id, vol=80) {
 let lockDialoguePlayed = false;
 let isLockDialogueStarting = false;
 
+function detachLockScreenListeners() {
+  ['pointerdown', 'mousedown', 'keydown', 'touchstart', 'click'].forEach(evt => {
+    try {
+      window.removeEventListener(evt, triggerUnlockSpeech);
+      const lockEl = $('lock');
+      if (lockEl) lockEl.removeEventListener(evt, triggerUnlockSpeech);
+    } catch(e) {}
+  });
+}
+
+function triggerUnlockSpeech() {
+  detachLockScreenListeners();
+  playLockScreenDialogue();
+}
+
 function playLockScreenDialogue(force = false) {
   const lockEl = $('lock');
   if(!lockEl || lockEl.classList.contains('hide') || lockEl.classList.contains('lock-exit')) return;
   if((lockDialoguePlayed || isLockDialogueStarting) && !force) return;
 
   isLockDialogueStarting = true;
+  lockDialoguePlayed = true;
+  detachLockScreenListeners();
+
   playVoice('lock_screen', 90)
     .then(() => {
-      lockDialoguePlayed = true;
       isLockDialogueStarting = false;
     })
     .catch(err => {
-      lockDialoguePlayed = false;
+      // Keep lockDialoguePlayed = true so audio is NEVER triggered again while entering PIN
       isLockDialogueStarting = false;
     });
 }
 
 function armLockScreenFirstInteraction() {
-  const triggerUnlockSpeech = () => {
-    const lockEl = $('lock');
-    if(!lockDialoguePlayed && !isLockDialogueStarting && lockEl && !lockEl.classList.contains('lock-exit')) {
-      playLockScreenDialogue();
-    }
-  };
-
   ['pointerdown', 'mousedown', 'keydown', 'touchstart', 'click'].forEach(evt => {
-    window.addEventListener(evt, triggerUnlockSpeech, { passive: true });
+    window.addEventListener(evt, triggerUnlockSpeech, { passive: true, once: true });
+    const lockEl = $('lock');
+    if (lockEl) lockEl.addEventListener(evt, triggerUnlockSpeech, { passive: true, once: true });
   });
 }
 
@@ -1400,7 +1412,6 @@ let isBriefingPlaying = false;
 let isVerifyingPin = false;
 
 function focusPinInput() {
-  if(!lockDialoguePlayed) playLockScreenDialogue();
   const inp = $('pin-hidden-input');
   if(inp) {
     try { inp.focus(); } catch(e){}
@@ -1408,7 +1419,9 @@ function focusPinInput() {
 }
 
 function lockKeyPad(val) {
-  if(!lockDialoguePlayed) playLockScreenDialogue();
+  // Permanently detach lock screen dialogue listeners the moment user interacts with PIN pad
+  detachLockScreenListeners();
+  lockDialoguePlayed = true;
   if(isVerifyingPin) return;
   synthBeep(520, 0.03, 0.03);
   if(val === 'CLEAR') {
@@ -3255,7 +3268,7 @@ function pollTerminalStatus() {
 let goldbotChartState = {
   symbol: "OANDA:XAUUSD",
   interval: "15",
-  studies: ["STD;RSI", "STD;VWAP"],
+  studies: [],
   drawings: [],
   tpsl_box: {
     enabled: true,
@@ -3398,22 +3411,12 @@ function setChartTimeframe(tf) {
   saveChartState(true);
   updateToolbarButtonsUI();
 
-  // Non-destructive timeframe change if widget chart object is available
-  try {
-    if (tvWidgetInstance && typeof tvWidgetInstance.chart === 'function') {
-      const chart = tvWidgetInstance.chart();
-      if (chart && typeof chart.setResolution === 'function') {
-        chart.setResolution(tf, () => {
-          toast(`TradingView timeframe switched to ${tf === '60' ? '1H' : (tf === '240' ? '4H' : tf)} (Drawings Preserved)`, 'ok');
-        });
-        return;
-      }
-    }
-  } catch(e) {}
-
-  // Fallback: Recreate widget with drawings saved in localStorage
-  initTradingViewChart(true);
-  toast(`TradingView timeframe changed to ${tf === '60' ? '1H' : (tf === '240' ? '4H' : tf)} (Saved)`, 'ok');
+  const tfLabel = tf === '60' ? '1H' : (tf === '240' ? '4H' : (tf === 'D' ? '1D' : tf + 'm'));
+  if (!isTVWidgetCreated) {
+    initTradingViewChart(false);
+  } else {
+    toast(`Timeframe ${tfLabel} saved. Use chart top toolbar (1m, 5m, 15m, 1h, 4h, D) for 100% drawing preservation!`, 'ok');
+  }
 }
 
 function toggleChartStudy(studyName) {
@@ -3427,7 +3430,6 @@ function toggleChartStudy(studyName) {
   }
   saveChartState(true);
   updateToolbarButtonsUI();
-  initTradingViewChart(true);
 }
 
 function toggleTPSLBox() {
@@ -3558,7 +3560,7 @@ function initTradingViewChart(forceRecreate=false) {
         "hotlist": false,
         "calendar": false,
         "container_id": "tradingview_xauusd",
-        "studies": goldbotChartState.studies || ["STD;RSI", "STD;VWAP"],
+        "studies": (goldbotChartState.studies && Array.isArray(goldbotChartState.studies)) ? goldbotChartState.studies : [],
         "enabled_features": [
           "study_templates",
           "use_localstorage_for_settings",
@@ -3616,7 +3618,10 @@ window.addEventListener('DOMContentLoaded', () => {
   renderCouncilCards();
   loadGoldBrainHistory();
   initDailyDebriefScheduler();
-  setTimeout(() => playVoice('lock_screen', 75), 600);
+  armLockScreenFirstInteraction();
+  setTimeout(() => {
+    if (!lockDialoguePlayed) playLockScreenDialogue();
+  }, 600);
 });
 </script>
 </body>
