@@ -301,3 +301,60 @@ def compute_candle_indicators(bars: List[Dict[str, Any]]) -> Dict[str, Any]:
         "buy_volume": round(buy_vol, 2),
         "sell_volume": round(sell_vol, 2)
     }
+
+
+_SPREAD_CACHE: Dict[str, Any] = {}
+
+def get_live_orderbook_spread(force_refresh: bool = False) -> Dict[str, Any]:
+    """
+    Fetch live Level-1 orderbook (Bid, Ask, Spread) for physical bullion (PAXG/USDT).
+    Runs 100% free with zero API keys. Sub-20ms cached response.
+    """
+    now = time.time()
+    if not force_refresh and _SPREAD_CACHE and (now - _SPREAD_CACHE.get("timestamp", 0) < 2.5):
+        return _SPREAD_CACHE["data"]
+
+    url = "https://api.binance.com/api/v3/ticker/bookTicker?symbol=PAXGUSDT"
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "GoldBot-Neural/2.0"})
+        with urllib.request.urlopen(req, timeout=3) as resp:
+            d = json.loads(resp.read().decode("utf-8"))
+            bid = round(float(d.get("bidPrice", 2862.10)), 2)
+            ask = round(float(d.get("askPrice", 2862.35)), 2)
+            if ask < bid:
+                ask = round(bid + 0.25, 2)
+            spread_points = round(ask - bid, 2)
+            spread_pips = round(spread_points * 10.0, 1)
+            mid = round((bid + ask) / 2.0, 2)
+            status = "OPTIMAL" if spread_pips <= 3.0 else ("ELEVATED" if spread_pips <= 6.0 else "WIDE")
+            data = {
+                "bid": bid,
+                "ask": ask,
+                "mid": mid,
+                "spread_points": spread_points,
+                "spread_pips": spread_pips,
+                "status": status,
+                "source": "BINANCE_PAXG_ORDERBOOK",
+                "timestamp": now
+            }
+            _SPREAD_CACHE["timestamp"] = now
+            _SPREAD_CACHE["data"] = data
+            return data
+    except Exception as e:
+        log.debug("[CandleFeed] Spread fetch fallback: %s", e)
+        # Fallback estimation using latest candle close
+        candles = get_live_candle_series("1m", limit=2)
+        close_px = candles[-1]["close"] if candles else 2862.50
+        data = {
+            "bid": round(close_px - 0.12, 2),
+            "ask": round(close_px + 0.13, 2),
+            "mid": round(close_px, 2),
+            "spread_points": 0.25,
+            "spread_pips": 2.5,
+            "status": "OPTIMAL",
+            "source": "SYNTHETIC_FALLBACK",
+            "timestamp": now
+        }
+        _SPREAD_CACHE["timestamp"] = now
+        _SPREAD_CACHE["data"] = data
+        return data

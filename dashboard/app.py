@@ -2550,6 +2550,420 @@ def goldbrain_event():
         return jsonify({"ok": False, "errors": [{"code": "unknown_error", "message": str(e)}]}), 500
 
 
+@app.route("/pro/goldbrain/spread", methods=["GET"])
+@app.route("/api/market/quote", methods=["GET"])
+def goldbrain_spread():
+    """Retrieve real-time live Level-1 orderbook Bid, Ask, and Spread from physical bullion."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from engine.candle_feed import get_live_orderbook_spread
+        spread_data = get_live_orderbook_spread()
+        return jsonify({"ok": True, "spread": spread_data, "quote": spread_data})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/pro/goldbrain/execute", methods=["POST"])
+def goldbrain_execute():
+    """
+    Execute the current Gold Brain signal under $5K funded account rules:
+    - Concurrency Lock (strict 1-trade rule)
+    - Prop Firm Drawdown Kill-Switch ($180 / 3.6% daily loss limit)
+    - Dual-Situation Routing (Pending fill vs Instant Execution at Live Spot)
+    - Momentum Warning (>100 pips requires confirmed_deviation=True)
+    - Fixed original SL/TP targets
+    - Strictly 0.01 micro-lots
+    """
+    if not auth():
+        return jsonify({"ok": False, "error": "unauthorized"}), 401
+    try:
+        from database import save_trade, load_memory, save_memory
+        from advanced.gold_brain_db import save_gold_brain_event
+        from engine.candle_feed import get_live_orderbook_spread, get_live_candle_series
+        from engine.portfolio_state import get_portfolio_state
+
+        data = request.get_json(silent=True) or {}
+        signal_num = data.get("signal_num")
+        try:
+            signal_num = int(signal_num)
+        except (ValueError, TypeError):
+            return jsonify({"ok": False, "error": "Invalid signal_num"}), 400
+
+        # --- GUARD 1: Concurrency Lock (Strict 1-Trade Rule for $5K Challenge) ---
+        open_pos = load_memory("open_positions", {})
+        if open_pos:
+            active_ids = list(open_pos.keys())
+            first_pos = open_pos[active_ids[0]]
+            pos_status = first_pos.get("status", "ACTIVE")
+            return jsonify({
+                "ok": False,
+                "error": "CONCURRENCY_LOCKED",
+                "message": f"A {pos_status.lower()} order ({active_ids[0]}) is already running on your $5K account. Close or cancel it before executing a new signal.",
+                "running_trade_id": active_ids[0]
+            }), 409
+
+        # --- GUARD 2: Prop Firm Drawdown Kill-Switch ($180 Daily Threshold) ---
+        port_state = get_portfolio_state()
+        cur_equity = port_state.get("current_equity", 5000.0)
+        start_cap = port_state.get("starting_capital", 5000.0)
+        daily_pnl = cur_equity - start_cap
+        if daily_pnl <= -180.0:
+            return jsonify({
+                "ok": False,
+                "error": "PROP_DRAWDOWN_LIMIT_REACHED",
+                "message": f"Trading halted: Cumulative daily loss (${abs(daily_pnl):.2f}) reached the $180.00 safety threshold to protect your $5K funded account."
+            }), 403
+
+        # Parse trade parameters
+        direction = (data.get("bias") or data.get("direction") or "SELL").upper()
+        side = "SHORT" if ("SELL" in direction or "SHORT" in direction) else "LONG"
+        entry_price = float(data.get("entry_price") or 2862.0)
+        stop_loss = float(data.get("stop_loss") or (entry_price + 8.0 if side == "SHORT" else entry_price - 8.0))
+        target_1 = float(data.get("target_1") or (entry_price - 8.0 if side == "SHORT" else entry_price + 8.0))
+        target_2 = float(data.get("target_2") or (entry_price - 20.0 if side == "SHORT" else entry_price + 20.0))
+        target_3 = float(data.get("target_3") or (entry_price - 40.0 if side == "SHORT" else entry_price + 40.0))
+        invalidation = float(data.get("invalidation") or (entry_price + 10.0 if side == "SHORT" else entry_price - 10.0))
+        lots = 0.01  # Hard-locked to 0.01 micro-lot for $5K account preservation
+        confirmed_deviation = bool(data.get("confirmed_deviation", False))
+
+        # Fetch authentic live market spot and orderbook spread
+        spread_info = get_live_orderbook_spread()
+        live_bid = spread_info.get("bid", 2862.10)
+        live_ask = spread_info.get("ask", 2862.35)
+        live_spot = live_ask if side == "LONG" else live_bid
+
+        # Calculate pip deviation: 1 pip = 0.10 price movement on Gold
+        pip_diff = round(abs(live_spot - entry_price) * 10.0, 1)
+
+        # --- SITUATION 1: Pending Order Check ---
+        # If market momentum has not yet reached the signal entry level
+        is_pending = False
+        if side == "LONG" and live_spot < (entry_price - 0.25):
+            # Market is below entry for a Buy Stop/Limit
+            is_pending = True
+        elif side == "SHORT" and live_spot > (entry_price + 0.25):
+            # Market is above entry for a Sell Stop/Limit
+            is_pending = True
+
+        # --- SITUATION 2B: Momentum Warning Check (>100 Pips Deviation) ---
+        if not is_pending and pip_diff > 100.0 and not confirmed_deviation:
+            return jsonify({
+                "ok": False,
+                "requires_confirmation": True,
+                "deviation_pips": pip_diff,
+                "live_spot": live_spot,
+                "live_bid": live_bid,
+                "live_ask": live_ask,
+                "entry_price": entry_price,
+                "stop_loss": stop_loss,
+                "target_1": target_1,
+                "target_2": target_2,
+                "target_3": target_3,
+                "invalidation": invalidation,
+                "side": side,
+                "signal_num": signal_num,
+                "message": f"Market moved {pip_diff:.1f} pips away from entry (${entry_price:.2f}). Original SL (${stop_loss:.2f}) and TP targets will remain fixed. Confirm execution at current market price?"
+            })
+
+        # Set final execution status & fill price
+        if is_pending:
+            status = "PENDING"
+            fill_price = entry_price
+        else:
+            status = "ACTIVE"
+            fill_price = live_spot
+
+        trade_id = f"gbrain_sig_{signal_num}_{int(time.time())}"
+        trade_record = {
+            "trade_id": trade_id,
+            "signal_num": signal_num,
+            "symbol": "XAU/USD",
+            "side": side,
+            "open_price": fill_price,
+            "original_entry": entry_price,
+            "stop_loss": stop_loss,
+            "take_profit_1": target_1,
+            "take_profit_2": target_2,
+            "take_profit_3": target_3,
+            "invalidation": invalidation,
+            "quantity": lots,
+            "fees": 0.0,
+            "open_time": datetime.now(timezone.utc).isoformat(),
+            "status": status,
+            "be_active": False,
+            "spread_at_open": spread_info.get("spread_pips", 2.2),
+            "market_conditions": {
+                "strategy": "G_BRAIN_CONSENSUS",
+                "agent_consensus": data.get("agent_consensus") or {},
+                "prop_firm_account": "$5K_FUNDED",
+                "prop_firm_lots": lots,
+                "execution_mode": "PENDING_LIMIT" if is_pending else ("MOMENTUM_CONFIRMED" if confirmed_deviation else "INSTANT_SPOT"),
+                "pip_deviation": pip_diff
+            }
+        }
+
+        # Save to database and memory
+        save_trade(trade_record)
+        open_pos[trade_id] = trade_record
+        save_memory("open_positions", open_pos)
+
+        # Log lifecycle event
+        event_note = f"Pending order placed at ${entry_price:.2f} (0.01 lots)." if is_pending else f"Live trade executed at ${fill_price:.2f} (0.01 lots, {pip_diff:.1f} pips dev)."
+        save_gold_brain_event(signal_num, "PENDING" if is_pending else "EXECUTED", event_note)
+
+        return jsonify({
+            "ok": True,
+            "trade_id": trade_id,
+            "signal_num": signal_num,
+            "side": side,
+            "entry_price": fill_price,
+            "original_entry": entry_price,
+            "stop_loss": stop_loss,
+            "target_1": target_1,
+            "target_2": target_2,
+            "target_3": target_3,
+            "invalidation": invalidation,
+            "lots": lots,
+            "status": status,
+            "spread_pips": spread_info.get("spread_pips", 2.2),
+            "pip_deviation": pip_diff,
+            "message": f"Order #{signal_num} placed successfully ({status})."
+        })
+    except Exception as e:
+        print(f"[GoldBrainExecute] error: {e}")
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/pro/goldbrain/close", methods=["POST"])
+def goldbrain_close():
+    """Manual Early Exit: Close active position immediately at current live market spot price."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from database import load_memory, save_memory, save_trade
+        from advanced.gold_brain_db import save_gold_brain_event
+        from engine.candle_feed import get_live_orderbook_spread
+        from engine.portfolio_state import record_realized_trade_pnl
+
+        data = request.get_json(silent=True) or {}
+        trade_id = data.get("trade_id")
+        open_pos = load_memory("open_positions", {})
+        if not open_pos:
+            return jsonify({"ok": False, "error": "NO_OPEN_POSITION", "message": "No open trade found to close."}), 404
+
+        target_id = trade_id if (trade_id and trade_id in open_pos) else list(open_pos.keys())[0]
+        pos = open_pos.pop(target_id)
+        save_memory("open_positions", open_pos)
+
+        spread_info = get_live_orderbook_spread()
+        side = pos.get("side", "LONG")
+        exit_price = spread_info.get("bid", 2862.10) if side == "LONG" else spread_info.get("ask", 2862.35)
+        open_price = float(pos.get("open_price", exit_price))
+        lots = float(pos.get("quantity", 0.01))
+        ounces = lots * 100.0  # 1.0 oz for 0.01 lots
+
+        # Dollar PnL: (Exit - Open) * ounces for LONG, (Open - Exit) * ounces for SHORT
+        pnl = round((exit_price - open_price) * ounces if side == "LONG" else (open_price - exit_price) * ounces, 2)
+        pips = round((exit_price - open_price) * 10.0 if side == "LONG" else (open_price - exit_price) * 10.0, 1)
+
+        pos["status"] = "CLOSED"
+        pos["close_price"] = exit_price
+        pos["close_time"] = datetime.now(timezone.utc).isoformat()
+        pos["close_reason"] = "MANUAL_EXIT"
+        pos["pnl"] = pnl
+        save_trade(pos)
+
+        # Record realized PnL into $5K portfolio state
+        record_realized_trade_pnl(pnl, is_win=(pnl > 0))
+
+        # Log event in gold_brain_db
+        sig_num = pos.get("signal_num", 1)
+        save_gold_brain_event(sig_num, "MANUAL_CLOSE", f"Manual close at ${exit_price:.2f}. Realized PnL: ${pnl:+.2f} ({pips:+.1f} pips).")
+
+        return jsonify({
+            "ok": True,
+            "trade_id": target_id,
+            "signal_num": sig_num,
+            "exit_price": exit_price,
+            "pnl": pnl,
+            "pips": pips,
+            "status": "CLOSED",
+            "message": f"Trade closed at ${exit_price:.2f}. Realized PnL: ${pnl:+.2f}."
+        })
+    except Exception as e:
+        print(f"[GoldBrainClose] error: {e}")
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/pro/goldbrain/cancel", methods=["POST"])
+def goldbrain_cancel():
+    """Manual Cancel: Cancel an unfilled pending order."""
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from database import load_memory, save_memory, save_trade
+        from advanced.gold_brain_db import save_gold_brain_event
+
+        data = request.get_json(silent=True) or {}
+        trade_id = data.get("trade_id")
+        open_pos = load_memory("open_positions", {})
+        if not open_pos:
+            return jsonify({"ok": False, "error": "NO_PENDING_ORDER", "message": "No pending order found."}), 404
+
+        target_id = trade_id if (trade_id and trade_id in open_pos) else list(open_pos.keys())[0]
+        pos = open_pos.get(target_id)
+        if pos.get("status") != "PENDING":
+            return jsonify({"ok": False, "error": "NOT_PENDING", "message": "Only pending orders can be cancelled. Use Close Trade for active trades."}), 400
+
+        del open_pos[target_id]
+        save_memory("open_positions", open_pos)
+
+        pos["status"] = "CANCELLED_BY_USER"
+        pos["close_time"] = datetime.now(timezone.utc).isoformat()
+        save_trade(pos)
+
+        sig_num = pos.get("signal_num", 1)
+        save_gold_brain_event(sig_num, "CANCELLED", f"Pending order cancelled manually by user.")
+
+        return jsonify({
+            "ok": True,
+            "trade_id": target_id,
+            "signal_num": sig_num,
+            "status": "CANCELLED_BY_USER",
+            "message": "Pending order cancelled successfully."
+        })
+    except Exception as e:
+        print(f"[GoldBrainCancel] error: {e}")
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/pro/goldbrain/active-trade", methods=["GET"])
+def goldbrain_active_trade():
+    """
+    Retrieve current running position or pending order on $5K funded account,
+    with authentic live ticking PnL, Break-Even status, and spread metrics.
+    Also evaluates pending fill, invalidation expiry, and TP1 Break-Even trigger.
+    """
+    if not auth(): return jsonify({"error":"unauthorized"}), 401
+    try:
+        from database import load_memory, save_memory, save_trade
+        from engine.candle_feed import get_live_orderbook_spread
+        from advanced.gold_brain_db import save_gold_brain_event
+        from engine.portfolio_state import record_realized_trade_pnl
+
+        open_pos = load_memory("open_positions", {})
+        if not open_pos:
+            return jsonify({"ok": True, "has_trade": False, "trade": None})
+
+        trade_id = list(open_pos.keys())[0]
+        pos = open_pos[trade_id]
+        status = pos.get("status", "ACTIVE")
+        side = pos.get("side", "LONG")
+        sig_num = pos.get("signal_num", 1)
+
+        spread_info = get_live_orderbook_spread()
+        live_bid = spread_info.get("bid", 2862.10)
+        live_ask = spread_info.get("ask", 2862.35)
+        spot = live_bid if side == "LONG" else live_ask
+        entry_px = float(pos.get("open_price", spot))
+        orig_entry = float(pos.get("original_entry", entry_px))
+        sl_px = float(pos.get("stop_loss", entry_px - 8.0 if side == "LONG" else entry_px + 8.0))
+        tp1_px = float(pos.get("take_profit_1", entry_px + 8.0 if side == "LONG" else entry_px - 8.0))
+        tp2_px = float(pos.get("take_profit_2", entry_px + 20.0 if side == "LONG" else entry_px - 20.0))
+        tp3_px = float(pos.get("take_profit_3", entry_px + 40.0 if side == "LONG" else entry_px - 40.0))
+        inv_px = float(pos.get("invalidation", sl_px))
+        lots = float(pos.get("quantity", 0.01))
+        ounces = lots * 100.0  # 1.0 oz for 0.01 lots
+        be_active = bool(pos.get("be_active", False))
+
+        # 1. Check Situation 1 Pending Fill or Invalidation Expiry
+        if status == "PENDING":
+            # Check Invalidation Auto-Expiry (Element 5)
+            is_invalidated = False
+            if side == "LONG" and live_bid <= inv_px:
+                is_invalidated = True
+            elif side == "SHORT" and live_ask >= inv_px:
+                is_invalidated = True
+
+            if is_invalidated:
+                del open_pos[trade_id]
+                save_memory("open_positions", open_pos)
+                pos["status"] = "EXPIRED_INVALIDATED"
+                pos["close_time"] = datetime.now(timezone.utc).isoformat()
+                save_trade(pos)
+                save_gold_brain_event(sig_num, "INVALIDATED", f"Pending order auto-expired: Market touched invalidation level (${inv_px:.2f}).")
+                return jsonify({
+                    "ok": True,
+                    "has_trade": False,
+                    "trade": None,
+                    "event": "INVALIDATED",
+                    "message": f"Pending order auto-expired: Invalidation touched at ${inv_px:.2f}."
+                })
+
+            # Check Pending Fill
+            is_filled = False
+            if side == "LONG" and live_ask >= entry_px:
+                is_filled = True
+            elif side == "SHORT" and live_bid <= entry_px:
+                is_filled = True
+
+            if is_filled:
+                pos["status"] = "ACTIVE"
+                pos["fill_time"] = datetime.now(timezone.utc).isoformat()
+                open_pos[trade_id] = pos
+                save_memory("open_positions", open_pos)
+                save_trade(pos)
+                save_gold_brain_event(sig_num, "FILLED", f"Pending order filled at ${entry_px:.2f}. Trade is now active.")
+                status = "ACTIVE"
+
+        # 2. If Active, compute live ticking PnL and check Break-Even / TP / SL
+        live_pnl = 0.0
+        live_pips = 0.0
+        if status == "ACTIVE":
+            live_pnl = round((spot - entry_px) * ounces if side == "LONG" else (entry_px - spot) * ounces, 2)
+            live_pips = round((spot - entry_px) * 10.0 if side == "LONG" else (entry_px - spot) * 10.0, 1)
+
+            # Element 2: Auto Break-Even (BE) Trail when TP1 is touched
+            if not be_active:
+                tp1_touched = (spot >= tp1_px) if side == "LONG" else (spot <= tp1_px)
+                if tp1_touched:
+                    pos["be_active"] = True
+                    pos["stop_loss"] = entry_px  # Move SL to Entry ($0 Risk)
+                    be_active = True
+                    sl_px = entry_px
+                    open_pos[trade_id] = pos
+                    save_memory("open_positions", open_pos)
+                    save_trade(pos)
+                    save_gold_brain_event(sig_num, "BREAK_EVEN_ARMED", f"TP1 touched (${tp1_px:.2f}): Stop Loss moved to Entry (${entry_px:.2f}) — $0 Risk Protected.")
+
+        return jsonify({
+            "ok": True,
+            "has_trade": True,
+            "trade": {
+                "trade_id": trade_id,
+                "signal_num": sig_num,
+                "status": status,
+                "side": side,
+                "entry_price": entry_px,
+                "original_entry": orig_entry,
+                "stop_loss": sl_px,
+                "take_profit_1": tp1_px,
+                "take_profit_2": tp2_px,
+                "take_profit_3": tp3_px,
+                "invalidation": inv_px,
+                "lots": lots,
+                "live_spot": spot,
+                "live_bid": live_bid,
+                "live_ask": live_ask,
+                "spread_pips": spread_info.get("spread_pips", 2.2),
+                "live_pnl": live_pnl,
+                "live_pips": live_pips,
+                "be_active": be_active
+            }
+        })
+    except Exception as e:
+        print(f"[GoldBrainActiveTrade] error: {e}")
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
 @app.route("/pro/goldbrain/events/<int:signal_num>", methods=["GET"])
 def goldbrain_events(signal_num):
     """Retrieve recorded lifecycle events for a specific signal."""

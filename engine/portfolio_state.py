@@ -17,8 +17,9 @@ from database import _pool_conn
 
 log = logging.getLogger("engine.portfolio_state")
 
-DEFAULT_STARTING_CAPITAL = float(os.environ.get("STARTING_CAPITAL_USD", 1000000.0))
-DEFAULT_RISK_PER_TRADE_PCT = float(os.environ.get("RISK_PER_TRADE_PCT", 0.01))  # 1.0%
+DEFAULT_STARTING_CAPITAL = float(os.environ.get("STARTING_CAPITAL_USD", 5000.0))
+DEFAULT_RISK_PER_TRADE_PCT = float(os.environ.get("RISK_PER_TRADE_PCT", 0.0075))  # 0.75% max risk ($37.50 on $5K)
+DEFAULT_LOT_SIZE = 0.01  # Strictly locked to 0.01 micro-lot (1.0 oz) for $5K account preservation
 
 # In-memory fallback dictionary for offline or local test runs
 _in_memory_state = {}
@@ -300,7 +301,6 @@ def calculate_signal_dollar_values(
 
     equity = max(100.0, float(equity))
     risk_pct = max(0.001, min(0.10, float(risk_pct)))
-    target_risk_dollars = round(equity * risk_pct, 2)
 
     entry = float(entry_price) if entry_price else 2865.0
     sl = float(stop_loss) if stop_loss else (entry - 10.0 if side.upper() == "BUY" else entry + 10.0)
@@ -309,11 +309,10 @@ def calculate_signal_dollar_values(
     if sl_dist < 0.20:
         sl_dist = 5.0
 
-    total_ounces = target_risk_dollars / sl_dist
-    lots = round(total_ounces / 100.0, 2)
-    if lots < 0.01:
-        lots = 0.01
-        total_ounces = 1.0
+    # For $5,000 funded account: lot size is strictly locked to 0.01 micro-lot (1.0 troy oz)
+    lots = DEFAULT_LOT_SIZE
+    total_ounces = lots * 100.0  # 0.01 * 100 = 1.0 troy ounce ($0.10/pip, $1.00/point)
+    target_risk_dollars = round(sl_dist * total_ounces, 2)
 
     sl_dollar = -target_risk_dollars
     sl_points = -sl_dist
