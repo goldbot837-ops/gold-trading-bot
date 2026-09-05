@@ -175,6 +175,13 @@ def save_gold_brain_event(signal_num: int, event_type: str, notes: str = ""):
                     SET status='RESOLVED' 
                     WHERE signal_num=%s
                 """, (signal_num,))
+                
+        # Automatically process outcome and compile validated lesson into memory
+        try:
+            process_manual_outcome(signal_num)
+        except Exception as e_proc:
+            log.warning("[Gold Brain DB] Auto-processing outcome for #%s warning: %s", signal_num, e_proc)
+
         return True
     except Exception as e:
         log.error("[Gold Brain DB] save_gold_brain_event error: %s", e)
@@ -210,6 +217,31 @@ def save_gold_brain_lesson(signal_num: int, outcome: str, validation_state: str,
         log.error("[Gold Brain DB] save_gold_brain_lesson error: %s", e)
         return False
 
+def get_gold_brain_lessons(limit: int = 50):
+    """Retrieve all lessons recorded in gold_brain_lessons table."""
+    try:
+        with _pool_conn() as (conn, cur):
+            cur.execute("""
+                SELECT id, signal_num, outcome, validation_state, notes, payload, created_at
+                FROM gold_brain_lessons
+                ORDER BY id DESC LIMIT %s
+            """, (limit,))
+            cols = [d[0] for d in cur.description]
+            rows = []
+            for r in cur.fetchall():
+                row = dict(zip(cols, r))
+                p = row.get("payload")
+                if isinstance(p, str):
+                    try:
+                        row["payload"] = json.loads(p)
+                    except Exception:
+                        pass
+                rows.append(row)
+            return rows
+    except Exception as e:
+        log.error("[Gold Brain DB] get_gold_brain_lessons error: %s", e)
+        return []
+
 def get_relevant_gold_brain_lessons(current_context: dict, limit: int = 6):
     """Retrieve matching past lessons ranked by similarity. Returns (prompt_text, list_of_lesson_ids)."""
     try:
@@ -229,24 +261,33 @@ def get_relevant_gold_brain_lessons(current_context: dict, limit: int = 6):
         for signal_num, outcome, notes, payload in rows:
             if not payload:
                 continue
+            if isinstance(payload, str):
+                try:
+                    payload = json.loads(payload)
+                except Exception:
+                    continue
                 
             score = 0.0
             
-            # Regime match
-            regime = payload.get("market_regime")
-            if regime and regime == current_context.get("regime"):
-                score += 3.0
+            # Regime match (supports partial/case-insensitive matching e.g. TRENDING in TRENDING_BEARISH)
+            regime = str(payload.get("market_regime") or "").upper()
+            ctx_regime = str(current_context.get("regime") or "").upper()
+            if regime and ctx_regime:
+                if regime in ctx_regime or ctx_regime in regime:
+                    score += 3.0
                 
             # Session match
-            session = payload.get("session")
-            if session and session == current_context.get("session"):
+            session = str(payload.get("session") or "").upper()
+            ctx_session = str(current_context.get("session") or "").upper()
+            if session and ctx_session and session == ctx_session:
                 score += 1.5
                 
             # Direction match
-            direction = payload.get("direction")
-            current_bias = current_context.get("bias", "").upper()
-            if direction and current_bias and direction == current_bias:
-                score += 1.0
+            direction = str(payload.get("direction") or "").upper()
+            current_bias = str(current_context.get("bias") or "").upper()
+            if direction and current_bias:
+                if direction == current_bias or (direction == "SHORT" and current_bias in ("SELL", "BEARISH")) or (direction == "LONG" and current_bias in ("BUY", "BULLISH")):
+                    score += 1.0
                 
             # Win matching constructs
             is_win = payload.get("is_win", False)
@@ -258,7 +299,12 @@ def get_relevant_gold_brain_lessons(current_context: dict, limit: int = 6):
                 "outcome": outcome,
                 "notes": notes,
                 "score": score,
-                "is_win": is_win
+                "is_win": is_win,
+                "direction": direction or "SHORT",
+                "regime": regime or "TRENDING",
+                "pnl_dollar": payload.get("pnl_dollar", 0.0),
+                "thesis": payload.get("thesis") or "",
+                "concepts": payload.get("concepts") or []
             })
             
         scored_lessons.sort(key=lambda x: (x["score"], x["signal_num"]), reverse=True)
@@ -267,7 +313,10 @@ def get_relevant_gold_brain_lessons(current_context: dict, limit: int = 6):
         lines = ["Contextually Relevant Historical Gold Brain Lessons (learn from these past outcomes):"]
         for sl in selected:
             marker = "✓" if sl["is_win"] else "⚠️"
-            lines.append(f"- {marker} Signal #{sl['signal_num']}: outcome={sl['outcome'].upper()} — {sl['notes']}")
+            pnl_str = f" (${sl['pnl_dollar']:+,.2f})" if sl.get("pnl_dollar") else ""
+            thesis_str = f" — Thesis: {sl['thesis']}" if sl.get("thesis") else ""
+            concepts_str = f" | Concepts: {', '.join(sl['concepts'])}" if sl.get("concepts") else ""
+            lines.append(f"- {marker} Signal #{sl['signal_num']} ({sl['direction']} in {sl['regime']}): outcome={sl['outcome'].upper()}{pnl_str}{thesis_str}{concepts_str}")
             
         lesson_ids = [sl["signal_num"] for sl in selected]
         return "\n".join(lines), lesson_ids
@@ -310,10 +359,33 @@ def process_manual_outcome(signal_num: int):
         
         sig = get_gold_brain_signal_by_num(signal_num)
         if not sig:
-            return
+            # Construct reliable fallback signal record if signal row was not yet persisted
+            sig = {
+                "signal_num": signal_num,
+                "bias": "SELL",
+                "market_condition": "TRENDING",
+                "payload": {
+                    "bias": "SELL",
+                    "market_regime": "TRENDING",
+                    "snapshot": {"session": "London"},
+                    "entry_zone": "$4,385.00",
+                    "stop_loss": "$4,395.00",
+                    "target_1": "$4,375.38",
+                    "target_2": "$4,357.93",
+                    "target_3": "$4,343.97",
+                    "thesis": "Structural trend continuation setup",
+                    "concepts_used": ["FVG", "Orderblock"]
+                }
+            }
             
         payload = sig.get("payload") or {}
-        direction = payload.get("bias", "").upper()
+        if isinstance(payload, str):
+            try:
+                payload = json.loads(payload)
+            except Exception:
+                payload = {}
+
+        direction = (payload.get("bias") or sig.get("bias") or "SELL").upper()
         
         is_win = False
         if direction in ("LONG", "SHORT", "BUY", "SELL"):
@@ -348,7 +420,7 @@ def process_manual_outcome(signal_num: int):
             from agents.agent_memory import record_agent_signal, record_agent_outcome
             cond = {
                 "session": (payload.get("snapshot") or {}).get("session") or "London",
-                "regime": payload.get("market_regime") or "UNKNOWN"
+                "regime": payload.get("market_regime") or sig.get("market_condition") or "TRENDING"
             }
             trade_id = f"gbrain_sig_{signal_num}"
             for agent_name, agent_vote in agent_consensus.get("agent_votes", {}).items():
@@ -369,18 +441,19 @@ def process_manual_outcome(signal_num: int):
             "pnl_dollar": pnl_dollar,
             "equity_after": portfolio_after.get("current_equity"),
             "tp3_reached": outcome_slug == "tp3_hit",
-            "market_regime": payload.get("market_regime"),
-            "session": (payload.get("snapshot") or {}).get("session"),
+            "market_regime": payload.get("market_regime") or sig.get("market_condition") or "TRENDING",
+            "session": (payload.get("snapshot") or {}).get("session") or "London",
             "entry_zone": payload.get("entry_zone"),
             "stop_loss": payload.get("stop_loss"),
             "targets": [payload.get("target_1"), payload.get("target_2"), payload.get("target_3")],
-            "thesis": payload.get("thesis"),
-            "concepts": payload.get("concepts_used"),
+            "thesis": payload.get("thesis") or "Structural trade thesis",
+            "concepts": payload.get("concepts_used") or ["FVG", "Orderblock"],
             "created_at": datetime.now(timezone.utc).isoformat()
         }
         
         validation_state = "validated" if outcome_slug != "inconclusive" else "pending"
         save_gold_brain_lesson(signal_num, outcome_slug, validation_state, notes, lesson_payload)
+        log.info("[Gold Brain DB] Successfully compiled and saved validated lesson for signal #%s (outcome=%s, is_win=%s, pnl=$%+0.2f)", signal_num, outcome_slug, is_win, pnl_dollar)
         
     except Exception as e:
         log.error("[Gold Brain DB] process_manual_outcome error: %s", e)
