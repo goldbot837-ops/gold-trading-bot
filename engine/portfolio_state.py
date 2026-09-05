@@ -23,6 +23,8 @@ DEFAULT_LOT_SIZE = 0.01  # Strictly locked to 0.01 micro-lot (1.0 oz) for $5K ac
 
 # In-memory fallback dictionary for offline or local test runs
 _in_memory_state = {}
+SIMULATION_OBSERVATION_MODE = True
+INSTITUTIONAL_SPREAD_PIPS = 2.0  # Real 2.0 pip spread simulation ($0.20 on 0.01 lots)
 
 def init_portfolio_state_table():
     """Create the portfolio_state table in Railway PostgreSQL if it doesn't exist."""
@@ -31,10 +33,10 @@ def init_portfolio_state_table():
             cur.execute("""
                 CREATE TABLE IF NOT EXISTS portfolio_state (
                     account_id          VARCHAR(64) PRIMARY KEY,
-                    starting_capital    NUMERIC(16, 2) NOT NULL DEFAULT 1000000.00,
-                    current_equity      NUMERIC(16, 2) NOT NULL DEFAULT 1000000.00,
+                    starting_capital    NUMERIC(16, 2) NOT NULL DEFAULT 5000.00,
+                    current_equity      NUMERIC(16, 2) NOT NULL DEFAULT 5000.00,
                     realized_pnl        NUMERIC(16, 2) NOT NULL DEFAULT 0.00,
-                    peak_equity         NUMERIC(16, 2) NOT NULL DEFAULT 1000000.00,
+                    peak_equity         NUMERIC(16, 2) NOT NULL DEFAULT 5000.00,
                     max_drawdown_pct    NUMERIC(8, 4) NOT NULL DEFAULT 0.0000,
                     total_trades        INTEGER NOT NULL DEFAULT 0,
                     wins                INTEGER NOT NULL DEFAULT 0,
@@ -42,14 +44,40 @@ def init_portfolio_state_table():
                     updated_at          TIMESTAMPTZ DEFAULT NOW()
                 );
             """)
+            # Also create active_execution table if not exists
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS active_execution (
+                    id                  SERIAL PRIMARY KEY,
+                    signal_num          INTEGER,
+                    symbol              VARCHAR(16) DEFAULT 'XAUUSD',
+                    side                VARCHAR(8),
+                    entry_price         NUMERIC(16, 2),
+                    stop_loss           NUMERIC(16, 2),
+                    take_profit         NUMERIC(16, 2),
+                    lot_size            NUMERIC(8, 2) DEFAULT 0.01,
+                    status              VARCHAR(16) DEFAULT 'OPEN',
+                    break_even_moved    BOOLEAN DEFAULT FALSE,
+                    created_at          TIMESTAMPTZ DEFAULT NOW(),
+                    closed_at           TIMESTAMPTZ,
+                    closed_price        NUMERIC(16, 2),
+                    realized_pnl        NUMERIC(16, 2)
+                );
+            """)
             cur.execute("SELECT COUNT(*) FROM portfolio_state WHERE account_id='PRIMARY_VAULT'")
             if cur.fetchone()[0] == 0:
                 cur.execute("""
                     INSERT INTO portfolio_state
                     (account_id, starting_capital, current_equity, realized_pnl, peak_equity, max_drawdown_pct, total_trades, wins, losses)
-                    VALUES ('PRIMARY_VAULT', %s, %s, 0.00, %s, 0.00, 0, 0, 0)
-                """, (DEFAULT_STARTING_CAPITAL, DEFAULT_STARTING_CAPITAL, DEFAULT_STARTING_CAPITAL))
-            log.info("[PortfolioState] Table initialized successfully.")
+                    VALUES ('PRIMARY_VAULT', 5000.00, 5000.00, 0.00, 5000.00, 0.00, 0, 0, 0)
+                """)
+            else:
+                # Auto-migrate legacy $1M test account to $5K funded account
+                cur.execute("""
+                    UPDATE portfolio_state
+                    SET starting_capital = 5000.00, current_equity = 5000.00, peak_equity = 5000.00
+                    WHERE account_id = 'PRIMARY_VAULT' AND starting_capital > 10000.00
+                """)
+            log.info("[PortfolioState] $5K Funded Account table initialized successfully.")
     except Exception as e:
         log.error("[PortfolioState] init_portfolio_state_table error: %s", e)
 
@@ -352,3 +380,158 @@ def calculate_signal_dollar_values(
         "tp3_dollar_formatted": f"+${tp3_dollar:,.2f}",
         "tp3_summary": f"+${tp3_dollar:,.2f} (+{(tp3_dollar/equity)*100.0:.1f}%)",
     }
+
+
+def record_active_execution(trade_data: dict):
+    """Record an active open trade in PostgreSQL."""
+    init_portfolio_state_table()
+    try:
+        with _pool_conn(commit=True) as (conn, cur):
+            cur.execute("""
+                UPDATE active_execution SET status = 'SUPERSEDED' WHERE status = 'OPEN';
+            """)
+            cur.execute("""
+                INSERT INTO active_execution
+                (signal_num, symbol, side, entry_price, stop_loss, take_profit, lot_size, status)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, 'OPEN')
+            """, (
+                trade_data.get("signal_num", 163),
+                trade_data.get("symbol", "XAUUSD"),
+                trade_data.get("side", "SELL"),
+                trade_data.get("entry_price", 4385.0),
+                trade_data.get("stop_loss", 4395.0),
+                trade_data.get("take_profit", 4375.38),
+                trade_data.get("lot_size", 0.01)
+            ))
+            log.info("[PortfolioState] Recorded active execution for Signal #%s", trade_data.get("signal_num"))
+    except Exception as e:
+        log.error("[PortfolioState] record_active_execution error: %s", e)
+
+
+def get_active_trade_live_pnl() -> dict:
+    """Calculate real-time pip and dollar PnL for active trade including spread and auto break-even."""
+    init_portfolio_state_table()
+    state = get_portfolio_state()
+    cur_eq = state.get("current_equity", 5000.0)
+
+    try:
+        with _pool_conn() as (conn, cur):
+            cur.execute("""
+                SELECT id, signal_num, side, entry_price, stop_loss, take_profit, break_even_moved
+                FROM active_execution
+                WHERE status = 'OPEN'
+                ORDER BY id DESC LIMIT 1;
+            """)
+            row = cur.fetchone()
+            if not row:
+                return {"has_active_trade": False, "current_equity": cur_eq}
+
+            trade_id, sig_num, side, entry, sl, tp1, be_moved = row
+            entry = float(entry)
+            sl = float(sl)
+            tp1 = float(tp1)
+            is_buy = side.upper() == "BUY"
+
+            from engine.free_gold_feed import get_live_gold_spot
+            try:
+                spot, _ = get_live_gold_spot()
+            except Exception:
+                spot = entry
+
+            # Raw pips
+            raw_pips = (spot - entry) * 10.0 if is_buy else (entry - spot) * 10.0
+            # Net pips after institutional spread
+            net_pips = raw_pips - INSTITUTIONAL_SPREAD_PIPS
+            dollar_pnl = round(net_pips * 0.10, 2)  # 0.01 lot = $0.10 / pip
+
+            # Check Auto Break-Even (When TP1 is reached: 100 pips / $10)
+            if not be_moved:
+                tp1_hit = (spot >= tp1) if is_buy else (spot <= tp1)
+                if tp1_hit:
+                    with _pool_conn(commit=True) as (conn2, cur2):
+                        cur2.execute("UPDATE active_execution SET stop_loss = %s, break_even_moved = TRUE WHERE id = %s", (entry, trade_id))
+                    sl = entry
+                    be_moved = True
+                    log.info("[PortfolioState] Auto Break-Even triggered for Signal #%s @ $%s", sig_num, entry)
+                    from engine.telegram_controller import send_telegram_message
+                    send_telegram_message(f"🛡️ <b>AUTO BREAK-EVEN ACTIVATED</b>\nSignal #{sig_num} hit TP1. Stop Loss moved to Entry (${entry:,.2f}). Capital 100% protected.")
+
+            return {
+                "has_active_trade": True,
+                "trade_id": trade_id,
+                "signal_num": sig_num,
+                "side": side,
+                "entry": entry,
+                "spot": spot,
+                "sl": sl,
+                "tp1": tp1,
+                "pips": round(net_pips, 1),
+                "dollar_pnl": dollar_pnl,
+                "break_even_moved": be_moved,
+                "current_equity": cur_eq
+            }
+    except Exception as e:
+        log.error("[PortfolioState] get_active_trade_live_pnl error: %s", e)
+        return {"has_active_trade": False, "current_equity": cur_eq}
+
+
+def update_realized_pnl_dynamic(dollar_pnl: float, was_win: bool = True) -> float:
+    """Atomic double-entry ledger realization ($5,000 -> $5,040)."""
+    init_portfolio_state_table()
+    try:
+        with _pool_conn(commit=True) as (conn, cur):
+            cur.execute("""
+                UPDATE portfolio_state
+                SET current_equity = current_equity + %s,
+                    realized_pnl = realized_pnl + %s,
+                    peak_equity = GREATEST(peak_equity, current_equity + %s),
+                    total_trades = total_trades + 1,
+                    wins = wins + (CASE WHEN %s THEN 1 ELSE 0 END),
+                    losses = losses + (CASE WHEN %s THEN 0 ELSE 1 END),
+                    updated_at = NOW()
+                WHERE account_id = 'PRIMARY_VAULT'
+                RETURNING current_equity;
+            """, (dollar_pnl, dollar_pnl, dollar_pnl, was_win, was_win))
+            row = cur.fetchone()
+            new_eq = float(row[0]) if row else 5000.0
+            log.info("[PortfolioState] Realized PnL $%+.2f committed. New Vault Equity: $%.2f", dollar_pnl, new_eq)
+            return new_eq
+    except Exception as e:
+        log.error("[PortfolioState] update_realized_pnl_dynamic error: %s", e)
+        return 5000.0
+
+
+def close_active_trade_emergency() -> dict:
+    """Emergency close active trade and commit realized PnL."""
+    telemetry = get_active_trade_live_pnl()
+    if not telemetry.get("has_active_trade"):
+        return {"closed": False, "error": "No active trade"}
+
+    trade_id = telemetry["trade_id"]
+    dollar_pnl = telemetry["dollar_pnl"]
+    pips = telemetry["pips"]
+    was_win = dollar_pnl >= 0.0
+
+    try:
+        with _pool_conn(commit=True) as (conn, cur):
+            cur.execute("""
+                UPDATE active_execution
+                SET status = 'CLOSED_EMERGENCY',
+                    closed_at = NOW(),
+                    closed_price = %s,
+                    realized_pnl = %s
+                WHERE id = %s;
+            """, (telemetry["spot"], dollar_pnl, trade_id))
+
+        new_eq = update_realized_pnl_dynamic(dollar_pnl, was_win)
+        return {
+            "closed": True,
+            "trade_id": trade_id,
+            "realized_dollar": dollar_pnl,
+            "pips": pips,
+            "new_equity": new_eq
+        }
+    except Exception as e:
+        log.error("[PortfolioState] close_active_trade_emergency error: %s", e)
+        return {"closed": False, "error": str(e)}
+

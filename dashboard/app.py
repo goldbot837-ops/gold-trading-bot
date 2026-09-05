@@ -60,6 +60,12 @@ IST = timezone(timedelta(hours=5, minutes=30))
 def now_ist() -> datetime:
     return datetime.now(timezone.utc).astimezone(IST)
 
+try:
+    from engine.session_scheduler import start_session_scheduler
+    start_session_scheduler()
+except Exception:
+    pass
+
 # R (Return) eligibility — a single pure predicate shared by the history
 # annotation and the return endpoint, so the rolling 24-hour IST window is
 # defined exactly once. created_at comes from the DB as UTC (naive or aware);
@@ -2456,39 +2462,66 @@ def verify_lock_pin():
     return jsonify({"ok": False, "error": "Invalid clearance key"}), 403
 
 
+@app.route("/api/telegram/webhook", methods=["POST"])
+def telegram_webhook():
+    """Handle interactive Telegram webhook updates (inline buttons, /pnl)."""
+    try:
+        data = request.get_json(force=True, silent=True) or {}
+        from engine.telegram_controller import handle_telegram_webhook_update
+        res = handle_telegram_webhook_update(data)
+        return jsonify(res)
+    except Exception as e:
+        app.logger.error(f"[TelegramWebhook] error: {e}")
+        return jsonify({"ok": False, "error": str(e)}), 200
+
+
 @app.route("/pro/goldbrain/analyze", methods=["POST"])
 def goldbrain_analyze():
-    """Run an isolated Advanced Gold Brain analysis cycle for XAUUSD."""
+    """Run the Master Unified 18-Agent + OpenRouter + Grok analysis cycle for XAUUSD."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
     blocked = _goldbrain_rate_limit()
     if blocked is not None:
         return blocked
     try:
-        from advanced.gold_brain import run_gold_brain_analysis, gold_brain_dedupe
-        from advanced.request_guard import analysis_key
-        
-        data = request.get_json(silent=True) or {}
-        user_note = data.get("user_note", "")
-        if not isinstance(user_note, str):
-            user_note = str(user_note)
-            
-        parent_signal_num = data.get("parent_signal_num")
-        if parent_signal_num is not None and not isinstance(parent_signal_num, int):
-            parent_signal_num = None
-            
-        # Deduplication key built for XAUUSD analysis
-        key = analysis_key("XAU/USD", user_note, None, None, None, "1h")
-        
-        result, _reused = gold_brain_dedupe.submit(
-            key,
-            lambda: run_gold_brain_analysis(
-                user_note=user_note,
-                parent_signal_num=parent_signal_num
-            )
-        )
+        from advanced.unified_swarm import execute_master_unified_pipeline
+        from engine.session_scheduler import get_current_session_info
+        from engine.telegram_controller import dispatch_signal_card
+
+        session_info = get_current_session_info()
+        quota_filled = session_info.get("quota_filled", False)
+
+        # Run master unified pipeline
+        signal = execute_master_unified_pipeline()
+
+        # If session quota is open, dispatch to Telegram
+        if not quota_filled:
+            try:
+                dispatch_signal_card(signal)
+            except Exception as _te:
+                app.logger.warning(f"[TelegramDispatch] error: {_te}")
+
+        result = {
+            "ok": True,
+            "signal": signal,
+            "is_live_generated": True,
+            "session_name": session_info.get("session_name", "ACTIVE"),
+            "quota_filled": quota_filled,
+            "informational_only": quota_filled,
+            "war_room": signal.get("war_room", [])
+        }
         return jsonify(result)
     except Exception as e:
-        return jsonify({"ok": False, "errors": [{"code": "unknown_error", "message": str(e), "details": {}}]}), 500
+        app.logger.error(f"[GoldBrainAnalyze] error: {e}", exc_info=True)
+        # Fallback to existing pipeline if any unexpected error occurs
+        try:
+            from advanced.gold_brain import run_gold_brain_analysis
+            data = request.get_json(silent=True) or {}
+            user_note = str(data.get("user_note", ""))
+            parent_signal_num = data.get("parent_signal_num")
+            fb_res = run_gold_brain_analysis(user_note=user_note, parent_signal_num=parent_signal_num)
+            return jsonify(fb_res)
+        except Exception as _fbe:
+            return jsonify({"ok": False, "errors": [{"code": "pipeline_error", "message": str(e), "details": {}}]}), 500
 
 
 @app.route("/pro/goldbrain/history", methods=["GET"])

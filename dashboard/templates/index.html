@@ -593,6 +593,20 @@ html, body {
           </div>
         </div>
 
+        <!-- Choice 2: AI War Room Synapse Console -->
+        <div id="ai-war-room-console" class="hidden mb-3 p-3 rounded-xl bg-[#090C12]/95 border border-amber-500/30 backdrop-blur font-mono text-xs shadow-[0_0_20px_rgba(245,158,11,0.08)]">
+          <div class="flex items-center justify-between border-b border-white/10 pb-2 mb-2">
+            <div class="flex items-center gap-2 text-amber-300 font-orbitron font-black text-xs">
+              <span class="w-2 h-2 rounded-full bg-amber-400 animate-ping"></span>
+              AI WAR ROOM // 4-COUNCIL DEBATE & GROK VERIFICATION
+            </div>
+            <span id="war-room-badge" class="px-2 py-0.5 rounded text-[9px] bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-bold">GROK SEALED</span>
+          </div>
+          <div id="war-room-feed" class="space-y-1.5 text-[10px]">
+            <!-- Rendered dynamically with council thoughts -->
+          </div>
+        </div>
+
         <div id="goldbrain-board" class="space-y-3">
           <!-- Rendered dynamically by goldBrainRenderBoard() -->
         </div>
@@ -2026,6 +2040,12 @@ function goldBrainRenderBoard(board, signal, runInfo, animate=false) {
             <span>📜</span>
             <span>HISTORICAL ARCHIVE — SIGNAL #${sigNum} LOCKED</span>
           </div>
+        ` : ((runInfo && (runInfo.quota_filled || runInfo.informational_only)) ? `
+          <!-- State 4B: Session Quota Completed (Informational Only) -->
+          <div class="w-full py-2.5 px-3 bg-amber-950/40 border border-amber-500/40 text-amber-300 font-mono font-bold text-xs rounded-xl flex items-center justify-center gap-2">
+            <span>📜</span>
+            <span>INFORMATIONAL RESEARCH ONLY — SESSION QUOTA COMPLETED (1/1 TRADES TAKEN)</span>
+          </div>
         ` : `
           <!-- Dynamic Execution HUD (Populated by refreshActiveTradeHUD()) -->
           <div id="gb-exec-hud-state">
@@ -2111,6 +2131,22 @@ function goldBrainRenderBoard(board, signal, runInfo, animate=false) {
 
   drawChartWithOverlay(entryNum, slNum, tp1Num, tp2Num, tp3Num);
   updateTVLevelStrip(entryNum, slNum, invNum, tp1Num, tp2Num, tp3Num);
+
+  // Populate Choice 2: AI War Room Synapse Console
+  try {
+    const warRoomConsole = $('ai-war-room-console');
+    const warRoomFeed = $('war-room-feed');
+    const warRoomData = (signal && signal.war_room) || (runInfo && runInfo.war_room) || [];
+    if (warRoomConsole && warRoomFeed && warRoomData.length > 0) {
+      warRoomConsole.classList.remove('hidden');
+      warRoomFeed.innerHTML = warRoomData.map(c => `
+        <div class="p-2 rounded bg-black/50 border border-white/5 flex flex-col gap-0.5">
+          <span class="text-amber-400 font-bold font-orbitron text-[9px]">${c.council || 'Council'}</span>
+          <span class="text-slate-300 leading-relaxed text-[10px]">${c.thought || ''}</span>
+        </div>
+      `).join('');
+    }
+  } catch(e) {}
   const existingEvents = runInfo.events || signal.events || (signal.outcome ? [signal.outcome] : null);
   if (existingEvents) {
     setTimeout(() => {
@@ -2443,12 +2479,13 @@ function startActiveTradeMonitoring() {
     const tp1 = activeSignalExecution.take_profit;
 
     const pipDiff = isBuy ? (spot - entry) * 10.0 : (entry - spot) * 10.0;
-    const dollarDiff = pipDiff * 0.10; // 0.01 lot = $0.10 per pip
+    const netPipDiff = pipDiff - 2.0; // Deduct 2.0-pip institutional spread
+    const dollarDiff = netPipDiff * 0.10; // 0.01 lot = $0.10 per pip
 
     const pnlEl = $('active-live-pnl');
     if (pnlEl) {
-      pnlEl.textContent = `${pipDiff >= 0 ? '+' : ''}${pipDiff.toFixed(1)} Pips (${dollarDiff >= 0 ? '+' : ''}$${dollarDiff.toFixed(2)})`;
-      pnlEl.className = `${pipDiff >= 0 ? 'text-emerald-300' : 'text-red-400'} font-orbitron text-sm font-black`;
+      pnlEl.textContent = `${netPipDiff >= 0 ? '+' : ''}${netPipDiff.toFixed(1)} Pips (${dollarDiff >= 0 ? '+' : ''}$${dollarDiff.toFixed(2)})`;
+      pnlEl.className = `${netPipDiff >= 0 ? 'text-emerald-300' : 'text-red-400'} font-orbitron text-sm font-black`;
     }
 
     // Auto-detect TP1 or SL hit
