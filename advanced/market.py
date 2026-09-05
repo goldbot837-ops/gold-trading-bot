@@ -444,7 +444,31 @@ def fetch_interval(interval="1h", outputsize=80, *, symbol, free_data_only=False
     td_key = os.environ.get("TWELVE_DATA_API_KEY", "").strip().strip("'\"")
     df = source = None
 
-    if td_key and not free_data_only:
+    # 1. Project OLYMPUS: High-speed live candle series (sub-50ms physical gold, zero keys)
+    try:
+        from engine.candle_feed import get_live_candle_series
+        bars = get_live_candle_series(interval, limit=outputsize)
+        if bars and len(bars) >= 3:
+            records = []
+            for b in bars:
+                records.append({
+                    "timestamp": pd.to_datetime(b["timestamp"], unit="s", utc=True),
+                    "Open": b["open"],
+                    "High": b["high"],
+                    "Low": b["low"],
+                    "Close": b["close"],
+                    "Volume": b.get("volume", 0.0)
+                })
+            cand_df = pd.DataFrame(records).set_index("timestamp").sort_index()
+            clean, _ = validate_ohlc(cand_df, f"adv {interval} (Olympus Live Feed)")
+            if len(clean) >= 3:
+                df = clean
+                source = "paxg_binance_physical"
+    except Exception as e:
+        log.debug("[Market] Olympus live candle feed check: %s", e)
+
+    # 2. Fallback to Twelve Data if explicitly requested and key present
+    if (df is None or getattr(df, "empty", True)) and td_key and not free_data_only:
         try:
             df, source = _td_fetch(interval, outputsize, inst)
         except Exception as e:

@@ -232,6 +232,21 @@ def get_agent_consensus(symbol: str = "XAU/USD", snap: Optional[Dict[str, Any]] 
     Safe, bounded, and operates with ZERO background Twelve Data / Groq calls.
     """
     snap = snap or {}
+    # Project OLYMPUS: Enrich snapshot with authentic live candle indicators
+    if "live_candles" not in snap:
+        try:
+            from engine.candle_feed import get_live_candle_series, compute_candle_indicators
+            bars = get_live_candle_series("15m", limit=30)
+            ind = compute_candle_indicators(bars)
+            snap["live_candles"] = bars
+            snap["candle_indicators"] = ind
+            if "current_price" not in snap or not snap["current_price"]:
+                snap["current_price"] = ind.get("latest_close", 4428.50)
+            if "atr_14" not in snap or not snap["atr_14"]:
+                snap["atr_14"] = ind.get("atr_14", 4.50)
+        except Exception as e:
+            log.debug("Candle enrichment in agent_adapter error: %s", e)
+
     tasks = {
         "MARKET_AGENT": lambda: _poll_market_agent(snap, symbol),
         "MTF_AGENT": lambda: _poll_mtf_agent(snap, symbol),

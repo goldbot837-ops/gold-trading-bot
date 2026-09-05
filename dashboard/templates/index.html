@@ -487,6 +487,8 @@ html, body {
           
           <!-- Dynamic SVG Cyber Wires Overlay -->
           <svg id="wires-svg" class="absolute inset-0 w-full h-full pointer-events-none z-0 overflow-visible" viewBox="0 0 500 240" preserveAspectRatio="none">
+            <!-- Chart-to-Core Ingestion Synapse Wire -->
+            <path id="wire-chart-to-core" class="wire-path" d="M 250,0 L 250,110" stroke="#54E8FF" stroke-width="2.2" stroke-dasharray="3 3"/>
             <!-- Left 9 Cyber Traces -->
             <path id="wire-L1" class="wire-path" d="M 0,20 Q 150,20 250,110"/>
             <path id="wire-L2" class="wire-path" d="M 0,45 Q 150,45 250,110"/>
@@ -517,7 +519,7 @@ html, body {
                 👑 RUN ADVANCED GOLD BRAIN ANALYSIS
               </span>
               <span id="goldbrain-btn-sub" class="text-[10px] text-amber-200/80 font-normal mt-1">
-                [ Zero-Leak Groq Llama-3.3 + Twelve Data ]
+                [ Real-Time Candle Synapse + 18-Agent Swarm Ingestion ]
               </span>
               <!-- Integrated Core Progress Bar -->
               <div class="absolute bottom-0 left-0 right-0 h-1 bg-black/50 overflow-hidden">
@@ -1575,7 +1577,7 @@ async function runGoldBrainAnalysis() {
   if(sigBar) sigBar.style.width = '0%';
   if(sigLog) sigLog.innerHTML = '';
 
-  // Dim all agent nodes
+  // Dim all agent nodes and reset cyber-wires
   for(let i = 1; i <= 18; i++) {
     const node = $('agent-node-' + i);
     if(node) {
@@ -1585,6 +1587,18 @@ async function runGoldBrainAnalysis() {
     const wireId = i <= 9 ? `wire-L${i}` : `wire-R${i}`;
     const w = $(wireId);
     if(w) w.classList.remove('wire-hot', 'wire-done');
+  }
+  const chartWire = $('wire-chart-to-core');
+  if(chartWire) chartWire.classList.remove('wire-hot', 'wire-done');
+
+  // Pulse TradingView Chart synapse wire to Central Hub first (real-time candle flow)
+  if(chartWire) {
+    chartWire.classList.add('wire-hot');
+    firePulse(chartWire, 480);
+    setTimeout(() => {
+      chartWire.classList.remove('wire-hot');
+      chartWire.classList.add('wire-done');
+    }, 480);
   }
 
   // Interleaved dual convergence order: Left 1, Right 10, Left 2, Right 11...
@@ -1664,7 +1678,7 @@ async function runGoldBrainAnalysis() {
 
   if(btn) btn.disabled = false;
   if(btnTitle) btnTitle.innerHTML = `👑 RUN ADVANCED GOLD BRAIN ANALYSIS`;
-  if(btnSub) btnSub.textContent = `[ Zero-Leak Groq Llama-3.3 + Twelve Data ]`;
+  if(btnSub) btnSub.textContent = `[ Real-Time Candle Synapse + 18-Agent Swarm Ingestion ]`;
   if(busStatus) busStatus.textContent = `INFLOW BUS: 18 ASYMMETRIC AGENT STREAMS — DUAL CONVERGENCE`;
   if(coreProg) coreProg.style.width = '0%';
 

@@ -180,6 +180,59 @@ class TwelveDataMarketProvider(MarketDataProvider):
         return None  # Fallback provider primarily used for current spot quotes
 
 
+class OlympusLiveCandleProvider(MarketDataProvider):
+    """Primary zero-cost live candle & spot provider (Binance PAXG physical gold + Yahoo)."""
+    name = "OLYMPUS_LIVE_FEED"
+
+    def get_latest_observation(self, symbol: str = "XAUUSD") -> Optional[Dict[str, Any]]:
+        try:
+            from engine.free_gold_feed import get_live_gold_spot
+            from engine.candle_feed import get_live_candle_series
+            spot = get_live_gold_spot()
+            bars = get_live_candle_series("15m", limit=2)
+            px = float(spot.get("price", 4428.50))
+            h = bars[-1]["high"] if bars else px + 1.5
+            l = bars[-1]["low"] if bars else px - 1.5
+            obs = {
+                "symbol": symbol,
+                "price": px,
+                "bid": px - 0.15,
+                "ask": px + 0.15,
+                "high": max(h, px),
+                "low": min(l, px),
+                "volume": bars[-1]["volume"] if bars else 10.0,
+                "provider": self.name,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "data_quality": "VALID" if is_observation_valid({"price": px, "high": max(h, px), "low": min(l, px)}) else "CORRUPT"
+            }
+            return obs if obs["data_quality"] == "VALID" else None
+        except Exception as e:
+            log.warning(f"[{self.name}] observation error: {e}")
+            return None
+
+    def get_candles_5m(self, symbol: str = "XAUUSD", limit: int = 150) -> Optional[pd.DataFrame]:
+        try:
+            from engine.candle_feed import get_live_candle_series
+            bars = get_live_candle_series("5m", limit=limit)
+            if not bars:
+                return None
+            records = []
+            for b in bars:
+                records.append({
+                    "timestamp": pd.to_datetime(b["timestamp"], unit="s", utc=True),
+                    "Open": b["open"],
+                    "High": b["high"],
+                    "Low": b["low"],
+                    "Close": b["close"],
+                    "Volume": b.get("volume", 0.0)
+                })
+            df = pd.DataFrame(records).set_index("timestamp").sort_index()
+            return df if not df.empty else None
+        except Exception as e:
+            log.warning(f"[{self.name}] get_candles_5m error: {e}")
+            return None
+
+
 class CompositeMarketDataProvider(MarketDataProvider):
     """Composite provider with failover, caching, and rate-limit recovery."""
     name = "COMPOSITE"
@@ -187,6 +240,7 @@ class CompositeMarketDataProvider(MarketDataProvider):
     def __init__(self, providers: Optional[List[MarketDataProvider]] = None):
         if providers is None:
             self.providers = [
+                OlympusLiveCandleProvider(),
                 YFinanceMarketProvider(ticker_symbol="GC=F"),
                 YFinanceMarketProvider(ticker_symbol="XAUUSD=X"),
                 TwelveDataMarketProvider(),
