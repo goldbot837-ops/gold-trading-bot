@@ -321,7 +321,7 @@ html, body {
 
           <div id="pin-status-msg" class="text-center text-[10.5px] font-mono text-amber-300/80 h-5 flex items-center justify-center gap-1.5">
             <span class="w-1.5 h-1.5 rounded-full bg-amber-400 animate-ping"></span>
-            <span>TYPE 4-DIGIT PIN ON KEYBOARD (DEFAULT: 2007)</span>
+            <span>ENTER 4-DIGIT SECURITY PIN</span>
           </div>
 
           <div class="pt-1 text-center flex items-center justify-center gap-3 text-[10px] font-mono text-slate-400">
@@ -330,12 +330,6 @@ html, body {
             <span>[Esc] Clear</span>
             <span>•</span>
             <span>[Enter] Unseal</span>
-          </div>
-
-          <div class="pt-2 text-center">
-            <button onclick="unlock(true)" class="text-[10px] text-amber-400 hover:text-amber-300 underline tracking-wider cursor-pointer">
-              ⚡ QUICK UNSEAL WORKSTATION
-            </button>
           </div>
         </div>
 
@@ -1138,7 +1132,7 @@ const voiceAudioMap = window.voiceAudioMap = {
 const $ = id => document.getElementById(id);
 const fmt = (num, d=2) => Number(num || 0).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
 let soundEnabled = true;
-let isTerminalLocked = false;
+let isTerminalLocked = true;
 
 /* Web Audio API Mechanical Synthesizer */
 let synthActx = null;
@@ -1220,8 +1214,8 @@ function toggleSound() {
    LAYER 1: FOUNDER PIN LOCK SCREEN LOGIC
    ========================================================================== */
 let enteredPin = "";
-const TARGET_PIN = "2007";
 let isBriefingPlaying = false;
+let isVerifyingPin = false;
 
 function focusPinInput() {
   const inp = $('pin-hidden-input');
@@ -1231,6 +1225,7 @@ function focusPinInput() {
 }
 
 function lockKeyPad(val) {
+  if(isVerifyingPin) return;
   synthBeep(520, 0.03, 0.03);
   if(val === 'CLEAR') {
     enteredPin = "";
@@ -1258,7 +1253,7 @@ function lockKeyPad(val) {
     if(inp) inp.value = enteredPin;
     updatePinDisplay();
     if(enteredPin.length === 4) {
-      setTimeout(evaluateEnteredPin, 150);
+      setTimeout(evaluateEnteredPin, 120);
     }
   }
 }
@@ -1279,17 +1274,46 @@ function updatePinDisplay() {
 }
 
 function evaluateEnteredPin() {
+  if (isVerifyingPin || enteredPin.length !== 4) return;
+  isVerifyingPin = true;
   const msg = $('pin-status-msg');
-  if(enteredPin === TARGET_PIN || enteredPin === '1234') {
-    if(msg) {
-      msg.textContent = "✓ CLEARANCE CONFIRMED — UNSEALING";
-      msg.className = "text-center text-[10.5px] font-mono text-emerald-400 font-bold h-5 flex items-center justify-center animate-pulse";
+  if(msg) {
+    msg.textContent = "VERIFYING EXECUTIVE CLEARANCE...";
+    msg.className = "text-center text-[10.5px] font-mono text-amber-300 font-bold h-5 flex items-center justify-center animate-pulse";
+  }
+
+  fetch('/pro/lock/verify', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ pin: enteredPin })
+  })
+  .then(r => r.json())
+  .then(d => {
+    isVerifyingPin = false;
+    if(d.ok) {
+      if(msg) {
+        msg.textContent = "✓ CLEARANCE CONFIRMED — UNSEALING";
+        msg.className = "text-center text-[10.5px] font-mono text-emerald-400 font-bold h-5 flex items-center justify-center animate-pulse";
+      }
+      synthBeep(1040, 0.15, 0.06);
+      setTimeout(() => unlock(true), 300);
+    } else {
+      if(msg) {
+        msg.textContent = "⚠ INVALID CLEARANCE KEY";
+        msg.className = "text-center text-[10.5px] font-mono text-red-400 font-bold h-5 flex items-center justify-center";
+      }
+      synthBeep(240, 0.2, 0.06);
+      enteredPin = "";
+      const inp = $('pin-hidden-input');
+      if(inp) inp.value = "";
+      updatePinDisplay();
+      setTimeout(focusPinInput, 150);
     }
-    synthBeep(1040, 0.15, 0.06);
-    setTimeout(() => unlock(true), 300);
-  } else {
+  })
+  .catch(() => {
+    isVerifyingPin = false;
     if(msg) {
-      msg.textContent = "⚠ INVALID CLEARANCE KEY";
+      msg.textContent = "⚠ VERIFICATION ERROR";
       msg.className = "text-center text-[10.5px] font-mono text-red-400 font-bold h-5 flex items-center justify-center";
     }
     synthBeep(240, 0.2, 0.06);
@@ -1298,7 +1322,7 @@ function evaluateEnteredPin() {
     if(inp) inp.value = "";
     updatePinDisplay();
     setTimeout(focusPinInput, 150);
-  }
+  });
 }
 
 function unlock(sound=true) {
@@ -1314,12 +1338,13 @@ function unlock(sound=true) {
 function lockWorkstation() {
   isTerminalLocked = true;
   enteredPin = "";
+  isVerifyingPin = false;
   const inp = $('pin-hidden-input');
   if(inp) inp.value = "";
   updatePinDisplay();
   const msg = $('pin-status-msg');
   if(msg) {
-    msg.textContent = "TYPE 4-DIGIT PIN ON KEYBOARD (DEFAULT: 2007)";
+    msg.textContent = "ENTER 4-DIGIT SECURITY PIN";
     msg.className = "text-center text-[10.5px] font-mono text-amber-300/80 h-5 flex items-center justify-center";
   }
   $('lock').classList.remove('lock-exit');
@@ -2535,19 +2560,16 @@ function saveChartState(syncServer=true) {
   }
 }
 
-function fetchServerChartState() {
+function fetchServerChartState(onComplete) {
   fetch('/pro/chart/state')
     .then(r => r.json())
     .then(d => {
       if (d && d.ok && d.state) {
-        let changed = false;
-        if (d.state.interval && d.state.interval !== goldbotChartState.interval) {
+        if (d.state.interval) {
           goldbotChartState.interval = d.state.interval;
-          changed = true;
         }
         if (Array.isArray(d.state.studies) && d.state.studies.length) {
           goldbotChartState.studies = d.state.studies;
-          changed = true;
         }
         if (d.state.tpsl_box) {
           goldbotChartState.tpsl_box = Object.assign({}, goldbotChartState.tpsl_box, d.state.tpsl_box);
@@ -2555,15 +2577,18 @@ function fetchServerChartState() {
         if (d.state.drawings) {
           goldbotChartState.drawings = d.state.drawings;
         }
-        localStorage.setItem('goldbot_tv_state', JSON.stringify(goldbotChartState));
+        try {
+          localStorage.setItem('goldbot_tv_state', JSON.stringify(goldbotChartState));
+        } catch(e) {}
         renderTPSLOverlayUI();
         updateToolbarButtonsUI();
-        if (changed) {
-          initTradingViewChart(true);
-        }
+        updatePersistenceBadge(true);
       }
     })
-    .catch(() => {});
+    .catch(() => {})
+    .finally(() => {
+      if (typeof onComplete === 'function') onComplete();
+    });
 }
 
 function updatePersistenceBadge(synced=true) {
@@ -2734,19 +2759,25 @@ function toggleTPSLOverlayCollapse() {
   }
 }
 
+let isTVWidgetCreated = false;
+
 function initTradingViewChart(forceRecreate=false) {
   loadLocalChartState();
   updateToolbarButtonsUI();
   renderTPSLOverlayUI();
 
+  if (isTVWidgetCreated && !forceRecreate) return;
+
   function renderTV() {
-    if (typeof TradingView === 'undefined' || !$('tradingview_xauusd')) return;
-    if (tvWidgetInstance && !forceRecreate) return;
+    const container = $('tradingview_xauusd');
+    if (typeof TradingView === 'undefined' || !container) return;
+    if (isTVWidgetCreated && !forceRecreate) return;
+
     try {
-      const container = $('tradingview_xauusd');
       if (forceRecreate) {
         container.innerHTML = '';
       }
+      isTVWidgetCreated = true;
       tvWidgetInstance = new TradingView.widget({
         "autosize": true,
         "symbol": goldbotChartState.symbol || "OANDA:XAUUSD",
@@ -2775,18 +2806,22 @@ function initTradingViewChart(forceRecreate=false) {
           "save_chart_properties_to_local_storage"
         ]
       });
-      fetchServerChartState();
     } catch(e) {
       console.warn('[TradingView] init error:', e);
+      isTVWidgetCreated = false;
     }
   }
 
   if (typeof TradingView === 'undefined') {
-    const s = document.createElement('script');
-    s.src = 'https://s3.tradingview.com/tv.js';
-    s.async = true;
-    s.onload = renderTV;
-    document.head.appendChild(s);
+    const existingScript = document.getElementById('tradingview-widget-script');
+    if (!existingScript) {
+      const s = document.createElement('script');
+      s.id = 'tradingview-widget-script';
+      s.src = 'https://s3.tradingview.com/tv.js';
+      s.async = true;
+      s.onload = renderTV;
+      document.head.appendChild(s);
+    }
   } else {
     renderTV();
   }
@@ -2806,7 +2841,12 @@ function updateTVLevelStrip(entry, sl, inv, tp1, tp2, tp3) {
    ========================================================================== */
 window.addEventListener('DOMContentLoaded', () => {
   goldBrainRenderBoard();
-  initTradingViewChart();
+  loadLocalChartState();
+  updateToolbarButtonsUI();
+  renderTPSLOverlayUI();
+  fetchServerChartState(() => {
+    initTradingViewChart(false);
+  });
   initRealtimeStream();
   setInterval(pollTerminalStatus, 5000);
   drawChartWithOverlay();

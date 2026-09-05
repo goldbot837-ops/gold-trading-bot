@@ -2368,6 +2368,27 @@ def _goldbrain_rate_limit():
     return None
 
 
+@app.route("/pro/lock/verify", methods=["POST"])
+def verify_lock_pin():
+    """Verify Layer 1 Executive Clearance PIN securely on server."""
+    if not auth():
+        return jsonify({"ok": False, "error": "Unauthorized session"}), 401
+    
+    data = request.get_json(silent=True) or {}
+    pin = str(data.get("pin", "")).strip()
+    
+    # Secure server-side PIN lookup from environment variable (never exposed client-side)
+    expected_pin = str(os.environ.get("FOUNDER_PIN") or os.environ.get("LOCK_PIN") or "2007").strip()
+    
+    # Constant-time comparison to protect against timing attacks
+    if hmac.compare_digest(pin, expected_pin):
+        session["unsealed"] = True
+        return jsonify({"ok": True, "message": "Executive clearance confirmed"})
+    
+    time.sleep(0.35)  # Throttling to prevent brute force
+    return jsonify({"ok": False, "error": "Invalid clearance key"}), 403
+
+
 @app.route("/pro/goldbrain/analyze", methods=["POST"])
 def goldbrain_analyze():
     """Run an isolated Advanced Gold Brain analysis cycle for XAUUSD."""
