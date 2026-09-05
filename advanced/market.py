@@ -137,7 +137,9 @@ from .config import (
 
 # Interval -> (yfinance period, yfinance interval)
 _YF_CFG = {
+    "1m": ("1d", "1m"),
     "5m": ("10d", "5m"),
+    "15m": ("10d", "15m"),
     "1h": ("60d", "1h"),
     "4h": ("120d", "4h"),
     "1d": ("1y", "1d"),
