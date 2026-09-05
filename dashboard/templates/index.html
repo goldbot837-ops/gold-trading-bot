@@ -2316,18 +2316,6 @@ function runGoldBrainAnalysis(){
 }
 
 function goldBrainRenderBoard(board, signal, runInfo){
-  window.currentGoldBrainActiveSignal = {
-    signal_num: (runInfo && runInfo.signal_num) || signal.signal_num || board.signal_num || '—',
-    bias: (signal.bias || board.bias || 'BUY').toUpperCase(),
-    entry_low: signal.entry_low || board.entry_low || signal.entry_price || board.entry_price || 2380,
-    entry_high: signal.entry_high || board.entry_high || signal.entry_price || board.entry_price || 2380,
-    stop_loss: signal.stop_loss || board.stop_loss || 2370,
-    target_1: signal.target_1 || board.target_1 || 2390,
-    target_2: signal.target_2 || board.target_2 || 2400,
-    target_3: signal.target_3 || board.target_3 || 2415,
-    official_lots: parseFloat(signal.lots || board.lots || 1.35) || 1.35,
-    official_ounces: signal.ounces || board.ounces || '135.0'
-  };
   const target = $('goldbrain-board');
   if(!target) return;
 
@@ -2367,6 +2355,20 @@ function goldBrainRenderBoard(board, signal, runInfo){
       entryLow = String(board.entry_zone);
     }
   }
+  if(entryLow === '—') {
+    if(signal.entry_low !== undefined) entryLow = Number(signal.entry_low).toFixed(2);
+    else if(board.entry_low !== undefined) entryLow = Number(board.entry_low).toFixed(2);
+    else if(signal.entry_price !== undefined) entryLow = Number(signal.entry_price).toFixed(2);
+    else if(board.entry_price !== undefined) entryLow = Number(board.entry_price).toFixed(2);
+    else if(signal.price !== undefined) entryLow = Number(signal.price).toFixed(2);
+    else if(livePrice !== '—') entryLow = livePrice;
+  }
+  if(entryHigh === '—') {
+    if(signal.entry_high !== undefined) entryHigh = Number(signal.entry_high).toFixed(2);
+    else if(board.entry_high !== undefined) entryHigh = Number(board.entry_high).toFixed(2);
+    else entryHigh = entryLow;
+  }
+
   if(entryLow !== '—' && entryHigh !== '—') {
     entryMid = ((Number(entryLow) + Number(entryHigh)) / 2).toFixed(2);
   }
@@ -2441,6 +2443,20 @@ function goldBrainRenderBoard(board, signal, runInfo){
     }
   }
   const posSub = lotSize !== '—' ? `${lotSize} Lots (${ozSize} oz)` : '';
+
+  const parsedEntry = entryLow !== '—' ? parseFloat(entryLow) : (entryHigh !== '—' ? parseFloat(entryHigh) : (parseFloat(livePrice) || 2380));
+  window.currentGoldBrainActiveSignal = {
+    signal_num: sigNum,
+    bias: biasRaw,
+    entry_low: parsedEntry,
+    entry_high: entryHigh !== '—' ? parseFloat(entryHigh) : parsedEntry,
+    stop_loss: stopLoss !== '—' ? parseFloat(stopLoss) : (isShort ? parsedEntry + 10 : parsedEntry - 10),
+    target_1: tp1 !== '—' ? parseFloat(tp1) : (isShort ? parsedEntry - 10 : parsedEntry + 10),
+    target_2: tp2 !== '—' ? parseFloat(tp2) : (isShort ? parsedEntry - 20 : parsedEntry + 20),
+    target_3: tp3 !== '—' ? parseFloat(tp3) : (isShort ? parsedEntry - 35 : parsedEntry + 35),
+    official_lots: parseFloat(lotSize) || 1.35,
+    official_ounces: ozSize || '135.0'
+  };
 
   // 18-Agent Council Consensus Data
   const agentCons = signal.agent_consensus || board.agent_consensus || {};
@@ -4902,22 +4918,22 @@ function recalculateScenarioMatrix(lot) {
   // Update Stop Loss
   if ($('gb-calc-row-sl-price')) $('gb-calc-row-sl-price').textContent = '$' + fmt(sl, 2);
   if ($('gb-calc-row-sl-pts')) $('gb-calc-row-sl-pts').textContent = (slRes.pts >= 0 ? '+' : '') + fmt(slRes.pts, 1) + ' pts';
-  if ($('gb-calc-row-sl-payoff')) $('gb-calc-row-sl-payoff').textContent = `-$${fmt(Math.abs(slRes.dollar), 2)} (${slRes.pct.toFixed(2)}%)`;
+  if ($('gb-calc-row-sl-payoff')) $('gb-calc-row-sl-payoff').textContent = `-$${fmt(Math.abs(slRes.dollar), 2)} (-${Math.abs(slRes.pct).toFixed(2)}%)`;
 
   // Update TP1
   if ($('gb-calc-row-tp1-price')) $('gb-calc-row-tp1-price').textContent = '$' + fmt(tp1, 2);
   if ($('gb-calc-row-tp1-pts')) $('gb-calc-row-tp1-pts').textContent = (tp1Res.pts >= 0 ? '+' : '') + fmt(tp1Res.pts, 1) + ' pts';
-  if ($('gb-calc-row-tp1-payoff')) $('gb-calc-row-tp1-payoff').textContent = `+$${fmt(Math.abs(tp1Res.dollar), 2)} (+${tp1Res.pct.toFixed(2)}%)`;
+  if ($('gb-calc-row-tp1-payoff')) $('gb-calc-row-tp1-payoff').textContent = `+$${fmt(Math.abs(tp1Res.dollar), 2)} (+${Math.abs(tp1Res.pct).toFixed(2)}%)`;
 
   // Update TP2
   if ($('gb-calc-row-tp2-price')) $('gb-calc-row-tp2-price').textContent = '$' + fmt(tp2, 2);
   if ($('gb-calc-row-tp2-pts')) $('gb-calc-row-tp2-pts').textContent = (tp2Res.pts >= 0 ? '+' : '') + fmt(tp2Res.pts, 1) + ' pts';
-  if ($('gb-calc-row-tp2-payoff')) $('gb-calc-row-tp2-payoff').textContent = `+$${fmt(Math.abs(tp2Res.dollar), 2)} (+${tp2Res.pct.toFixed(2)}%)`;
+  if ($('gb-calc-row-tp2-payoff')) $('gb-calc-row-tp2-payoff').textContent = `+$${fmt(Math.abs(tp2Res.dollar), 2)} (+${Math.abs(tp2Res.pct).toFixed(2)}%)`;
 
   // Update TP3
   if ($('gb-calc-row-tp3-price')) $('gb-calc-row-tp3-price').textContent = '$' + fmt(tp3, 2);
   if ($('gb-calc-row-tp3-pts')) $('gb-calc-row-tp3-pts').textContent = (tp3Res.pts >= 0 ? '+' : '') + fmt(tp3Res.pts, 1) + ' pts';
-  if ($('gb-calc-row-tp3-payoff')) $('gb-calc-row-tp3-payoff').textContent = `+$${fmt(Math.abs(tp3Res.dollar), 2)} (+${tp3Res.pct.toFixed(2)}%)`;
+  if ($('gb-calc-row-tp3-payoff')) $('gb-calc-row-tp3-payoff').textContent = `+$${fmt(Math.abs(tp3Res.dollar), 2)} (+${Math.abs(tp3Res.pct).toFixed(2)}%)`;
 
   if ($('gb-calc-rr-echo') && Math.abs(slRes.dollar) > 0) {
     const rr = Math.abs(tp1Res.dollar / slRes.dollar).toFixed(2);
