@@ -1435,7 +1435,11 @@ async function runGoldBrainAnalysis() {
 
     const barVotes = $('gb-consensus-votes');
     if(barVotes) {
-      barVotes.innerHTML = `<b class="text-amber-400 font-bold">CONSENSUS:</b> <span class="text-red-400 font-bold">14 BEAR</span> / <span class="text-emerald-400 font-bold">2 BULL</span> / <span class="text-slate-400 font-bold">2 NEUTRAL</span>`;
+      const ac = (backendData.board && backendData.board.agent_consensus) || (backendData.signal && backendData.signal.agent_consensus) || {};
+      const nBear = ac.bearish_votes !== undefined ? ac.bearish_votes : 14;
+      const nBull = ac.bullish_votes !== undefined ? ac.bullish_votes : 2;
+      const nNeut = ac.neutral_votes !== undefined ? ac.neutral_votes : 2;
+      barVotes.innerHTML = `<b class="text-amber-400 font-bold">CONSENSUS:</b> <span class="text-red-400 font-bold">${nBear} BEAR</span> / <span class="text-emerald-400 font-bold">${nBull} BULL</span> / <span class="text-slate-400 font-bold">${nNeut} NEUTRAL</span>`;
     }
     const barLat = $('gb-consensus-latency');
     if(barLat) barLat.textContent = `● ${duration}s Latency`;
@@ -1607,12 +1611,60 @@ function goldBrainRenderBoard(board, signal, runInfo, animate=false) {
 
   drawChartWithOverlay(entryNum, slNum, tp1Num, tp2Num, tp3Num);
   updateTVLevelStrip(entryNum, slNum, invNum, tp1Num, tp2Num, tp3Num);
+  const existingEvents = runInfo.events || signal.events || (signal.outcome ? [signal.outcome] : null);
+  if (existingEvents) {
+    setTimeout(() => {
+      try { goldBrainUpdateOutcomeUI(sigNum, existingEvents); } catch(e) {}
+    }, 40);
+  }
+}
+
+function goldBrainUpdateOutcomeUI(sigNum, events) {
+  if (!events) return;
+  const evList = Array.isArray(events) ? events : [events];
+  if (!evList.length) return;
+
+  let latestEvent = null;
+  for (let i = evList.length - 1; i >= 0; i--) {
+    const ev = evList[i];
+    const evType = (typeof ev === 'string') ? ev : (ev.event_type || ev.type || ev.outcome || '');
+    if (evType) {
+      latestEvent = evType;
+      break;
+    }
+  }
+  if (!latestEvent) return;
+
+  const banner = $('gb-outcome-banner-' + sigNum);
+  if (banner) {
+    const isSL = latestEvent.includes('SL');
+    const isTP = latestEvent.includes('TP');
+    const colorClass = isSL ? 'text-red-400 border-red-500/30 bg-red-500/10' : (isTP ? 'text-emerald-400 border-emerald-500/30 bg-emerald-500/10' : 'text-amber-300 border-amber-500/30 bg-amber-500/10');
+    banner.className = `text-[10.5px] font-bold p-1.5 rounded border mt-1 flex items-center justify-between ${colorClass}`;
+    banner.innerHTML = `<span>✔ OUTCOME SAVED: ${latestEvent.replace('_', ' ')} in Railway Database</span><span class="text-[9px] opacity-80 font-normal">Immutable Memory Logged</span>`;
+    banner.classList.remove('hidden');
+  }
+
+  const allTypes = ['TP1_HIT', 'TP2_HIT', 'TP3_HIT', 'SL_HIT', 'CANCELLED'];
+  allTypes.forEach(t => {
+    const btn = $(`gb-btn-${sigNum}-${t}`);
+    if (btn) {
+      if (t === latestEvent) {
+        if (!btn.innerHTML.includes('✔')) btn.innerHTML += ' ✔';
+        btn.classList.add('ring-2', 'ring-white', 'shadow-lg');
+        btn.classList.remove('opacity-50');
+      } else {
+        btn.classList.remove('ring-2', 'ring-white');
+        btn.classList.add('opacity-50');
+      }
+    }
+  });
 }
 
 function goldBrainReportEvent(sigNum, eventType, btnEl) {
   synthBeep(640, 0.04, 0.04);
   if(btnEl) {
-    btnEl.innerHTML += ' ✔';
+    if(!btnEl.innerHTML.includes('✔')) btnEl.innerHTML += ' ✔';
     btnEl.classList.add('ring-2', 'ring-white');
   }
 
@@ -1621,27 +1673,34 @@ function goldBrainReportEvent(sigNum, eventType, btnEl) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ signal_num: sigNum, event_type: eventType, notes: 'Recorded via Terminal' })
   })
-  .then(r => r.json())
-  .then(d => {
-    if(d.ok) {
-      toast(`Saved lifecycle event ${eventType} for #${sigNum} into Railway Postgres ✔`, 'ok');
-      const banner = $('gb-outcome-banner-' + sigNum);
-      if(banner) {
-        banner.textContent = `✔ OUTCOME SAVED: ${eventType.replace('_', ' ')} in Railway Database`;
-        banner.classList.remove('hidden');
-      }
-      if(d.events) {
-        goldBrainUpdateOutcomeUI(sigNum, d.events);
-      }
-      loadGoldBrainHistory();
-      if (typeof loadLessons === 'function') loadLessons();
-      if (typeof loadPatterns === 'function') loadPatterns();
-      if (typeof loadSLReviews === 'function') loadSLReviews();
-    } else {
-      toast('Failed to record outcome', 'bad');
+  .then(async r => {
+    let data;
+    try {
+      data = await r.json();
+    } catch(err) {
+      throw new Error(`Server returned HTTP ${r.status}`);
     }
+    if (!r.ok || data.ok === false) {
+      throw new Error((data && (data.error || (data.errors && data.errors[0] && data.errors[0].message))) || `HTTP ${r.status}`);
+    }
+    return data;
   })
-  .catch(() => toast('Network error recording outcome', 'bad'));
+  .then(d => {
+    toast(`Saved lifecycle event ${eventType} for #${sigNum} into Railway Postgres ✔`, 'ok');
+    try {
+      goldBrainUpdateOutcomeUI(sigNum, d.events || [eventType]);
+    } catch (e) {
+      console.warn('UI outcome update warning:', e);
+    }
+    try { loadGoldBrainHistory(); } catch (e) {}
+    try { if (typeof loadLessons === 'function') loadLessons(); } catch (e) {}
+    try { if (typeof loadPatterns === 'function') loadPatterns(); } catch (e) {}
+    try { if (typeof loadSLReviews === 'function') loadSLReviews(); } catch (e) {}
+  })
+  .catch((err) => {
+    console.error('Error in goldBrainReportEvent:', err);
+    toast(`Failed to record outcome: ${err.message || 'Network error'}`, 'bad');
+  });
 }
 
 /* ==========================================================================
@@ -2004,23 +2063,39 @@ function renderCouncilCards() {
 function goldBrainReturnSignal(sigNum) {
   toast(`Retrieving Signal #${sigNum} from immutable snapshot...`, 'ok');
   fetch(`/pro/goldbrain/return/${sigNum}`)
-    .then(r => r.json())
+    .then(async r => {
+      let data;
+      try {
+        data = await r.json();
+      } catch(err) {
+        throw new Error(`Server returned HTTP ${r.status}`);
+      }
+      if (!r.ok || data.ok === false) {
+        throw new Error((data && (data.error || (data.errors && data.errors[0] && data.errors[0].message))) || `HTTP ${r.status}`);
+      }
+      return data;
+    })
     .then(d => {
-      if (d.ok) {
-        const sigObj = d.signal || {};
-        const boardObj = d.board || {};
+      const sigObj = d.signal || {};
+      const boardObj = d.board || {};
+      try {
         goldBrainRenderBoard(boardObj, sigObj, { signal_num: d.signal_num || sigNum, is_return: true, events: d.events });
-        synthBeep(980, 0.08, 0.05);
-        toast(`🎯 Signal #${sigNum} restored from immutable memory snapshot`, 'ok');
-        if (d.events && d.events.length) {
+      } catch(err) {
+        console.error('Error rendering returned board:', err);
+      }
+      synthBeep(980, 0.08, 0.05);
+      toast(`🎯 Signal #${sigNum} restored from immutable memory snapshot`, 'ok');
+      if (d.events && d.events.length) {
+        try {
           goldBrainUpdateOutcomeUI(d.signal_num || sigNum, d.events);
+        } catch(e) {
+          console.warn('Outcome UI error:', e);
         }
-      } else {
-        toast(`Failed to load Signal #${sigNum}: ` + (d.error || 'Not found'), 'bad');
       }
     })
     .catch(err => {
-      toast(`API error loading Signal #${sigNum}`, 'bad');
+      console.error('Error in goldBrainReturnSignal:', err);
+      toast(`Failed to load Signal #${sigNum}: ${err.message || 'API error'}`, 'bad');
     });
 }
 
@@ -2036,6 +2111,8 @@ function loadGoldBrainHistory() {
           const biasColor = biasVal === 'BUY' || biasVal === 'LONG' ? 'text-emerald-400' : (biasVal === 'SELL' || biasVal === 'SHORT' ? 'text-red-400' : 'text-amber-300');
           const entryVal = s.entry_low ? fmt(s.entry_low, 2) : '4385.00';
           const confVal = s.confidence_score ? Math.round(s.confidence_score * (s.confidence_score <= 1 ? 100 : 1)) + '%' : '92%';
+          const outcomeVal = s.outcome || (s.events && s.events.length ? s.events[s.events.length - 1].event_type : null);
+          const outcomeBadge = outcomeVal ? `<span class="px-1.5 py-0.5 rounded text-[8.5px] font-bold ${outcomeVal.includes('TP') ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' : (outcomeVal.includes('SL') ? 'bg-red-500/20 text-red-300 border border-red-500/30' : 'bg-slate-700 text-slate-300')}">✔ ${outcomeVal.replace('_', ' ')}</span>` : '';
           return `
             <div class="p-2 rounded bg-black/40 border border-white/5 flex items-center justify-between text-[10.5px] hover:border-amber-500/30 transition-all font-mono">
               <div class="flex items-center gap-2 flex-wrap">
@@ -2046,6 +2123,7 @@ function loadGoldBrainHistory() {
                 <span class="text-slate-500 text-[9.5px]">${s.created_at || ''}</span>
               </div>
               <div class="flex items-center gap-2">
+                ${outcomeBadge}
                 <span class="text-amber-300 text-[10px]">${confVal}</span>
                 <span class="px-2 py-0.5 rounded text-[9px] font-bold ${s.status === 'SUPERSEDED' ? 'bg-slate-700 text-slate-400' : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'}">${s.status || 'ACTIVE'}</span>
                 <button onclick="goldBrainReturnSignal('${s.signal_num}')" class="px-2 py-0.5 rounded bg-amber-500/10 hover:bg-amber-500 hover:text-black text-amber-300 border border-amber-500/30 text-[9.5px] font-bold transition-all cursor-pointer">View Signal</button>
@@ -2107,21 +2185,28 @@ function loadLessons() {
     .then(r => r.json())
     .then(d => {
       if (d.ok && d.lessons && d.lessons.length) {
-        el.innerHTML = d.lessons.map(l => `
-          <div class="p-2 rounded bg-black/40 border border-white/5 space-y-0.5">
-            <div class="flex justify-between text-amber-300 font-bold">
-              <span>Lesson #${l.id || l.lesson_id || ''} — Signal #${l.signal_num || ''}</span>
-              <span class="text-emerald-400">${l.outcome || 'TP1_HIT'}</span>
+        el.innerHTML = d.lessons.map(l => {
+          const out = l.outcome || 'TP1_HIT';
+          const isSL = out.includes('SL');
+          const isTP = out.includes('TP');
+          const badgeClass = isSL ? 'bg-red-500/20 text-red-300 border border-red-500/40' : (isTP ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40' : 'bg-slate-700 text-slate-300 border border-white/10');
+          const noteText = l.notes || l.lesson || l.takeaway || (l.payload && (l.payload.thesis || l.payload.note)) || JSON.stringify(l);
+          return `
+            <div class="p-2 rounded bg-black/40 border border-white/5 space-y-1 font-mono text-[11px]">
+              <div class="flex justify-between items-center text-amber-300 font-bold">
+                <span>Lesson #${l.id || l.lesson_id || ''} — Signal #${l.signal_num || ''}</span>
+                <span class="px-1.5 py-0.5 rounded text-[9px] ${badgeClass}">✔ ${out.replace('_', ' ')}</span>
+              </div>
+              <p class="text-slate-300 text-[10.5px] leading-relaxed">${noteText}</p>
             </div>
-            <p class="text-slate-300">${l.lesson || l.takeaway || l.note || JSON.stringify(l)}</p>
-          </div>
-        `).join('');
+          `;
+        }).join('');
       } else {
-        el.innerHTML = '<div class="p-2 rounded bg-black/40 border border-white/5 text-slate-400">No lessons recorded yet in database. Record outcomes on the signal board to generate continuous learning lessons.</div>';
+        el.innerHTML = '<div class="p-2 rounded bg-black/40 border border-white/5 text-slate-400 text-xs">No lessons recorded yet in database. Record outcomes on the signal board to generate continuous learning lessons.</div>';
       }
     })
     .catch(() => {
-      el.innerHTML = '<div class="p-2 rounded bg-black/40 border border-white/5 text-slate-400">Continuous learning loop active. Record TP/SL outcomes on signals to log lessons.</div>';
+      el.innerHTML = '<div class="p-2 rounded bg-black/40 border border-white/5 text-slate-400 text-xs">Continuous learning loop active. Record TP/SL outcomes on signals to log lessons.</div>';
     });
 }
 
