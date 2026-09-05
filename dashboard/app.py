@@ -121,14 +121,12 @@ def safe_cb_status():
 
 # ── Signal Lifecycle Monitoring Worker Initialization ──────────────────
 try:
-    from telegram_signal_service import _monitor_active_signals_loop, _telegram_command_poller_loop, get_monitor_health_status
+    from telegram_signal_service import _monitor_active_signals_loop, get_monitor_health_status
     if not getattr(app, "_lifecycle_thread_started", False):
         app._lifecycle_thread_started = True
         _lt = threading.Thread(target=_monitor_active_signals_loop, daemon=True, name="LifecycleMonitorWorker")
         _lt.start()
-        _tp = threading.Thread(target=_telegram_command_poller_loop, daemon=True, name="TelegramCommandPollerWorker")
-        _tp.start()
-        print("[Dashboard] Launched background Signal Lifecycle Monitor & Command Poller worker threads successfully.")
+        print("[Dashboard] Launched background Signal Lifecycle Monitor worker thread successfully.")
 except Exception as _e:
     print(f"[Dashboard] Warning: Could not launch background lifecycle monitor worker: {_e}")
 

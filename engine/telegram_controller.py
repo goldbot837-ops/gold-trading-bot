@@ -23,7 +23,7 @@ from datetime import datetime
 log = logging.getLogger("engine.telegram_controller")
 
 BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "8945044213:AAGq7yM-afiS8zFasvlvqsxxrwSG6n5SC6Y")
-ALLOWED_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", os.environ.get("TELEGRAM_ALLOWED_USER_ID", "")).strip()
+ALLOWED_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", os.environ.get("TELEGRAM_ALLOWED_USER_ID", "6180371132")).strip()
 WEBHOOK_SECRET = os.environ.get("TELEGRAM_WEBHOOK_SECRET", "goldbot_secure_secret_2026")
 
 def send_telegram_raw(method: str, payload: dict) -> dict:
