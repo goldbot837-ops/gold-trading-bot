@@ -74,7 +74,7 @@ def _sanitize_secrets(text: str) -> str:
     return text
 
 
-def fetch_5m_data(free_data_only: bool = False) -> pd.DataFrame:
+def fetch_5m_data(free_data_only: bool = True) -> pd.DataFrame:
     """Fetch real-time 5min XAUUSD candles — Twelve Data (true spot pair)
     primary, yfinance (GC=F futures) fallback. Cached in bot_memory for
     CACHE_SECONDS and shared across both Railway services; a failed

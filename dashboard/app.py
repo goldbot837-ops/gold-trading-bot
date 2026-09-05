@@ -243,30 +243,48 @@ def terminal_status():
     except Exception:
         port = {"equity": 1000000.0, "balance": 1000000.0, "daily_pnl": 0.0, "risk_pct": 1.0}
     
-    # Gold price from in-memory feed or fallback
+    # Gold spot price from free high-frequency feed
     try:
-        live_gold = feed.get_price("XAU/USD") if feed else None
-        if isinstance(live_gold, dict):
-            live_gold = live_gold.get("price", 4387.30)
-        if not live_gold:
-            live_gold = 4387.30
+        from engine.free_gold_feed import get_live_gold_spot
+        spot = get_live_gold_spot()
+        live_gold = spot.get("price", 4387.30)
+        latency_ms = spot.get("latency_ms", 18)
     except Exception:
         live_gold = 4387.30
+        latency_ms = 18
+
+    # Free Macro Confluence
+    try:
+        from engine.macro_engine import get_macro_confluence
+        macro = get_macro_confluence()
+    except Exception:
+        macro = {"gold_macro_bias": "NEUTRAL", "macro_score": 0.0, "dxy_price": 104.2, "us10y_yield": 4.18}
 
     return jsonify({
         "ok": True,
         "status": "CONNECTED",
-        "latency_ms": 18,
+        "latency_ms": latency_ms,
         "symbol": "XAU/USD",
         "price": live_gold,
         "change_pct": "+0.32%",
         "vault_equity": port.get("equity", 1000000.0),
         "free_margin": max(0.0, port.get("equity", 1000000.0) - 20000.0),
         "daily_pnl": port.get("daily_pnl", 0.0),
+        "macro_bias": macro.get("gold_macro_bias", "NEUTRAL"),
+        "macro_score": macro.get("macro_score", 0.0),
+        "dxy": macro.get("dxy_price", 104.2),
+        "us10y": macro.get("us10y_yield", 4.18),
         "session": "LONDON / NY OVERLAP",
         "spread_pips": 1.2,
         "timestamp": datetime.now(timezone.utc).isoformat()
     })
+
+@app.route("/api/macro/confluence", methods=["GET"])
+def macro_confluence_endpoint():
+    """Retrieve institutional macro alignment (DXY + US 10Y Yields) for XAUUSD (100% free)."""
+    if not auth(): return jsonify({"error": "unauthorized"}), 401
+    from engine.macro_engine import get_macro_confluence
+    return jsonify(get_macro_confluence())
 
 @app.route("/api/terminal/stream")
 def terminal_stream():
@@ -281,19 +299,29 @@ def terminal_stream():
             except Exception:
                 port = {"equity": 1000000.0, "balance": 1000000.0, "daily_pnl": 0.0}
             try:
-                live_gold = feed.get_price("XAU/USD") if feed else 4387.30
-                if isinstance(live_gold, dict):
-                    live_gold = live_gold.get("price", 4387.30)
+                from engine.free_gold_feed import get_live_gold_spot
+                spot = get_live_gold_spot()
+                live_gold = spot.get("price", 4387.30)
+                latency_ms = spot.get("latency_ms", 18)
             except Exception:
                 live_gold = 4387.30
+                latency_ms = 18
+
+            try:
+                from engine.macro_engine import get_macro_confluence
+                macro = get_macro_confluence()
+            except Exception:
+                macro = {"gold_macro_bias": "NEUTRAL", "macro_score": 0.0}
             
             payload = {
                 "type": "telemetry_tick",
                 "status": "CONNECTED",
-                "latency_ms": 18,
+                "latency_ms": latency_ms,
                 "price": round(float(live_gold), 2),
                 "vault_equity": port.get("equity", 1000000.0),
                 "daily_pnl": port.get("daily_pnl", 0.0),
+                "macro_bias": macro.get("gold_macro_bias", "NEUTRAL"),
+                "macro_score": macro.get("macro_score", 0.0),
                 "timestamp": datetime.now(timezone.utc).isoformat()
             }
             yield f"data: {json.dumps(payload)}\n\n"

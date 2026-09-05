@@ -444,6 +444,20 @@ def _monitor_active_signals_loop():
             now_str = datetime.now(timezone.utc).isoformat()
             _monitor_health["last_monitor_cycle_at"] = now_str
             obs = _market_provider.get_latest_observation("XAUUSD")
+            if not obs or obs.get("data_quality") != "VALID":
+                try:
+                    from engine.free_gold_feed import get_live_gold_spot
+                    spot = get_live_gold_spot()
+                    if spot and spot.get("price") and spot["price"] > 1000:
+                        obs = {
+                            "price": float(spot["price"]),
+                            "data_quality": "VALID",
+                            "received_at_utc": now_str,
+                            "source": spot.get("source", "free_gold_feed")
+                        }
+                except Exception:
+                    pass
+
             if obs and obs.get("data_quality") == "VALID":
                 _monitor_health["last_successful_observation_at"] = obs.get("received_at_utc") or now_str
                 with _lock:

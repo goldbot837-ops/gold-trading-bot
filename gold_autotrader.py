@@ -2165,25 +2165,24 @@ def _sanitize_secrets(text: str) -> str:
     return text
 
 
-def get_h1_resilient(free_data_only: bool = False) -> pd.DataFrame:
+def get_h1_resilient(free_data_only: bool = True) -> pd.DataFrame:
     """
-    Fetch 1H XAUUSD candles without depending on a single data source.
-    Tries yfinance first (GC=F futures), then Twelve Data (if an API key is
-    configured) as a fallback. Yahoo Finance is known to rate-limit or
-    silently return empty frames when called from some cloud-hosting IP
-    ranges (Railway included) — without a fallback that starves every
-    strategy that needs OHLC data with no visible error.
+    Fetch 1H XAUUSD candles using 100% free data sources (yfinance/free spot).
+    Twelve Data fallback is strictly gated to manual explicit requests.
     """
     try:
         df = get_h1()
         if not df.empty and len(df) >= 60:
             return df
+        if free_data_only:
+            return df
         print(f"  [EMA50] yfinance returned {len(df)} bars — trying Twelve Data fallback")
     except Exception as e:
+        if free_data_only:
+            return pd.DataFrame()
         print(f"  [EMA50] yfinance error: {_sanitize_secrets(str(e))} — trying Twelve Data fallback")
 
     if free_data_only:
-        print("  [EMA50] free_data_only=True — skipping Twelve Data fallback")
         return pd.DataFrame()
 
     api_key = os.environ.get("TWELVE_DATA_API_KEY", "").strip().strip("'\"")

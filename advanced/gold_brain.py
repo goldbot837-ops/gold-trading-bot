@@ -480,6 +480,16 @@ def run_gold_brain_analysis(*, user_note="", parent_signal_num=None):
     agent_res = get_agent_consensus(symbol=inst["label"], snap=snap)
     if board:
         board["agent_consensus"] = agent_res
+
+    # 4.6. Free Macro Confluence (DXY & US 10-Year Real Yields)
+    try:
+        from engine.macro_engine import get_macro_confluence
+        macro_res = get_macro_confluence()
+        if board:
+            board["macro_confluence"] = macro_res
+    except Exception as e:
+        log.debug("Macro confluence integration note: %s", e)
+        macro_res = None
     
     # 5. Retrieve Contextually Relevant Brain Memory
     current_regime = snap.get("structure", {}).get("1h", {}).get("regime", "UNKNOWN")
@@ -513,6 +523,14 @@ def run_gold_brain_analysis(*, user_note="", parent_signal_num=None):
             f"Lead Strategy Winner: {agent_res.get('lead_strategy')} (Score: {agent_res.get('lead_strategy_score')}/100)\n"
             f"COT Institutional Stance: {agent_res.get('cot_stance')}\n"
             f"Psychology & Discipline State: {agent_res.get('psychology_state')}\n"
+        )
+    if macro_res and macro_res.get("ok"):
+        user_content += (
+            f"\n\n=== INSTITUTIONAL MACRO CONFLUENCE (DXY & 10Y YIELDS) ===\n"
+            f"Macro Bias for Gold: {macro_res.get('gold_macro_bias')} (Score: {macro_res.get('macro_score'):+.1f}/100)\n"
+            f"US Dollar Index (DXY): {macro_res.get('dxy_price')} ({macro_res.get('dxy_change_pct'):+.2f}%)\n"
+            f"US 10Y Treasury Yield: {macro_res.get('us10y_yield')}% ({macro_res.get('us10y_change_pct'):+.2f}%)\n"
+            f"Thesis: {macro_res.get('institutional_thesis')}\n"
         )
     
     total_chars = len(system) + len(user_content) + 5500
