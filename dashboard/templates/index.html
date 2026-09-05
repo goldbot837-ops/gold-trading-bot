@@ -326,7 +326,7 @@ html, body {
             <!-- Accessible Hidden Input for Native Mobile Keypad & Direct Typing -->
             <input id="pin-hidden-input" type="tel" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off"
                    class="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10" 
-                   aria-label="Enter 4-Digit Security PIN" autofocus />
+                   aria-label="Enter 4-Digit Security PIN" autofocus oninput="handlePinHiddenInputChange(this)" />
             <div class="flex justify-center gap-3">
               <div id="pin-dot-0" class="w-10 h-10 rounded-lg border-2 border-amber-500/40 bg-black/60 flex items-center justify-center text-amber-300 font-bold text-lg shadow-inner group-hover:border-amber-400 transition-all"></div>
               <div id="pin-dot-1" class="w-10 h-10 rounded-lg border-2 border-amber-500/40 bg-black/60 flex items-center justify-center text-amber-300 font-bold text-lg shadow-inner group-hover:border-amber-400 transition-all"></div>
@@ -355,7 +355,7 @@ html, body {
     <!-- Footer System Status -->
     <div class="mt-5 pt-3 border-t border-amber-500/20 flex flex-wrap items-center justify-between text-[9px] font-mono text-slate-400">
       <span>POSTGRESQL 5BOD ONLINE</span>
-      <span class="text-amber-300 font-bold">VAULT: $1,000,000.00</span>
+      <span class="text-amber-300 font-bold">VAULT: $5,000.00</span>
       <span class="text-cyan-400">18 AGENTS SYNCHED</span>
     </div>
 
@@ -399,13 +399,13 @@ html, body {
       <div class="hidden sm:flex items-center gap-2">
         <span class="text-slate-400 text-[10px]">VAULT:</span>
         <span id="hud-vault-equity" class="text-amber-300 font-bold font-orbitron text-xs">
-          $1,000,000.00
+          $5,000.00
         </span>
       </div>
       <div class="hidden xl:flex items-center gap-2">
         <span class="text-slate-400 text-[10px]">FREE:</span>
         <span id="hud-free-margin" class="text-slate-200 font-medium text-xs">
-          $980,000.00
+          $5,000.00
         </span>
       </div>
       <div class="flex items-center gap-1.5">
@@ -1432,6 +1432,20 @@ function focusPinInput() {
   }
 }
 
+function handlePinHiddenInputChange(el) {
+  detachLockScreenListeners();
+  lockDialoguePlayed = true;
+  if(!el || isVerifyingPin) return;
+  const val = el.value.replace(/[^0-9]/g, '').slice(0, 4);
+  el.value = val;
+  enteredPin = val;
+  updatePinDisplay();
+  synthBeep(520, 0.03, 0.03);
+  if(val.length === 4) {
+    setTimeout(evaluateEnteredPin, 120);
+  }
+}
+
 function lockKeyPad(val) {
   // Permanently detach lock screen dialogue listeners the moment user interacts with PIN pad
   detachLockScreenListeners();
@@ -2040,7 +2054,7 @@ function goldBrainRenderBoard(board, signal, runInfo, animate=false) {
             <span>📜</span>
             <span>HISTORICAL ARCHIVE — SIGNAL #${sigNum} LOCKED</span>
           </div>
-        ` : ((runInfo && (runInfo.quota_filled || runInfo.informational_only)) ? `
+        ` : (runInfo && (runInfo.quota_filled || runInfo.informational_only)) ? `
           <!-- State 4B: Session Quota Completed (Informational Only) -->
           <div class="w-full py-2.5 px-3 bg-amber-950/40 border border-amber-500/40 text-amber-300 font-mono font-bold text-xs rounded-xl flex items-center justify-center gap-2">
             <span>📜</span>
@@ -3656,6 +3670,7 @@ window.addEventListener('DOMContentLoaded', () => {
   loadGoldBrainHistory();
   initDailyDebriefScheduler();
   armLockScreenFirstInteraction();
+  focusPinInput();
   setTimeout(() => {
     if (!lockDialoguePlayed) playLockScreenDialogue();
   }, 600);
