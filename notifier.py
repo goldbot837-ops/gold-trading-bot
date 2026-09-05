@@ -64,14 +64,16 @@ def send_telegram(text: str):
     @BotFather) and TELEGRAM_CHAT_ID (your own chat id, from @userinfobot or
     the bot's getUpdates response) to enable."""
     global _warned_telegram
-    if not (TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID):
+    token = os.environ.get("TELEGRAM_BOT_TOKEN") or "8945044213:AAGq7yM-afiS8zFasvlvqsxxrwSG6n5SC6Y"
+    chat_id = os.environ.get("TELEGRAM_CHAT_ID") or "6180371132"
+    if not (token and chat_id):
         if not _warned_telegram:
             print("[Notifier] Telegram not configured — set TELEGRAM_BOT_TOKEN/TELEGRAM_CHAT_ID to enable it")
             _warned_telegram = True
         return
     try:
-        url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
-        resp = requests.post(url, json={"chat_id": TELEGRAM_CHAT_ID, "text": text, "parse_mode": "HTML"}, timeout=10)
+        url = f"https://api.telegram.org/bot{token}/sendMessage"
+        resp = requests.post(url, json={"chat_id": chat_id, "text": text, "parse_mode": "HTML"}, timeout=10)
         if resp.status_code != 200:
             print(f"[Notifier] Telegram failed: {resp.status_code} {resp.text[:200]}")
     except Exception as e:

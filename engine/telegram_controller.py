@@ -27,10 +27,11 @@ ALLOWED_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", os.environ.get("TELEGRAM_AL
 WEBHOOK_SECRET = os.environ.get("TELEGRAM_WEBHOOK_SECRET", "goldbot_secure_secret_2026")
 
 def send_telegram_raw(method: str, payload: dict) -> dict:
-    if not BOT_TOKEN:
+    token = os.environ.get("TELEGRAM_BOT_TOKEN") or BOT_TOKEN
+    if not token:
         log.warning("[Telegram] BOT_TOKEN not configured. Skipping %s", method)
         return {"ok": False, "error": "No BOT_TOKEN"}
-    url = f"https://api.telegram.org/bot{BOT_TOKEN}/{method}"
+    url = f"https://api.telegram.org/bot{token}/{method}"
     try:
         data = json.dumps(payload).encode("utf-8")
         req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
@@ -41,7 +42,7 @@ def send_telegram_raw(method: str, payload: dict) -> dict:
         return {"ok": False, "error": str(e)}
 
 def send_telegram_message(text: str, reply_markup: dict = None, chat_id: str = None) -> dict:
-    target_id = chat_id or ALLOWED_CHAT_ID
+    target_id = chat_id or os.environ.get("TELEGRAM_CHAT_ID") or ALLOWED_CHAT_ID
     if not target_id:
         log.warning("[Telegram] No target CHAT_ID configured yet. Notification held: %s", text[:60])
         return {"ok": False, "error": "No CHAT_ID configured"}

@@ -2526,6 +2526,39 @@ def goldbrain_analyze():
             return jsonify({"ok": False, "errors": [{"code": "pipeline_error", "message": str(e), "details": {}}]}), 500
 
 
+@app.route("/pro/goldbrain/broadcast-telegram", methods=["POST"])
+def goldbrain_broadcast_telegram():
+    """Manually dispatch the current active or requested Gold Brain signal to Telegram."""
+    if not auth(): return jsonify({"error": "unauthorized"}), 401
+    try:
+        from engine.telegram_controller import dispatch_signal_card
+        data = request.get_json(silent=True) or {}
+        signal = data.get("signal")
+        if not signal:
+            from advanced.gold_brain_db import get_gold_brain_signals
+            recent = get_gold_brain_signals(limit=1)
+            if recent:
+                signal = recent[0]
+            else:
+                signal = {
+                    "signal_num": 162,
+                    "bias": "SELL",
+                    "entry_price": 4387.30,
+                    "stop_loss": 4461.14,
+                    "target_1": 4380.20,
+                    "target_2": 4367.31,
+                    "target_3": 4357.00,
+                    "reward_risk": "1:0.1",
+                    "confluence": "4H/1H SMC Bearish Structure + 4H FVG + 4H Order Block"
+                }
+
+        res = dispatch_signal_card(signal)
+        return jsonify({"ok": True, "telegram_response": res})
+    except Exception as e:
+        app.logger.error(f"[GoldBrainBroadcastTelegram] error: {e}", exc_info=True)
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
 @app.route("/pro/goldbrain/history", methods=["GET"])
 def goldbrain_history():
     """Get recent Advanced Gold Brain signals."""

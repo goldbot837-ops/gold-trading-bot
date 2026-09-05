@@ -410,11 +410,13 @@ def call_claude(digest: str) -> str:
 
 
 def send_telegram(text: str):
-    if not (TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID):
+    token = os.environ.get("TELEGRAM_BOT_TOKEN") or "8945044213:AAGq7yM-afiS8zFasvlvqsxxrwSG6n5SC6Y"
+    chat_id = os.environ.get("TELEGRAM_CHAT_ID") or "6180371132"
+    if not (token and chat_id):
         log.info("[SignalService] Telegram not configured — set TELEGRAM_BOT_TOKEN/TELEGRAM_CHAT_ID")
         return
-    url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
-    resp = requests.post(url, json={"chat_id": TELEGRAM_CHAT_ID, "text": text}, timeout=10)
+    url = f"https://api.telegram.org/bot{token}/sendMessage"
+    resp = requests.post(url, json={"chat_id": chat_id, "text": text}, timeout=10)
     if resp.status_code != 200:
         log.error(f"[SignalService] Telegram send failed: {resp.status_code} {resp.text}")
 
