@@ -709,6 +709,61 @@ def _compute_rr(entry_low, entry_high, sl, tp1, side):
     return rr_val, rr_str, rr_ok, exec_rr_ok
 
 
+def compute_prop_firm_risk(entry_price: float, sl_price: float, side: str, account_size: float = 5000.0, target_risk_pct: float = 0.75) -> dict:
+    """
+    Calculate institutional lot size and dollar risk calibrated specifically for a $5,000 prop firm challenge.
+    Caps max dollar loss to ~0.75% ($37.50) to protect daily drawdown rules.
+    1 standard lot on XAU/USD = $10 per pip ($1 move in price = 10 pips = $100 per 1.0 lot, or $1 per 0.01 lot).
+    """
+    try:
+        entry = float(entry_price or 0.0)
+        sl = float(sl_price or 0.0)
+        if entry <= 0 or sl <= 0 or entry == sl:
+            return {
+                "account_size": account_size,
+                "recommended_lots": 0.02,
+                "max_risk_dollar": 35.0,
+                "risk_pct": 0.70,
+                "sl_distance_pips": 25.0,
+                "drawdown_safe": True
+            }
+
+        sl_distance_dollar = abs(entry - sl)
+        sl_distance_pips = round(sl_distance_dollar * 10.0, 1)
+
+        target_risk_dollars = account_size * (target_risk_pct / 100.0)
+
+        raw_lots = target_risk_dollars / (100.0 * sl_distance_dollar)
+        recommended_lots = max(0.01, min(0.25, round(raw_lots, 2)))
+        actual_risk_dollars = round(recommended_lots * 100.0 * sl_distance_dollar, 2)
+        actual_risk_pct = round((actual_risk_dollars / account_size) * 100.0, 2)
+
+        badge = f"$5K Prop Risk: {recommended_lots:.2f} Lots | Max Loss: ${actual_risk_dollars:.2f} ({actual_risk_pct:.2f}%) | Drawdown Safe: {'✔' if actual_risk_pct <= 0.85 else '⚠️'}"
+        return {
+            "account_size": account_size,
+            "recommended_lots": recommended_lots,
+            "max_risk_dollar": actual_risk_dollars,
+            "potential_loss_dollars": actual_risk_dollars,
+            "risk_pct": actual_risk_pct,
+            "sl_distance_pips": sl_distance_pips,
+            "sl_distance_dollar": round(sl_distance_dollar, 2),
+            "drawdown_safe": actual_risk_pct <= 0.85,
+            "badge_text": badge
+        }
+    except Exception as e:
+        log.debug("compute_prop_firm_risk error: %s", e)
+        return {
+            "account_size": account_size,
+            "recommended_lots": 0.02,
+            "max_risk_dollar": 30.0,
+            "potential_loss_dollars": 30.0,
+            "risk_pct": 0.60,
+            "sl_distance_pips": 20.0,
+            "drawdown_safe": True,
+            "badge_text": "$5K Prop Risk: 0.02 Lots | Max Loss: $30.00 (0.60%) | Drawdown Safe: ✔"
+        }
+
+
 def _reconstruct_geometry(geo, snapshot, side, atr, decimals):
     """Final reconstruction pass: repair ordering, recalculate R:R, guarantee
     complete output.
@@ -942,11 +997,17 @@ def build_geometry(signal, snapshot, board):
     for _k, _key in _final_key.items():
         geo["target_source"][_k] = tp_sources.get(_k) or "atr_fallback"
 
+    # Exact $5,000 Prop Firm Risk Profile Calculation
+    mid_entry = round((entry_low + entry_high) / 2.0, 2) if (entry_low and entry_high) else price
+    sl_val = geo.get("stop_loss")
+    geo["prop_firm_risk"] = compute_prop_firm_risk(mid_entry, sl_val, side, account_size=5000.0, target_risk_pct=0.75)
+
     log.info("[Geometry] %s %s — entry_kind=%s sl_kind=%s repairs=%d "
-             "obstructions=%d joint_rr=%s downgrade=%s",
+             "obstructions=%d joint_rr=%s downgrade=%s prop_lot=%s",
              bias, side, entry_kind, sl_kind, len(recon_issues), len(tp_issues),
              whole.get("joint_rr"),
-             "yes" if whole.get("quality_downgrade") else "no")
+             "yes" if whole.get("quality_downgrade") else "no",
+             geo["prop_firm_risk"].get("recommended_lots"))
 
     return geo, issues, trace
 

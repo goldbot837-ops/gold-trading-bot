@@ -606,7 +606,7 @@ def run_gold_brain_analysis(*, user_note="", parent_signal_num=None):
         
         geo_result, geo_issues, geo_trace = build_geometry(sig, snap, board)
         if geo_result:
-            for field in ("entry_zone", "stop_loss", "invalidation", "target_1", "target_2", "target_3", "reward_risk", "rr_value", "rr_ok", "exec_rr_ok", "entry_kind", "quality_downgrade"):
+            for field in ("entry_zone", "stop_loss", "invalidation", "target_1", "target_2", "target_3", "reward_risk", "rr_value", "rr_ok", "exec_rr_ok", "entry_kind", "quality_downgrade", "prop_firm_risk"):
                 if geo_result.get(field) is not None:
                     sig[field] = geo_result[field]
             sig.setdefault("_trace", {})["geometry_engine"] = geo_trace
@@ -713,11 +713,13 @@ def run_gold_brain_analysis(*, user_note="", parent_signal_num=None):
             board["direction_state"] = sig["direction_state"]
         if "direction" in sig:
             board["direction"] = sig["direction"]
-        for field in ("entry_zone", "stop_loss", "invalidation", "target_1", "target_2", "target_3", "reward_risk", "rr_value", "rr_ok", "exec_rr_ok", "entry_kind", "entry_note"):
+        for field in ("entry_zone", "stop_loss", "invalidation", "target_1", "target_2", "target_3", "reward_risk", "rr_value", "rr_ok", "exec_rr_ok", "entry_kind", "entry_note", "prop_firm_risk"):
             board[field] = sig.get(field)
-        for field in ("dollar_values", "sl_dollar", "tp1_dollar", "tp2_dollar", "tp3_dollar", "sl_summary", "tp1_summary", "tp2_summary", "tp3_summary", "lots", "ounces", "target_risk_dollars", "agent_consensus"):
-            if field in board:
+        for field in ("dollar_values", "sl_dollar", "tp1_dollar", "tp2_dollar", "tp3_dollar", "sl_summary", "tp1_summary", "tp2_summary", "tp3_summary", "lots", "ounces", "target_risk_dollars", "agent_consensus", "macro_confluence", "prop_firm_risk"):
+            if field in board and board[field] is not None:
                 sig[field] = board[field]
+            elif field in sig and sig[field] is not None:
+                board[field] = sig[field]
 
     # Enforce neutrality on active signals
     if sig["status"] == "ACTIVE":

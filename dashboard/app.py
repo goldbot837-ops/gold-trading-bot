@@ -276,7 +276,8 @@ def terminal_status():
         "us10y": macro.get("us10y_yield", 4.18),
         "session": "LONDON / NY OVERLAP",
         "spread_pips": 1.2,
-        "timestamp": datetime.now(timezone.utc).isoformat()
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "timestamp_ist": datetime.now(timezone.utc).astimezone(timezone(timedelta(hours=5, minutes=30))).strftime("%d-%b-%Y %I:%M:%S %p IST")
     })
 
 @app.route("/api/macro/confluence", methods=["GET"])
@@ -285,6 +286,13 @@ def macro_confluence_endpoint():
     if not auth(): return jsonify({"error": "unauthorized"}), 401
     from engine.macro_engine import get_macro_confluence
     return jsonify(get_macro_confluence())
+
+@app.route("/api/debrief/today", methods=["GET"])
+def daily_debrief_endpoint():
+    """Retrieve today's institutional signal performance and executive voice debrief in IST (100% free)."""
+    if not auth(): return jsonify({"error": "unauthorized"}), 401
+    from engine.daily_debrief import generate_daily_debrief
+    return jsonify(generate_daily_debrief())
 
 @app.route("/api/terminal/stream")
 def terminal_stream():

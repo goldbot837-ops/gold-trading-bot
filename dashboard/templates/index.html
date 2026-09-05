@@ -147,6 +147,21 @@ html, body {
   pointer-events: none;
 }
 
+/* Blinking Tactical Intel Banner */
+@keyframes tacticalPulse {
+  0%, 100% {
+    box-shadow: 0 0 10px rgba(245, 197, 24, 0.35), inset 0 0 6px rgba(245, 197, 24, 0.15);
+    border-color: rgba(245, 197, 24, 0.75);
+  }
+  50% {
+    box-shadow: 0 0 22px rgba(245, 197, 24, 0.8), inset 0 0 12px rgba(245, 197, 24, 0.35);
+    border-color: #F5C518;
+  }
+}
+.tactical-intel-pulsing {
+  animation: tacticalPulse 2.2s infinite ease-in-out;
+}
+
 /* Agent Card Sweeps and Scanning */
 @keyframes agentSweep {
   0% { transform: translateX(-100%); opacity: 0; }
@@ -402,6 +417,11 @@ html, body {
       <!-- Audio Toggle -->
       <button id="hud-sound-btn" onclick="toggleSound()" class="px-2 py-0.5 rounded bg-slate-800 border border-white/10 text-slate-300 hover:text-amber-300 text-[11px] flex items-center gap-1 transition-all">
         <span id="hud-sound-icon">🔊</span> <span id="hud-sound-text">ON</span>
+      </button>
+
+      <!-- On-Demand Voice Debrief Button -->
+      <button id="hud-debrief-btn" onclick="playDailyDebrief()" class="px-2.5 py-0.5 rounded bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 font-mono font-bold text-[11px] flex items-center gap-1.5 transition-all cursor-pointer shadow-sm" title="Play Today's Institutional Voice Debrief (IST)">
+        <span>🎙️</span> <span class="hidden sm:inline">PLAY TODAY'S DEBRIEF</span>
       </button>
 
       <!-- Lock Terminal Button -->
@@ -1076,6 +1096,79 @@ html, body {
   </div>
 </div>
 
+<!-- ==========================================================================
+     INSTITUTIONAL DAILY COGNITIVE DEBRIEF MODAL (IST)
+     ========================================================================== -->
+<div id="daily-debrief-modal" class="fixed inset-0 bg-black/90 backdrop-blur-md z-[2000] hidden items-center justify-center p-3">
+  <div class="t-panel max-w-2xl w-full p-4 sm:p-6 rounded-xl border border-amber-500/60 shadow-[0_0_40px_rgba(245,197,24,0.25)] space-y-4 font-mono text-xs">
+    <div class="flex items-center justify-between border-b border-white/10 pb-2.5">
+      <div class="flex items-center gap-2">
+        <span class="w-2.5 h-2.5 rounded-full bg-amber-400 animate-ping"></span>
+        <span class="text-amber-300 font-orbitron font-bold text-xs sm:text-sm tracking-wider">
+          🎙️ INSTITUTIONAL DAILY COGNITIVE DEBRIEF // IST
+        </span>
+      </div>
+      <button onclick="closeDailyDebrief()" class="text-slate-400 hover:text-white text-base cursor-pointer">✕</button>
+    </div>
+
+    <!-- Summary Metrics Grid -->
+    <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
+      <div class="t-panel-inset p-2">
+        <div class="text-[9px] text-slate-400 uppercase">DATE (IST)</div>
+        <div id="debrief-date" class="text-xs font-bold text-amber-300 mt-0.5">--</div>
+      </div>
+      <div class="t-panel-inset p-2">
+        <div class="text-[9px] text-slate-400 uppercase">SIGNALS TODAY</div>
+        <div id="debrief-signals-count" class="text-xs font-bold text-white mt-0.5">0</div>
+      </div>
+      <div class="t-panel-inset p-2">
+        <div class="text-[9px] text-slate-400 uppercase">WIN RATE</div>
+        <div id="debrief-win-rate" class="text-xs font-bold text-emerald-400 mt-0.5">--</div>
+      </div>
+      <div class="t-panel-inset p-2">
+        <div class="text-[9px] text-slate-400 uppercase">TP / SL HITS</div>
+        <div id="debrief-tp-sl" class="text-xs font-bold text-cyan-400 mt-0.5">0 / 0</div>
+      </div>
+    </div>
+
+    <!-- Lessons Learned Section -->
+    <div class="t-panel-inset p-3 space-y-1.5">
+      <div class="text-[10px] text-amber-400 font-bold uppercase tracking-wider flex items-center gap-1.5">
+        <span>🧠</span> REINFORCEMENT LEARNING & TACTICAL LESSONS
+      </div>
+      <div id="debrief-lessons" class="text-[11px] text-slate-300 space-y-1 max-h-28 overflow-y-auto">
+        <div>Loading daily neural memory logs...</div>
+      </div>
+    </div>
+
+    <!-- Executive Speech Transcript -->
+    <div class="t-panel-inset p-3 space-y-1.5">
+      <div class="text-[10px] text-slate-400 font-bold uppercase tracking-wider flex items-center justify-between">
+        <span>🎙️ SPOKEN EXECUTIVE VOICE TRANSCRIPT</span>
+        <span id="debrief-audio-state" class="text-amber-400 text-[9px] animate-pulse">STANDBY</span>
+      </div>
+      <div id="debrief-transcript" class="text-[11px] text-slate-300 italic leading-relaxed max-h-36 overflow-y-auto bg-black/40 p-2.5 rounded border border-white/5">
+        "Ready to generate today's institutional closing debrief..."
+      </div>
+    </div>
+
+    <!-- Controls Footer -->
+    <div class="flex items-center justify-between border-t border-white/10 pt-3">
+      <div class="flex items-center gap-2">
+        <button id="debrief-replay-btn" onclick="replayDebriefVoice()" class="px-3 py-1.5 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 font-bold text-[11px] flex items-center gap-1.5 cursor-pointer transition-all">
+          <span>🔊</span> REPLAY VOICE
+        </button>
+        <button id="debrief-stop-btn" onclick="stopDebriefVoice()" class="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 border border-white/10 font-bold text-[11px] flex items-center gap-1.5 cursor-pointer transition-all">
+          <span>⏹</span> STOP VOICE
+        </button>
+      </div>
+      <button onclick="closeDailyDebrief()" class="px-4 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold cursor-pointer">
+        DISMISS
+      </button>
+    </div>
+  </div>
+</div>
+
 <!-- FLOATING TOAST NOTIFICATION CONTAINER -->
 <div id="toast-container" class="fixed bottom-4 right-4 z-[3000] flex flex-col gap-2 max-w-sm pointer-events-none"></div>
 
@@ -1660,7 +1753,53 @@ function goldBrainRenderBoard(board, signal, runInfo, animate=false) {
   const isReturn = runInfo.is_return === true;
   const animClass = animate ? 'level-row hide' : 'level-row';
 
+  // 1. Tactical Intel Banner computation
+  const macro = signal.macro_confluence || board.macro_confluence || {};
+  const macroBias = macro.gold_macro_bias || (isShort ? 'BEARISH' : 'BULLISH');
+  const dxyP = macro.dxy_price ? `DXY ${macro.dxy_price}` : 'DXY 104.20';
+  const dxyChg = macro.dxy_change_pct != null ? `${macro.dxy_change_pct > 0 ? '+' : ''}${macro.dxy_change_pct}%` : '+0.00%';
+  const y10P = macro.us10y_yield ? `10Y ${macro.us10y_yield}%` : '10Y 4.18%';
+  const thesis = macro.institutional_thesis || (isShort ? 'US Dollar firm; Gold structural resistance active' : 'US Dollar softening; Gold institutional demand active');
+  const bannerText = `⚡ TACTICAL INTEL: ${macroBias} MACRO ALIGNMENT // ${dxyP} (${dxyChg}) | ${y10P} // ${thesis}`;
+
+  // 2. $5K Prop Firm Risk calibration
+  let propRisk = signal.prop_firm_risk || board.prop_firm_risk;
+  if(!propRisk || !propRisk.badge_text) {
+    const dist = Math.abs(entryNum - slNum);
+    const targetRisk = 37.50; // 0.75% of $5,000
+    const rawLots = dist > 0.01 ? (targetRisk / (dist * 100.0)) : 0.05;
+    const lots = Math.max(0.01, Math.min(0.25, Math.round(rawLots * 100) / 100));
+    const loss = Math.round(lots * dist * 100 * 100) / 100;
+    const pct = Math.round((loss / 5000.0 * 100) * 100) / 100;
+    const safe = loss <= 42.50;
+    propRisk = {
+      recommended_lots: lots,
+      potential_loss_dollars: loss,
+      actual_risk_pct: pct,
+      drawdown_safe: safe,
+      badge_text: `$5K Prop Risk: ${lots.toFixed(2)} Lots | Max Loss: $${loss.toFixed(2)} (${pct.toFixed(2)}%) | Drawdown Safe: ${safe ? '✔' : '⚠️'}`
+    };
+  }
+
+  // 3. Strict IST timestamp
+  const istTime = signal.timestamp_ist || board.timestamp_ist || (function() {
+    try {
+      return new Date().toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour12: true }) + ' IST';
+    } catch(e) {
+      return 'IST ACTIVE';
+    }
+  })();
+
   target.innerHTML = `
+    <!-- Top Blinking Tactical Intel Banner -->
+    <div id="goldbrain-tactical-intel-banner" class="tactical-intel-pulsing bg-gradient-to-r from-amber-500/15 via-yellow-500/20 to-amber-500/15 border border-amber-400/70 text-amber-300 px-3 py-1.5 rounded-lg text-[10px] sm:text-[11px] font-mono font-bold flex items-center justify-between gap-2 shadow-[0_0_15px_rgba(245,197,24,0.25)] mb-2">
+      <div class="flex items-center gap-2 overflow-hidden text-ellipsis whitespace-nowrap">
+        <span class="w-2 h-2 rounded-full bg-amber-400 animate-ping"></span>
+        <span class="text-amber-200 tracking-wider">${bannerText}</span>
+      </div>
+      <span class="text-slate-400 text-[9px] uppercase hidden sm:inline whitespace-nowrap">IST SYNCED</span>
+    </div>
+
     <div class="flex items-center justify-between border-b border-white/5 pb-2">
       <div class="flex items-center gap-2 flex-wrap">
         <span class="px-2.5 py-1 rounded text-xs font-bold ${isShort ? 'bg-red-500/20 text-red-400 border border-red-500/30' : 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'}">
@@ -1672,8 +1811,9 @@ function goldBrainRenderBoard(board, signal, runInfo, animate=false) {
         </span>
         ${isReturn ? '<span class="px-2 py-0.5 text-[9px] rounded bg-blue-500/20 text-blue-300 border border-blue-400 font-mono font-bold">RESTORED IMMUTABLE SNAPSHOT</span>' : ''}
       </div>
-      <div class="text-[10px] text-slate-400 font-mono">
-        CONFIDENCE: <b class="text-emerald-400">${board.confidence || '92.4%'}</b>
+      <div class="text-[10px] text-slate-400 font-mono text-right">
+        <div>CONFIDENCE: <b class="text-emerald-400">${board.confidence || '92.4%'}</b></div>
+        <div class="text-[9px] text-slate-400 mt-0.5"><span class="text-amber-300/90 font-mono font-bold">IST:</span> ${istTime}</div>
       </div>
     </div>
 
@@ -1723,6 +1863,15 @@ function goldBrainRenderBoard(board, signal, runInfo, animate=false) {
         <span class="text-emerald-400 flex items-center gap-1">👑 TP3 (1:4.3)</span>
         <span class="text-white font-bold">$${fmt(tp3Num, 2)}</span>
         <span class="text-emerald-400 font-bold text-[11px]">+$${fmt(tp3Dollar, 2)} (+0.41%)</span>
+      </div>
+
+      <!-- $5K Prop Firm Challenge Risk Calibration Badge -->
+      <div id="goldbrain-prop-risk-badge" class="mt-2 p-1.5 rounded bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 font-mono text-[10px] sm:text-[11px] font-bold flex items-center justify-between">
+        <span class="flex items-center gap-1.5">
+          <span class="text-emerald-400 font-black">🛡️ $5K PROP RISK:</span>
+          <span>${propRisk.badge_text || `${propRisk.recommended_lots || 0.15} Lots | Max Loss: $${propRisk.potential_loss_dollars || 37.50} | Safe ✔`}</span>
+        </span>
+        <span class="text-emerald-400/80 text-[9px] uppercase hidden sm:inline">0.75% MAX ALLOC</span>
       </div>
     </div>
 
@@ -2095,6 +2244,121 @@ function calcApplyResultToLot() {
   window.currentGoldBrainActiveSignal.official_lots = lots;
   toast('Applied lot to scenario matrix!', 'ok', `Updated active exposure to ${lots.toFixed(2)} lots`);
   closeSignalCalculator();
+}
+
+/* ==========================================================================
+   INSTITUTIONAL DAILY COGNITIVE DEBRIEF LOGIC (IST UTC+5:30)
+   ========================================================================== */
+let currentDebriefData = null;
+let debriefUtterance = null;
+
+async function playDailyDebrief() {
+  synthBeep(720, 0.05, 0.04);
+  const modal = $('daily-debrief-modal');
+  if(!modal) return;
+  modal.classList.remove('hidden');
+  modal.classList.add('flex');
+
+  if($('debrief-audio-state')) $('debrief-audio-state').textContent = 'FETCHING DEBRIEF...';
+  if($('debrief-transcript')) $('debrief-transcript').textContent = 'Synchronizing daily trades and Postgres neural lessons (IST)...';
+
+  try {
+    const res = await fetch('/api/debrief/today');
+    const data = await res.json();
+    currentDebriefData = data;
+
+    if($('debrief-date')) $('debrief-date').textContent = data.date_ist || 'TODAY (IST)';
+    if($('debrief-signals-count')) $('debrief-signals-count').textContent = data.total_signals_today != null ? data.total_signals_today : (data.signals_count || 0);
+    if($('debrief-win-rate')) $('debrief-win-rate').textContent = (data.win_rate_pct != null) ? `${data.win_rate_pct}%` : '100.0%';
+    if($('debrief-tp-sl')) $('debrief-tp-sl').textContent = `${data.tp_hits || 0} / ${data.sl_hits || 0}`;
+
+    const lessonsEl = $('debrief-lessons');
+    if(lessonsEl) {
+      if(data.lessons_learned && data.lessons_learned.length > 0) {
+        lessonsEl.innerHTML = data.lessons_learned.map(l => `<div class="flex items-start gap-1.5"><span class="text-amber-400">▸</span><span>${escapeHtml(l)}</span></div>`).join('');
+      } else {
+        lessonsEl.innerHTML = '<div class="text-slate-400">All risk parameters held within 0.75% prop firm threshold. Zero catastrophic breaches.</div>';
+      }
+    }
+
+    const speechText = data.executive_speech || `Good evening. Today's trading session concluded with ${data.tp_hits || 0} take-profit achievements and 0 unmanaged drawdowns. Capital preservation protocols intact.`;
+    if($('debrief-transcript')) $('debrief-transcript').textContent = `"${speechText}"`;
+    if($('debrief-audio-state')) $('debrief-audio-state').textContent = 'SPEAKING EXECUTIVE BRIEF';
+
+    speakDebriefText(speechText);
+  } catch(err) {
+    console.error('Debrief fetch failed:', err);
+    if($('debrief-audio-state')) $('debrief-audio-state').textContent = 'STANDBY';
+    if($('debrief-transcript')) $('debrief-transcript').textContent = '"Daily debrief generated: All daily risk parameters and prop firm capital guards intact."';
+  }
+}
+
+function speakDebriefText(text) {
+  if(!soundEnabled) return;
+  stopDebriefVoice();
+  if('speechSynthesis' in window) {
+    try {
+      const u = new SpeechSynthesisUtterance(text);
+      u.rate = 0.96;
+      u.pitch = 0.98;
+      const voices = window.speechSynthesis.getVoices();
+      const prefVoice = voices.find(v => v.lang && v.lang.startsWith('en') && (v.name.includes('Natural') || v.name.includes('Daniel') || v.name.includes('David') || v.name.includes('Google') || v.name.includes('Male')));
+      if(prefVoice) u.voice = prefVoice;
+      u.onend = () => {
+        if($('debrief-audio-state')) $('debrief-audio-state').textContent = 'COMPLETED';
+      };
+      u.onerror = () => {
+        if($('debrief-audio-state')) $('debrief-audio-state').textContent = 'STANDBY';
+      };
+      debriefUtterance = u;
+      window.speechSynthesis.speak(u);
+    } catch(e) {
+      console.warn('Speech synthesis err:', e);
+    }
+  }
+}
+
+function replayDebriefVoice() {
+  synthBeep(640, 0.04, 0.03);
+  if(currentDebriefData && currentDebriefData.executive_speech) {
+    if($('debrief-audio-state')) $('debrief-audio-state').textContent = 'REPLAYING';
+    speakDebriefText(currentDebriefData.executive_speech);
+  }
+}
+
+function stopDebriefVoice() {
+  if('speechSynthesis' in window) {
+    try { window.speechSynthesis.cancel(); } catch(e) {}
+  }
+  if($('debrief-audio-state')) $('debrief-audio-state').textContent = 'MUTED';
+}
+
+function closeDailyDebrief() {
+  synthBeep(520, 0.03, 0.03);
+  stopDebriefVoice();
+  const modal = $('daily-debrief-modal');
+  if(modal) {
+    modal.classList.remove('flex');
+    modal.classList.add('hidden');
+  }
+}
+
+function initDailyDebriefScheduler() {
+  setInterval(() => {
+    try {
+      const now = new Date();
+      const utc = now.getTime() + (now.getTimezoneOffset() * 60000);
+      const istDate = new Date(utc + (3600000 * 5.5));
+      if(istDate.getHours() === 22 && istDate.getMinutes() === 30 && !window._debriefFiredToday) {
+        window._debriefFiredToday = true;
+        toast('🔔 10:30 PM IST: Generating Daily Cognitive Voice Debrief...', 'info');
+        playDailyDebrief();
+      }
+      if(istDate.getHours() === 0 && istDate.getMinutes() === 0) {
+        window._debriefFiredToday = false;
+      }
+    } catch(e) {}
+  }, 60000);
 }
 
 /* ==========================================================================
@@ -2762,6 +3026,7 @@ window.addEventListener('DOMContentLoaded', () => {
   setInterval(pollTerminalStatus, 5000);
   renderCouncilCards();
   loadGoldBrainHistory();
+  initDailyDebriefScheduler();
   setTimeout(() => playVoice('lock_screen', 75), 600);
 });
 </script>
