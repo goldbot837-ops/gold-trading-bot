@@ -247,8 +247,10 @@ def terminal_status():
         from engine.portfolio_state import get_portfolio_state
         port = get_portfolio_state()
     except Exception:
-        port = {"equity": 1000000.0, "balance": 1000000.0, "daily_pnl": 0.0, "risk_pct": 1.0}
+        port = {"equity": 5000.0, "current_equity": 5000.0, "balance": 5000.0, "daily_pnl": 0.0, "risk_pct": 0.75}
     
+    vault_eq = float(port.get("current_equity") or port.get("equity") or 5000.0)
+
     # Gold spot price from free high-frequency feed
     try:
         from engine.free_gold_feed import get_live_gold_spot
@@ -273,8 +275,8 @@ def terminal_status():
         "symbol": "XAU/USD",
         "price": live_gold,
         "change_pct": "+0.32%",
-        "vault_equity": port.get("equity", 1000000.0),
-        "free_margin": max(0.0, port.get("equity", 1000000.0) - 20000.0),
+        "vault_equity": vault_eq,
+        "free_margin": max(0.0, vault_eq - 20.0),
         "daily_pnl": port.get("daily_pnl", 0.0),
         "macro_bias": macro.get("gold_macro_bias", "NEUTRAL"),
         "macro_score": macro.get("macro_score", 0.0),
@@ -311,7 +313,7 @@ def terminal_stream():
                 from engine.portfolio_state import get_portfolio_state
                 port = get_portfolio_state()
             except Exception:
-                port = {"equity": 1000000.0, "balance": 1000000.0, "daily_pnl": 0.0}
+                port = {"equity": 5000.0, "current_equity": 5000.0, "balance": 5000.0, "daily_pnl": 0.0}
             try:
                 from engine.free_gold_feed import get_live_gold_spot
                 spot = get_live_gold_spot()
@@ -327,12 +329,14 @@ def terminal_stream():
             except Exception:
                 macro = {"gold_macro_bias": "NEUTRAL", "macro_score": 0.0}
             
+            vault_eq = float(port.get("current_equity") or port.get("equity") or 5000.0)
+
             payload = {
                 "type": "telemetry_tick",
                 "status": "CONNECTED",
                 "latency_ms": latency_ms,
                 "price": round(float(live_gold), 2),
-                "vault_equity": port.get("equity", 1000000.0),
+                "vault_equity": vault_eq,
                 "daily_pnl": port.get("daily_pnl", 0.0),
                 "macro_bias": macro.get("gold_macro_bias", "NEUTRAL"),
                 "macro_score": macro.get("macro_score", 0.0),
@@ -3126,12 +3130,12 @@ def goldbrain_equity():
 
 @app.route("/pro/goldbrain/set-equity", methods=["POST"])
 def goldbrain_set_equity():
-    """Set or reset starting capital for the portfolio (e.g. $1,000,000)."""
+    """Set or reset starting capital for the portfolio (e.g. $5,000.00)."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
     try:
         from engine.portfolio_state import set_starting_capital
         data = request.get_json(silent=True) or {}
-        capital = float(data.get("capital") or 1000000.0)
+        capital = float(data.get("capital") or 5000.0)
         state = set_starting_capital(capital)
         return jsonify({"ok": True, "portfolio": state})
     except Exception as e:

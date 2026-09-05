@@ -110,6 +110,8 @@ def get_portfolio_state(account_id: str = "PRIMARY_VAULT") -> Dict[str, Any]:
                     "account_id": account_id,
                     "starting_capital": start_cap,
                     "current_equity": cur_eq,
+                    "equity": cur_eq,
+                    "balance": cur_eq,
                     "portfolio_value": cur_eq,
                     "realized_pnl": realized,
                     "total_pnl": realized,
@@ -135,6 +137,8 @@ def get_portfolio_state(account_id: str = "PRIMARY_VAULT") -> Dict[str, Any]:
         "account_id": account_id,
         "starting_capital": DEFAULT_STARTING_CAPITAL,
         "current_equity": DEFAULT_STARTING_CAPITAL,
+        "equity": DEFAULT_STARTING_CAPITAL,
+        "balance": DEFAULT_STARTING_CAPITAL,
         "portfolio_value": DEFAULT_STARTING_CAPITAL,
         "realized_pnl": 0.0,
         "total_pnl": 0.0,
@@ -153,7 +157,7 @@ def get_portfolio_state(account_id: str = "PRIMARY_VAULT") -> Dict[str, Any]:
 
 
 def set_starting_capital(capital_usd: float, account_id: str = "PRIMARY_VAULT") -> Dict[str, Any]:
-    """Set or reset starting capital (e.g. $1,000,000) for the portfolio."""
+    """Set or reset starting capital (e.g. $5,000.00) for the portfolio."""
     init_portfolio_state_table()
     capital_usd = round(max(100.0, float(capital_usd)), 2)
     try:

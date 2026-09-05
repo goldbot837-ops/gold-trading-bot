@@ -983,7 +983,7 @@ html, body {
       </div>
       <div class="t-panel-inset p-2">
         <label class="text-[9px] text-slate-400 block">LOT SIZE</label>
-        <input type="number" id="gb-calc-lot-input" value="100.00" step="1" oninput="runCalculatorSim()" class="w-full bg-black/60 border border-white/10 rounded px-2 py-1 text-amber-300 font-bold"/>
+        <input type="number" id="gb-calc-lot-input" value="0.01" step="0.01" oninput="runCalculatorSim()" class="w-full bg-black/60 border border-white/10 rounded px-2 py-1 text-amber-300 font-bold"/>
       </div>
       <div class="t-panel-inset p-2">
         <label class="text-[9px] text-slate-400 block">ENTRY PRICE ($)</label>
@@ -999,7 +999,7 @@ html, body {
       </div>
       <div class="t-panel-inset p-2">
         <label class="text-[9px] text-slate-400 block">VAULT EQUITY ($)</label>
-        <input type="number" id="gb-calc-vault-input" value="1000000" step="1000" oninput="runCalculatorSim()" class="w-full bg-black/60 border border-white/10 rounded px-2 py-1 text-white font-bold"/>
+        <input type="number" id="gb-calc-vault-input" value="5000" step="100" oninput="runCalculatorSim()" class="w-full bg-black/60 border border-white/10 rounded px-2 py-1 text-white font-bold"/>
       </div>
     </div>
 
@@ -1007,11 +1007,11 @@ html, body {
     <div class="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[11px]">
       <div class="t-panel-inset p-2 text-center">
         <div class="text-[9px] text-slate-400">RISK ($)</div>
-        <div id="gb-calc-out-risk" class="text-red-400 font-bold text-sm">-$10,000.00</div>
+        <div id="gb-calc-out-risk" class="text-red-400 font-bold text-sm">-$10.00</div>
       </div>
       <div class="t-panel-inset p-2 text-center">
         <div class="text-[9px] text-slate-400">REWARD ($)</div>
-        <div id="gb-calc-out-rew" class="text-emerald-400 font-bold text-sm">+$41,030.00</div>
+        <div id="gb-calc-out-rew" class="text-emerald-400 font-bold text-sm">+$41.03</div>
       </div>
       <div class="t-panel-inset p-2 text-center">
         <div class="text-[9px] text-slate-400">REWARD : RISK</div>
@@ -1019,15 +1019,15 @@ html, body {
       </div>
       <div class="t-panel-inset p-2 text-center">
         <div class="text-[9px] text-slate-400">RISK % OF VAULT</div>
-        <div id="gb-calc-out-pct" class="text-white font-bold text-sm">1.00%</div>
+        <div id="gb-calc-out-pct" class="text-white font-bold text-sm">0.20%</div>
       </div>
       <div class="t-panel-inset p-2 text-center">
         <div class="text-[9px] text-slate-400">EST. MARGIN REQUIRED</div>
-        <div id="gb-calc-out-margin" class="text-cyan-400 font-bold text-sm">$21,925.00</div>
+        <div id="gb-calc-out-margin" class="text-cyan-400 font-bold text-sm">$43.85</div>
       </div>
       <div class="t-panel-inset p-2 text-center">
-        <div class="text-[9px] text-slate-400">PIP VALUE / LOT</div>
-        <div class="text-slate-300 font-bold text-sm">$10.00</div>
+        <div class="text-[9px] text-slate-400">PIP VALUE / 0.01 LOT</div>
+        <div class="text-slate-300 font-bold text-sm">$0.10</div>
       </div>
     </div>
 
@@ -1036,19 +1036,19 @@ html, body {
       <button onclick="calcKey('1')" class="py-1.5 rounded bg-[#141822] hover:bg-amber-500/20 text-slate-200 border border-white/5 font-bold">1</button>
       <button onclick="calcKey('2')" class="py-1.5 rounded bg-[#141822] hover:bg-amber-500/20 text-slate-200 border border-white/5 font-bold">2</button>
       <button onclick="calcKey('3')" class="py-1.5 rounded bg-[#141822] hover:bg-amber-500/20 text-slate-200 border border-white/5 font-bold">3</button>
-      <button onclick="calcKey('10')" class="py-1.5 rounded bg-amber-500/10 text-amber-300 border border-amber-500/20 text-[10px]">10 L</button>
+      <button onclick="calcKey('0.01')" class="py-1.5 rounded bg-amber-500/10 text-amber-300 border border-amber-500/20 text-[10px]">0.01 L</button>
       <button onclick="calcKey('4')" class="py-1.5 rounded bg-[#141822] hover:bg-amber-500/20 text-slate-200 border border-white/5 font-bold">4</button>
       <button onclick="calcKey('5')" class="py-1.5 rounded bg-[#141822] hover:bg-amber-500/20 text-slate-200 border border-white/5 font-bold">5</button>
       <button onclick="calcKey('6')" class="py-1.5 rounded bg-[#141822] hover:bg-amber-500/20 text-slate-200 border border-white/5 font-bold">6</button>
-      <button onclick="calcKey('50')" class="py-1.5 rounded bg-amber-500/10 text-amber-300 border border-amber-500/20 text-[10px]">50 L</button>
+      <button onclick="calcKey('0.02')" class="py-1.5 rounded bg-amber-500/10 text-amber-300 border border-amber-500/20 text-[10px]">0.02 L</button>
       <button onclick="calcKey('7')" class="py-1.5 rounded bg-[#141822] hover:bg-amber-500/20 text-slate-200 border border-white/5 font-bold">7</button>
       <button onclick="calcKey('8')" class="py-1.5 rounded bg-[#141822] hover:bg-amber-500/20 text-slate-200 border border-white/5 font-bold">8</button>
       <button onclick="calcKey('9')" class="py-1.5 rounded bg-[#141822] hover:bg-amber-500/20 text-slate-200 border border-white/5 font-bold">9</button>
-      <button onclick="calcKey('100')" class="py-1.5 rounded bg-amber-500/10 text-amber-300 border border-amber-500/20 text-[10px]">100 L</button>
+      <button onclick="calcKey('0.05')" class="py-1.5 rounded bg-amber-500/10 text-amber-300 border border-amber-500/20 text-[10px]">0.05 L</button>
       <button onclick="calcKey('.')" class="py-1.5 rounded bg-[#141822] hover:bg-amber-500/20 text-slate-200 border border-white/5 font-bold">.</button>
       <button onclick="calcKey('0')" class="py-1.5 rounded bg-[#141822] hover:bg-amber-500/20 text-slate-200 border border-white/5 font-bold">0</button>
       <button onclick="calcKey('C')" class="py-1.5 rounded bg-red-500/20 hover:bg-red-500/30 text-red-300 border border-red-500/20 font-bold">C</button>
-      <button onclick="calcKey('200')" class="py-1.5 rounded bg-amber-500/10 text-amber-300 border border-amber-500/20 text-[10px]">200 L</button>
+      <button onclick="calcKey('0.10')" class="py-1.5 rounded bg-amber-500/10 text-amber-300 border border-amber-500/20 text-[10px]">0.10 L</button>
     </div>
 
     <!-- Actions -->
@@ -2845,42 +2845,45 @@ function calcKey(k) {
   synthBeep(600, 0.03, 0.03);
   const input = $('gb-calc-lot-input');
   if(!input) return;
-  if(k === 'C') input.value = "10.00";
-  else if(k === '10' || k === '50' || k === '100' || k === '200') input.value = parseFloat(k).toFixed(2);
+  if(k === 'C') input.value = "0.01";
+  else if(k === '0.01' || k === '0.02' || k === '0.05' || k === '0.10') input.value = k;
   else {
-    if(input.value === "10.00" || input.value === "0") input.value = k;
+    if(input.value === "0.01" || input.value === "0") input.value = k;
     else input.value += k;
   }
   runCalculatorSim();
 }
 
 function runCalculatorSim() {
-  const dir = $('gb-calc-dir').value;
-  const lots = parseFloat($('gb-calc-lot-input').value) || 100;
+  const dir = $('gb-calc-dir') ? $('gb-calc-dir').value : 'SELL';
+  const lots = parseFloat($('gb-calc-lot-input').value) || 0.01;
   const entry = parseFloat($('gb-calc-entry-input').value) || 4385;
   const sl = parseFloat($('gb-calc-sl-input').value) || 4395;
   const tp = parseFloat($('gb-calc-tp-input').value) || 4343.97;
-  const vault = parseFloat($('gb-calc-vault-input').value) || 1000000;
+  const vault = parseFloat($('gb-calc-vault-input').value) || 5000;
 
   const slDiff = Math.abs(entry - sl);
   const tpDiff = Math.abs(entry - tp);
-  const riskDollar = slDiff * lots * 10;
-  const rewDollar = tpDiff * lots * 10;
+  const totalOunces = lots * 100.0;
+  const riskDollar = slDiff * totalOunces;
+  const rewDollar = tpDiff * totalOunces;
   const rr = riskDollar > 0 ? (rewDollar / riskDollar).toFixed(2) : '0.00';
   const pct = ((riskDollar / vault) * 100).toFixed(2);
-  const estMargin = (entry * lots * 100 / 200).toFixed(2);
+  const estMargin = (entry * lots * 100 / 100).toFixed(2);
 
-  $('gb-calc-out-risk').textContent = `-$${fmt(riskDollar, 2)}`;
-  $('gb-calc-out-rew').textContent = `+$${fmt(rewDollar, 2)}`;
-  $('gb-calc-out-rr').textContent = `1 : ${rr}`;
-  $('gb-calc-out-pct').textContent = `${pct}%`;
-  $('gb-calc-out-margin').textContent = `$${fmt(estMargin, 2)}`;
+  if($('gb-calc-out-risk')) $('gb-calc-out-risk').textContent = `-$${fmt(riskDollar, 2)}`;
+  if($('gb-calc-out-rew')) $('gb-calc-out-rew').textContent = `+$${fmt(rewDollar, 2)}`;
+  if($('gb-calc-out-rr')) $('gb-calc-out-rr').textContent = `1 : ${rr}`;
+  if($('gb-calc-out-pct')) $('gb-calc-out-pct').textContent = `${pct}%`;
+  if($('gb-calc-out-margin')) $('gb-calc-out-margin').textContent = `$${fmt(estMargin, 2)}`;
 }
 
 function calcApplyResultToLot() {
   synthBeep(880, 0.05, 0.04);
-  const lots = parseFloat($('gb-calc-lot-input').value) || 100;
-  window.currentGoldBrainActiveSignal.official_lots = lots;
+  const lots = parseFloat($('gb-calc-lot-input').value) || 0.01;
+  if(window.currentGoldBrainActiveSignal) {
+    window.currentGoldBrainActiveSignal.official_lots = lots;
+  }
   toast('Applied lot to scenario matrix!', 'ok', `Updated active exposure to ${lots.toFixed(2)} lots`);
   closeSignalCalculator();
 }

@@ -567,4 +567,4 @@ def get_portfolio_state(*args, **kwargs):
         from engine.portfolio_state import get_portfolio_state as _gps
         return _gps(*args, **kwargs)
     except Exception:
-        return {"equity": 1000000.0, "balance": 1000000.0, "daily_pnl": 0.0, "risk_pct": 1.0}
+        return {"equity": 5000.0, "current_equity": 5000.0, "balance": 5000.0, "daily_pnl": 0.0, "risk_pct": 0.75}

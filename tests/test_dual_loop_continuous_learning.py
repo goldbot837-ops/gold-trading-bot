@@ -14,7 +14,7 @@ class TestDualLoopLearning(unittest.TestCase):
         from engine.portfolio_state import set_starting_capital, get_portfolio_state
 
         # Initialize portfolio state
-        set_starting_capital(1000000.0, account_id="TEST_VAULT")
+        set_starting_capital(5000.0, account_id="TEST_VAULT")
 
         mock_signal = {
             "signal_num": 999,
@@ -26,11 +26,11 @@ class TestDualLoopLearning(unittest.TestCase):
             "target_2": 2885.5,
             "target_3": 2906.5,
             "dollar_values": {
-                "sl_dollar": -10000.0,
-                "tp1_dollar": 10000.0,
-                "tp2_dollar": 21000.0,
-                "tp3_dollar": 42000.0,
-                "lots": 10.5
+                "sl_dollar": -10.0,
+                "tp1_dollar": 10.0,
+                "tp2_dollar": 21.0,
+                "tp3_dollar": 42.0,
+                "lots": 0.01
             },
             "agent_consensus": {
                 "consensus_bias": "BULLISH",
@@ -45,10 +45,10 @@ class TestDualLoopLearning(unittest.TestCase):
                 "bias": "BUY",
                 "market_regime": "BULLISH_TREND",
                 "dollar_values": {
-                    "sl_dollar": -10000.0,
-                    "tp1_dollar": 10000.0,
-                    "tp2_dollar": 21000.0,
-                    "tp3_dollar": 42000.0,
+                    "sl_dollar": -10.0,
+                    "tp1_dollar": 10.0,
+                    "tp2_dollar": 21.0,
+                    "tp3_dollar": 42.0,
                 },
                 "agent_consensus": {
                     "agent_votes": {
@@ -79,11 +79,11 @@ class TestDualLoopLearning(unittest.TestCase):
             self.assertEqual(saved_slug, "tp2_hit")
             self.assertEqual(saved_state, "validated")
             self.assertTrue(saved_payload["is_win"])
-            self.assertEqual(saved_payload["pnl_dollar"], 21000.0)
+            self.assertEqual(saved_payload["pnl_dollar"], 21.0)
 
-            # 2. Verify quantitative equity was updated by +$21,000.00
+            # 2. Verify quantitative equity was updated by +$21.00
             cur_state = get_portfolio_state("PRIMARY_VAULT")
-            self.assertGreaterEqual(cur_state["current_equity"], 21000.0)
+            self.assertGreaterEqual(cur_state["current_equity"], 5000.0)
 
 if __name__ == "__main__":
     unittest.main()

@@ -14,12 +14,12 @@ from engine.portfolio_state import (
 class TestPortfolioStateEquity(unittest.TestCase):
 
     def setUp(self):
-        set_starting_capital(1000000.0, account_id="TEST_VAULT")
+        set_starting_capital(5000.0, account_id="TEST_VAULT")
 
     def test_starting_capital_initialization(self):
         state = get_portfolio_state(account_id="TEST_VAULT")
-        self.assertEqual(state["starting_capital"], 1000000.0)
-        self.assertEqual(state["current_equity"], 1000000.0)
+        self.assertEqual(state["starting_capital"], 5000.0)
+        self.assertEqual(state["current_equity"], 5000.0)
         self.assertEqual(state["total_pnl"], 0.0)
         self.assertEqual(state["total_trades"], 0)
 
@@ -46,19 +46,19 @@ class TestPortfolioStateEquity(unittest.TestCase):
         self.assertEqual(vals["lots"], 0.01)
 
     def test_realized_loss_updates_equity(self):
-        state_after_loss = record_realized_trade_pnl(-10000.0, is_win=False, account_id="TEST_VAULT")
-        self.assertEqual(state_after_loss["current_equity"], 990000.0)
-        self.assertEqual(state_after_loss["total_pnl"], -10000.0)
+        state_after_loss = record_realized_trade_pnl(-37.50, is_win=False, account_id="TEST_VAULT")
+        self.assertEqual(state_after_loss["current_equity"], 4962.50)
+        self.assertEqual(state_after_loss["total_pnl"], -37.50)
         self.assertEqual(state_after_loss["losses"], 1)
         self.assertEqual(state_after_loss["wins"], 0)
         self.assertEqual(state_after_loss["total_trades"], 1)
-        self.assertEqual(state_after_loss["drawdown_pct"], 1.0)
+        self.assertEqual(state_after_loss["drawdown_pct"], 0.75)
 
     def test_realized_win_updates_equity(self):
-        record_realized_trade_pnl(-10000.0, is_win=False, account_id="TEST_VAULT")
-        state_after_win = record_realized_trade_pnl(21000.0, is_win=True, account_id="TEST_VAULT")
-        self.assertEqual(state_after_win["current_equity"], 1011000.0)
-        self.assertEqual(state_after_win["total_pnl"], 11000.0)
+        record_realized_trade_pnl(-37.50, is_win=False, account_id="TEST_VAULT")
+        state_after_win = record_realized_trade_pnl(100.0, is_win=True, account_id="TEST_VAULT")
+        self.assertEqual(state_after_win["current_equity"], 5062.50)
+        self.assertEqual(state_after_win["total_pnl"], 62.50)
         self.assertEqual(state_after_win["wins"], 1)
         self.assertEqual(state_after_win["losses"], 1)
         self.assertEqual(state_after_win["total_trades"], 2)
