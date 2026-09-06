@@ -60,9 +60,18 @@ def send_email(subject: str, body: str):
 
 def _ensure_identity_header(text: str) -> str:
     s = text.strip()
-    if s.startswith("⚡ <b>Neural Web Bot</b> ⚡") or s.startswith("⚡ Neural Web Bot ⚡"):
+    if s.startswith("⚡ <b>Gold Neural Bot</b> ⚡") or s.startswith("⚡ Gold Neural Bot ⚡"):
         return text
-    header = "⚡ <b>Neural Web Bot</b> ⚡\n━━━━━━━━━━━━━━━━━━━━\n"
+    for old_tag in [
+        "⚡ <b>Neural Web Bot</b> ⚡\n━━━━━━━━━━━━━━━━━━━━\n",
+        "⚡ Neural Web Bot ⚡\n━━━━━━━━━━━━━━━━━━━━\n",
+        "⚡ <b>Neural Gold Bot</b> ⚡\n━━━━━━━━━━━━━━━━━━━━\n",
+        "⚡ Neural Gold Bot ⚡\n━━━━━━━━━━━━━━━━━━━━\n",
+    ]:
+        if text.startswith(old_tag):
+            text = text[len(old_tag):]
+            break
+    header = "⚡ <b>Gold Neural Bot</b> ⚡\n━━━━━━━━━━━━━━━━━━━━\n"
     return header + text
 
 

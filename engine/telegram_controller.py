@@ -26,13 +26,22 @@ BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
 ALLOWED_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", os.environ.get("TELEGRAM_ALLOWED_USER_ID", "6180371132")).strip()
 WEBHOOK_SECRET = os.environ.get("TELEGRAM_WEBHOOK_SECRET", "goldbot_secure_secret_2026")
 
-_HEADER_TAG = "<b>Neural Web Bot</b>"
+_HEADER_TAG = "<b>Gold Neural Bot</b>"
 
 def _ensure_identity_header(text: str) -> str:
     s = text.strip()
-    if s.startswith("⚡ <b>Neural Web Bot</b> ⚡") or s.startswith("⚡ Neural Web Bot ⚡"):
+    if s.startswith("⚡ <b>Gold Neural Bot</b> ⚡") or s.startswith("⚡ Gold Neural Bot ⚡"):
         return text
-    header = "⚡ <b>Neural Web Bot</b> ⚡\n━━━━━━━━━━━━━━━━━━━━\n"
+    for old_tag in [
+        "⚡ <b>Neural Web Bot</b> ⚡\n━━━━━━━━━━━━━━━━━━━━\n",
+        "⚡ Neural Web Bot ⚡\n━━━━━━━━━━━━━━━━━━━━\n",
+        "⚡ <b>Neural Gold Bot</b> ⚡\n━━━━━━━━━━━━━━━━━━━━\n",
+        "⚡ Neural Gold Bot ⚡\n━━━━━━━━━━━━━━━━━━━━\n",
+    ]:
+        if text.startswith(old_tag):
+            text = text[len(old_tag):]
+            break
+    header = "⚡ <b>Gold Neural Bot</b> ⚡\n━━━━━━━━━━━━━━━━━━━━\n"
     return header + text
 
 def send_telegram_raw(method: str, payload: dict) -> dict:
@@ -327,21 +336,23 @@ def handle_telegram_webhook_update(update: dict) -> dict:
             ALLOWED_CHAT_ID = chat_id
             log.info("[Telegram] Bound ALLOWED_CHAT_ID to %s", ALLOWED_CHAT_ID)
 
-        if text == "/start":
+        cmd = text.lower()
+        if cmd == "/start":
             send_telegram_message(
                 "👑 <b>GOLDBOT PRO TERMINAL LINKED</b>\n"
                 "━━━━━━━━━━━━━━━━━━━━\n"
                 f"Authenticated Chat ID: <code>{chat_id}</code>\n"
-                "Your mobile Telegram is now armed to receive:\n"
+                "Your mobile Telegram is armed to receive:\n"
                 "• Session open/close notifications\n"
-                "• Grok-refined sniper signals\n"
+                "• High-precision sniper signals\n"
                 "• Interactive 1-click execution & emergency exit\n"
-                "• Type <b>/pnl</b> at any time for live trade telemetry.",
+                "• Type <b>/pnl</b> at any time for live trade telemetry.\n"
+                "• Type <b>/rules</b>, <b>/funding</b>, <b>/news</b>, or <b>/trade</b> for full control.",
                 chat_id=chat_id
             )
             return {"ok": True}
 
-        if text.lower() == "/pnl":
+        if cmd in ("/pnl", "pnl"):
             from engine.portfolio_state import get_active_trade_live_pnl
             telemetry = get_active_trade_live_pnl()
             if not telemetry.get("has_active_trade"):
@@ -370,7 +381,48 @@ def handle_telegram_webhook_update(update: dict) -> dict:
                 )
             return {"ok": True}
 
-        send_telegram_message("ℹ️ Note: GoldBot responds strictly to the <b>/pnl</b> command only.", chat_id=chat_id)
+        if cmd in ("trade", "/trade", "signal", "/signal", "run", "/run"):
+            import threading
+            import telegram_signal_service
+            threading.Thread(target=telegram_signal_service.run_cycle, args=(f"Telegram webhook ({text})",), daemon=True).start()
+            send_telegram_message("⚡ <b>Signal Generation Initiated</b>\nAnalyzing institutional order flow, fair value gaps, and liquidity pools...", chat_id=chat_id)
+            return {"ok": True}
+
+        if cmd in ("/funding", "/funding_status", "/status"):
+            import threading
+            import telegram_signal_service
+            threading.Thread(target=telegram_signal_service._handle_funding_status_command, daemon=True).start()
+            return {"ok": True}
+
+        if cmd in ("/qualifying_days", "/qdays"):
+            import threading
+            import telegram_signal_service
+            threading.Thread(target=telegram_signal_service._handle_qualifying_days_command, daemon=True).start()
+            return {"ok": True}
+
+        if cmd in ("/rules", "/pyke_rules", "/help"):
+            import threading
+            import telegram_signal_service
+            threading.Thread(target=telegram_signal_service._handle_rules_command, daemon=True).start()
+            return {"ok": True}
+
+        if cmd in ("/news", "/calendar"):
+            import threading
+            import telegram_signal_service
+            threading.Thread(target=telegram_signal_service._handle_news_command, daemon=True).start()
+            return {"ok": True}
+
+        send_telegram_message(
+            "ℹ️ <b>Gold Neural Bot Commands:</b>\n"
+            "• <b>/pnl</b> — Live floating PnL & trade telemetry\n"
+            "• <b>/trade</b> — Trigger on-demand signal analysis\n"
+            "• <b>/funding</b> — Funded account compliance & drawdown\n"
+            "• <b>/qualifying_days</b> — Challenge trading days progress\n"
+            "• <b>/rules</b> — Prop firm parameters & risk limits\n"
+            "• <b>/news</b> — High-impact events & blackout status\n"
+            "• <b>/start</b> — Terminal connection status",
+            chat_id=chat_id
+        )
         return {"ok": True}
 
     return {"ok": True}

@@ -411,9 +411,18 @@ def call_claude(digest: str) -> str:
 
 def _ensure_identity_header(text: str) -> str:
     s = text.strip()
-    if s.startswith("⚡ <b>Neural Web Bot</b> ⚡") or s.startswith("⚡ Neural Web Bot ⚡"):
+    if s.startswith("⚡ <b>Gold Neural Bot</b> ⚡") or s.startswith("⚡ Gold Neural Bot ⚡"):
         return text
-    header = "⚡ <b>Neural Web Bot</b> ⚡\n━━━━━━━━━━━━━━━━━━━━\n"
+    for old_tag in [
+        "⚡ <b>Neural Web Bot</b> ⚡\n━━━━━━━━━━━━━━━━━━━━\n",
+        "⚡ Neural Web Bot ⚡\n━━━━━━━━━━━━━━━━━━━━\n",
+        "⚡ <b>Neural Gold Bot</b> ⚡\n━━━━━━━━━━━━━━━━━━━━\n",
+        "⚡ Neural Gold Bot ⚡\n━━━━━━━━━━━━━━━━━━━━\n",
+    ]:
+        if text.startswith(old_tag):
+            text = text[len(old_tag):]
+            break
+    header = "⚡ <b>Gold Neural Bot</b> ⚡\n━━━━━━━━━━━━━━━━━━━━\n"
     return header + text
 
 
@@ -713,6 +722,48 @@ def _telegram_command_poller_loop():
                         elif cmd in ("/news", "/calendar"):
                             log.info(f"[SignalService] Received Telegram command '{raw_text}' — sending news calendar.")
                             threading.Thread(target=_handle_news_command, daemon=True).start()
+                        elif cmd in ("/pnl", "pnl"):
+                            log.info(f"[SignalService] Received Telegram command '{raw_text}' — sending PnL telemetry.")
+                            def _handle_pnl():
+                                try:
+                                    from engine.portfolio_state import get_active_trade_live_pnl
+                                    telemetry = get_active_trade_live_pnl()
+                                    if not telemetry.get("has_active_trade"):
+                                        send_telegram(
+                                            "📊 <b>ACTIVE TRADE TELEMETRY</b>\n"
+                                            "━━━━━━━━━━━━━━━━━━━━\n"
+                                            "No trade currently open.\n"
+                                            f"Vault Capital: ${telemetry.get('current_equity', 5000.0):,.2f} (100% Preserved)\n"
+                                            "Session status: Standby for next institutional setup."
+                                        )
+                                    else:
+                                        pips = telemetry.get("pips", 0.0)
+                                        dollar = telemetry.get("dollar_pnl", 0.0)
+                                        color = "🟢 IN PROFIT" if pips >= 0 else "🔴 IN DRAWDOWN"
+                                        send_telegram(
+                                            f"📊 <b>ACTIVE TRADE TELEMETRY</b>\n"
+                                            f"━━━━━━━━━━━━━━━━━━━━\n"
+                                            f"Signal #{telemetry.get('signal_num', 163)} ({telemetry.get('side', 'SELL')})\n"
+                                            f"Entry: ${telemetry.get('entry', 4385.0):,.2f} | Spot: ${telemetry.get('spot', 4385.0):,.2f}\n"
+                                            f"Floating PnL: {pips:+.1f} Pips ({dollar:+.2f}) [{color}]\n"
+                                            f"Stop Loss: ${telemetry.get('sl', 4395.0):,.2f}\n"
+                                            f"Target 1: ${telemetry.get('tp1', 4375.0):,.2f} (Auto Break-Even)\n"
+                                            f"Size: 0.01 Lots ($5K Funded Account)"
+                                        )
+                                except Exception as e:
+                                    log.error(f"[SignalService] PnL command error: {e}")
+                            threading.Thread(target=_handle_pnl, daemon=True).start()
+                        elif cmd in ("/start", "start"):
+                            send_telegram(
+                                "👑 <b>GOLDBOT PRO TERMINAL LINKED</b>\n"
+                                "━━━━━━━━━━━━━━━━━━━━\n"
+                                "Your Telegram is armed to receive:\n"
+                                "• Session open/close notifications\n"
+                                "• High-precision sniper signals\n"
+                                "• Interactive 1-click execution & emergency exit\n"
+                                "• Type <b>/pnl</b> at any time for live trade telemetry.\n"
+                                "• Type <b>/rules</b>, <b>/funding</b>, <b>/news</b>, or <b>/trade</b> for full control."
+                            )
 
                     if results:
                         continue
