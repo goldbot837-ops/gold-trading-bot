@@ -29,7 +29,8 @@ WEBHOOK_SECRET = os.environ.get("TELEGRAM_WEBHOOK_SECRET", "goldbot_secure_secre
 _HEADER_TAG = "<b>Neural Web Bot</b>"
 
 def _ensure_identity_header(text: str) -> str:
-    if "Neural Web Bot" in text:
+    s = text.strip()
+    if s.startswith("⚡ <b>Neural Web Bot</b> ⚡") or s.startswith("⚡ Neural Web Bot ⚡"):
         return text
     header = "⚡ <b>Neural Web Bot</b> ⚡\n━━━━━━━━━━━━━━━━━━━━\n"
     return header + text

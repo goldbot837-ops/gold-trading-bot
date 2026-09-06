@@ -59,7 +59,8 @@ def send_email(subject: str, body: str):
 
 
 def _ensure_identity_header(text: str) -> str:
-    if "Neural Web Bot" in text:
+    s = text.strip()
+    if s.startswith("⚡ <b>Neural Web Bot</b> ⚡") or s.startswith("⚡ Neural Web Bot ⚡"):
         return text
     header = "⚡ <b>Neural Web Bot</b> ⚡\n━━━━━━━━━━━━━━━━━━━━\n"
     return header + text
