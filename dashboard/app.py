@@ -2635,6 +2635,47 @@ def goldbrain_broadcast_telegram():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
+@app.route("/api/doctor/status", methods=["GET"])
+def doctor_status_endpoint():
+    """Retrieve 24/7 Autonomous Doctor Agent system health diagnostics."""
+    try:
+        from advanced.doctor_agent import get_doctor_system_health
+        health = get_doctor_system_health()
+        res = dict(health)
+        res["ok"] = True
+        res["success"] = True
+        res["health"] = health
+        return jsonify(res)
+    except Exception as e:
+        app.logger.error(f"[DoctorStatus] error: {e}", exc_info=True)
+        return jsonify({
+            "ok": False,
+            "success": False,
+            "overall_status": "DEGRADED",
+            "headline": "🩺 Autonomous Doctor Agent: Safeguard Active",
+            "summary": "Doctor Agent temporarily operating via resilient fallback.",
+            "components": {},
+            "checks": {},
+            "recent_incidents": [],
+            "error": str(e)
+        }), 200
+
+
+@app.route("/api/doctor/diagnose", methods=["POST"])
+def doctor_diagnose_endpoint():
+    """Translate technical event or error into a plain-English diagnostic report."""
+    try:
+        data = request.get_json(silent=True) or {}
+        context = data.get("context", "system")
+        raw_error = data.get("error", "General system check")
+        from advanced.doctor_agent import diagnose_exception
+        report = diagnose_exception(Exception(raw_error), context=context)
+        return jsonify({"ok": True, "success": True, "report": report})
+    except Exception as e:
+        return jsonify({"ok": False, "success": False, "error": str(e)}), 500
+
+
+
 @app.route("/pro/goldbrain/history", methods=["GET"])
 def goldbrain_history():
     """Get recent Advanced Gold Brain signals."""
@@ -3434,6 +3475,8 @@ def goldbrain_return(signal_num):
             "created_ist": created_ist.isoformat() if created_ist else None,
             "board": board,
             "signal": signal,
+            "war_room": signal.get("war_room") or [],
+            "institutional_memo": signal.get("institutional_memo") or "",
             "events": event_types,
             "active_outcome": event_types[-1] if event_types else None,
         })

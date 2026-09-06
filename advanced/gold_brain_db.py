@@ -568,3 +568,7 @@ def get_portfolio_state(*args, **kwargs):
         return _gps(*args, **kwargs)
     except Exception:
         return {"equity": 5000.0, "current_equity": 5000.0, "balance": 5000.0, "daily_pnl": 0.0, "risk_pct": 0.75}
+
+# Compatibility alias for Unified Swarm master pipeline
+save_signal_to_db = save_gold_brain_signal
+

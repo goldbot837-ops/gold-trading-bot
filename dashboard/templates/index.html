@@ -425,6 +425,12 @@ html, body {
         <span>🎙️</span> <span class="hidden sm:inline">PLAY TODAY'S DEBRIEF</span>
       </button>
 
+      <!-- Autonomous Doctor Agent Health Pill -->
+      <button id="hud-doctor-pill" onclick="openDoctorAgentModal()" class="px-2.5 py-0.5 rounded bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-400 font-mono font-bold text-[11px] flex items-center gap-1.5 transition-all cursor-pointer shadow-sm" title="Autonomous Doctor Agent // 24/7 Diagnostics & Self-Healing">
+        <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+        <span id="hud-doctor-text">DOCTOR: OPTIMAL</span>
+      </button>
+
       <!-- Restart Funding Account Button -->
       <button id="hud-restart-funding-btn" onclick="openRestartFundingModal()" class="px-2.5 py-0.5 rounded bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-300 font-mono font-bold text-[11px] flex items-center gap-1.5 transition-all cursor-pointer shadow-sm" title="Non-Destructive Restart of Funding Account">
         <span>🔄</span> <span class="hidden md:inline">RESTART FUNDING ACCOUNT</span><span class="md:hidden">RESTART</span>
@@ -628,17 +634,45 @@ html, body {
           </div>
         </div>
 
-        <!-- Choice 2: AI War Room Synapse Console -->
-        <div id="ai-war-room-console" class="hidden mb-3 p-3 rounded-xl bg-[#090C12]/95 border border-amber-500/30 backdrop-blur font-mono text-xs shadow-[0_0_20px_rgba(245,158,11,0.08)]">
-          <div class="flex items-center justify-between border-b border-white/10 pb-2 mb-2">
-            <div class="flex items-center gap-2 text-amber-300 font-orbitron font-black text-xs">
-              <span class="w-2 h-2 rounded-full bg-amber-400 animate-ping"></span>
-              AI WAR ROOM // 4-COUNCIL DEBATE & GROK VERIFICATION
+        <!-- Choice 2: OpenRouter Autonomous AI Synapse Hub -->
+        <div id="ai-war-room-console" class="mb-3 p-3.5 rounded-xl bg-[#080B11]/95 border border-amber-500/30 backdrop-blur font-mono text-xs shadow-[0_0_25px_rgba(245,158,11,0.08)]">
+          <div class="flex flex-wrap items-center justify-between border-b border-white/10 pb-2.5 mb-3 gap-2">
+            <div class="flex items-center gap-2">
+              <span class="relative flex h-2.5 w-2.5">
+                <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75"></span>
+                <span class="relative inline-flex rounded-full h-2.5 w-2.5 bg-amber-500"></span>
+              </span>
+              <span class="text-amber-300 font-orbitron font-black text-xs tracking-wider">
+                OPENROUTER AUTONOMOUS AI SYNAPSE // 4-COUNCIL DEBATE
+              </span>
             </div>
-            <span id="war-room-badge" class="px-2 py-0.5 rounded text-[9px] bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-bold">GROK SEALED</span>
+            <div class="flex items-center gap-2">
+              <span id="war-room-model-badge" class="px-2 py-0.5 rounded text-[9px] bg-amber-500/10 text-amber-300 border border-amber-500/30 font-bold">
+                OPENROUTER CASCADE ACTIVE
+              </span>
+              <span id="war-room-badge" class="px-2 py-0.5 rounded text-[9px] bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-bold">
+                GROK 24H VERIFIED
+              </span>
+            </div>
           </div>
-          <div id="war-room-feed" class="space-y-1.5 text-[10px]">
-            <!-- Rendered dynamically with council thoughts -->
+          
+          <!-- 4-Council Grid -->
+          <div id="war-room-feed" class="grid grid-cols-1 md:grid-cols-2 gap-2 text-[10px]">
+            <!-- Rendered dynamically with 4 council cards -->
+          </div>
+
+          <!-- Institutional Trade Thesis Memo Accordion -->
+          <div id="war-room-memo-container" class="mt-3 pt-2.5 border-t border-white/10 hidden">
+            <button type="button" onclick="toggleTradeThesisMemo()" class="w-full flex items-center justify-between text-left text-slate-300 hover:text-amber-300 transition-colors py-1 cursor-pointer">
+              <div class="flex items-center gap-2 font-orbitron font-bold text-[11px] text-amber-300">
+                <span>📜</span>
+                <span>CHIEF MACRO STRATEGIST // INSTITUTIONAL TRADE THESIS MEMO</span>
+              </div>
+              <span id="memo-toggle-icon" class="text-xs font-bold font-mono text-amber-400">▼ EXPAND</span>
+            </button>
+            <div id="war-room-memo-body" class="hidden mt-2 p-3 rounded-lg bg-black/60 border border-white/10 text-slate-300 text-[10.5px] leading-relaxed font-mono whitespace-pre-line">
+              <!-- Memo content dynamically inserted -->
+            </div>
           </div>
         </div>
 
@@ -2181,21 +2215,99 @@ function goldBrainRenderBoard(board, signal, runInfo, animate=false) {
   drawChartWithOverlay(entryNum, slNum, tp1Num, tp2Num, tp3Num);
   updateTVLevelStrip(entryNum, slNum, invNum, tp1Num, tp2Num, tp3Num);
 
-  // Populate Choice 2: AI War Room Synapse Console
+  // Populate Choice 2: OpenRouter Autonomous AI Synapse Hub
   try {
     const warRoomConsole = $('ai-war-room-console');
     const warRoomFeed = $('war-room-feed');
+    const warRoomBadge = $('war-room-badge');
+    const modelBadge = $('war-room-model-badge');
+    const memoContainer = $('war-room-memo-container');
+    const memoBody = $('war-room-memo-body');
+
     const warRoomData = (signal && signal.war_room) || (runInfo && runInfo.war_room) || [];
-    if (warRoomConsole && warRoomFeed && warRoomData.length > 0) {
-      warRoomConsole.classList.remove('hidden');
-      warRoomFeed.innerHTML = warRoomData.map(c => `
-        <div class="p-2 rounded bg-black/50 border border-white/5 flex flex-col gap-0.5">
-          <span class="text-amber-400 font-bold font-orbitron text-[9px]">${c.council || 'Council'}</span>
-          <span class="text-slate-300 leading-relaxed text-[10px]">${c.thought || ''}</span>
-        </div>
-      `).join('');
+    const memoText = (signal && signal.institutional_memo) || (runInfo && runInfo.institutional_memo) || '';
+
+    if (warRoomFeed) {
+      if (warRoomData && warRoomData.length > 0) {
+        const primaryModel = warRoomData[0].model || 'OpenRouter Cascade';
+        const cleanModelName = primaryModel.split('/').pop().toUpperCase();
+        if (modelBadge) modelBadge.textContent = `MODEL: ${cleanModelName}`;
+        if (warRoomBadge) {
+          warRoomBadge.textContent = 'OPENROUTER 4-COUNCIL CONSENSUS';
+          warRoomBadge.className = 'px-2 py-0.5 rounded text-[9px] bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-bold';
+        }
+
+        warRoomFeed.innerHTML = warRoomData.map(c => `
+          <div class="p-2.5 rounded-lg bg-black/60 border border-white/10 hover:border-amber-500/30 transition-all flex flex-col justify-between space-y-1.5 shadow-sm">
+            <div class="flex items-center justify-between border-b border-white/5 pb-1">
+              <span class="text-amber-400 font-bold font-orbitron text-[10px] flex items-center gap-1.5">
+                <span>${c.icon || '⚡'}</span>
+                <span>${c.council || 'Council Member'}</span>
+              </span>
+              <span class="text-[9px] px-1.5 py-0.5 rounded bg-white/5 text-slate-400 border border-white/10 font-mono">
+                ${c.model ? c.model.split('/').pop().toLowerCase() : 'openrouter'}
+              </span>
+            </div>
+            <p class="text-slate-300 leading-relaxed text-[10px] font-sans font-normal opacity-95">
+              ${c.thought || ''}
+            </p>
+            ${c.latency_ms ? `<div class="text-right text-[8.5px] text-slate-500 font-mono">⚡ ${c.latency_ms}ms response</div>` : ''}
+          </div>
+        `).join('');
+      } else {
+        if (modelBadge) modelBadge.textContent = 'OPENROUTER CASCADE ACTIVE';
+        warRoomFeed.innerHTML = `
+          <div class="p-2.5 rounded-lg bg-black/60 border border-white/10 flex flex-col space-y-1">
+            <div class="flex items-center justify-between border-b border-white/5 pb-1">
+              <span class="text-amber-400 font-bold font-orbitron text-[10px] flex items-center gap-1.5">
+                <span>🎯</span> <span>SMC Liquidity Sniper</span>
+              </span>
+              <span class="text-[9px] px-1.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-bold">STANDBY</span>
+            </div>
+            <p class="text-slate-400 text-[9.5px]">Monitoring institutional liquidity sweeps, 4H Fair Value Gaps, and discount order blocks.</p>
+          </div>
+          <div class="p-2.5 rounded-lg bg-black/60 border border-white/10 flex flex-col space-y-1">
+            <div class="flex items-center justify-between border-b border-white/5 pb-1">
+              <span class="text-amber-400 font-bold font-orbitron text-[10px] flex items-center gap-1.5">
+                <span>🌐</span> <span>Macro Strategist</span>
+              </span>
+              <span class="text-[9px] px-1.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-bold">STANDBY</span>
+            </div>
+            <p class="text-slate-400 text-[9.5px]">Synthesizing US 10-Year real yields, DXY correlation divergences, and geopolitical risk drivers.</p>
+          </div>
+          <div class="p-2.5 rounded-lg bg-black/60 border border-white/10 flex flex-col space-y-1">
+            <div class="flex items-center justify-between border-b border-white/5 pb-1">
+              <span class="text-amber-400 font-bold font-orbitron text-[10px] flex items-center gap-1.5">
+                <span>⏱️</span> <span>Session Hunter</span>
+              </span>
+              <span class="text-[9px] px-1.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-bold">STANDBY</span>
+            </div>
+            <p class="text-slate-400 text-[9.5px]">Tracking London/NY overlap volume expansion, Judasprings, and market structure shifts.</p>
+          </div>
+          <div class="p-2.5 rounded-lg bg-black/60 border border-white/10 flex flex-col space-y-1">
+            <div class="flex items-center justify-between border-b border-white/5 pb-1">
+              <span class="text-amber-400 font-bold font-orbitron text-[10px] flex items-center gap-1.5">
+                <span>🛡️</span> <span>Risk Arbiter</span>
+              </span>
+              <span class="text-[9px] px-1.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-bold">STANDBY</span>
+            </div>
+            <p class="text-slate-400 text-[9.5px]">Enforcing $5,000 prop firm drawdown limits, 0.01 fixed lot execution, and minimum 1:2.4 R:R.</p>
+          </div>
+        `;
+      }
     }
-  } catch(e) {}
+
+    if (memoContainer && memoBody) {
+      if (memoText && memoText.trim().length > 0) {
+        memoBody.textContent = memoText;
+        memoContainer.classList.remove('hidden');
+      } else {
+        memoContainer.classList.add('hidden');
+      }
+    }
+  } catch(e) {
+    console.error('Error rendering AI War Room Synapse:', e);
+  }
   const existingEvents = runInfo.events || signal.events || (signal.outcome ? [signal.outcome] : null);
   if (existingEvents) {
     setTimeout(() => {
@@ -3859,6 +3971,150 @@ function closeFundingHistoryModal() {
 }
 
 /* ==========================================================================
+   OPENROUTER AI SYNAPSE & DOCTOR AGENT LOGIC
+   ========================================================================== */
+function toggleTradeThesisMemo() {
+  const memoBody = $('war-room-memo-body');
+  const toggleIcon = $('memo-toggle-icon');
+  if (!memoBody) return;
+  if (memoBody.classList.contains('hidden')) {
+    memoBody.classList.remove('hidden');
+    if (toggleIcon) toggleIcon.textContent = '▲ COLLAPSE';
+  } else {
+    memoBody.classList.add('hidden');
+    if (toggleIcon) toggleIcon.textContent = '▼ EXPAND';
+  }
+}
+
+function openDoctorAgentModal() {
+  const modal = $('doctor-agent-modal');
+  if (modal) {
+    modal.classList.remove('hidden');
+    pollDoctorStatus(true);
+  }
+}
+
+function closeDoctorAgentModal() {
+  const modal = $('doctor-agent-modal');
+  if (modal) modal.classList.add('hidden');
+}
+
+async function pollDoctorStatus(isManual = false) {
+  try {
+    const res = await fetch('/api/doctor/status');
+    const data = await res.json();
+    if (!data || !data.success) return;
+
+    const health = data.health || {};
+    const pill = $('hud-doctor-pill');
+    const pillText = $('hud-doctor-text');
+
+    if (pill && pillText) {
+      if (health.overall_status === 'HEALTHY' || health.overall_status === 'OPTIMAL') {
+        pill.className = 'px-2.5 py-0.5 rounded bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-400 font-mono font-bold text-[11px] flex items-center gap-1.5 transition-all cursor-pointer shadow-sm';
+        pillText.textContent = 'DOCTOR: OPTIMAL';
+      } else if (health.overall_status === 'DEGRADED') {
+        pill.className = 'px-2.5 py-0.5 rounded bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 font-mono font-bold text-[11px] flex items-center gap-1.5 transition-all cursor-pointer shadow-sm';
+        pillText.textContent = 'DOCTOR: DEGRADED';
+      } else {
+        pill.className = 'px-2.5 py-0.5 rounded bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-300 font-mono font-bold text-[11px] flex items-center gap-1.5 transition-all cursor-pointer shadow-sm';
+        pillText.textContent = 'DOCTOR: ACTION REQ';
+      }
+    }
+
+    // If modal is open, render details
+    const modal = $('doctor-agent-modal');
+    if (modal && !modal.classList.contains('hidden')) {
+      const statusBadge = $('doctor-modal-status-badge');
+      if (statusBadge) {
+        statusBadge.textContent = health.overall_status || 'OPTIMAL';
+        statusBadge.className = (health.overall_status === 'HEALTHY' || health.overall_status === 'OPTIMAL')
+          ? 'px-2.5 py-1 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-bold text-xs'
+          : 'px-2.5 py-1 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 font-bold text-xs';
+      }
+
+      const checksGrid = $('doctor-checks-grid');
+      if (checksGrid && health.checks) {
+        checksGrid.innerHTML = Object.entries(health.checks).map(([key, check]) => {
+          const isOk = check.status === 'HEALTHY' || check.status === 'OPTIMAL' || check.status === 'OK';
+          const icon = isOk ? '✅' : '⚠️';
+          const badgeClass = isOk
+            ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30'
+            : 'bg-amber-500/10 text-amber-300 border border-amber-500/30';
+          const title = key.replace(/_/g, ' ').toUpperCase();
+          return `
+            <div class="p-3 rounded-lg bg-black/50 border border-white/5 flex flex-col justify-between space-y-1">
+              <div class="flex items-center justify-between">
+                <span class="text-white font-bold text-xs flex items-center gap-1.5">
+                  <span>${icon}</span>
+                  <span>${title}</span>
+                </span>
+                <span class="text-[9px] font-mono px-1.5 py-0.5 rounded ${badgeClass}">
+                  ${check.status || 'OK'}
+                </span>
+              </div>
+              <div class="text-slate-400 text-[10.5px] leading-relaxed">
+                ${check.details || check.detail || 'Subsystem operational and synchronized.'}
+              </div>
+            </div>
+          `;
+        }).join('');
+      }
+
+      const incidentsBody = $('doctor-incidents-body');
+      if (incidentsBody) {
+        const incidents = data.recent_incidents || [];
+        if (incidents.length === 0) {
+          incidentsBody.innerHTML = `
+            <div class="p-3 rounded-lg bg-emerald-500/5 border border-emerald-500/20 text-emerald-300 text-xs flex items-center gap-2">
+              <span>🛡️</span>
+              <span>Zero critical incidents recorded. All automated pipelines operating within institutional parameters.</span>
+            </div>
+          `;
+        } else {
+          incidentsBody.innerHTML = incidents.map(inc => `
+            <div class="p-2.5 rounded-lg bg-black/60 border border-white/10 space-y-1 text-xs">
+              <div class="flex items-center justify-between text-slate-400 text-[10px]">
+                <span class="text-amber-400 font-bold">${inc.category || 'SYSTEM'}</span>
+                <span>${inc.timestamp || ''}</span>
+              </div>
+              <div class="text-slate-200 font-medium">${inc.summary || ''}</div>
+              <div class="text-slate-400 text-[10.5px]"><b class="text-slate-300">Diagnosis:</b> ${inc.diagnosis || ''}</div>
+              <div class="text-emerald-400 text-[10.5px]"><b class="text-emerald-300">Resolution:</b> ${inc.resolution || 'Auto-remediated'}</div>
+            </div>
+          `).join('');
+        }
+      }
+    }
+  } catch(e) {
+    console.warn('Doctor Agent polling error:', e);
+  }
+}
+
+async function runDoctorTriageNow() {
+  const btn = $('doctor-triage-btn');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'RUNNING DIAGNOSTICS...';
+  }
+  try {
+    await fetch('/api/doctor/diagnose', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({source: 'manual_ui_triage'})
+    });
+    await pollDoctorStatus(true);
+  } catch(e) {
+    console.error('Doctor triage error:', e);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = 'RUN INSTANT TRIAGE';
+    }
+  }
+}
+
+/* ==========================================================================
    INITIALIZATION
    ========================================================================== */
 window.addEventListener('DOMContentLoaded', () => {
@@ -3876,6 +4132,8 @@ window.addEventListener('DOMContentLoaded', () => {
   renderCouncilCards();
   loadGoldBrainHistory();
   initDailyDebriefScheduler();
+  pollDoctorStatus();
+  setInterval(pollDoctorStatus, 30000);
   armLockScreenFirstInteraction();
   focusPinInput();
   setTimeout(() => {
@@ -3996,6 +4254,53 @@ window.addEventListener('DOMContentLoaded', () => {
     <div class="flex items-center justify-between pt-3 border-t border-white/10 text-[11px] text-slate-400">
       <span>100% Immutable Double-Entry Ledger History</span>
       <button onclick="closeFundingHistoryModal()" class="px-3 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs">
+        Close
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- ==========================================================================
+     AUTONOMOUS DOCTOR AGENT DIAGNOSTIC MODAL
+     ========================================================================== -->
+<div id="doctor-agent-modal" class="fixed inset-0 bg-black/85 backdrop-blur-md z-[100] flex items-center justify-center p-4 hidden font-mono">
+  <div class="bg-carbon border border-emerald-500/40 rounded-xl max-w-2xl w-full p-5 shadow-2xl space-y-4 max-h-[90vh] flex flex-col">
+    <!-- Modal Header -->
+    <div class="flex items-center justify-between border-b border-white/10 pb-3">
+      <div class="flex items-center gap-2 text-emerald-400 font-bold font-orbitron text-sm sm:text-base">
+        <span>🩺</span> AUTONOMOUS DOCTOR AGENT
+        <span id="doctor-modal-status-badge" class="px-2 py-0.5 rounded text-[10px] bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-mono">OPTIMAL</span>
+      </div>
+      <button onclick="closeDoctorAgentModal()" class="text-slate-400 hover:text-white text-lg cursor-pointer">✕</button>
+    </div>
+
+    <!-- Description / Mission -->
+    <div class="text-[11px] text-slate-300 bg-black/40 border border-white/5 rounded-lg p-3 leading-relaxed">
+      Continuous 24/7 autonomous health monitoring, exception triage, and self-healing. Inspects OpenRouter multi-agent connectivity, database ledger integrity, real-time market data feed, and funded account risk interlocks.
+    </div>
+
+    <!-- Subsystem Checks Grid -->
+    <div class="space-y-1.5">
+      <div class="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Subsystem Health Matrix</div>
+      <div id="doctor-checks-grid" class="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-52 overflow-y-auto pr-1">
+        <!-- Dynamically populated -->
+      </div>
+    </div>
+
+    <!-- Recent Diagnostic Incidents -->
+    <div class="space-y-1.5 flex-1 flex flex-col min-h-0">
+      <div class="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Recent Diagnostic Triage & Self-Healing Log</div>
+      <div id="doctor-incidents-body" class="overflow-y-auto space-y-2 flex-1 pr-1 max-h-44">
+        <!-- Dynamically populated -->
+      </div>
+    </div>
+
+    <!-- Modal Footer Actions -->
+    <div class="flex items-center justify-between pt-3 border-t border-white/10 text-xs">
+      <button id="doctor-triage-btn" onclick="runDoctorTriageNow()" class="px-3 py-1.5 rounded bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-300 font-bold flex items-center gap-1.5 transition-all cursor-pointer">
+        <span>⚡</span> RUN INSTANT TRIAGE
+      </button>
+      <button onclick="closeDoctorAgentModal()" class="px-4 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium cursor-pointer">
         Close
       </button>
     </div>
