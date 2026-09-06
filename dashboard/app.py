@@ -2578,14 +2578,29 @@ def goldbrain_analyze():
             except Exception as _te:
                 app.logger.warning(f"[TelegramDispatch] error: {_te}")
 
+        raw_memo = signal.get("institutional_memo") or {}
+        memo_str = ""
+        if isinstance(raw_memo, dict):
+            memo_str = (
+                f"• MACRO DRIVER: {raw_memo.get('macro_driver', 'Yield & DXY correlation divergence')}\n"
+                f"• LIQUIDITY TARGET: {raw_memo.get('liquidity_target', 'Institutional resting pool')}\n"
+                f"• INVALIDATION: {raw_memo.get('invalidation_level', 'Structural break')}\n"
+                f"• RISK CALIBRATION: {raw_memo.get('risk_calibration', '0.01 Lots fixed')}"
+            )
+        else:
+            memo_str = str(raw_memo)
+
         result = {
             "ok": True,
             "signal": signal,
+            "signal_num": signal.get("signal_num"),
+            "bias": signal.get("bias"),
             "is_live_generated": True,
             "session_name": session_info.get("session_name", "ACTIVE"),
             "quota_filled": quota_filled,
             "informational_only": quota_filled,
-            "war_room": signal.get("war_room", [])
+            "war_room": signal.get("war_room", []),
+            "institutional_memo": memo_str
         }
         return jsonify(result)
     except Exception as e:

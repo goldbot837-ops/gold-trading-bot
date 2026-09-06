@@ -216,7 +216,8 @@ def execute_master_unified_pipeline() -> dict:
     """
     from engine.free_gold_feed import get_live_gold_spot
     try:
-        spot, _ = get_live_gold_spot()
+        feed_data = get_live_gold_spot()
+        spot = feed_data.get("price", 4385.00) if isinstance(feed_data, dict) else 4385.00
     except Exception:
         spot = 4385.00
 
@@ -227,8 +228,11 @@ def execute_master_unified_pipeline() -> dict:
     verified_res = verify_and_refine_signal(draft, spot)
     final_signal = verified_res.get("signal", draft)
 
-    # Attach War Room thoughts into the final signal so Layer 2 UI renders them
+    # Attach War Room thoughts and Institutional Memo into final signal so Layer 2 UI renders them
     final_signal["war_room"] = draft.get("war_room", [])
+    final_signal["institutional_memo"] = draft.get("institutional_memo", {})
+    final_signal["signal_num"] = draft.get("signal_num", final_signal.get("signal_num", 163))
+    final_signal["bias"] = draft.get("bias", final_signal.get("bias", "SELL"))
     
     # Save into DB as the canonical latest signal
     try:
