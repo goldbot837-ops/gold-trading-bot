@@ -409,14 +409,22 @@ def call_claude(digest: str) -> str:
     return resp.json()["content"][0]["text"]
 
 
+def _ensure_identity_header(text: str) -> str:
+    if "Neural Web Bot" in text:
+        return text
+    header = "⚡ <b>Neural Web Bot</b> ⚡\n━━━━━━━━━━━━━━━━━━━━\n"
+    return header + text
+
+
 def send_telegram(text: str):
-    token = os.environ.get("TELEGRAM_BOT_TOKEN") or "8945044213:AAGq7yM-afiS8zFasvlvqsxxrwSG6n5SC6Y"
-    chat_id = os.environ.get("TELEGRAM_CHAT_ID") or "6180371132"
+    token = os.environ.get("TELEGRAM_BOT_TOKEN", "")
+    chat_id = os.environ.get("TELEGRAM_CHAT_ID", "6180371132")
     if not (token and chat_id):
         log.info("[SignalService] Telegram not configured — set TELEGRAM_BOT_TOKEN/TELEGRAM_CHAT_ID")
         return
+    formatted_text = _ensure_identity_header(text)
     url = f"https://api.telegram.org/bot{token}/sendMessage"
-    resp = requests.post(url, json={"chat_id": chat_id, "text": text}, timeout=10)
+    resp = requests.post(url, json={"chat_id": chat_id, "text": formatted_text, "parse_mode": "HTML"}, timeout=10)
     if resp.status_code != 200:
         log.error(f"[SignalService] Telegram send failed: {resp.status_code} {resp.text}")
 

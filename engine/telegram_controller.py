@@ -22,9 +22,17 @@ from datetime import datetime
 
 log = logging.getLogger("engine.telegram_controller")
 
-BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "8945044213:AAGq7yM-afiS8zFasvlvqsxxrwSG6n5SC6Y")
+BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
 ALLOWED_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", os.environ.get("TELEGRAM_ALLOWED_USER_ID", "6180371132")).strip()
 WEBHOOK_SECRET = os.environ.get("TELEGRAM_WEBHOOK_SECRET", "goldbot_secure_secret_2026")
+
+_HEADER_TAG = "<b>Neural Web Bot</b>"
+
+def _ensure_identity_header(text: str) -> str:
+    if "Neural Web Bot" in text:
+        return text
+    header = "⚡ <b>Neural Web Bot</b> ⚡\n━━━━━━━━━━━━━━━━━━━━\n"
+    return header + text
 
 def send_telegram_raw(method: str, payload: dict) -> dict:
     token = os.environ.get("TELEGRAM_BOT_TOKEN") or BOT_TOKEN
@@ -47,9 +55,10 @@ def send_telegram_message(text: str, reply_markup: dict = None, chat_id: str = N
         log.warning("[Telegram] No target CHAT_ID configured yet. Notification held: %s", text[:60])
         return {"ok": False, "error": "No CHAT_ID configured"}
     
+    formatted_text = _ensure_identity_header(text)
     payload = {
         "chat_id": target_id,
-        "text": text,
+        "text": formatted_text,
         "parse_mode": "HTML",
         "disable_web_page_preview": True
     }
