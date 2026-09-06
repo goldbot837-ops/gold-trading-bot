@@ -425,6 +425,11 @@ html, body {
         <span>🎙️</span> <span class="hidden sm:inline">PLAY TODAY'S DEBRIEF</span>
       </button>
 
+      <!-- Restart Funding Account Button -->
+      <button id="hud-restart-funding-btn" onclick="openRestartFundingModal()" class="px-2.5 py-0.5 rounded bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-300 font-mono font-bold text-[11px] flex items-center gap-1.5 transition-all cursor-pointer shadow-sm" title="Non-Destructive Restart of Funding Account">
+        <span>🔄</span> <span class="hidden md:inline">RESTART FUNDING ACCOUNT</span><span class="md:hidden">RESTART</span>
+      </button>
+
       <!-- Lock Terminal Button -->
       <button onclick="lockWorkstation()" class="px-2 py-0.5 rounded bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-300 text-[11px] flex items-center gap-1 transition-all cursor-pointer">
         🔒 <span class="hidden sm:inline">LOCK</span>
@@ -435,6 +440,36 @@ html, body {
 
   <!-- MAIN TERMINAL VIEWPORT -->
   <main class="max-w-[1720px] mx-auto p-2 sm:p-3 space-y-3 w-full flex-1">
+
+    <!-- ==========================================================================
+         OPERATION LEGIONSHIELD: COMPLIANCE & RISK HUD BANNER
+         ========================================================================== -->
+    <section id="legion-compliance-hud" class="t-panel p-2.5 bg-carbon/90 border border-amber-500/30 rounded-lg shadow-lg font-mono text-xs">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <span class="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 font-bold text-[11px] border border-amber-500/40 flex items-center gap-1" id="legion-stage-badge">
+            🏆 LEGION $5K // <span id="legion-stage-name">PHASE 1</span>
+          </span>
+          <span class="text-slate-300 text-[11px]">
+            Target: <b id="legion-target-val" class="text-amber-300 font-orbitron">$5,400.00</b> (<span id="legion-progress-val" class="text-emerald-400 font-bold">+0.0%</span>)
+          </span>
+        </div>
+        
+        <div class="flex items-center gap-3 text-[11px]">
+          <span class="text-slate-400">Qualifying Days: <b id="legion-qdays-val" class="text-emerald-400 font-bold">0 / 3 Days</b> <span class="text-[10px] text-slate-500">(≥+$25/day)</span></span>
+          <span class="hidden sm:inline text-white/20">|</span>
+          <span class="text-slate-400">Guardian Buffer: <b id="legion-buffer-val" class="text-amber-400">$75.00 Remaining</b> <span id="legion-trades-today" class="text-[10px] text-slate-500">(0/3 trades)</span></span>
+          <span class="hidden md:inline text-white/20">|</span>
+          <span class="text-slate-400">Max Loss Floor: <b class="text-rose-400 font-bold font-orbitron">$4,500.00</b></span>
+        </div>
+
+        <div class="flex items-center gap-2">
+          <button onclick="openFundingHistoryModal()" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-white/10 text-slate-300 text-[10px] cursor-pointer flex items-center gap-1">
+            📜 Cycles History
+          </button>
+        </div>
+      </div>
+    </section>
 
     <!-- ==========================================================================
          STAGE 1: NEURAL INFLOW NEXUS (18 AGENTS + CROWN BUTTON + CYBER WIRES)
@@ -3311,6 +3346,7 @@ function pollTerminalStatus() {
         if(d.free_margin && $('hud-free-margin')) $('hud-free-margin').textContent = `$${fmt(d.free_margin, 2)}`;
         if(d.daily_pnl !== undefined && $('hud-daily-pnl')) $('hud-daily-pnl').textContent = `${d.daily_pnl>=0?'+':''}$${fmt(d.daily_pnl, 2)}`;
         if(d.latency_ms && $('hud-latency')) $('hud-latency').textContent = d.latency_ms;
+        if(d.compliance) refreshLegionHUD(d.compliance);
       }
     })
     .catch(() => {});
@@ -3655,6 +3691,174 @@ function updateTVLevelStrip(entry, sl, inv, tp1, tp2, tp3) {
 }
 
 /* ==========================================================================
+   OPERATION LEGIONSHIELD: CLIENT COMPLIANCE & RESTART ENGINE
+   ========================================================================== */
+let currentComplianceData = null;
+let selectedRestartStage = "PHASE_1";
+
+function refreshLegionHUD(comp) {
+  if (!comp) return;
+  currentComplianceData = comp;
+  
+  if ($('legion-stage-name')) $('legion-stage-name').textContent = comp.stage ? comp.stage.replace('_', ' ') : 'PHASE 1';
+  if ($('legion-target-val')) $('legion-target-val').textContent = comp.target_equity ? `$${fmt(comp.target_equity, 2)}` : 'N/A (Master)';
+  if ($('legion-progress-val')) {
+    const p = comp.progress_pct || 0;
+    $('legion-progress-val').textContent = `+${p.toFixed(1)}%`;
+    $('legion-progress-val').className = p >= 100 ? 'text-amber-400 font-bold' : 'text-emerald-400 font-bold';
+  }
+  if ($('legion-qdays-val')) {
+    $('legion-qdays-val').textContent = `${comp.qualifying_days || 0} / ${comp.required_qualifying_days || 3} Days`;
+  }
+  if ($('legion-buffer-val')) {
+    const buf = comp.daily_buffer_remaining !== undefined ? comp.daily_buffer_remaining : 75.0;
+    $('legion-buffer-val').textContent = `$${fmt(buf, 2)} Buffer`;
+    $('legion-buffer-val').className = buf <= 25.0 ? 'text-rose-400 font-bold' : 'text-amber-400 font-bold';
+  }
+  if ($('legion-trades-today')) {
+    $('legion-trades-today').textContent = `(${comp.today_trade_count || 0}/${comp.max_daily_trades || 3} trades)`;
+  }
+}
+
+function openRestartFundingModal() {
+  fetch('/api/funding/status')
+    .then(r => r.json())
+    .then(d => {
+      const comp = (d.ok && d.compliance) ? d.compliance : (currentComplianceData || {});
+      $('rf-cur-cycle').textContent = `Cycle #${comp.cycle_number || 1}`;
+      $('rf-cur-stage').textContent = comp.stage ? comp.stage.replace('_', ' ') : 'PHASE 1';
+      $('rf-cur-equity').textContent = `$${fmt(comp.current_equity || 5000, 2)}`;
+      const pnl = (comp.current_equity || 5000) - (comp.starting_capital || 5000);
+      $('rf-cur-pnl').textContent = `${pnl >= 0 ? '+' : ''}$${fmt(pnl, 2)}`;
+      $('rf-cur-pnl').className = pnl >= 0 ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold';
+      $('rf-cur-qdays').textContent = `${comp.qualifying_days || 0} Days`;
+      
+      const input = $('rf-confirm-input');
+      if (input) { input.value = ''; input.classList.remove('border-emerald-500'); }
+      $('rf-submit-btn').disabled = true;
+      $('rf-submit-btn').classList.add('opacity-50', 'cursor-not-allowed');
+
+      // Check active trade status
+      const hasTrade = !!(typeof activeSignalExecution !== 'undefined' && activeSignalExecution && activeSignalExecution.status === 'OPEN');
+      if ($('rf-active-trade-alert')) {
+        $('rf-active-trade-alert').style.display = hasTrade ? 'block' : 'none';
+      }
+
+      selectRestartStage(comp.stage || 'PHASE_1');
+      $('restart-funding-modal').classList.remove('hidden');
+    })
+    .catch(() => {
+      $('restart-funding-modal').classList.remove('hidden');
+    });
+}
+
+function closeRestartFundingModal() {
+  $('restart-funding-modal').classList.add('hidden');
+}
+
+function selectRestartStage(stage) {
+  selectedRestartStage = stage;
+  const stages = ['PHASE_1', 'PHASE_2', 'MASTER_FUNDED'];
+  stages.forEach(s => {
+    const btn = $(`rf-stage-btn-${s}`);
+    if (btn) {
+      if (s === stage) {
+        btn.classList.add('bg-amber-500/30', 'border-amber-400', 'text-amber-300');
+        btn.classList.remove('bg-slate-800', 'border-white/10', 'text-slate-400');
+      } else {
+        btn.classList.remove('bg-amber-500/30', 'border-amber-400', 'text-amber-300');
+        btn.classList.add('bg-slate-800', 'border-white/10', 'text-slate-400');
+      }
+    }
+  });
+}
+
+function handleRestartInputCheck() {
+  const val = ($('rf-confirm-input').value || '').trim().toUpperCase();
+  const btn = $('rf-submit-btn');
+  if (val === 'RESET') {
+    btn.disabled = false;
+    btn.classList.remove('opacity-50', 'cursor-not-allowed');
+    $('rf-confirm-input').classList.add('border-emerald-500');
+  } else {
+    btn.disabled = true;
+    btn.classList.add('opacity-50', 'cursor-not-allowed');
+    $('rf-confirm-input').classList.remove('border-emerald-500');
+  }
+}
+
+function confirmRestartFunding() {
+  const forceClose = $('rf-force-close-cb') ? $('rf-force-close-cb').checked : false;
+  $('rf-submit-btn').textContent = 'RESTARTING...';
+  $('rf-submit-btn').disabled = true;
+
+  fetch('/api/funding/restart', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      target_stage: selectedRestartStage,
+      reason: 'USER_MANUAL_RESTART',
+      force_close_active: forceClose
+    })
+  })
+    .then(r => r.json())
+    .then(d => {
+      $('rf-submit-btn').textContent = 'CONFIRM RESTART';
+      if (d.ok) {
+        closeRestartFundingModal();
+        pollTerminalStatus();
+        alert(`🏆 Funding Account Successfully Restarted to ${selectedRestartStage.replace('_', ' ')}!\nActive Equity re-initialized at $5,000.00 USD.`);
+      } else {
+        alert(`❌ Restart Blocked: ${d.error || 'Unknown error'}`);
+        $('rf-submit-btn').disabled = false;
+      }
+    })
+    .catch(e => {
+      $('rf-submit-btn').textContent = 'CONFIRM RESTART';
+      $('rf-submit-btn').disabled = false;
+      alert(`Network Error: ${e.message}`);
+    });
+}
+
+function openFundingHistoryModal() {
+  fetch('/api/funding/history')
+    .then(r => r.json())
+    .then(d => {
+      const container = $('funding-history-table-body');
+      if (!container) return;
+      container.innerHTML = '';
+      const list = (d.ok && d.history) ? d.history : [];
+      if (!list.length) {
+        container.innerHTML = '<tr><td colspan="7" class="text-center py-4 text-slate-500">No archived cycles recorded yet.</td></tr>';
+      } else {
+        list.forEach(c => {
+          const tr = document.createElement('tr');
+          tr.className = 'border-b border-white/5 hover:bg-white/[0.02] text-[11px] font-mono';
+          const pnl = (c.final_equity || c.current_equity || 5000) - (c.starting_capital || 5000);
+          tr.innerHTML = `
+            <td class="py-2 px-2 text-amber-300 font-bold">#${c.cycle_number}</td>
+            <td class="py-2 px-2 text-slate-300">${c.stage ? c.stage.replace('_', ' ') : 'PHASE 1'}</td>
+            <td class="py-2 px-2"><span class="px-1.5 py-0.5 rounded text-[10px] ${c.status.includes('ACTIVE') ? 'bg-emerald-500/20 text-emerald-400' : 'bg-slate-700 text-slate-300'}">${c.status}</span></td>
+            <td class="py-2 px-2 text-slate-200 font-orbitron">$${fmt(c.final_equity || c.current_equity, 2)}</td>
+            <td class="py-2 px-2 ${pnl >= 0 ? 'text-emerald-400' : 'text-rose-400'} font-bold">${pnl >= 0 ? '+' : ''}$${fmt(pnl, 2)}</td>
+            <td class="py-2 px-2 text-slate-300">${c.qualifying_days || 0} Days</td>
+            <td class="py-2 px-2 text-slate-400 text-[10px]">${c.end_reason || 'IN PROGRESS'}</td>
+          `;
+          container.appendChild(tr);
+        });
+      }
+      $('funding-history-modal').classList.remove('hidden');
+    })
+    .catch(() => {
+      $('funding-history-modal').classList.remove('hidden');
+    });
+}
+
+function closeFundingHistoryModal() {
+  $('funding-history-modal').classList.add('hidden');
+}
+
+/* ==========================================================================
    INITIALIZATION
    ========================================================================== */
 window.addEventListener('DOMContentLoaded', () => {
@@ -3679,5 +3883,124 @@ window.addEventListener('DOMContentLoaded', () => {
   }, 600);
 });
 </script>
+
+<!-- ==========================================================================
+     RESTART FUNDING ACCOUNT CONFIRMATION MODAL (OPERATION LEGIONSHIELD)
+     ========================================================================== -->
+<div id="restart-funding-modal" class="fixed inset-0 bg-black/85 backdrop-blur-md z-[100] flex items-center justify-center p-4 hidden font-mono">
+  <div class="bg-carbon border border-rose-500/40 rounded-xl max-w-lg w-full p-5 shadow-2xl space-y-4">
+    <div class="flex items-center justify-between border-b border-white/10 pb-3">
+      <div class="flex items-center gap-2 text-rose-400 font-bold font-orbitron text-sm sm:text-base">
+        <span>🔄</span> RESTART FUNDING ACCOUNT
+      </div>
+      <button onclick="closeRestartFundingModal()" class="text-slate-400 hover:text-white text-lg cursor-pointer">✕</button>
+    </div>
+
+    <!-- Cycle Retirement Summary -->
+    <div class="bg-black/50 border border-white/10 rounded-lg p-3 space-y-2 text-xs">
+      <div class="text-[11px] text-slate-400 font-bold uppercase tracking-wider">Current Cycle Archive Summary</div>
+      <div class="grid grid-cols-2 gap-2 text-slate-300">
+        <div>Active: <b id="rf-cur-cycle" class="text-amber-300 font-orbitron">Cycle #1</b></div>
+        <div>Stage: <b id="rf-cur-stage" class="text-slate-200">PHASE 1</b></div>
+        <div>Current Equity: <b id="rf-cur-equity" class="text-amber-300 font-orbitron">$5,000.00</b></div>
+        <div>Net Realized: <b id="rf-cur-pnl" class="text-emerald-400 font-bold">+$0.00</b></div>
+        <div>Qualifying Days: <b id="rf-cur-qdays" class="text-emerald-400 font-bold">0 Days</b></div>
+        <div>New Balance: <b class="text-emerald-400 font-orbitron">$5,000.00 USD</b></div>
+      </div>
+      <p class="text-[10px] text-slate-400 pt-1 border-t border-white/5">
+        🔒 All past trades, win rates, and records are permanently archived. Zero performance data is lost.
+      </p>
+    </div>
+
+    <!-- Target Stage Selector -->
+    <div class="space-y-1.5 text-xs">
+      <label class="text-slate-300 font-semibold text-[11px]">Select Next Challenge Stage:</label>
+      <div class="grid grid-cols-3 gap-2">
+        <button id="rf-stage-btn-PHASE_1" onclick="selectRestartStage('PHASE_1')" class="py-2 px-1.5 rounded text-[11px] font-bold border transition-all text-center">
+          Phase 1<br><span class="text-[9px] font-normal opacity-75">Target: $5,400</span>
+        </button>
+        <button id="rf-stage-btn-PHASE_2" onclick="selectRestartStage('PHASE_2')" class="py-2 px-1.5 rounded text-[11px] font-bold border transition-all text-center">
+          Phase 2<br><span class="text-[9px] font-normal opacity-75">Target: $5,250</span>
+        </button>
+        <button id="rf-stage-btn-MASTER_FUNDED" onclick="selectRestartStage('MASTER_FUNDED')" class="py-2 px-1.5 rounded text-[11px] font-bold border transition-all text-center">
+          Master<br><span class="text-[9px] font-normal opacity-75">80% Payout</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Active Trade Interlock Warning -->
+    <div id="rf-active-trade-alert" class="p-2.5 rounded bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs hidden space-y-1.5">
+      <div class="font-bold flex items-center gap-1.5">
+        <span>⚠️</span> Active Trade Currently Running!
+      </div>
+      <p class="text-[11px] text-rose-200">
+        Resetting while a position is open requires emergency market liquidation.
+      </p>
+      <label class="flex items-center gap-2 cursor-pointer text-[11px] font-bold text-white pt-1">
+        <input type="checkbox" id="rf-force-close-cb" class="rounded accent-rose-500" />
+        <span>Emergency close trade at market & book PnL to Cycle</span>
+      </label>
+    </div>
+
+    <!-- Safeguard Type 'RESET' -->
+    <div class="space-y-1.5 text-xs">
+      <label class="text-slate-300 text-[11px]">
+        Type <b class="text-rose-400 font-bold">RESET</b> to confirm:
+      </label>
+      <input type="text" id="rf-confirm-input" oninput="handleRestartInputCheck()" placeholder="Type RESET" class="w-full bg-black/60 border border-white/20 rounded px-3 py-1.5 text-white font-mono text-xs focus:outline-none focus:border-rose-500 tracking-wider uppercase" />
+    </div>
+
+    <!-- Modal Footer Actions -->
+    <div class="flex items-center justify-end gap-2 pt-2 border-t border-white/10">
+      <button onclick="closeRestartFundingModal()" class="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold">
+        Cancel
+      </button>
+      <button id="rf-submit-btn" onclick="confirmRestartFunding()" disabled class="px-4 py-1.5 rounded bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs shadow-lg transition-all opacity-50 cursor-not-allowed">
+        CONFIRM RESTART
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- ==========================================================================
+     HISTORICAL CYCLES MODAL (OPERATION LEGIONSHIELD)
+     ========================================================================== -->
+<div id="funding-history-modal" class="fixed inset-0 bg-black/85 backdrop-blur-md z-[100] flex items-center justify-center p-4 hidden font-mono">
+  <div class="bg-carbon border border-amber-500/40 rounded-xl max-w-3xl w-full p-5 shadow-2xl space-y-4 max-h-[85vh] flex flex-col">
+    <div class="flex items-center justify-between border-b border-white/10 pb-3">
+      <div class="flex items-center gap-2 text-amber-400 font-bold font-orbitron text-sm sm:text-base">
+        <span>📜</span> CHALLENGE CYCLES & PERFORMANCE ARCHIVE
+      </div>
+      <button onclick="closeFundingHistoryModal()" class="text-slate-400 hover:text-white text-lg cursor-pointer">✕</button>
+    </div>
+
+    <div class="overflow-y-auto flex-1 pr-1">
+      <table class="w-full text-left border-collapse">
+        <thead>
+          <tr class="border-b border-white/10 text-[10px] text-slate-400 uppercase tracking-wider">
+            <th class="py-2 px-2">Cycle</th>
+            <th class="py-2 px-2">Stage</th>
+            <th class="py-2 px-2">Status</th>
+            <th class="py-2 px-2">Final Equity</th>
+            <th class="py-2 px-2">Realized PnL</th>
+            <th class="py-2 px-2">Qualifying</th>
+            <th class="py-2 px-2">End Reason</th>
+          </tr>
+        </thead>
+        <tbody id="funding-history-table-body">
+          <!-- Dynamically populated -->
+        </tbody>
+      </table>
+    </div>
+
+    <div class="flex items-center justify-between pt-3 border-t border-white/10 text-[11px] text-slate-400">
+      <span>100% Immutable Double-Entry Ledger History</span>
+      <button onclick="closeFundingHistoryModal()" class="px-3 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs">
+        Close
+      </button>
+    </div>
+  </div>
+</div>
+
 </body>
 </html>

@@ -530,13 +530,148 @@ def _monitor_active_signals_loop():
         time.sleep(10)
 
 
+# ── Telegram Interactive Command Handlers ────────────────────────
+def _handle_funding_status_command():
+    try:
+        from engine.portfolio_state import get_funding_compliance_status
+        from news_guard import is_red_folder_shield_active
+        comp = get_funding_compliance_status()
+        active_news, news_reason = is_red_folder_shield_active()
+
+        stage_clean = (comp.get("stage") or "PHASE_1").replace("_", " ")
+        cur_eq = comp.get("current_equity", 5000.0)
+        tgt_eq = comp.get("target_equity", 5400.0)
+        pnl = comp.get("current_profit", 0.0)
+        prog = comp.get("progress_pct", 0.0)
+        qdays = comp.get("qualifying_days", 0)
+        rqdays = comp.get("required_qualifying_days", 3)
+        buffer_rem = comp.get("daily_buffer_remaining", 75.0)
+        trades_today = comp.get("today_trade_count", 0)
+        max_trades = comp.get("max_daily_trades", 3)
+
+        news_badge = f"⚠️ ACTIVE ({news_reason})" if active_news else "🟢 Clear (No High-Impact Lockout)"
+
+        msg = (
+            f"🏆 <b>PYKE $5K FUNDED ACCOUNT STATUS</b>\n"
+            f"━━━━━━━━━━━━━━━━━━\n"
+            f"• <b>Cycle</b>: #{comp.get('cycle_number', 1)} ({stage_clean})\n"
+            f"• <b>Current Equity</b>: <b>${cur_eq:,.2f} USD</b>\n"
+            f"• <b>Net Realized P&L</b>: <b>{'+' if pnl>=0 else ''}${pnl:,.2f}</b>\n"
+            f"• <b>Stage Target</b>: ${tgt_eq:,.2f} (+{prog:.1f}%)\n"
+            f"• <b>Qualifying Days</b>: <b>{qdays} / {rqdays} Days</b> (≥+$25/day)\n"
+            f"• <b>Daily Stop Buffer</b>: <b>${buffer_rem:,.2f}</b> remaining\n"
+            f"• <b>Trades Today</b>: {trades_today} / {max_trades}\n"
+            f"• <b>Hard Loss Floor</b>: $4,500.00 (-10.0% max loss)\n"
+            f"• <b>News Risk Shield</b>: {news_badge}\n"
+            f"━━━━━━━━━━━━━━━━━━\n"
+            f"<i>Type /qualifying_days for daily breakdown, or /rules for prop firm rules.</i>"
+        )
+        send_telegram(msg)
+    except Exception as e:
+        log.error("[SignalService] _handle_funding_status_command error: %s", e)
+        send_telegram(f"❌ Error fetching funding status: {e}")
+
+
+def _handle_qualifying_days_command():
+    try:
+        from engine.portfolio_state import get_funding_compliance_status
+        comp = get_funding_compliance_status()
+        qdays_count = comp.get("qualifying_days", 0)
+        req = comp.get("required_qualifying_days", 3)
+
+        rows = []
+        try:
+            from engine.portfolio_state import _pool_conn
+            with _pool_conn() as (conn, cur):
+                cur.execute("SELECT trading_date, realized_pnl, trade_count FROM qualifying_days ORDER BY trading_date DESC LIMIT 10;")
+                rows = cur.fetchall()
+        except Exception:
+            rows = []
+
+        lines = [
+            "📅 <b>QUALIFYING TRADING DAYS LEDGER</b>",
+            "━━━━━━━━━━━━━━━━━━",
+            "<b>Rule</b>: Minimum 3 individual trading days with net closed profit ≥ +$25.00",
+            f"<b>Current Progress</b>: <b>{qdays_count} / {req} Days Completed</b>",
+            "━━━━━━━━━━━━━━━━━━"
+        ]
+        if rows:
+            lines.append("<b>Recorded Qualifying Days:</b>")
+            for r in rows:
+                date_str = str(r[0])
+                profit = float(r[1])
+                cnt = int(r[2])
+                lines.append(f"• <b>{date_str}</b>: +${profit:,.2f} ({cnt} trades) ✅")
+        else:
+            lines.append("<i>No qualifying days recorded in active cycle yet. Book ≥+$25.00 in a day to register!</i>")
+
+        lines.append("━━━━━━━━━━━━━━━━━━")
+        send_telegram("\n".join(lines))
+    except Exception as e:
+        log.error("[SignalService] _handle_qualifying_days_command error: %s", e)
+        send_telegram(f"❌ Error fetching qualifying days: {e}")
+
+
+def _handle_rules_command():
+    msg = (
+        "📋 <b>PYKE $5,000 PROP CHALLENGE RULES</b>\n"
+        "━━━━━━━━━━━━━━━━━━\n"
+        "1️⃣ <b>Phase 1 Evaluation</b>:\n"
+        "   • Target: <b>$5,400.00</b> (+8.0% / +$400)\n"
+        "   • Min Qualifying Days: <b>3 Days</b> (≥+$25/day)\n\n"
+        "2️⃣ <b>Phase 2 Verification</b>:\n"
+        "   • Target: <b>$5,250.00</b> (+5.0% / +$250)\n"
+        "   • Min Qualifying Days: <b>3 Days</b> (≥+$25/day)\n\n"
+        "3️⃣ <b>Master Funded Account</b>:\n"
+        "   • Target: None (Infinite Payouts)\n"
+        "   • Profit Split: <b>80% Trader / 20% Firm</b>\n"
+        "   • Payout Buffer: Minimum $5,000.00 equity\n\n"
+        "🛑 <b>Risk Constraints</b>:\n"
+        "   • Daily Loss Limit: <b>$100.00</b> (2.0%)\n"
+        "   • Guardian Safety Stop: <b>$75.00</b> daily loss (blocks new trades)\n"
+        "   • Max Total Drawdown: <b>$4,500.00 Floor</b> (10.0% max loss)\n"
+        "   • Inactivity Timeout: 30 Calendar Days\n"
+        "   • News Shield: Red-Folder Lockout (30m pre / 15m post)\n"
+        "   • Weekend Gap Lockout: Closes new trades Friday 20:00 UTC\n"
+        "━━━━━━━━━━━━━━━━━━"
+    )
+    send_telegram(msg)
+
+
+def _handle_news_command():
+    try:
+        from news_guard import get_upcoming_high_impact, is_red_folder_shield_active
+        active_news, news_reason = is_red_folder_shield_active()
+        upcoming = get_upcoming_high_impact()
+
+        lines = [
+            "📰 <b>ECONOMIC CALENDAR & NEWS SHIELD</b>",
+            "━━━━━━━━━━━━━━━━━━",
+            f"<b>Current Shield Status</b>: {'🔴 <b>BLOCKED</b> (' + news_reason + ')' if active_news else '🟢 <b>SAFE TO TRADE</b>'}",
+            "━━━━━━━━━━━━━━━━━━",
+            "<b>Upcoming High-Impact USD Events (48h):</b>"
+        ]
+        if upcoming:
+            for u in upcoming[:8]:
+                lines.append(f"• <b>{u['time']}</b>: {u['title']}")
+        else:
+            lines.append("<i>No high-impact USD events scheduled in the next 48 hours.</i>")
+
+        lines.append("━━━━━━━━━━━━━━━━━━")
+        lines.append("<i>Red Folder News Shield automatically suspends trading 30m before and 15m after high-impact events.</i>")
+        send_telegram("\n".join(lines))
+    except Exception as e:
+        log.error("[SignalService] _handle_news_command error: %s", e)
+        send_telegram(f"❌ Error fetching economic calendar: {e}")
+
+
 # ── Telegram Command Poller Thread ────────────────────────────────
 def _telegram_command_poller_loop():
     if not (TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID):
         log.info("[SignalService] Telegram credentials not set — command poller disabled.")
         return
 
-    log.info("[SignalService] Telegram command poller started (listening for 'trade' / '/trade').")
+    log.info("[SignalService] Telegram command poller started (listening for 'trade', '/funding', '/rules', etc.).")
     last_update_id = 0
     url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/getUpdates"
 
@@ -551,10 +686,25 @@ def _telegram_command_poller_loop():
                     for result in results:
                         last_update_id = result.get("update_id", last_update_id)
                         message = result.get("message") or result.get("channel_post") or {}
-                        text = (message.get("text") or "").strip().lower()
-                        if text in ("trade", "/trade", "signal", "/signal", "run", "/run"):
-                            log.info(f"[SignalService] Received Telegram command '{text}' — triggering signal cycle.")
-                            threading.Thread(target=run_cycle, args=(f"Telegram command ({text})",), daemon=True).start()
+                        raw_text = (message.get("text") or "").strip()
+                        cmd = raw_text.lower()
+                        
+                        if cmd in ("trade", "/trade", "signal", "/signal", "run", "/run"):
+                            log.info(f"[SignalService] Received Telegram command '{raw_text}' — triggering signal cycle.")
+                            threading.Thread(target=run_cycle, args=(f"Telegram command ({raw_text})",), daemon=True).start()
+                        elif cmd in ("/funding", "/funding_status", "/status"):
+                            log.info(f"[SignalService] Received Telegram command '{raw_text}' — sending funding status.")
+                            threading.Thread(target=_handle_funding_status_command, daemon=True).start()
+                        elif cmd in ("/qualifying_days", "/qdays"):
+                            log.info(f"[SignalService] Received Telegram command '{raw_text}' — sending qualifying days.")
+                            threading.Thread(target=_handle_qualifying_days_command, daemon=True).start()
+                        elif cmd in ("/rules", "/pyke_rules", "/help"):
+                            log.info(f"[SignalService] Received Telegram command '{raw_text}' — sending challenge rules.")
+                            threading.Thread(target=_handle_rules_command, daemon=True).start()
+                        elif cmd in ("/news", "/calendar"):
+                            log.info(f"[SignalService] Received Telegram command '{raw_text}' — sending news calendar.")
+                            threading.Thread(target=_handle_news_command, daemon=True).start()
+
                     if results:
                         continue
         except Exception as e:

@@ -284,6 +284,7 @@ def terminal_status():
         "us10y": macro.get("us10y_yield", 4.18),
         "session": "LONDON / NY OVERLAP",
         "spread_pips": 1.2,
+        "compliance": (lambda: (__import__("engine.portfolio_state", fromlist=["get_funding_compliance_status"]).get_funding_compliance_status() if hasattr(__import__("engine.portfolio_state", fromlist=["get_funding_compliance_status"]), "get_funding_compliance_status") else {}))(),
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "timestamp_ist": datetime.now(timezone.utc).astimezone(timezone(timedelta(hours=5, minutes=30))).strftime("%d-%b-%Y %I:%M:%S %p IST")
     })
@@ -301,6 +302,61 @@ def daily_debrief_endpoint():
     if not auth(): return jsonify({"error": "unauthorized"}), 401
     from engine.daily_debrief import generate_daily_debrief
     return jsonify(generate_daily_debrief())
+
+# =========================================================================
+# OPERATION LEGIONSHIELD: FUNDING ACCOUNT & MULTI-CYCLE API ENDPOINTS
+# =========================================================================
+
+@app.route("/api/funding/status", methods=["GET"])
+def funding_status_endpoint():
+    """Retrieve live LegionFunding compliance metrics, phase targets, and Guardian buffer."""
+    if not auth(): return jsonify({"error": "unauthorized"}), 401
+    try:
+        from engine.portfolio_state import get_funding_compliance_status
+        return jsonify({"ok": True, "compliance": get_funding_compliance_status()})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+@app.route("/api/funding/restart", methods=["POST"])
+def funding_restart_endpoint():
+    """Non-destructively archive the current cycle and reset active equity to $5,000.00."""
+    if not auth(): return jsonify({"error": "unauthorized"}), 401
+    try:
+        data = request.get_json(silent=True) or {}
+        target_stage = data.get("target_stage", "PHASE_1")
+        reason = data.get("reason", "USER_MANUAL_RESTART")
+        force_close = bool(data.get("force_close_active", False))
+
+        from engine.portfolio_state import restart_funding_account
+        res = restart_funding_account(target_stage=target_stage, reason=reason, force_close_active=force_close)
+        if not res.get("success"):
+            return jsonify({"ok": False, "error": res.get("error", "Restart failed")}), 400
+        return jsonify({"ok": True, "result": res})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+@app.route("/api/funding/history", methods=["GET"])
+def funding_history_endpoint():
+    """Retrieve all past archived challenge cycles and cumulative statistics."""
+    if not auth(): return jsonify({"error": "unauthorized"}), 401
+    try:
+        from engine.portfolio_state import get_funding_history
+        return jsonify({"ok": True, "history": get_funding_history()})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+@app.route("/api/funding/payout", methods=["POST"])
+def funding_payout_endpoint():
+    """Simulate 80% trader payout request in MASTER_FUNDED stage."""
+    if not auth(): return jsonify({"error": "unauthorized"}), 401
+    try:
+        from engine.portfolio_state import request_master_payout
+        res = request_master_payout()
+        if not res.get("success"):
+            return jsonify({"ok": False, "error": res.get("error", "Payout failed")}), 400
+        return jsonify({"ok": True, "result": res})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
 
 @app.route("/api/terminal/stream")
 def terminal_stream():
@@ -2337,8 +2393,28 @@ def manual_trade():
         if load_memory("open_positions", {}):
             return jsonify({"error": "A position is already open — close it before opening a new one"}), 409
 
-        settings = load_memory("user_settings", {"lot_size": 0.01})
-        lot_size = float(settings.get("lot_size", 0.01))
+        # Pyke Prop Firm & Red Folder News Shield Pre-Execution Checks
+        from engine.portfolio_state import get_funding_compliance_status, compute_adaptive_lot_size
+        from news_guard import is_red_folder_shield_active
+
+        active_news, news_reason = is_red_folder_shield_active()
+        if active_news:
+            return jsonify({"error": f"Trade blocked by Red Folder News Shield: {news_reason}"}), 423
+
+        comp = get_funding_compliance_status()
+        if not comp.get("guardian_allowed", True):
+            return jsonify({"error": f"Trade blocked by Funding Compliance: {comp.get('guardian_reason')}"}), 423
+
+        requested_lot = data.get("lot_size")
+        if requested_lot:
+            lot_size = float(requested_lot)
+        else:
+            curr_price = float(broker.feed.get_price("GOLD").get("price") or 2900.0)
+            sl_price = curr_price * (1.0 - sl_pct) if side == "LONG" else curr_price * (1.0 + sl_pct)
+            adaptive = compute_adaptive_lot_size(curr_price, sl_price)
+            if not adaptive.get("allowed", True):
+                return jsonify({"error": f"Trade blocked by Risk Calculator: {adaptive.get('reason')}"}), 423
+            lot_size = adaptive.get("lot_size", 0.01)
 
         pos = broker.open_position("GOLD", side, lot_size, sl_pct, tp_pct)
         save_trade({

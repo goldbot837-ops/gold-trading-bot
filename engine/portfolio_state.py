@@ -18,16 +18,39 @@ from database import _pool_conn
 log = logging.getLogger("engine.portfolio_state")
 
 DEFAULT_STARTING_CAPITAL = float(os.environ.get("STARTING_CAPITAL_USD", 5000.0))
-DEFAULT_RISK_PER_TRADE_PCT = float(os.environ.get("RISK_PER_TRADE_PCT", 0.0075))  # 0.75% max risk ($37.50 on $5K)
+DEFAULT_RISK_PER_TRADE_PCT = float(os.environ.get("RISK_PER_TRADE_PCT", 0.0050))  # 0.50% max risk ($25.00 on $5K)
 DEFAULT_LOT_SIZE = 0.01  # Strictly locked to 0.01 micro-lot (1.0 oz) for $5K account preservation
 
-# In-memory fallback dictionary for offline or local test runs
+# =========================================================================
+# OPERATION LEGIONSHIELD: CONSTANTS & RULES
+# =========================================================================
+LEGION_STARTING_CAPITAL = 5000.00
+LEGION_PHASE_1_TARGET = 5400.00   # +$400 profit target (8%)
+LEGION_PHASE_2_TARGET = 5250.00   # +$250 profit target (5%)
+LEGION_DAILY_LOSS_LIMIT = 200.00  # $200.00 prop daily loss limit (4%)
+LEGION_MAX_TOTAL_LOSS = 500.00    # $500.00 max total loss (hard floor at $4,500.00)
+LEGION_QUALIFYING_DAY_PROFIT = 25.00 # Minimum realized profit for qualifying day
+LEGION_PHASE_1_QUALIFYING_DAYS = 3
+LEGION_PHASE_2_QUALIFYING_DAYS = 3
+LEGION_MASTER_QUALIFYING_DAYS = 5
+LEGION_PROFIT_SPLIT_PCT = 0.80    # 80% to trader
+LEGION_MIN_PAYOUT_USD = 100.00
+LEGION_INACTIVITY_MAX_DAYS = 30
+
+# Guardian Protocol (User's Personal Risk Shield)
+GUARDIAN_MAX_RISK_PER_TRADE = 25.00 # $25.00 max risk per trade (0.50%)
+GUARDIAN_MAX_DAILY_TRADES = 3      # Maximum 3 trades per day
+GUARDIAN_DAILY_LOSS_LIMIT = 75.00  # -$75.00 daily circuit breaker (leaves $125 buffer before Legion limit)
+
+# In-memory fallback dictionaries for offline or local test runs
 _in_memory_state = {}
+_in_memory_cycles = {}
+_in_memory_qualifying_days = {}
 SIMULATION_OBSERVATION_MODE = True
 INSTITUTIONAL_SPREAD_PIPS = 2.0  # Real 2.0 pip spread simulation ($0.20 on 0.01 lots)
 
 def init_portfolio_state_table():
-    """Create the portfolio_state table in Railway PostgreSQL if it doesn't exist."""
+    """Create portfolio_state and challenge_cycles tables in Railway PostgreSQL if they don't exist."""
     try:
         with _pool_conn(commit=True) as (conn, cur):
             cur.execute("""
@@ -63,6 +86,46 @@ def init_portfolio_state_table():
                     realized_pnl        NUMERIC(16, 2)
                 );
             """)
+            # Create challenge_cycles table for Operation LegionShield multi-cycle tracking
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS challenge_cycles (
+                    cycle_id            SERIAL PRIMARY KEY,
+                    cycle_number        INTEGER NOT NULL,
+                    stage               VARCHAR(32) NOT NULL DEFAULT 'PHASE_1',
+                    status              VARCHAR(32) NOT NULL DEFAULT 'ACTIVE',
+                    starting_capital    NUMERIC(16, 2) NOT NULL DEFAULT 5000.00,
+                    current_equity      NUMERIC(16, 2) NOT NULL DEFAULT 5000.00,
+                    target_equity       NUMERIC(16, 2) NOT NULL DEFAULT 5400.00,
+                    realized_pnl        NUMERIC(16, 2) NOT NULL DEFAULT 0.00,
+                    peak_equity         NUMERIC(16, 2) NOT NULL DEFAULT 5000.00,
+                    max_drawdown_pct    NUMERIC(8, 4) NOT NULL DEFAULT 0.0000,
+                    total_trades        INTEGER NOT NULL DEFAULT 0,
+                    wins                INTEGER NOT NULL DEFAULT 0,
+                    losses              INTEGER NOT NULL DEFAULT 0,
+                    qualifying_days     INTEGER NOT NULL DEFAULT 0,
+                    day_start_equity    NUMERIC(16, 2) NOT NULL DEFAULT 5000.00,
+                    today_realized_pnl  NUMERIC(16, 2) NOT NULL DEFAULT 0.00,
+                    today_trade_count   INTEGER NOT NULL DEFAULT 0,
+                    last_trade_date     DATE,
+                    all_time_payouts    NUMERIC(16, 2) NOT NULL DEFAULT 0.00,
+                    started_at          TIMESTAMPTZ DEFAULT NOW(),
+                    archived_at         TIMESTAMPTZ,
+                    end_reason          VARCHAR(64)
+                );
+            """)
+            # Create cycle_qualifying_days table
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS cycle_qualifying_days (
+                    id                  SERIAL PRIMARY KEY,
+                    cycle_id            INTEGER,
+                    calendar_date       DATE NOT NULL,
+                    daily_realized_pnl  NUMERIC(16, 2) NOT NULL DEFAULT 0.00,
+                    trade_count         INTEGER NOT NULL DEFAULT 0,
+                    is_qualifying       BOOLEAN DEFAULT FALSE,
+                    created_at          TIMESTAMPTZ DEFAULT NOW(),
+                    CONSTRAINT uq_cycle_date UNIQUE(cycle_id, calendar_date)
+                );
+            """)
             cur.execute("SELECT COUNT(*) FROM portfolio_state WHERE account_id='PRIMARY_VAULT'")
             if cur.fetchone()[0] == 0:
                 cur.execute("""
@@ -77,7 +140,7 @@ def init_portfolio_state_table():
                     SET starting_capital = 5000.00, current_equity = 5000.00, peak_equity = 5000.00
                     WHERE account_id = 'PRIMARY_VAULT' AND starting_capital > 10000.00
                 """)
-            log.info("[PortfolioState] $5K Funded Account table initialized successfully.")
+            log.info("[PortfolioState] LegionShield $5K Prop & Cycles tables initialized successfully.")
     except Exception as e:
         log.error("[PortfolioState] init_portfolio_state_table error: %s", e)
 
@@ -538,4 +601,678 @@ def close_active_trade_emergency() -> dict:
     except Exception as e:
         log.error("[PortfolioState] close_active_trade_emergency error: %s", e)
         return {"closed": False, "error": str(e)}
+
+
+# =========================================================================
+# OPERATION LEGIONSHIELD: MULTI-CYCLE LEDGER & GUARDIAN PROTOCOL
+# =========================================================================
+
+def _get_stage_rules(stage: str) -> dict:
+    """Return the targets and requirements for a given Legion stage."""
+    s = (stage or "PHASE_1").upper()
+    if s == "PHASE_2":
+        return {
+            "stage": "PHASE_2",
+            "target_profit": 250.00,
+            "target_equity": LEGION_PHASE_2_TARGET,
+            "required_qualifying_days": LEGION_PHASE_2_QUALIFYING_DAYS
+        }
+    elif s == "MASTER_FUNDED":
+        return {
+            "stage": "MASTER_FUNDED",
+            "target_profit": 0.00,
+            "target_equity": 0.00,
+            "required_qualifying_days": LEGION_MASTER_QUALIFYING_DAYS
+        }
+    else:
+        return {
+            "stage": "PHASE_1",
+            "target_profit": 400.00,
+            "target_equity": LEGION_PHASE_1_TARGET,
+            "required_qualifying_days": LEGION_PHASE_1_QUALIFYING_DAYS
+        }
+
+
+def get_active_cycle() -> dict:
+    """
+    Retrieve the current active challenge cycle.
+    Creates Cycle #1 automatically if no cycle exists.
+    Performs 00:00 UTC midnight snapshot checks.
+    """
+    init_portfolio_state_table()
+    today_utc = datetime.now(timezone.utc).date()
+
+    try:
+        with _pool_conn(commit=True) as (conn, cur):
+            cur.execute("""
+                SELECT cycle_id, cycle_number, stage, status, starting_capital, current_equity,
+                       target_equity, realized_pnl, peak_equity, max_drawdown_pct, total_trades,
+                       wins, losses, qualifying_days, day_start_equity, today_realized_pnl,
+                       today_trade_count, last_trade_date, all_time_payouts, started_at
+                FROM challenge_cycles
+                WHERE status = 'ACTIVE'
+                ORDER BY cycle_id DESC LIMIT 1;
+            """)
+            row = cur.fetchone()
+            if not row:
+                # Seed Cycle #1
+                cur.execute("""
+                    INSERT INTO challenge_cycles
+                    (cycle_number, stage, status, starting_capital, current_equity, target_equity,
+                     realized_pnl, peak_equity, max_drawdown_pct, total_trades, wins, losses,
+                     qualifying_days, day_start_equity, today_realized_pnl, today_trade_count,
+                     last_trade_date, all_time_payouts, started_at)
+                    VALUES (1, 'PHASE_1', 'ACTIVE', 5000.00, 5000.00, 5400.00, 0.00, 5000.00,
+                            0.0000, 0, 0, 0, 0, 5000.00, 0.00, 0, %s, 0.00, NOW())
+                    RETURNING cycle_id, cycle_number, stage, status, starting_capital, current_equity,
+                              target_equity, realized_pnl, peak_equity, max_drawdown_pct, total_trades,
+                              wins, losses, qualifying_days, day_start_equity, today_realized_pnl,
+                              today_trade_count, last_trade_date, all_time_payouts, started_at;
+                """, (today_utc,))
+                row = cur.fetchone()
+
+            c_id, c_num, stage, status, start_cap, cur_eq, tgt_eq, pnl, peak, dd, trades, wins, losses, q_days, day_start, today_pnl, today_count, last_date, payouts, started = row
+
+            # Check 00:00 UTC midnight rollover
+            if last_date != today_utc:
+                day_start = cur_eq
+                today_pnl = 0.00
+                today_count = 0
+                last_date = today_utc
+                cur.execute("""
+                    UPDATE challenge_cycles
+                    SET day_start_equity = %s, today_realized_pnl = 0.00, today_trade_count = 0, last_trade_date = %s
+                    WHERE cycle_id = %s;
+                """, (day_start, today_utc, c_id))
+
+            stage_rules = _get_stage_rules(stage)
+            cycle_dict = {
+                "cycle_id": int(c_id),
+                "cycle_number": int(c_num),
+                "stage": stage,
+                "status": status,
+                "starting_capital": float(start_cap),
+                "current_equity": float(cur_eq),
+                "target_equity": float(tgt_eq) if tgt_eq else stage_rules["target_equity"],
+                "target_profit": stage_rules["target_profit"],
+                "realized_pnl": float(pnl),
+                "peak_equity": float(peak),
+                "max_drawdown_pct": float(dd),
+                "total_trades": int(trades),
+                "wins": int(wins),
+                "losses": int(losses),
+                "qualifying_days": int(q_days),
+                "required_qualifying_days": stage_rules["required_qualifying_days"],
+                "day_start_equity": float(day_start),
+                "today_realized_pnl": float(today_pnl),
+                "today_trade_count": int(today_count),
+                "last_trade_date": str(last_date),
+                "all_time_payouts": float(payouts),
+                "started_at": started.isoformat() if started else None
+            }
+            _in_memory_cycles[c_id] = cycle_dict
+            return cycle_dict
+
+    except Exception as e:
+        log.warning("[PortfolioState] DB get_active_cycle error: %s. Using in-memory fallback.", e)
+
+    # In-memory fallback
+    active = next((c for c in _in_memory_cycles.values() if c.get("status") == "ACTIVE"), None)
+    if not active:
+        c_id = len(_in_memory_cycles) + 1
+        active = {
+            "cycle_id": c_id,
+            "cycle_number": c_id,
+            "stage": "PHASE_1",
+            "status": "ACTIVE",
+            "starting_capital": 5000.00,
+            "current_equity": 5000.00,
+            "target_equity": 5400.00,
+            "target_profit": 400.00,
+            "realized_pnl": 0.00,
+            "peak_equity": 5000.00,
+            "max_drawdown_pct": 0.00,
+            "total_trades": 0,
+            "wins": 0,
+            "losses": 0,
+            "qualifying_days": 0,
+            "required_qualifying_days": 3,
+            "day_start_equity": 5000.00,
+            "today_realized_pnl": 0.00,
+            "today_trade_count": 0,
+            "last_trade_date": str(today_utc),
+            "all_time_payouts": 0.00,
+            "started_at": datetime.now(timezone.utc).isoformat()
+        }
+        _in_memory_cycles[c_id] = active
+
+    return active
+
+
+def evaluate_guardian_circuit_breaker() -> dict:
+    """
+    Evaluates GoldBot's Guardian Protocol (User's Personal Risk Shield):
+    1. $4,500.00 max total loss floor (Hard Breach).
+    2. -$75.00 daily loss circuit breaker (1.5% stop vs Legion's 4% / $200 limit).
+    3. Max 3 trades per calendar day.
+    """
+    cycle = get_active_cycle()
+    today_trades = cycle.get("today_trade_count", 0)
+    today_pnl = cycle.get("today_realized_pnl", 0.0)
+    current_eq = cycle.get("current_equity", 5000.0)
+
+    # 1. Check Legion $4,500.00 Hard Max Loss Floor
+    if current_eq <= (LEGION_STARTING_CAPITAL - LEGION_MAX_TOTAL_LOSS):
+        return {
+            "allowed": False,
+            "code": "LEGION_MAX_LOSS_BREACH",
+            "reason": f"CRITICAL: Account equity dropped to ${current_eq:.2f}, breaching the $4,500.00 max total loss floor.",
+            "remaining_trades": 0,
+            "daily_loss_buffer": 0.0
+        }
+
+    # 2. Check -$75.00 Daily Loss Limit (Priority over trade count)
+    if today_pnl <= -GUARDIAN_DAILY_LOSS_LIMIT:
+        return {
+            "allowed": False,
+            "code": "GUARDIAN_DAILY_LOSS",
+            "reason": f"Guardian Protocol: Guardian daily loss limit reached (-${abs(today_pnl):.2f}/-$75.00). Entries locked until 00:00 UTC.",
+            "remaining_trades": 0,
+            "daily_loss_buffer": 0.0
+        }
+
+    # 3. Check Max Daily Trades
+    if today_trades >= GUARDIAN_MAX_DAILY_TRADES:
+        return {
+            "allowed": False,
+            "code": "GUARDIAN_MAX_TRADES",
+            "reason": f"Guardian Protocol: Daily trade quota reached ({today_trades}/{GUARDIAN_MAX_DAILY_TRADES}). Entries locked until 00:00 UTC.",
+            "remaining_trades": 0,
+            "daily_loss_buffer": max(0.0, GUARDIAN_DAILY_LOSS_LIMIT + today_pnl)
+        }
+
+    buffer_rem = round(GUARDIAN_DAILY_LOSS_LIMIT + today_pnl, 2)
+    return {
+        "allowed": True,
+        "code": None,
+        "reason": "Within Guardian and Legion limits",
+        "remaining_trades": GUARDIAN_MAX_DAILY_TRADES - today_trades,
+        "daily_loss_buffer": max(0.0, buffer_rem)
+    }
+
+
+def record_cycle_trade_pnl(dollar_pnl: float, is_win: Optional[bool] = None) -> dict:
+    """
+    Commit trade outcome to active challenge cycle.
+    Updates daily P&L, trade counts, and assesses Qualifying Day status (+ $25.00).
+    """
+    pnl = round(float(dollar_pnl), 2)
+    if is_win is None:
+        is_win = pnl > 0.0
+
+    today_utc = datetime.now(timezone.utc).date()
+    cycle = get_active_cycle()
+    c_id = cycle["cycle_id"]
+
+    new_equity = round(max(0.0, cycle["current_equity"] + pnl), 2)
+    new_realized = round(cycle["realized_pnl"] + pnl, 2)
+    new_peak = round(max(cycle["peak_equity"], new_equity), 2)
+    dd = round(((new_peak - new_equity) / new_peak) * 100.0, 4) if new_peak > 0 else 0.0
+
+    trades = cycle["total_trades"] + 1
+    wins = cycle["wins"] + (1 if is_win else 0)
+    losses = cycle["losses"] + (0 if is_win else 1)
+
+    today_pnl = round(cycle["today_realized_pnl"] + pnl, 2)
+    today_trades = cycle["today_trade_count"] + 1
+
+    # Check Qualifying Day: today_pnl >= +$25.00
+    q_days = cycle["qualifying_days"]
+    day_key = f"{c_id}:{today_utc}"
+    was_already_qualifying = _in_memory_qualifying_days.get(day_key, False)
+
+    is_today_qualifying = today_pnl >= LEGION_QUALIFYING_DAY_PROFIT
+    if is_today_qualifying and not was_already_qualifying:
+        q_days += 1
+        _in_memory_qualifying_days[day_key] = True
+
+    try:
+        with _pool_conn(commit=True) as (conn, cur):
+            # Check DB qualifying day
+            cur.execute("""
+                INSERT INTO cycle_qualifying_days (cycle_id, calendar_date, daily_realized_pnl, trade_count, is_qualifying)
+                VALUES (%s, %s, %s, %s, %s)
+                ON CONFLICT (cycle_id, calendar_date) DO UPDATE SET
+                    daily_realized_pnl = cycle_qualifying_days.daily_realized_pnl + EXCLUDED.daily_realized_pnl,
+                    trade_count = cycle_qualifying_days.trade_count + 1,
+                    is_qualifying = (cycle_qualifying_days.daily_realized_pnl + EXCLUDED.daily_realized_pnl) >= 25.00
+                RETURNING is_qualifying;
+            """, (c_id, today_utc, pnl, 1, is_today_qualifying))
+            row = cur.fetchone()
+            db_qual = row[0] if row else is_today_qualifying
+
+            # Count total qualifying days from DB table
+            cur.execute("SELECT COUNT(*) FROM cycle_qualifying_days WHERE cycle_id = %s AND is_qualifying = TRUE;", (c_id,))
+            q_days = int(cur.fetchone()[0])
+
+            cur.execute("""
+                UPDATE challenge_cycles
+                SET current_equity = %s,
+                    realized_pnl = %s,
+                    peak_equity = %s,
+                    max_drawdown_pct = %s,
+                    total_trades = %s,
+                    wins = %s,
+                    losses = %s,
+                    qualifying_days = %s,
+                    today_realized_pnl = %s,
+                    today_trade_count = %s,
+                    last_trade_date = %s
+                WHERE cycle_id = %s;
+            """, (new_equity, new_realized, new_peak, dd, trades, wins, losses, q_days, today_pnl, today_trades, today_utc, c_id))
+
+    except Exception as e:
+        log.error("[PortfolioState] record_cycle_trade_pnl DB error: %s", e)
+
+    # In-memory update
+    cycle.update({
+        "current_equity": new_equity,
+        "realized_pnl": new_realized,
+        "peak_equity": new_peak,
+        "max_drawdown_pct": dd,
+        "total_trades": trades,
+        "wins": wins,
+        "losses": losses,
+        "qualifying_days": q_days,
+        "today_realized_pnl": today_pnl,
+        "today_trade_count": today_trades,
+        "last_trade_date": str(today_utc)
+    })
+    _in_memory_cycles[c_id] = cycle
+
+    # Also keep legacy portfolio_state table synced
+    update_realized_pnl_dynamic(pnl, is_win)
+
+    # Notify if qualifying day just earned
+    if is_today_qualifying and not was_already_qualifying:
+        try:
+            from engine.telegram_controller import send_telegram_message
+            send_telegram_message(
+                f"🏆 <b>LEGION QUALIFYING DAY SECURED!</b>\n"
+                f"Today's Realized Profit reached <b>+${today_pnl:,.2f}</b> (Threshold: +$25.00).\n"
+                f"Progress: <b>{q_days}/{cycle['required_qualifying_days']} Days</b> toward passing {cycle['stage']}."
+            )
+        except Exception:
+            pass
+
+    return cycle
+
+
+def restart_funding_account(
+    target_stage: str = "PHASE_1",
+    reason: str = "USER_MANUAL_RESTART",
+    force_close_active: bool = False
+) -> dict:
+    """
+    Non-destructive restart of the funding account:
+    1. Validates no active trade is running (or executes emergency close if force_close_active=True).
+    2. Archives the current active cycle to history with all stats.
+    3. Re-seeds a fresh active cycle at $5,000.00 with target stage.
+    """
+    init_portfolio_state_table()
+
+    # 1. Active trade check
+    telemetry = get_active_trade_live_pnl()
+    if telemetry.get("has_active_trade"):
+        if not force_close_active:
+            return {
+                "success": False,
+                "error": f"Cannot restart funding account while active trade (Signal #{telemetry.get('signal_num')}) is OPEN. Close trade first or confirm emergency close."
+            }
+        else:
+            close_active_trade_emergency()
+
+    old_cycle = get_active_cycle()
+    old_c_id = old_cycle["cycle_id"]
+    new_num = old_cycle["cycle_number"] + 1
+    stage_rules = _get_stage_rules(target_stage)
+    today_utc = datetime.now(timezone.utc).date()
+
+    # Archive old cycle
+    old_cycle["status"] = "ARCHIVED_RESTARTED"
+    old_cycle["end_reason"] = reason
+    old_cycle["archived_at"] = datetime.now(timezone.utc).isoformat()
+    _in_memory_cycles[old_c_id] = old_cycle
+
+    new_cycle = {
+        "cycle_id": old_c_id + 1,
+        "cycle_number": new_num,
+        "stage": stage_rules["stage"],
+        "status": "ACTIVE",
+        "starting_capital": LEGION_STARTING_CAPITAL,
+        "current_equity": LEGION_STARTING_CAPITAL,
+        "target_equity": stage_rules["target_equity"],
+        "target_profit": stage_rules["target_profit"],
+        "realized_pnl": 0.00,
+        "peak_equity": LEGION_STARTING_CAPITAL,
+        "max_drawdown_pct": 0.00,
+        "total_trades": 0,
+        "wins": 0,
+        "losses": 0,
+        "qualifying_days": 0,
+        "required_qualifying_days": stage_rules["required_qualifying_days"],
+        "day_start_equity": LEGION_STARTING_CAPITAL,
+        "today_realized_pnl": 0.00,
+        "today_trade_count": 0,
+        "last_trade_date": str(today_utc),
+        "all_time_payouts": old_cycle.get("all_time_payouts", 0.00),
+        "started_at": datetime.now(timezone.utc).isoformat()
+    }
+    _in_memory_cycles[new_cycle["cycle_id"]] = new_cycle
+
+    try:
+        with _pool_conn(commit=True) as (conn, cur):
+            # Archive old in DB
+            cur.execute("""
+                UPDATE challenge_cycles
+                SET status = 'ARCHIVED_RESTARTED',
+                    end_reason = %s,
+                    archived_at = NOW()
+                WHERE cycle_id = %s;
+            """, (reason, old_c_id))
+
+            # Insert new cycle in DB
+            cur.execute("""
+                INSERT INTO challenge_cycles
+                (cycle_number, stage, status, starting_capital, current_equity, target_equity,
+                 realized_pnl, peak_equity, max_drawdown_pct, total_trades, wins, losses,
+                 qualifying_days, day_start_equity, today_realized_pnl, today_trade_count,
+                 last_trade_date, all_time_payouts, started_at)
+                VALUES (%s, %s, 'ACTIVE', 5000.00, 5000.00, %s, 0.00, 5000.00,
+                        0.0000, 0, 0, 0, 0, 5000.00, 0.00, 0, %s, %s, NOW())
+                RETURNING cycle_id;
+            """, (new_num, stage_rules["stage"], stage_rules["target_equity"], today_utc, old_cycle.get("all_time_payouts", 0.00)))
+            new_id = cur.fetchone()[0]
+            new_cycle["cycle_id"] = int(new_id)
+            _in_memory_cycles[new_cycle["cycle_id"]] = new_cycle
+
+            # Sync portfolio_state primary vault
+            cur.execute("""
+                UPDATE portfolio_state
+                SET starting_capital = 5000.00,
+                    current_equity = 5000.00,
+                    realized_pnl = 0.00,
+                    peak_equity = 5000.00,
+                    max_drawdown_pct = 0.00,
+                    total_trades = 0,
+                    wins = 0,
+                    losses = 0,
+                    updated_at = NOW()
+                WHERE account_id = 'PRIMARY_VAULT';
+            """)
+
+    except Exception as e:
+        log.error("[PortfolioState] restart_funding_account DB error: %s", e)
+
+    # Sync legacy in-memory state
+    set_starting_capital(5000.00, account_id="PRIMARY_VAULT")
+
+    # Send Telegram broadcast
+    try:
+        from engine.telegram_controller import send_telegram_message
+        send_telegram_message(
+            f"🔄 <b>FUNDING ACCOUNT RESTARTED (CYCLE #{new_num})</b>\n"
+            f"Archived Cycle #{old_cycle['cycle_number']} ({old_cycle['stage']}) with ${old_cycle['current_equity']:,.2f}.\n"
+            f"Active Challenge re-initialized with <b>$5,000.00 USD</b>.\n"
+            f"Current Stage: <b>{stage_rules['stage']}</b> (Target: ${stage_rules['target_equity']:,.2f} | Req Days: {stage_rules['required_qualifying_days']})."
+        )
+    except Exception:
+        pass
+
+    return {
+        "success": True,
+        "message": f"Funding account restarted to {stage_rules['stage']}.",
+        "active_cycle": new_cycle,
+        "archived_cycle": old_cycle
+    }
+
+
+def request_master_payout() -> dict:
+    """
+    Simulates LegionFunding 80/20 profit payout request in MASTER_FUNDED stage.
+    Requires at least $100 profit and 5 qualifying days.
+    """
+    cycle = get_active_cycle()
+    if cycle["stage"] != "MASTER_FUNDED":
+        return {"success": False, "error": f"Payouts only available in MASTER_FUNDED stage. Current stage is {cycle['stage']}."}
+
+    profit = round(cycle["current_equity"] - cycle["starting_capital"], 2)
+    if profit < LEGION_MIN_PAYOUT_USD:
+        return {"success": False, "error": f"Minimum payout is ${LEGION_MIN_PAYOUT_USD:.2f}. Current profit is ${profit:.2f}."}
+
+    if cycle["qualifying_days"] < LEGION_MASTER_QUALIFYING_DAYS:
+        return {"success": False, "error": f"Requires {LEGION_MASTER_QUALIFYING_DAYS} qualifying days. Current: {cycle['qualifying_days']}/{LEGION_MASTER_QUALIFYING_DAYS}."}
+
+    trader_share = round(profit * LEGION_PROFIT_SPLIT_PCT, 2)
+    firm_share = round(profit * (1.0 - LEGION_PROFIT_SPLIT_PCT), 2)
+    new_payouts = round(cycle.get("all_time_payouts", 0.0) + trader_share, 2)
+
+    try:
+        with _pool_conn(commit=True) as (conn, cur):
+            cur.execute("""
+                UPDATE challenge_cycles
+                SET current_equity = 5000.00,
+                    all_time_payouts = %s,
+                    qualifying_days = 0
+                WHERE cycle_id = %s;
+            """, (new_payouts, cycle["cycle_id"]))
+            cur.execute("""
+                UPDATE portfolio_state
+                SET current_equity = 5000.00, realized_pnl = 0.00
+                WHERE account_id = 'PRIMARY_VAULT';
+            """)
+    except Exception as e:
+        log.error("[PortfolioState] request_master_payout DB error: %s", e)
+
+    cycle["current_equity"] = 5000.00
+    cycle["qualifying_days"] = 0
+    cycle["all_time_payouts"] = new_payouts
+    _in_memory_cycles[cycle["cycle_id"]] = cycle
+
+    try:
+        from engine.telegram_controller import send_telegram_message
+        send_telegram_message(
+            f"💸 <b>LEGION PAYOUT DISPATCHED</b>\n"
+            f"Total Profit Withdrawn: <b>${profit:,.2f}</b>\n"
+            f"Trader Share (80%): <b>${trader_share:,.2f}</b> ✅\n"
+            f"Legion Share (20%): <b>${firm_share:,.2f}</b>\n"
+            f"Funded pool reset to $5,000.00 baseline."
+        )
+    except Exception:
+        pass
+
+    return {
+        "success": True,
+        "requested_profit": profit,
+        "trader_share_80_pct": trader_share,
+        "firm_share_20_pct": firm_share,
+        "all_time_payouts": new_payouts,
+        "new_balance": 5000.00
+    }
+
+
+def get_funding_compliance_status() -> dict:
+    """Return complete Legion compliance metrics for Dashboard HUD and Telegram."""
+    cycle = get_active_cycle()
+    guardian = evaluate_guardian_circuit_breaker()
+
+    start_cap = cycle.get("starting_capital", 5000.0)
+    cur_eq = cycle.get("current_equity", 5000.0)
+    tgt_eq = cycle.get("target_equity", 5400.0)
+    tgt_profit = cycle.get("target_profit", 400.0)
+    cur_profit = round(cur_eq - start_cap, 2)
+
+    progress_pct = round((cur_profit / tgt_profit) * 100.0, 1) if tgt_profit > 0 else 100.0
+    progress_pct = max(0.0, min(100.0, progress_pct))
+
+    distance_to_floor = round(cur_eq - (start_cap - LEGION_MAX_TOTAL_LOSS), 2)
+
+    # Inactivity tracker
+    last_date_str = cycle.get("last_trade_date")
+    days_inactive = 0
+    if last_date_str:
+        try:
+            last_date = datetime.strptime(last_date_str[:10], "%Y-%m-%d").date()
+            days_inactive = (datetime.now(timezone.utc).date() - last_date).days
+        except Exception:
+            days_inactive = 0
+
+    return {
+        "cycle_id": cycle["cycle_id"],
+        "cycle_number": cycle["cycle_number"],
+        "stage": cycle["stage"],
+        "status": cycle["status"],
+        "starting_capital": start_cap,
+        "current_equity": cur_eq,
+        "target_equity": tgt_eq,
+        "target_profit": tgt_profit,
+        "current_profit": cur_profit,
+        "progress_pct": progress_pct,
+        "qualifying_days": cycle["qualifying_days"],
+        "required_qualifying_days": cycle["required_qualifying_days"],
+        "today_realized_pnl": cycle["today_realized_pnl"],
+        "today_trade_count": cycle["today_trade_count"],
+        "max_daily_trades": GUARDIAN_MAX_DAILY_TRADES,
+        "daily_loss_limit": GUARDIAN_DAILY_LOSS_LIMIT,
+        "daily_buffer_remaining": guardian.get("daily_loss_buffer", 75.0),
+        "guardian_allowed": guardian["allowed"],
+        "guardian_reason": guardian["reason"],
+        "max_total_loss_floor": start_cap - LEGION_MAX_TOTAL_LOSS,
+        "distance_to_floor": max(0.0, distance_to_floor),
+        "inactivity_days": days_inactive,
+        "inactivity_limit": LEGION_INACTIVITY_MAX_DAYS,
+        "all_time_payouts": cycle.get("all_time_payouts", 0.0)
+    }
+
+
+def get_funding_history() -> list:
+    """Return all past archived challenge cycles."""
+    init_portfolio_state_table()
+    try:
+        with _pool_conn() as (conn, cur):
+            cur.execute("""
+                SELECT cycle_id, cycle_number, stage, status, starting_capital, current_equity,
+                       realized_pnl, total_trades, wins, losses, qualifying_days, all_time_payouts,
+                       started_at, archived_at, end_reason
+                FROM challenge_cycles
+                ORDER BY cycle_id DESC;
+            """)
+            rows = cur.fetchall()
+            history = []
+            for r in rows:
+                trades = int(r[7])
+                wins = int(r[8])
+                wr = round((wins / trades) * 100.0, 1) if trades > 0 else 0.0
+                history.append({
+                    "cycle_id": int(r[0]),
+                    "cycle_number": int(r[1]),
+                    "stage": r[2],
+                    "status": r[3],
+                    "starting_capital": float(r[4]),
+                    "final_equity": float(r[5]),
+                    "realized_pnl": float(r[6]),
+                    "total_trades": trades,
+                    "wins": wins,
+                    "losses": int(r[9]),
+                    "win_rate_pct": wr,
+                    "qualifying_days": int(r[10]),
+                    "all_time_payouts": float(r[11]),
+                    "started_at": r[12].isoformat() if r[12] else None,
+                    "archived_at": r[13].isoformat() if r[13] else None,
+                    "end_reason": r[14]
+                })
+            return history
+    except Exception as e:
+        log.warning("[PortfolioState] DB get_funding_history error: %s", e)
+
+    # In-memory history
+    return list(_in_memory_cycles.values())
+
+
+def compute_adaptive_lot_size(entry_price: float, stop_loss_price: float, current_equity: float = None) -> dict:
+    """
+    Drawdown-Adaptive Dynamic Lot Sizing & Risk Calculator for Pyke $5,000 Challenge.
+
+    Rules:
+      1. Hard Loss Floor: $4,500.00. Buffer = max(0.0, current_equity - 4500.0).
+      2. Daily Loss Limit: $100.00. Buffer = max(0.0, 75.0 - abs(today_losses)).
+      3. Risk per trade is dynamically capped:
+         - Standard: min($25.00, daily_buffer / 2.0)
+         - Defensive mode (buffer < $250.0 to floor or buffer < $40 daily): capped at $15.00 max risk, 0.01 lot.
+         - Minimum buffer check: if daily buffer < $15.00 or distance to floor < $50.00, trading is blocked.
+      4. XAU/USD pip / point math:
+         - 1 standard lot = 100 oz.
+         - 0.01 lot = $1.00 per $1.00 price move.
+         - Price distance = abs(entry - stop_loss).
+         - Dollar risk for lot L = L * 100 * price_dist.
+      5. Output lot size clamped: min 0.01 lot, max 0.03 lot.
+    """
+    comp = get_funding_compliance_status()
+    eq = current_equity if current_equity is not None else comp.get("current_equity", 5000.0)
+
+    distance_to_floor = max(0.0, eq - 4500.0)
+    daily_buffer = max(0.0, comp.get("daily_buffer_remaining", 75.0))
+
+    # Pre-checks
+    if daily_buffer < 15.0:
+        return {
+            "allowed": False,
+            "lot_size": 0.0,
+            "risk_dollars": 0.0,
+            "reason": f"Daily loss buffer nearly exhausted (${daily_buffer:.2f} remaining < $15.00 min buffer)"
+        }
+
+    if distance_to_floor < 50.0:
+        return {
+            "allowed": False,
+            "lot_size": 0.0,
+            "risk_dollars": 0.0,
+            "reason": f"Equity (${eq:.2f}) too close to $4,500.00 hard floor (${distance_to_floor:.2f} buffer)"
+        }
+
+    price_dist = abs(entry_price - stop_loss_price) if entry_price and stop_loss_price else 0.0
+    if price_dist <= 0.001:
+        price_dist = 2.50
+
+    # Defensive mode trigger
+    defensive_mode = (distance_to_floor < 250.0) or (daily_buffer < 40.0)
+
+    if defensive_mode:
+        risk_budget = min(15.00, daily_buffer / 2.0)
+        max_allowed_lot = 0.01
+    else:
+        risk_budget = min(25.00, daily_buffer / 2.0)
+        max_allowed_lot = 0.03
+
+    # Calculate optimal lot size:
+    # Dollar Risk = lot * 100 * price_dist => lot = risk_budget / (100 * price_dist)
+    raw_lot = risk_budget / (100.0 * price_dist)
+
+    # Clamp
+    computed_lot = max(0.01, min(max_allowed_lot, round(raw_lot, 2)))
+    actual_risk_dollars = round(computed_lot * 100.0 * price_dist, 2)
+
+    return {
+        "allowed": True,
+        "lot_size": computed_lot,
+        "risk_dollars": actual_risk_dollars,
+        "risk_budget": risk_budget,
+        "defensive_mode": defensive_mode,
+        "distance_to_floor": distance_to_floor,
+        "daily_buffer_remaining": daily_buffer,
+        "price_dist": price_dist,
+        "reason": f"Drawdown-Adaptive lot size: {computed_lot} lots (${actual_risk_dollars:.2f} risk on ${price_dist:.2f} SL distance)"
+    }
+
+
 
