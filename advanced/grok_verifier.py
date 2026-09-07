@@ -61,15 +61,16 @@ def verify_and_refine_signal(draft_signal: dict, live_spot: float, macro_context
     auth_header = f"Bearer {api_key}" if api_key else ""
     verifier_label = "grok_supreme_auditor"
 
+    target_models = [DEFAULT_GROK_MODEL]
     if not api_key:
         from advanced.unified_swarm import OPENROUTER_KEY, OPENROUTER_ENDPOINT
         or_key = os.environ.get("OPENROUTER_API_KEY", OPENROUTER_KEY)
         if or_key:
-            log.info("[GrokVerifier] XAI_API_KEY absent; deploying OpenAI GPT-4o via OpenRouter as Supreme Trade Auditor...")
+            log.info("[GrokVerifier] XAI_API_KEY absent; deploying OpenAI via OpenRouter as Supreme Trade Auditor...")
             target_endpoint = OPENROUTER_ENDPOINT
-            target_model = "openai/gpt-4o"
+            target_models = ["openai/gpt-4o-mini", "openai/gpt-4o"]
             auth_header = f"Bearer {or_key}"
-            verifier_label = "openai_gpt4o_supreme_auditor"
+            verifier_label = "openai_supreme_auditor"
         else:
             log.warning("[GrokVerifier] Neither XAI_API_KEY nor OPENROUTER_API_KEY found. Passing Tier 1 draft cleanly.")
             _latest_validated_signal = draft_signal
@@ -109,16 +110,6 @@ YOUR TASK (OPTION B - REPAIR & REFINE PROTOCOL):
 }}
 """
 
-    payload = {
-        "model": target_model,
-        "messages": [
-            {"role": "system", "content": "You are a quantitative institutional Gold auditor. Output raw JSON only."},
-            {"role": "user", "content": prompt}
-        ],
-        "temperature": 0.2,
-        "max_tokens": 600
-    }
-
     req_headers = {
         "Authorization": auth_header,
         "Content-Type": "application/json"
@@ -127,44 +118,56 @@ YOUR TASK (OPTION B - REPAIR & REFINE PROTOCOL):
         req_headers["HTTP-Referer"] = "https://goldbot.terminal"
         req_headers["X-Title"] = "GoldBot Supreme Auditor"
 
-    try:
-        req = urllib.request.Request(
-            target_endpoint,
-            data=json.dumps(payload).encode("utf-8"),
-            headers=req_headers
-        )
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-            raw_text = data.get("choices", [{}])[0].get("message", {}).get("content", "").strip()
-            
-            # Clean JSON markdown blocks if any
-            if "```" in raw_text:
-                parts = raw_text.split("```")
-                for p in parts:
-                    clean = p.replace("json", "").strip()
-                    if clean.startswith("{") and clean.endswith("}"):
-                        raw_text = clean
-                        break
-            
-            parsed = json.loads(raw_text)
-            refined_signal = dict(draft_signal)
-            refined_signal["bias"] = parsed.get("bias", draft_signal.get("bias", "SELL")).upper()
-            refined_signal["entry_price"] = float(parsed.get("entry_price", draft_signal.get("entry_price", live_spot)))
-            refined_signal["stop_loss"] = float(parsed.get("stop_loss", draft_signal.get("stop_loss", live_spot + 10.0)))
-            refined_signal["target_1"] = float(parsed.get("target_1", draft_signal.get("target_1", live_spot - 10.0)))
-            refined_signal["target_2"] = float(parsed.get("target_2", draft_signal.get("target_2", live_spot - 25.0)))
-            refined_signal["target_3"] = float(parsed.get("target_3", draft_signal.get("target_3", live_spot - 40.0)))
-            refined_signal["reward_risk"] = parsed.get("reward_risk", "1:2.8")
-            refined_signal["grok_critique"] = parsed.get("grok_critique", "Signal audited and refined with institutional anti-hunt buffer.")
-            refined_signal["confluence_score"] = parsed.get("confluence_score", 90)
-            refined_signal["verified_by"] = verifier_label
-            refined_signal["timestamp"] = datetime.utcnow().isoformat()
+    for candidate_model in target_models:
+        payload = {
+            "model": candidate_model,
+            "messages": [
+                {"role": "system", "content": "You are a quantitative institutional Gold auditor. Output raw JSON only."},
+                {"role": "user", "content": prompt}
+            ],
+            "temperature": 0.2,
+            "max_tokens": 280
+        }
 
-            _latest_validated_signal = refined_signal
-            log.info("[GrokVerifier] Signal #%s successfully verified and refined by %s.", refined_signal.get("signal_num", 163), verifier_label)
-            return {"ok": True, "signal": refined_signal, "verified_by": verifier_label}
-    except Exception as e:
-        log.error("[GrokVerifier] %s call failed or timed out: %s. Using Tier 1 fallback with Anti-Hunt buffer.", verifier_label, e)
+        try:
+            req = urllib.request.Request(
+                target_endpoint,
+                data=json.dumps(payload).encode("utf-8"),
+                headers=req_headers
+            )
+            with urllib.request.urlopen(req, timeout=12) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+                raw_text = data.get("choices", [{}])[0].get("message", {}).get("content", "").strip()
+                
+                # Clean JSON markdown blocks if any
+                if "```" in raw_text:
+                    parts = raw_text.split("```")
+                    for p in parts:
+                        clean = p.replace("json", "").strip()
+                        if clean.startswith("{") and clean.endswith("}"):
+                            raw_text = clean
+                            break
+                
+                parsed = json.loads(raw_text)
+                refined_signal = dict(draft_signal)
+                refined_signal["bias"] = parsed.get("bias", draft_signal.get("bias", "SELL")).upper()
+                refined_signal["entry_price"] = float(parsed.get("entry_price", draft_signal.get("entry_price", live_spot)))
+                refined_signal["stop_loss"] = float(parsed.get("stop_loss", draft_signal.get("stop_loss", live_spot + 10.0)))
+                refined_signal["target_1"] = float(parsed.get("target_1", draft_signal.get("target_1", live_spot - 10.0)))
+                refined_signal["target_2"] = float(parsed.get("target_2", draft_signal.get("target_2", live_spot - 25.0)))
+                refined_signal["target_3"] = float(parsed.get("target_3", draft_signal.get("target_3", live_spot - 40.0)))
+                refined_signal["reward_risk"] = parsed.get("reward_risk", "1:2.8")
+                refined_signal["grok_critique"] = parsed.get("grok_critique", "Signal audited and refined with institutional anti-hunt buffer.")
+                refined_signal["confluence_score"] = parsed.get("confluence_score", 90)
+                refined_signal["verified_by"] = f"{verifier_label} ({candidate_model.split('/')[-1]})"
+                refined_signal["timestamp"] = datetime.utcnow().isoformat()
+
+                _latest_validated_signal = refined_signal
+                log.info("[GrokVerifier] Signal #%s successfully verified and refined by %s.", refined_signal.get("signal_num", 163), refined_signal["verified_by"])
+                return {"ok": True, "signal": refined_signal, "verified_by": refined_signal["verified_by"]}
+        except Exception as e:
+            log.debug("[GrokVerifier] Model %s failed: %s. Trying next candidate...", candidate_model, e)
+            continue
         # Fallback to Tier 1 with local Anti-Hunt buffer applied
         fallback_sig = dict(draft_signal)
         is_sell = "SELL" in fallback_sig.get("bias", "SELL").upper()
