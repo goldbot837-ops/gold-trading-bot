@@ -47,7 +47,34 @@ ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "")
 ANTHROPIC_MODEL = os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-5")
 SIGNAL_TIMES_UTC = [t.strip() for t in os.environ.get("SIGNAL_TIMES_UTC", "07:00,12:00").split(",") if t.strip()]
 
-_sent_today = {}
+
+# ── Dedup persistence (cross-process safety) ─────────────────────
+def _load_initial_sent_today() -> Dict[str, str]:
+    """Load the in-flight send dedup map from Postgres bot_memory so a
+    restart or a duplicate process can't re-send a slot already delivered.
+
+    Graceful fallback: on any DB hiccup return an empty map — a transient
+    dedup reset is a safer failure mode than dropping the whole service.
+    """
+    try:
+        from database import load_memory
+        loaded = load_memory("telegram_sent_slots", default={})
+        if isinstance(loaded, dict):
+            return {str(k): str(v) for k, v in loaded.items()}
+    except Exception as e:
+        log.warning(f"[SignalService] Failed to load sent-slot state: {e}")
+    return {}
+
+
+def _save_sent_today() -> None:
+    try:
+        from database import save_memory
+        save_memory("telegram_sent_slots", _sent_today)
+    except Exception as e:
+        log.warning(f"[SignalService] Failed to persist sent-slot state: {e}")
+
+
+_sent_today = _load_initial_sent_today()  # persisted across restarts & duplicate processes
 _market_provider = CompositeMarketDataProvider()
 _active_engines: Dict[str, SignalLifecycleEngine] = {}
 _lock = threading.Lock()
@@ -430,13 +457,14 @@ def send_telegram(text: str):
     token = os.environ.get("TELEGRAM_BOT_TOKEN", "")
     chat_id = os.environ.get("TELEGRAM_CHAT_ID", "6180371132")
     if not (token and chat_id):
-        log.info("[SignalService] Telegram not configured — set TELEGRAM_BOT_TOKEN/TELEGRAM_CHAT_ID")
+        log.warning("[SignalService] Telegram not configured — set TELEGRAM_BOT_TOKEN/TELEGRAM_CHAT_ID")
         return
     formatted_text = _ensure_identity_header(text)
     url = f"https://api.telegram.org/bot{token}/sendMessage"
     resp = requests.post(url, json={"chat_id": chat_id, "text": formatted_text, "parse_mode": "HTML"}, timeout=10)
     if resp.status_code != 200:
         log.error(f"[SignalService] Telegram send failed: {resp.status_code} {resp.text}")
+        raise RuntimeError(f"Telegram send failed: {resp.status_code}")
 
 
 _monitor_health = {
@@ -776,7 +804,7 @@ _cycle_running_lock = threading.Lock()
 _is_cycle_running = False
 
 
-def run_cycle(slot_label: str = "manual"):
+def run_cycle(slot_label: str = "manual", _slot: str = None):
     global _is_cycle_running
     t_start = time.perf_counter()
     log.info(f"[SignalService] Running cycle ({slot_label}) at {datetime.now(timezone.utc).isoformat()}")
@@ -798,9 +826,12 @@ def run_cycle(slot_label: str = "manual"):
                 "Next live session opens Sunday @ 22:00 UTC (Monday 03:30 AM IST).\n\n"
                 "Live signal generation and continuous monitoring will resume automatically when markets open."
             )
-            send_telegram(msg)
+            try:
+                send_telegram(msg)
+            except Exception as e:
+                log.warning(f"[SignalService] Weekend notification send failed: {e}")
             total_ms = round((time.perf_counter() - t_start) * 1000, 1)
-            log.info(f"[SignalService] [WEEKEND_FAST_PATH] Market closed notification sent in {total_ms}ms.")
+            log.info(f"[SignalService] [WEEKEND_FAST_PATH] Market closed notification processed in {total_ms}ms.")
             return
 
         if not ANTHROPIC_API_KEY:
@@ -821,6 +852,10 @@ def run_cycle(slot_label: str = "manual"):
         t_pub_start = time.perf_counter()
         header = f"XAUUSD 5m — {slot_label}\n{datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}\n\n"
         send_telegram(header + setup)
+        # Mark dedup AFTER successful Telegram send — retry on next slot if send failed
+        if _slot:
+            _sent_today[_slot] = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+            _save_sent_today()  # persist so a restart / duplicate process sees the slot as delivered
         parsed = parse_setup_text(setup)
         telegram_ms = round((time.perf_counter() - t_pub_start) * 1000, 1)
 
@@ -844,7 +879,10 @@ def run_cycle(slot_label: str = "manual"):
         )
     except Exception as e:
         log.error(f"[SignalService] Cycle error: {e}")
-        send_telegram(f"XAUUSD signal service error ({slot_label}): {e}")
+        try:
+            send_telegram(f"XAUUSD signal service error ({slot_label}): {e}")
+        except Exception as notify_err:
+            log.error(f"[SignalService] Failed to send error notification to Telegram: {notify_err}")
     finally:
         with _cycle_running_lock:
             _is_cycle_running = False
@@ -854,9 +892,8 @@ def _scheduled(slot: str):
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     if _sent_today.get(slot) == today:
         return
-    _sent_today[slot] = today
     label = "London open" if slot == SIGNAL_TIMES_UTC[0] else "NY open" if len(SIGNAL_TIMES_UTC) > 1 and slot == SIGNAL_TIMES_UTC[1] else slot
-    run_cycle(label)
+    run_cycle(label, _slot=slot)
 
 
 def main():
