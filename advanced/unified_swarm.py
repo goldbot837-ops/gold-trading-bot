@@ -19,20 +19,42 @@ log = logging.getLogger("advanced.unified_swarm")
 OPENROUTER_KEY = os.environ.get("OPENROUTER_API_KEY", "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")
 OPENROUTER_ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
 
-# Multi-Model Free & High-Performance Cascade
-FREE_MODELS_CASCADE = [
+# Multi-Model High-Performance OpenAI & Sovereign Cascades
+STRATEGIC_COUNCILS_CASCADE = [
+    "openai/gpt-4o",
+    "openai/gpt-4o-mini",
     "deepseek/deepseek-chat",
-    "openrouter/free",
-    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
-    "inclusionai/ling-3.0-flash-fin:free",
-    "google/gemma-4-31b-it:free"
+    "openrouter/free"
 ]
 
-def query_openrouter_council(council_name: str, system_prompt: str, user_prompt: str, fallback_text: str = "") -> dict:
-    """Execute query to OpenRouter using free cascade with automatic fallback."""
+SPEED_COUNCILS_CASCADE = [
+    "openai/gpt-4o-mini",
+    "openai/gpt-4o",
+    "google/gemini-2.0-flash-001",
+    "openrouter/free"
+]
+
+FREE_MODELS_CASCADE = [
+    "openai/gpt-4o-mini",
+    "openai/gpt-4o",
+    "deepseek/deepseek-chat",
+    "openrouter/free",
+    "google/gemini-2.0-flash-001"
+]
+
+def query_openrouter_council(council_name: str, system_prompt: str, user_prompt: str, fallback_text: str = "", preferred_model: str = None, cascade: list = None) -> dict:
+    """Execute query to OpenRouter using high-performance OpenAI cascade with automatic fallback."""
     key = os.environ.get("OPENROUTER_API_KEY", OPENROUTER_KEY)
     t0 = time.perf_counter()
     
+    models_to_try = []
+    if preferred_model:
+        models_to_try.append(preferred_model)
+    target_cascade = cascade if cascade is not None else FREE_MODELS_CASCADE
+    for m in target_cascade:
+        if m not in models_to_try:
+            models_to_try.append(m)
+
     if key:
         headers = {
             "Authorization": f"Bearer {key}",
@@ -41,7 +63,7 @@ def query_openrouter_council(council_name: str, system_prompt: str, user_prompt:
             "X-Title": "GoldBot"
         }
 
-        for model in FREE_MODELS_CASCADE:
+        for model in models_to_try:
             payload = {
                 "model": model,
                 "messages": [
@@ -70,9 +92,10 @@ def query_openrouter_council(council_name: str, system_prompt: str, user_prompt:
                 continue
 
     latency = round((time.perf_counter() - t0) * 1000)
+    fallback_model = (preferred_model.split("/")[-1].upper() + " (STANDBY)") if preferred_model else "DETERMINISTIC_ENGINE"
     return {
         "thought": fallback_text or f"Council {council_name} verified quantitative confluence across active market structure.",
-        "model": "DETERMINISTIC_ENGINE",
+        "model": fallback_model,
         "latency_ms": latency,
         "live_api": False
     }
@@ -103,7 +126,9 @@ def generate_unified_proposal(spot: float, market_dossier: dict = None) -> dict:
         "SMC Sniper",
         "You are an elite SMC quantitative analyst for XAU/USD. State in 1 concise sentence the structural FVG or Order Block level.",
         f"Gold spot is ${spot:.2f}. Trend bias is {bias}. Describe 15M FVG retest and liquidity status.",
-        fallback_text=c1_fallback
+        fallback_text=c1_fallback,
+        preferred_model="openai/gpt-4o",
+        cascade=STRATEGIC_COUNCILS_CASCADE
     )
 
     # 2. Council 2: Macro Strategist
@@ -116,16 +141,20 @@ def generate_unified_proposal(spot: float, market_dossier: dict = None) -> dict:
         "Macro Strategist",
         "You are a global macro economist for Gold. State in 1 concise sentence the DXY and bond yield alignment.",
         f"Gold spot is ${spot:.2f}. Trend bias is {bias}. Confirm US Dollar Index (DXY) momentum and yield correlation.",
-        fallback_text=c2_fallback
+        fallback_text=c2_fallback,
+        preferred_model="openai/gpt-4o",
+        cascade=STRATEGIC_COUNCILS_CASCADE
     )
 
-    # 3. Council 3: Session Hunter
+    # 3. Council 3: Session Hunter (Replaced Nemotron with ultra-fast GPT-4o-Mini)
     c3_fallback = "London/NY transition showing institutional volume expansion without consolidation chop."
     c3 = query_openrouter_council(
         "Session Hunter",
         "You are a London and NY session volume timing specialist. State in 1 concise sentence the session manipulation phase.",
         f"Gold spot is ${spot:.2f}. Describe the London/NY volume expansion and confirm lack of consolidation trap.",
-        fallback_text=c3_fallback
+        fallback_text=c3_fallback,
+        preferred_model="openai/gpt-4o-mini",
+        cascade=SPEED_COUNCILS_CASCADE
     )
 
     # 4. Council 4: Risk Arbiter Validation
@@ -141,7 +170,7 @@ def generate_unified_proposal(spot: float, market_dossier: dict = None) -> dict:
         {
             "council": "Council 1: SMC Sniper",
             "icon": "🎯",
-            "model": c1.get("model", "DEEPSEEK"),
+            "model": c1.get("model", "GPT-4O"),
             "thought": c1.get("thought"),
             "latency": f"{c1.get('latency_ms', 45)}ms",
             "status": "CONVERGED"
@@ -149,7 +178,7 @@ def generate_unified_proposal(spot: float, market_dossier: dict = None) -> dict:
         {
             "council": "Council 2: Macro Strategist",
             "icon": "🌐",
-            "model": c2.get("model", "NEMOTRON"),
+            "model": c2.get("model", "GPT-4O"),
             "thought": c2.get("thought"),
             "latency": f"{c2.get('latency_ms', 50)}ms",
             "status": "CONVERGED"
@@ -157,9 +186,9 @@ def generate_unified_proposal(spot: float, market_dossier: dict = None) -> dict:
         {
             "council": "Council 3: Session Hunter",
             "icon": "⏱️",
-            "model": c3.get("model", "OPENROUTER"),
+            "model": c3.get("model", "GPT-4O-MINI"),
             "thought": c3.get("thought"),
-            "latency": f"{c3.get('latency_ms', 40)}ms",
+            "latency": f"{c3.get('latency_ms', 35)}ms",
             "status": "CONVERGED"
         },
         {

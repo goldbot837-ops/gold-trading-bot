@@ -7,7 +7,14 @@ from advanced.doctor_agent import (
     record_doctor_incident,
     get_recent_doctor_incidents
 )
-from advanced.unified_swarm import FREE_MODELS_CASCADE, execute_master_unified_pipeline, query_openrouter_council
+from advanced.unified_swarm import (
+    FREE_MODELS_CASCADE,
+    STRATEGIC_COUNCILS_CASCADE,
+    SPEED_COUNCILS_CASCADE,
+    execute_master_unified_pipeline,
+    query_openrouter_council,
+    generate_unified_proposal
+)
 from dashboard.app import app
 
 class TestDoctorAndUnifiedSwarm(unittest.TestCase):
@@ -25,6 +32,9 @@ class TestDoctorAndUnifiedSwarm(unittest.TestCase):
         self.assertIn('market_data', health['checks'])
         self.assertIn('telegram_service', health['checks'])
         self.assertIn('prop_risk_guard', health['checks'])
+        # Verify OpenAI branding in doctor details
+        ai_details = health['checks']['openrouter_ai']['details']
+        self.assertTrue('OpenAI GPT-4o' in ai_details or 'Deterministic' in ai_details or 'Local' in ai_details)
 
     def test_doctor_incident_recording_and_retrieval(self):
         record_doctor_incident(
@@ -55,6 +65,22 @@ class TestDoctorAndUnifiedSwarm(unittest.TestCase):
         self.assertIsInstance(FREE_MODELS_CASCADE, list)
         self.assertTrue(len(FREE_MODELS_CASCADE) >= 3)
         self.assertIn('deepseek/deepseek-chat', FREE_MODELS_CASCADE)
+        self.assertIn('openai/gpt-4o-mini', FREE_MODELS_CASCADE)
+
+    def test_openai_strategic_and_speed_cascades(self):
+        self.assertIn('openai/gpt-4o', STRATEGIC_COUNCILS_CASCADE)
+        self.assertIn('openai/gpt-4o-mini', SPEED_COUNCILS_CASCADE)
+        self.assertEqual(STRATEGIC_COUNCILS_CASCADE[0], 'openai/gpt-4o')
+        self.assertEqual(SPEED_COUNCILS_CASCADE[0], 'openai/gpt-4o-mini')
+
+    def test_unified_proposal_openrouter_telemetry_structure(self):
+        proposal = generate_unified_proposal(spot=4400.00)
+        self.assertIn('war_room', proposal)
+        councils = {c['council']: c for c in proposal['war_room']}
+        self.assertIn('Council 1: SMC Sniper', councils)
+        self.assertIn('Council 2: Macro Strategist', councils)
+        self.assertIn('Council 3: Session Hunter', councils)
+        self.assertIn('Council 4: Risk Arbiter', councils)
 
 if __name__ == '__main__':
     unittest.main()

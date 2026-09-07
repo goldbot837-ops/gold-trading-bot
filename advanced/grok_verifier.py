@@ -56,10 +56,24 @@ def verify_and_refine_signal(draft_signal: dict, live_spot: float, macro_context
     log.info("[GrokVerifier] Calling Grok Supreme Auditor (Call #%d of session)...", _session_grok_calls)
 
     api_key = os.environ.get("XAI_API_KEY", XAI_API_KEY)
+    target_endpoint = GROK_ENDPOINT
+    target_model = DEFAULT_GROK_MODEL
+    auth_header = f"Bearer {api_key}" if api_key else ""
+    verifier_label = "grok_supreme_auditor"
+
     if not api_key:
-        log.warning("[GrokVerifier] XAI_API_KEY not found in environment. Passing Tier 1 draft cleanly.")
-        _latest_validated_signal = draft_signal
-        return {"ok": True, "signal": draft_signal, "verified_by": "tier1_native"}
+        from advanced.unified_swarm import OPENROUTER_KEY, OPENROUTER_ENDPOINT
+        or_key = os.environ.get("OPENROUTER_API_KEY", OPENROUTER_KEY)
+        if or_key:
+            log.info("[GrokVerifier] XAI_API_KEY absent; deploying OpenAI GPT-4o via OpenRouter as Supreme Trade Auditor...")
+            target_endpoint = OPENROUTER_ENDPOINT
+            target_model = "openai/gpt-4o"
+            auth_header = f"Bearer {or_key}"
+            verifier_label = "openai_gpt4o_supreme_auditor"
+        else:
+            log.warning("[GrokVerifier] Neither XAI_API_KEY nor OPENROUTER_API_KEY found. Passing Tier 1 draft cleanly.")
+            _latest_validated_signal = draft_signal
+            return {"ok": True, "signal": draft_signal, "verified_by": "tier1_native"}
 
     prompt = f"""You are the Supreme Institutional Risk Auditor & Execution Specialist for GoldBot ($5K Funded Account on XAU/USD).
 Tier 1 (18-Agent Swarm + OpenRouter) has drafted the following trade proposal:
@@ -96,7 +110,7 @@ YOUR TASK (OPTION B - REPAIR & REFINE PROTOCOL):
 """
 
     payload = {
-        "model": DEFAULT_GROK_MODEL,
+        "model": target_model,
         "messages": [
             {"role": "system", "content": "You are a quantitative institutional Gold auditor. Output raw JSON only."},
             {"role": "user", "content": prompt}
@@ -105,14 +119,19 @@ YOUR TASK (OPTION B - REPAIR & REFINE PROTOCOL):
         "max_tokens": 600
     }
 
+    req_headers = {
+        "Authorization": auth_header,
+        "Content-Type": "application/json"
+    }
+    if "openrouter" in target_endpoint:
+        req_headers["HTTP-Referer"] = "https://goldbot.terminal"
+        req_headers["X-Title"] = "GoldBot Supreme Auditor"
+
     try:
         req = urllib.request.Request(
-            GROK_ENDPOINT,
+            target_endpoint,
             data=json.dumps(payload).encode("utf-8"),
-            headers={
-                "Authorization": f"Bearer {api_key}",
-                "Content-Type": "application/json"
-            }
+            headers=req_headers
         )
         with urllib.request.urlopen(req, timeout=15) as resp:
             data = json.loads(resp.read().decode("utf-8"))
@@ -136,16 +155,16 @@ YOUR TASK (OPTION B - REPAIR & REFINE PROTOCOL):
             refined_signal["target_2"] = float(parsed.get("target_2", draft_signal.get("target_2", live_spot - 25.0)))
             refined_signal["target_3"] = float(parsed.get("target_3", draft_signal.get("target_3", live_spot - 40.0)))
             refined_signal["reward_risk"] = parsed.get("reward_risk", "1:2.8")
-            refined_signal["grok_critique"] = parsed.get("grok_critique", "Grok refined and verified entry coordinates.")
+            refined_signal["grok_critique"] = parsed.get("grok_critique", "Signal audited and refined with institutional anti-hunt buffer.")
             refined_signal["confluence_score"] = parsed.get("confluence_score", 90)
-            refined_signal["verified_by"] = "grok_supreme_auditor"
+            refined_signal["verified_by"] = verifier_label
             refined_signal["timestamp"] = datetime.utcnow().isoformat()
 
             _latest_validated_signal = refined_signal
-            log.info("[GrokVerifier] Signal #%s successfully verified and refined by Grok.", refined_signal.get("signal_num", 163))
-            return {"ok": True, "signal": refined_signal, "verified_by": "grok_supreme_auditor"}
+            log.info("[GrokVerifier] Signal #%s successfully verified and refined by %s.", refined_signal.get("signal_num", 163), verifier_label)
+            return {"ok": True, "signal": refined_signal, "verified_by": verifier_label}
     except Exception as e:
-        log.error("[GrokVerifier] Grok API call failed or timed out: %s. Using Tier 1 fallback with Anti-Hunt buffer.", e)
+        log.error("[GrokVerifier] %s call failed or timed out: %s. Using Tier 1 fallback with Anti-Hunt buffer.", verifier_label, e)
         # Fallback to Tier 1 with local Anti-Hunt buffer applied
         fallback_sig = dict(draft_signal)
         is_sell = "SELL" in fallback_sig.get("bias", "SELL").upper()
