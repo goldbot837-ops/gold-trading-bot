@@ -10,6 +10,11 @@ Required env vars:
   TELEGRAM_BOT_TOKEN   — from @BotFather
   TELEGRAM_CHAT_ID     — from @userinfobot
   ANTHROPIC_API_KEY    — from console.anthropic.com
+
+Launch mode (Railway worker):
+  Combined with the autotrader via the Procfile worker line so scheduled
+  XAUUSD signals (SIGNAL_TIMES_UTC) are delivered to Telegram while live
+  trading continues in parallel.
 """
 
 import os
