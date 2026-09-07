@@ -905,9 +905,17 @@ def main():
     t_mon = threading.Thread(target=_monitor_active_signals_loop, daemon=True)
     t_mon.start()
 
-    # Start Telegram command polling thread
-    t_poll = threading.Thread(target=_telegram_command_poller_loop, daemon=True)
-    t_poll.start()
+    # Start Telegram command polling thread ONLY when explicitly enabled.
+    # Default OFF: getUpdates is a single-consumer API — running a second
+    # poller against the same bot token (e.g. alongside the dashboard or a
+    # sibling bot process) yields HTTP 409 conflict errors and steals
+    # commands. Scheduled signals below are unaffected and always run.
+    if os.environ.get("TELEGRAM_COMMAND_POLLER") == "1":
+        t_poll = threading.Thread(target=_telegram_command_poller_loop, daemon=True)
+        t_poll.start()
+        log.info("[SignalService] Telegram command poller ENABLED (TELEGRAM_COMMAND_POLLER=1)")
+    else:
+        log.info("[SignalService] Telegram command poller disabled (set TELEGRAM_COMMAND_POLLER=1 to enable /trade etc.)")
 
     for t_slot in SIGNAL_TIMES_UTC:
         schedule.every().day.at(t_slot).do(_scheduled, slot=t_slot)
