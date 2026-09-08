@@ -66,11 +66,11 @@ def verify_and_refine_signal(draft_signal: dict, live_spot: float, macro_context
         from advanced.unified_swarm import OPENROUTER_KEY, OPENROUTER_ENDPOINT
         or_key = os.environ.get("OPENROUTER_API_KEY", OPENROUTER_KEY)
         if or_key:
-            log.info("[GrokVerifier] XAI_API_KEY absent; deploying OpenAI via OpenRouter as Supreme Trade Auditor...")
+            log.info("[GrokVerifier] XAI_API_KEY absent; deploying Grok via OpenRouter as Supreme Trade Auditor...")
             target_endpoint = OPENROUTER_ENDPOINT
-            target_models = ["openai/gpt-4o-mini", "openai/gpt-4o"]
+            target_models = ["x-ai/grok-4", "x-ai/grok-3", "x-ai/grok-3-mini"]
             auth_header = f"Bearer {or_key}"
-            verifier_label = "openai_supreme_auditor"
+            verifier_label = "grok_supreme_auditor_via_openrouter"
         else:
             log.warning("[GrokVerifier] Neither XAI_API_KEY nor OPENROUTER_API_KEY found. Passing Tier 1 draft cleanly.")
             _latest_validated_signal = draft_signal

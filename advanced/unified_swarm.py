@@ -26,45 +26,40 @@ XAI_ENDPOINT = "https://api.x.ai/v1/chat/completions"
 
 # Grok model IDs (used as preferred_model for xAI-routed councils)
 GROK_MODELS = {
-    "council_1_smc_sniper": "grok-4",
-    "council_2_macro_strategist": "grok-3",
-    "council_3_session_hunter": "grok-3-mini",
+    "council_1_smc_sniper": "x-ai/grok-4",
+    "council_2_macro_strategist": "x-ai/grok-3",
+    "council_3_session_hunter": "x-ai/grok-3-mini",
 }
 
-# Multi-Model High-Performance OpenAI & Sovereign Cascades (fallback only)
+# Grok-only cascades via OpenRouter — all councils use Grok models exclusively
 STRATEGIC_COUNCILS_CASCADE = [
-    "openai/gpt-4o",
-    "openai/gpt-4o-mini",
-    "deepseek/deepseek-chat",
-    "openrouter/free"
+    "x-ai/grok-4",
+    "x-ai/grok-3",
+    "x-ai/grok-3-mini",
 ]
 
 SPEED_COUNCILS_CASCADE = [
-    "openai/gpt-4o-mini",
-    "openai/gpt-4o",
-    "google/gemini-2.0-flash-001",
-    "openrouter/free"
+    "x-ai/grok-3-mini",
+    "x-ai/grok-3",
+    "x-ai/grok-4",
 ]
 
 FREE_MODELS_CASCADE = [
-    "openai/gpt-4o-mini",
-    "openai/gpt-4o",
-    "deepseek/deepseek-chat",
-    "openrouter/free",
-    "google/gemini-2.0-flash-001"
+    "x-ai/grok-4",
+    "x-ai/grok-3",
+    "x-ai/grok-3-mini",
 ]
 
 
 def _is_grok_model(model_name: str) -> bool:
-    """Check if a model is a Grok model (routed to xAI endpoint)."""
-    return model_name in ("grok-4", "grok-3", "grok-3-mini")
+    """Check if a model is a Grok model."""
+    return "grok" in model_name.lower()
 
 
 def query_openrouter_council(council_name: str, system_prompt: str, user_prompt: str, fallback_text: str = "", preferred_model: str = None, cascade: list = None) -> dict:
     """
-    Execute query to AI council with intelligent routing:
-    - Grok models (grok-4/3/3-mini) → xAI endpoint first, OpenRouter fallback
-    - All other models → OpenRouter endpoint
+    Execute query to AI council via OpenRouter with Grok models.
+    All councils use Grok models (x-ai/grok-4, x-ai/grok-3, x-ai/grok-3-mini) routed through OpenRouter.
     """
     t0 = time.perf_counter()
     messages = [
@@ -81,27 +76,7 @@ def query_openrouter_council(council_name: str, system_prompt: str, user_prompt:
         if m not in models_to_try:
             models_to_try.append(m)
 
-    # --- Phase 1: Try Grok via xAI if preferred model is a Grok model ---
-    if preferred_model and _is_grok_model(preferred_model):
-        xai_key = os.environ.get("XAI_API_KEY", XAI_KEY)
-        if xai_key:
-            headers = {"Authorization": f"Bearer {xai_key}", "Content-Type": "application/json"}
-            payload = {"model": preferred_model, "messages": messages, "max_tokens": 180, "temperature": 0.2}
-            try:
-                req = urllib.request.Request(XAI_ENDPOINT, data=json.dumps(payload).encode("utf-8"), headers=headers)
-                with urllib.request.urlopen(req, timeout=10) as resp:
-                    data = json.loads(resp.read().decode("utf-8"))
-                    content = data.get("choices", [{}])[0].get("message", {}).get("content", "").strip()
-                    if content:
-                        latency = round((time.perf_counter() - t0) * 1000)
-                        log.info("[UnifiedSwarm] Council %s answered via %s (xAI) in %dms", council_name, preferred_model, latency)
-                        return {"thought": content, "model": preferred_model.upper(), "latency_ms": latency, "live_api": True}
-            except Exception as e:
-                log.warning("[UnifiedSwarm] Grok model %s failed for %s: %s. Falling back to OpenRouter cascade...", preferred_model, council_name, e)
-        else:
-            log.warning("[UnifiedSwarm] XAI_API_KEY not set. Falling back to OpenRouter cascade for Council %s...", council_name)
-
-    # --- Phase 2: OpenRouter cascade fallback (all models, including non-Grok) ---
+    # --- All councils route through OpenRouter with Grok models ---
     or_key = os.environ.get("OPENROUTER_API_KEY", OPENROUTER_KEY)
     if or_key:
         headers = {
@@ -111,23 +86,22 @@ def query_openrouter_council(council_name: str, system_prompt: str, user_prompt:
             "X-Title": "GoldBot"
         }
         for model in models_to_try:
-            if _is_grok_model(model):
-                continue  # Already failed via xAI, skip in OpenRouter
             payload = {"model": model, "messages": messages, "max_tokens": 180, "temperature": 0.2}
             try:
                 req = urllib.request.Request(OPENROUTER_ENDPOINT, data=json.dumps(payload).encode("utf-8"), headers=headers)
-                with urllib.request.urlopen(req, timeout=8) as resp:
+                with urllib.request.urlopen(req, timeout=12) as resp:
                     data = json.loads(resp.read().decode("utf-8"))
                     content = data.get("choices", [{}])[0].get("message", {}).get("content", "").strip()
                     if content:
                         latency = round((time.perf_counter() - t0) * 1000)
+                        model_short = model.split("/")[-1].replace(":free", "").upper()
                         log.info("[UnifiedSwarm] Council %s answered via %s (OpenRouter) in %dms", council_name, model, latency)
-                        return {"thought": content, "model": model.split("/")[-1].replace(":free", "").upper(), "latency_ms": latency, "live_api": True}
+                        return {"thought": content, "model": model_short, "latency_ms": latency, "live_api": True}
             except Exception as e:
                 log.debug("[UnifiedSwarm] Model %s failed for %s: %s. Trying next...", model, council_name, e)
                 continue
 
-    # --- Phase 3: Deterministic fallback ---
+    # --- Fallback: Deterministic engine ---
     latency = round((time.perf_counter() - t0) * 1000)
     fallback_model = (preferred_model.upper() + " (STANDBY)") if preferred_model else "DETERMINISTIC_ENGINE"
     return {
@@ -164,7 +138,7 @@ def generate_unified_proposal(spot: float, market_dossier: dict = None) -> dict:
         "You are an elite SMC quantitative analyst for XAU/USD. State in 1 concise sentence the structural FVG or Order Block level.",
         f"Gold spot is ${spot:.2f}. Trend bias is {bias}. Describe 15M FVG retest and liquidity status.",
         fallback_text=c1_fallback,
-        preferred_model="grok-4",
+        preferred_model="x-ai/grok-4",
         cascade=STRATEGIC_COUNCILS_CASCADE
     )
 
@@ -179,7 +153,7 @@ def generate_unified_proposal(spot: float, market_dossier: dict = None) -> dict:
         "You are a global macro economist for Gold. State in 1 concise sentence the DXY and bond yield alignment.",
         f"Gold spot is ${spot:.2f}. Trend bias is {bias}. Confirm US Dollar Index (DXY) momentum and yield correlation.",
         fallback_text=c2_fallback,
-        preferred_model="grok-3",
+        preferred_model="x-ai/grok-3",
         cascade=STRATEGIC_COUNCILS_CASCADE
     )
 
@@ -190,7 +164,7 @@ def generate_unified_proposal(spot: float, market_dossier: dict = None) -> dict:
         "You are a London and NY session volume timing specialist. State in 1 concise sentence the session manipulation phase.",
         f"Gold spot is ${spot:.2f}. Describe the London/NY volume expansion and confirm lack of consolidation trap.",
         fallback_text=c3_fallback,
-        preferred_model="grok-3-mini",
+        preferred_model="x-ai/grok-3-mini",
         cascade=SPEED_COUNCILS_CASCADE
     )
 
