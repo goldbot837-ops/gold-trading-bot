@@ -146,7 +146,7 @@ def get_doctor_system_health() -> Dict[str, Any]:
             components["openrouter_ai"] = {
                 "status": "ONLINE",
                 "badge": "bg-emerald-500/20 text-emerald-300 border-emerald-500/30",
-                "details": "4-Council AI Engine armed (OpenAI GPT-4o / GPT-4o-Mini)"
+                "details": "4-Council AI Engine armed (Grok-4 / Grok-3 / Grok-3-Mini via OpenRouter)"
             }
         else:
             components["openrouter_ai"] = {
