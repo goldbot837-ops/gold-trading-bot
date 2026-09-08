@@ -25,7 +25,7 @@ log = logging.getLogger("twelve_data_helper")
 
 # ── Cache configuration ─────────────────────────────────────────────
 CACHE_TTL_SECONDS = 150        # 2.5 min default candle cache
-QUOTE_CACHE_TTL = 8.0          # 8s for live quotes (fast-moving)
+QUOTE_CACHE_TTL = 30.0         # 30s for live quotes (respect free-tier 8 calls/min)
 RETRY_COOLDOWN = 60            # 60s cooldown after a failure
 MAX_RETRIES = 3                # max retries per request
 
