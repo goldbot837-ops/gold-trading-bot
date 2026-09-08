@@ -12,7 +12,7 @@ FIXED: Sweep → MSS → FVG must be sequential, not simultaneous.
 import pandas as pd
 import numpy as np
 from abc import ABC, abstractmethod
-import yfinance as yf
+from twelve_data_helper import get_daily, get_hourly
 
 SWING_LB       = 5
 DISP_MULT      = 1.5
@@ -41,11 +41,8 @@ class HTFStrategy(Strategy):
 
     def _get_d1_bias(self) -> str:
         try:
-            d1 = yf.download("GC=F", period="1y", interval="1d",
-                             auto_adjust=True, progress=False)
-            if isinstance(d1.columns, pd.MultiIndex):
-                d1.columns = d1.columns.get_level_values(0)
-            if len(d1) < 30:
+            d1 = get_daily("XAU/USD", "1y")
+            if d1 is None or len(d1) < 30:
                 return "NEUTRAL"
             highs, lows = [], []
             for j in range(10, len(d1)):
@@ -189,11 +186,8 @@ class HTFStrategy(Strategy):
 
 if __name__ == "__main__":
     print("Testing HTF strategy (sequential logic)...")
-    df = yf.download("GC=F", period="60d", interval="1h",
-                     auto_adjust=True, progress=False)
-    if isinstance(df.columns, pd.MultiIndex):
-        df.columns = df.columns.get_level_values(0)
-    if df.empty:
+    df = get_hourly("XAU/USD", "60d")
+    if df is None or df.empty:
         print("No data.")
         exit()
     print(f"H1 bars: {len(df)}  Last: ${float(df['Close'].iloc[-1]):,.2f}")

@@ -1,8 +1,7 @@
 """
 Macro Confluence Engine for GoldBot.
 Monitors US Dollar Index (DXY) and US 10-Year Treasury Yields (TNX) using
-completely free, public market feeds with in-memory TTL caching.
-Runs 100% free of cost with ZERO Twelve Data or Groq API calls.
+Twelve Data API with in-memory TTL caching.
 """
 import time
 import logging
@@ -29,45 +28,38 @@ def get_macro_confluence(force_refresh: bool = False) -> Dict[str, Any]:
     dxy_change_pct = -0.15
     us10y_yield = 4.18
     us10y_change_pct = -0.45
-    dxy_source = "free_feed"
-    us10y_source = "free_feed"
+    dxy_source = "twelve_data"
+    us10y_source = "twelve_data"
 
-    # Attempt fetch from yfinance using session caching (free, no API key)
+    # Attempt fetch DXY from Twelve Data
     try:
-        import yfinance as yf
-        # DXY Ticker
-        dxy_ticker = yf.Ticker("DX-Y.NYB")
-        dxy_hist = dxy_ticker.history(period="5d", interval="1d")
-        if len(dxy_hist) >= 2:
-            prev_close = float(dxy_hist['Close'].iloc[-2])
-            curr_close = float(dxy_hist['Close'].iloc[-1])
+        from twelve_data_helper import fetch_ticker
+        dxy_df = fetch_ticker("DXY", period="5d", interval="1d")
+        if dxy_df is not None and len(dxy_df) >= 2:
+            prev_close = float(dxy_df['Close'].iloc[-2])
+            curr_close = float(dxy_df['Close'].iloc[-1])
             dxy_price = round(curr_close, 2)
             dxy_change_pct = round(((curr_close - prev_close) / prev_close) * 100.0, 2)
-            dxy_source = "yfinance_dxy"
+            dxy_source = "twelve_data_dxy"
     except Exception as e:
-        log.debug("Free DXY fetch fallback: %s", e)
+        log.debug("Twelve Data DXY fetch fallback: %s", e)
 
+    # Attempt fetch US10Y from Twelve Data
     try:
-        import yfinance as yf
-        # 10Y Treasury Yield Ticker
-        tnx_ticker = yf.Ticker("^TNX")
-        tnx_hist = tnx_ticker.history(period="5d", interval="1d")
-        if len(tnx_hist) >= 2:
-            prev_yield = float(tnx_hist['Close'].iloc[-2])
-            curr_yield = float(tnx_hist['Close'].iloc[-1])
+        from twelve_data_helper import fetch_ticker
+        tnx_df = fetch_ticker("US10Y", period="5d", interval="1d")
+        if tnx_df is not None and len(tnx_df) >= 2:
+            prev_yield = float(tnx_df['Close'].iloc[-2])
+            curr_yield = float(tnx_df['Close'].iloc[-1])
             us10y_yield = round(curr_yield, 2)
             us10y_change_pct = round(((curr_yield - prev_yield) / prev_yield) * 100.0, 2)
-            us10y_source = "yfinance_tnx"
+            us10y_source = "twelve_data_tnx"
     except Exception as e:
-        log.debug("Free US10Y fetch fallback: %s", e)
+        log.debug("Twelve Data US10Y fetch fallback: %s", e)
 
     # Compute Macro Alignment Score for Gold (-100 to +100)
-    # Gold is inversely correlated with DXY and Real Yields:
-    # Lower DXY & Lower Yields = Bullish Gold (+score)
-    # Higher DXY & Higher Yields = Bearish Gold (-score)
     macro_score = 0.0
 
-    # DXY weight: 55 points
     if dxy_change_pct < -0.30:
         macro_score += 55.0
     elif dxy_change_pct < 0.0:
@@ -77,7 +69,6 @@ def get_macro_confluence(force_refresh: bool = False) -> Dict[str, Any]:
     elif dxy_change_pct > 0.0:
         macro_score -= 30.0
 
-    # 10Y Yield weight: 45 points
     if us10y_change_pct < -0.50:
         macro_score += 45.0
     elif us10y_change_pct < 0.0:

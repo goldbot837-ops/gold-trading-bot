@@ -31,7 +31,6 @@ from datetime import datetime, timezone, timedelta
 import requests
 import numpy as np
 import pandas as pd
-import yfinance as yf
 import schedule
 
 from advanced.market_data_provider import CompositeMarketDataProvider
@@ -180,16 +179,21 @@ def _flatten(df):
 
 
 def fetch_5m():
-    df = _market_provider.get_candles_5m("GC=F", limit=150)
+    df = _market_provider.get_candles_5m("XAU/USD", limit=150)
     if df is None or df.empty:
-        df = yf.download("GC=F", period="5d", interval="5m", auto_adjust=True, progress=False)
-        df = _flatten(df).tail(150)
-    return df
+        from twelve_data_helper import get_5m
+        df = get_5m("XAU/USD", "5d")
+        if df is not None:
+            df = df.tail(150)
+    return df if df is not None else pd.DataFrame()
 
 
 def fetch_daily():
-    df = yf.download("GC=F", period="10d", interval="1d", auto_adjust=True, progress=False)
-    return _flatten(df)
+    from twelve_data_helper import fetch_candles
+    df = fetch_candles("XAU/USD", "1d", outputsize=10)
+    if df is None or df.empty:
+        return pd.DataFrame()
+    return df
 
 
 # ── Indicators ───────────────────────────────────────────────────
@@ -266,9 +270,9 @@ def detect_sweep(df: pd.DataFrame, sh, sl):
 
 def fetch_dxy():
     try:
-        df = yf.download("DX-Y.NYB", period="5d", interval="1d", auto_adjust=True, progress=False)
-        df = _flatten(df)
-        if len(df) < 2:
+        from twelve_data_helper import fetch_candles
+        df = fetch_candles("DXY", "1d", outputsize=10)
+        if df is None or df.empty or len(df) < 2:
             return None
         last, prev = float(df["Close"].iloc[-1]), float(df["Close"].iloc[-2])
         return {"last": round(last, 3), "pct_change": round((last - prev) / prev * 100, 3)}

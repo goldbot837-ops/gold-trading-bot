@@ -969,13 +969,13 @@ def smc_status():
     try:
         from strategies.poc_5m_candle_strategy import fetch_5m_data
         from strategies.strategy_library import PreviousDayLiquidityReclaimStrategy
-        import yfinance as yf
         import pandas as pd
+        from twelve_data_helper import fetch_candles
 
         strat = PreviousDayLiquidityReclaimStrategy()
-        df_daily = yf.download("GC=F", period="5d", interval="1d", auto_adjust=True, progress=False)
-        if isinstance(df_daily.columns, pd.MultiIndex):
-            df_daily.columns = df_daily.columns.get_level_values(0)
+        df_daily = fetch_candles("XAU/USD", "1d", outputsize=10)
+        if df_daily is None or df_daily.empty:
+            return jsonify({"error": "Insufficient daily data"})
         df_daily = df_daily.dropna()
         levels = strat._get_previous_day_levels(df_daily)
         if levels is None:
@@ -1413,19 +1413,19 @@ def trade_signal():
     """
     try:
         from agents.trade_signal_engine import TradeSignalEngine
-        from gold_autotrader import get_h1_resilient, fetch_5m_data
-        import yfinance as yf
+        from gold_autotrader import get_h1_resilient
+        from strategies.poc_5m_candle_strategy import fetch_5m_data
         import pandas as pd
+        from twelve_data_helper import get_4h as td_4h, get_daily as td_daily
 
         df_1h = get_h1_resilient(free_data_only=True)
         df_5m = fetch_5m_data(free_data_only=True)
-        df_4h = yf.download("GC=F", period="60d", interval="4h", auto_adjust=True, progress=False)
-        df_daily = yf.download("GC=F", period="1y", interval="1d", auto_adjust=True, progress=False)
-        for df in [df_4h, df_daily]:
-            if isinstance(df.columns, pd.MultiIndex):
-                df.columns = df.columns.get_level_values(0)
-        df_4h = df_4h.dropna()
-        df_daily = df_daily.dropna()
+        df_4h = td_4h("XAU/USD", "60d")
+        df_daily = td_daily("XAU/USD", "1y")
+        if df_4h is not None:
+            df_4h = df_4h.dropna()
+        if df_daily is not None:
+            df_daily = df_daily.dropna()
 
         result = TradeSignalEngine().generate(df_1h, df_5m, df_4h, df_daily)
         return jsonify(result)
@@ -1754,8 +1754,8 @@ def chart_data():
         from strategies.volume_profile import find_chart_anchor, build_volume_profile
         from strategies.strategy_library import get_atr
         from database import get_all_trades
-        import yfinance as yf
         import pandas as pd
+        from twelve_data_helper import fetch_candles
 
         df = fetch_5m_data(free_data_only=True)
         if df is None or df.empty:
@@ -1792,11 +1792,10 @@ def chart_data():
 
         pdh = pdl = None
         try:
-            df_daily = yf.download("GC=F", period="5d", interval="1d", auto_adjust=True, progress=False)
-            if isinstance(df_daily.columns, pd.MultiIndex):
-                df_daily.columns = df_daily.columns.get_level_values(0)
-            df_daily = df_daily.dropna()
-            if len(df_daily) >= 2:
+            df_daily = fetch_candles("XAU/USD", "1d", outputsize=10)
+            if df_daily is not None:
+                df_daily = df_daily.dropna()
+            if df_daily is not None and len(df_daily) >= 2:
                 pdh = round(float(df_daily["High"].iloc[-2]), 2)
                 pdl = round(float(df_daily["Low"].iloc[-2]), 2)
         except Exception:
@@ -1805,11 +1804,10 @@ def chart_data():
         avp_poc = avp_vah = avp_val = None
         sr_zones = []
         try:
-            df_1h = yf.download("GC=F", period="60d", interval="1h", auto_adjust=True, progress=False)
-            if isinstance(df_1h.columns, pd.MultiIndex):
-                df_1h.columns = df_1h.columns.get_level_values(0)
-            df_1h = df_1h.dropna()
-            if len(df_1h) >= 60:
+            df_1h = fetch_candles("XAU/USD", "1h", outputsize=200)
+            if df_1h is not None:
+                df_1h = df_1h.dropna()
+            if df_1h is not None and len(df_1h) >= 60:
                 atr_1h = get_atr(df_1h)
                 # Chart-display fallback only — falls back to a rolling
                 # recent-bars anchor if no fresh impulsive move qualifies,
@@ -1930,7 +1928,7 @@ def sweep_fvg_chart_data():
         tier = "day"
     try:
         import pandas as pd
-        import yfinance as yf
+        from twelve_data_helper import get_daily as td_daily, get_4h as td_4h
         from strategies.strategy_library import (
             SweepMSSFVGSwingStrategy, SweepMSSFVGDayStrategy, SweepMSSFVGScalpStrategy,
             get_atr, rsi_series, find_impulse_anchor, build_volume_profile,
@@ -1939,16 +1937,14 @@ def sweep_fvg_chart_data():
         strat = {"swing": SweepMSSFVGSwingStrategy(), "day": SweepMSSFVGDayStrategy(),
                  "scalp": SweepMSSFVGScalpStrategy()}[tier]
 
-        df_daily = yf.download("GC=F", period="1y", interval="1d", auto_adjust=True, progress=False)
-        if isinstance(df_daily.columns, pd.MultiIndex):
-            df_daily.columns = df_daily.columns.get_level_values(0)
-        df_daily = df_daily.dropna()
+        df_daily = td_daily("XAU/USD", "1y")
+        if df_daily is not None:
+            df_daily = df_daily.dropna()
 
         if tier == "swing":
-            df = yf.download("GC=F", period="60d", interval="4h", auto_adjust=True, progress=False)
-            if isinstance(df.columns, pd.MultiIndex):
-                df.columns = df.columns.get_level_values(0)
-            df = df.dropna()
+            df = td_4h("XAU/USD", "60d")
+            if df is not None:
+                df = df.dropna()
         elif tier == "day":
             from gold_autotrader import get_15m
             df = get_15m()

@@ -11,7 +11,7 @@ Logic:
   6. Once one trade fires per day → lock out until next UTC midnight
 
 One trade per day maximum. No trade if no sweep by 10:30 UTC.
-Uses GC=F via yfinance — same data source as existing bot.
+Uses XAU/USD via Twelve Data API.
 """
 
 import pandas as pd
@@ -280,13 +280,10 @@ class LondonKillzoneStrategy(Strategy):
 
 
 if __name__ == "__main__":
-    import yfinance as yf
+    from twelve_data_helper import get_hourly
     print("Testing London Killzone strategy...")
-    df = yf.download("GC=F", period="60d", interval="1h",
-                     auto_adjust=True, progress=False)
-    if isinstance(df.columns, pd.MultiIndex):
-        df.columns = df.columns.get_level_values(0)
-    if df.empty:
+    df = get_hourly("XAU/USD", "60d")
+    if df is None or df.empty:
         print("No data.")
         exit()
 

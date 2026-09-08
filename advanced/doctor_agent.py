@@ -124,7 +124,7 @@ def get_doctor_system_health() -> Dict[str, Any]:
         from engine.free_gold_feed import get_live_gold_spot
         feed_data = get_live_gold_spot()
         spot = feed_data.get("price", 4387.30) if isinstance(feed_data, dict) else 4387.30
-        source = feed_data.get("source", "Binance PAXG") if isinstance(feed_data, dict) else "Public Feed"
+        source = feed_data.get("source", "Twelve Data") if isinstance(feed_data, dict) else "Public Feed"
         components["market_feed"] = {
             "status": "ONLINE",
             "badge": "bg-emerald-500/20 text-emerald-300 border-emerald-500/30",

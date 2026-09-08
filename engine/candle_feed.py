@@ -1,9 +1,7 @@
 """
 engine/candle_feed.py — Institutional Live Candlestick & Market Data Engine for GoldBot.
-Retrieves real-time, multi-timeframe OHLCV bars (1m, 5m, 15m, 1h) and live spot ticks
-from public, physical gold orderbooks (Binance PAXG/USDT backed 1:1 by physical bullion)
-with Yahoo Finance (GC=F / XAUUSD=X) fallback.
-Runs 100% free of cost forever with ZERO API keys and ZERO Twelve Data calls.
+Retrieves real-time, multi-timeframe OHLCV bars (1m, 5m, 15m, 1h) via Twelve Data API.
+Runs with TWELVE_DATA_API_KEY from Railway environment.
 """
 
 import time
@@ -23,27 +21,28 @@ _CACHE_TTL = {
     "5m": 12.0,    # 12 seconds
     "15m": 30.0,   # 30 seconds
     "1h": 60.0,    # 60 seconds
+    "4h": 300.0,   # 5 minutes
     "1d": 300.0    # 5 minutes
 }
 
-_BINANCE_INTERVAL_MAP = {
+_INTERVAL_MAP = {
     "1m": "1m",
     "5m": "5m",
     "15m": "15m",
     "1h": "1h",
     "4h": "4h",
-    "1d": "1d"
+    "1d": "1day"
 }
 
 
 def get_live_candle_series(timeframe: str = "15m", limit: int = 50, force_refresh: bool = False) -> List[Dict[str, Any]]:
     """
     Fetch authentic real-time candlestick series (Open, High, Low, Close, Volume).
-    Timeframes: '1m', '5m', '15m', '1h', '1d'.
+    Timeframes: '1m', '5m', '15m', '1h', '4h', '1d'.
     Returns list of candle dictionaries ordered oldest to newest.
     """
     tf = timeframe.lower()
-    if tf not in _BINANCE_INTERVAL_MAP:
+    if tf not in _INTERVAL_MAP:
         tf = "15m"
 
     now = time.time()
@@ -53,10 +52,7 @@ def get_live_candle_series(timeframe: str = "15m", limit: int = 50, force_refres
     if not force_refresh and cache_entry and (now - cache_entry["timestamp"] < ttl):
         return cache_entry["bars"][-limit:]
 
-    bars = _fetch_binance_klines(tf, limit=max(limit, 60))
-    if not bars:
-        bars = _fetch_yahoo_candles(tf, limit=limit)
-
+    bars = _fetch_twelve_data_candles(tf, limit=max(limit, 60))
     if bars:
         _CANDLE_CACHE[tf] = {
             "timestamp": now,
@@ -88,29 +84,46 @@ def get_live_candle_df(timeframe: str = "15m", limit: int = 50, force_refresh: b
     return df
 
 
-def _fetch_binance_klines(timeframe: str, limit: int = 60) -> List[Dict[str, Any]]:
-    """Fetch live klines from Binance public PAXG/USDT endpoint (zero keys, sub-50ms)."""
-    binance_tf = _BINANCE_INTERVAL_MAP.get(timeframe, "15m")
-    url = f"https://api.binance.com/api/v3/klines?symbol=PAXGUSDT&interval={binance_tf}&limit={limit}"
-    
+def _fetch_twelve_data_candles(timeframe: str, limit: int = 60) -> List[Dict[str, Any]]:
+    """Fetch live candles from Twelve Data API."""
+    import os
+    api_key = os.environ.get("TWELVE_DATA_API_KEY", "").strip().strip("'\"")
+    if not api_key:
+        log.debug("[CandleFeed] No TWELVE_DATA_API_KEY set")
+        return []
+
+    td_interval = _INTERVAL_MAP.get(timeframe, "15m")
+    url = f"https://api.twelvedata.com/time_series?symbol=XAU/USD&interval={td_interval}&outputsize={limit}&apikey={api_key}&format=JSON"
+
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "GoldBot-Neural/2.0"})
-        with urllib.request.urlopen(req, timeout=4) as resp:
+        with urllib.request.urlopen(req, timeout=8) as resp:
             data = json.loads(resp.read().decode("utf-8"))
+
+            if "values" not in data:
+                msg = data.get("message", "no values")
+                log.debug("[CandleFeed] Twelve Data error: %s", msg)
+                return []
+
             bars = []
-            for item in data:
-                # Binance kline format:
-                # [0: open_time, 1: open, 2: high, 3: low, 4: close, 5: volume, 6: close_time, ...]
-                open_ts = int(item[0]) / 1000.0
-                dt_ist = datetime.fromtimestamp(open_ts, timezone.utc).astimezone(IST)
-                o = float(item[1])
-                h = float(item[2])
-                l = float(item[3])
-                c = float(item[4])
-                v = float(item[5])
-                
+            for item in reversed(data["values"]):
+                # Twelve Data returns newest first, reverse to oldest-first
+                ts_str = item.get("datetime", "")
+                try:
+                    dt = datetime.fromisoformat(ts_str.replace("Z", "+00:00"))
+                    ts = dt.timestamp()
+                except Exception:
+                    ts = time.time()
+                dt_ist = datetime.fromtimestamp(ts, timezone.utc).astimezone(IST)
+
+                o = float(item["open"])
+                h = float(item["high"])
+                l = float(item["low"])
+                c = float(item["close"])
+                v = float(item.get("volume", 0.0))
+
                 bars.append({
-                    "timestamp": open_ts,
+                    "timestamp": ts,
                     "datetime_ist": dt_ist.strftime("%d-%b-%Y %I:%M:%S %p IST"),
                     "open": round(o, 2),
                     "high": round(h, 2),
@@ -123,50 +136,7 @@ def _fetch_binance_klines(timeframe: str, limit: int = 60) -> List[Dict[str, Any
                 })
             return bars
     except Exception as e:
-        log.debug("[CandleFeed] Binance kline fetch error (%s): %s", timeframe, e)
-        return []
-
-
-def _fetch_yahoo_candles(timeframe: str, limit: int = 50) -> List[Dict[str, Any]]:
-    """Fallback fetch via session-cached Yahoo Finance GC=F."""
-    try:
-        import yfinance as yf
-        yf_tf_map = {"1m": "1m", "5m": "5m", "15m": "15m", "1h": "60m", "1d": "1d"}
-        yf_period_map = {"1m": "1d", "5m": "5d", "15m": "5d", "1h": "1mo", "1d": "1y"}
-        
-        tf_yf = yf_tf_map.get(timeframe, "15m")
-        period_yf = yf_period_map.get(timeframe, "5d")
-        
-        ticker = yf.Ticker("GC=F")
-        df = ticker.history(period=period_yf, interval=tf_yf)
-        if len(df) == 0:
-            ticker = yf.Ticker("XAUUSD=X")
-            df = ticker.history(period=period_yf, interval=tf_yf)
-
-        bars = []
-        for idx, row in df.iterrows():
-            ts = idx.timestamp() if hasattr(idx, 'timestamp') else time.time()
-            dt_ist = datetime.fromtimestamp(ts, timezone.utc).astimezone(IST)
-            o = float(row["Open"])
-            h = float(row["High"])
-            l = float(row["Low"])
-            c = float(row["Close"])
-            v = float(row.get("Volume", 0.0))
-            bars.append({
-                "timestamp": ts,
-                "datetime_ist": dt_ist.strftime("%d-%b-%Y %I:%M:%S %p IST"),
-                "open": round(o, 2),
-                "high": round(h, 2),
-                "low": round(l, 2),
-                "close": round(c, 2),
-                "volume": round(v, 4),
-                "is_bullish": c >= o,
-                "body_size": round(abs(c - o), 2),
-                "range": round(h - l, 2)
-            })
-        return bars[-limit:]
-    except Exception as e:
-        log.debug("[CandleFeed] Yahoo fallback error (%s): %s", timeframe, e)
+        log.debug("[CandleFeed] Twelve Data candle fetch error (%s): %s", timeframe, e)
         return []
 
 
@@ -220,7 +190,6 @@ def compute_candle_indicators(bars: List[Dict[str, Any]]) -> Dict[str, Any]:
     closes = [b["close"] for b in bars]
     highs = [b["high"] for b in bars]
     lows = [b["low"] for b in bars]
-    vols = [b["volume"] for b in bars]
 
     # 1. ATR (14)
     tr_list = []
@@ -243,35 +212,30 @@ def compute_candle_indicators(bars: List[Dict[str, Any]]) -> Dict[str, Any]:
     ema_50 = calc_ema(closes, 50)
     ema_200 = calc_ema(closes, min(len(closes), 200))
 
-    # 3. Fair Value Gap (FVG) Detection (Last 3 completed candles)
+    # 3. Fair Value Gap (FVG) Detection
     fvg_status = "NONE"
     fvg_zone = None
     if len(bars) >= 4:
         c1, c2, c3 = bars[-4], bars[-3], bars[-2]
-        # Bullish FVG: Candle 1 High < Candle 3 Low
         if c1["high"] < c3["low"]:
             fvg_status = "BULLISH_FVG"
             fvg_zone = {"low": c1["high"], "high": c3["low"]}
-        # Bearish FVG: Candle 1 Low > Candle 3 High
         elif c1["low"] > c3["high"]:
             fvg_status = "BEARISH_FVG"
             fvg_zone = {"low": c3["high"], "high": c1["low"]}
 
-    # 4. Orderblock Detection (Last counter-trend candle before displacement)
+    # 4. Orderblock Detection
     ob_status = "NONE"
     ob_level = None
     if len(bars) >= 5:
-        # Check last 4 candles for strong displacement
         recent_displacement = closes[-1] - closes[-4]
         if recent_displacement > (atr * 1.2):
-            # Bullish displacement: find last bearish candle
             for b in reversed(bars[-5:-1]):
                 if not b["is_bullish"]:
                     ob_status = "BULLISH_ORDERBLOCK"
                     ob_level = b["low"]
                     break
         elif recent_displacement < -(atr * 1.2):
-            # Bearish displacement: find last bullish candle
             for b in reversed(bars[-5:-1]):
                 if b["is_bullish"]:
                     ob_status = "BEARISH_ORDERBLOCK"
@@ -307,54 +271,55 @@ _SPREAD_CACHE: Dict[str, Any] = {}
 
 def get_live_orderbook_spread(force_refresh: bool = False) -> Dict[str, Any]:
     """
-    Fetch live Level-1 orderbook (Bid, Ask, Spread) for physical bullion (PAXG/USDT).
-    Runs 100% free with zero API keys. Sub-20ms cached response.
+    Fetch live Level-1 orderbook (Bid, Ask, Spread) via Twelve Data quote.
+    Falls back to synthetic estimation if unavailable.
     """
     now = time.time()
     if not force_refresh and _SPREAD_CACHE and (now - _SPREAD_CACHE.get("timestamp", 0) < 2.5):
         return _SPREAD_CACHE["data"]
 
-    url = "https://api.binance.com/api/v3/ticker/bookTicker?symbol=PAXGUSDT"
     try:
-        req = urllib.request.Request(url, headers={"User-Agent": "GoldBot-Neural/2.0"})
-        with urllib.request.urlopen(req, timeout=3) as resp:
-            d = json.loads(resp.read().decode("utf-8"))
-            bid = round(float(d.get("bidPrice", 2862.10)), 2)
-            ask = round(float(d.get("askPrice", 2862.35)), 2)
-            if ask < bid:
-                ask = round(bid + 0.25, 2)
-            spread_points = round(ask - bid, 2)
-            spread_pips = round(spread_points * 10.0, 1)
-            mid = round((bid + ask) / 2.0, 2)
-            status = "OPTIMAL" if spread_pips <= 3.0 else ("ELEVATED" if spread_pips <= 6.0 else "WIDE")
-            data = {
-                "bid": bid,
-                "ask": ask,
-                "mid": mid,
-                "spread_points": spread_points,
-                "spread_pips": spread_pips,
-                "status": status,
-                "source": "BINANCE_PAXG_ORDERBOOK",
-                "timestamp": now
-            }
-            _SPREAD_CACHE["timestamp"] = now
-            _SPREAD_CACHE["data"] = data
-            return data
+        from twelve_data_helper import get_live_quote
+        quote = get_live_quote("XAU/USD")
+        if quote:
+            bid = round(float(quote.get("bid", 0)), 2)
+            ask = round(float(quote.get("ask", 0)), 2)
+            if bid > 0 and ask > 0:
+                if ask < bid:
+                    ask = round(bid + 0.25, 2)
+                spread_points = round(ask - bid, 2)
+                spread_pips = round(spread_points * 10.0, 1)
+                mid = round((bid + ask) / 2.0, 2)
+                status = "OPTIMAL" if spread_pips <= 3.0 else ("ELEVATED" if spread_pips <= 6.0 else "WIDE")
+                data = {
+                    "bid": bid,
+                    "ask": ask,
+                    "mid": mid,
+                    "spread_points": spread_points,
+                    "spread_pips": spread_pips,
+                    "status": status,
+                    "source": "TWELVE_DATA_QUOTE",
+                    "timestamp": now
+                }
+                _SPREAD_CACHE["timestamp"] = now
+                _SPREAD_CACHE["data"] = data
+                return data
     except Exception as e:
-        log.debug("[CandleFeed] Spread fetch fallback: %s", e)
-        # Fallback estimation using latest candle close
-        candles = get_live_candle_series("1m", limit=2)
-        close_px = candles[-1]["close"] if candles else 2862.50
-        data = {
-            "bid": round(close_px - 0.12, 2),
-            "ask": round(close_px + 0.13, 2),
-            "mid": round(close_px, 2),
-            "spread_points": 0.25,
-            "spread_pips": 2.5,
-            "status": "OPTIMAL",
-            "source": "SYNTHETIC_FALLBACK",
-            "timestamp": now
-        }
-        _SPREAD_CACHE["timestamp"] = now
-        _SPREAD_CACHE["data"] = data
-        return data
+        log.debug("[CandleFeed] Twelve Data spread fallback: %s", e)
+
+    # Fallback estimation using latest candle close
+    candles = get_live_candle_series("1m", limit=2)
+    close_px = candles[-1]["close"] if candles else 2862.50
+    data = {
+        "bid": round(close_px - 0.12, 2),
+        "ask": round(close_px + 0.13, 2),
+        "mid": round(close_px, 2),
+        "spread_points": 0.25,
+        "spread_pips": 2.5,
+        "status": "OPTIMAL",
+        "source": "SYNTHETIC_FALLBACK",
+        "timestamp": now
+    }
+    _SPREAD_CACHE["timestamp"] = now
+    _SPREAD_CACHE["data"] = data
+    return data

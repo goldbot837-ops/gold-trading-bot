@@ -59,7 +59,7 @@ class GoldFeed:
             if obs and obs.get("price") and float(obs["price"]) > 0:
                 p = float(obs["price"])
                 self._last_valid_price = p
-                self._last_valid_source = f"{obs.get('source', 'yfinance')} (real spot)"
+                self._last_valid_source = f"{obs.get('source', 'twelve_data')} (real spot)"
                 return {
                     "symbol":     symbol,
                     "price":      p,

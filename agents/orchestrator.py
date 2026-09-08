@@ -126,17 +126,18 @@ class Orchestrator:
         print(f"\n[Orchestrator] Running all agents...")
 
         # Download all extra timeframes ONCE here — never again inside individual agents
-        import yfinance as yf
         import pandas as pd
+        from twelve_data_helper import get_daily as td_daily, get_4h as td_4h
         try:
-            df_daily = yf.download("GC=F", period="1y", interval="1d", auto_adjust=True, progress=False)
-            df_4h    = yf.download("GC=F", period="60d", interval="4h", auto_adjust=True, progress=False)
-            for df in [df_daily, df_4h]:
-                if isinstance(df.columns, pd.MultiIndex):
-                    df.columns = df.columns.get_level_values(0)
-            df_daily = df_daily.dropna()
-            df_4h    = df_4h.dropna()
-            print(f"  [Orchestrator] Data loaded: Daily={len(df_daily)}bars 4H={len(df_4h)}bars 1H={len(df_1h)}bars 5M={len(df_5m)}bars")
+            df_daily = td_daily("XAU/USD", "1y")
+            df_4h    = td_4h("XAU/USD", "60d")
+            if df_daily is not None:
+                df_daily = df_daily.dropna()
+            if df_4h is not None:
+                df_4h = df_4h.dropna()
+            d_len = len(df_daily) if df_daily is not None else 0
+            h_len = len(df_4h) if df_4h is not None else 0
+            print(f"  [Orchestrator] Data loaded: Daily={d_len}bars 4H={h_len}bars 1H={len(df_1h)}bars 5M={len(df_5m)}bars")
         except Exception as _de:
             print(f"  [Orchestrator] Data download error: {_de}")
             df_daily = df_4h = None

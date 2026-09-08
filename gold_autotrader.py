@@ -11,7 +11,6 @@ from news_guard import safe_to_trade, get_upcoming_high_impact
 from brain import BotBrain
 from database import init_db, save_memory, load_memory
 from data_quality import validate_ohlc
-import yfinance as yf
 import pandas as pd
 from datetime import datetime, timezone, timedelta
 
@@ -697,27 +696,29 @@ def get_regime():
 
 
 def get_daily():
-    df = yf.download("GC=F", period="1y", auto_adjust=True, progress=False)
-    if isinstance(df.columns, pd.MultiIndex):
-        df.columns = df.columns.get_level_values(0)
+    from twelve_data_helper import get_daily as td_daily
+    df = td_daily("XAU/USD", "1y")
+    if df is None or df.empty:
+        # Return empty DataFrame if Twelve Data unavailable
+        return pd.DataFrame()
     df, _ = validate_ohlc(df, "daily")
     return df
 
 
 def get_h1():
-    df = yf.download("GC=F", period="60d", interval="1h",
-                     auto_adjust=True, progress=False)
-    if isinstance(df.columns, pd.MultiIndex):
-        df.columns = df.columns.get_level_values(0)
+    from twelve_data_helper import get_hourly as td_hourly
+    df = td_hourly("XAU/USD", "60d")
+    if df is None or df.empty:
+        return pd.DataFrame()
     df, _ = validate_ohlc(df, "1h")
     return df
 
 
 def get_15m():
-    df = yf.download("GC=F", period="30d", interval="15m",
-                     auto_adjust=True, progress=False)
-    if isinstance(df.columns, pd.MultiIndex):
-        df.columns = df.columns.get_level_values(0)
+    from twelve_data_helper import get_15m as td_15m
+    df = td_15m("XAU/USD", "30d")
+    if df is None or df.empty:
+        return pd.DataFrame()
     df, _ = validate_ohlc(df, "15m")
     return df
 
@@ -2167,8 +2168,7 @@ def _sanitize_secrets(text: str) -> str:
 
 def get_h1_resilient(free_data_only: bool = True) -> pd.DataFrame:
     """
-    Fetch 1H XAUUSD candles using 100% free data sources (yfinance/free spot).
-    Twelve Data fallback is strictly gated to manual explicit requests.
+    Fetch 1H XAUUSD candles via Twelve Data (sole data provider).
     """
     try:
         df = get_h1()

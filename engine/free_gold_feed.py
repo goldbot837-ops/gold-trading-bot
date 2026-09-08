@@ -1,9 +1,8 @@
 """
 Free High-Frequency Spot Gold Feed Engine for GoldBot.
-Provides sub-second, reliable spot gold pricing completely free of cost
-with ZERO Twelve Data API consumption.
-Primary: Binance PAXG/USDT (1:1 physical gold backing, 24/7 public endpoint, zero keys required).
-Secondary Fallback: Multi-endpoint cached Yahoo Finance (GC=F, XAUUSD=X).
+Provides sub-second, reliable spot gold pricing via Twelve Data API.
+Primary: Twelve Data quote endpoint (TWELVE_DATA_API_KEY).
+Fallback: Last known good price cache.
 """
 import time
 import json
@@ -22,7 +21,7 @@ _CACHE_TTL_SECONDS = 2.0  # 2-second fast cache to prevent socket exhaustion
 
 def get_live_gold_spot() -> Dict[str, Any]:
     """
-    Get the latest spot gold price from 100% free public feeds.
+    Get the latest spot gold price via Twelve Data.
     Returns: {"ok": True, "price": float, "source": str, "latency_ms": int, "timestamp": str}
     """
     now = time.time()
@@ -35,53 +34,50 @@ def get_live_gold_spot() -> Dict[str, Any]:
             "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))
         }
 
-    # 1. Try Binance PAXG/USDT (Physical Gold Spot 1:1)
+    # 1. Try Twelve Data live quote
     start_t = time.time()
     try:
+        from twelve_data_helper import get_live_quote
+        quote = get_live_quote("XAU/USD")
+        if quote and quote.get("price") and float(quote["price"]) > 1000.0:
+            price = round(float(quote["price"]), 2)
+            lat = int((time.time() - start_t) * 1000)
+            _feed_cache["price"] = price
+            _feed_cache["timestamp"] = now
+            _feed_cache["source"] = "twelve_data_xauusd"
+            return {
+                "ok": True,
+                "price": price,
+                "source": "twelve_data_xauusd",
+                "latency_ms": lat,
+                "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))
+            }
+    except Exception as e:
+        log.debug("Twelve Data spot feed fallback: %s", e)
+
+    # 2. Try gold-api.com as secondary (free, no key)
+    try:
         req = urllib.request.Request(
-            "https://api.binance.com/api/v3/ticker/price?symbol=PAXGUSDT",
+            "https://api.gold-api.com/price/XAU",
             headers={"User-Agent": "Mozilla/5.0 GoldBot/5.0"}
         )
-        with urllib.request.urlopen(req, timeout=1.8) as resp:
+        with urllib.request.urlopen(req, timeout=2.0) as resp:
             data = json.loads(resp.read().decode('utf-8'))
             price = round(float(data.get("price", 0)), 2)
             if price > 1000.0:
                 lat = int((time.time() - start_t) * 1000)
                 _feed_cache["price"] = price
                 _feed_cache["timestamp"] = now
-                _feed_cache["source"] = "binance_paxg_gold"
+                _feed_cache["source"] = "gold_api_spot"
                 return {
                     "ok": True,
                     "price": price,
-                    "source": "binance_paxg_gold",
+                    "source": "gold_api_spot",
                     "latency_ms": lat,
                     "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))
                 }
     except Exception as e:
-        log.debug("Free Binance spot feed fallback: %s", e)
-
-    # 2. Try Yahoo Finance Free Quote
-    try:
-        import yfinance as yf
-        t = yf.Ticker("GC=F")
-        fast_info = getattr(t, "fast_info", None)
-        if fast_info:
-            p = getattr(fast_info, "last_price", None)
-            if p and p > 1000.0:
-                price = round(float(p), 2)
-                lat = int((time.time() - start_t) * 1000)
-                _feed_cache["price"] = price
-                _feed_cache["timestamp"] = now
-                _feed_cache["source"] = "yfinance_gcf"
-                return {
-                    "ok": True,
-                    "price": price,
-                    "source": "yfinance_gcf",
-                    "latency_ms": lat,
-                    "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))
-                }
-    except Exception as e:
-        log.debug("Free yfinance quote fallback: %s", e)
+        log.debug("Gold API spot feed fallback: %s", e)
 
     # 3. Return last known good price
     return {
