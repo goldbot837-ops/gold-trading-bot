@@ -91,14 +91,8 @@ equity_history = [10000.0]
 
 def safe_load_memory(key, default):
     try:
-        import psycopg2
-        from database import get_conn
-        conn = get_conn()
-        cur = conn.cursor()
-        cur.execute("SELECT value FROM bot_memory WHERE key=%s", (key,))
-        row = cur.fetchone()
-        cur.close(); conn.close()
-        return row[0] if row and row[0] else default
+        from dashboard.repository import load_memory
+        return load_memory(key, default)
     except Exception as e:
         print(f"[Dashboard] safe_load_memory error: {e}")
         return default
@@ -698,28 +692,14 @@ def strategy_status():
     why each one is or isn't trading right now.
     """
     try:
-        import psycopg2
-        from database import get_conn
-        conn = get_conn()
-        cur = conn.cursor()
-
-        cur.execute("SELECT value FROM bot_memory WHERE key='paused_strategies'")
-        row1 = cur.fetchone()
-        paused = row1[0] if row1 and row1[0] else {}
-
-        cur.execute("SELECT value FROM bot_memory WHERE key='self_imposed_rules'")
-        row2 = cur.fetchone()
-        self_rules = row2[0] if row2 and row2[0] else {}
-
-        cur.execute("SELECT value FROM bot_memory WHERE key='open_positions'")
-        row3 = cur.fetchone()
-        open_positions = row3[0] if row3 and row3[0] else {}
-
-        cur.execute("SELECT value FROM bot_memory WHERE key='circuit_breaker'")
-        row4 = cur.fetchone()
-        cb_state = row4[0] if row4 and row4[0] else {}
-
-        cur.close(); conn.close()
+        from dashboard.repository import (
+            get_paused_strategies, get_self_imposed_rules,
+            get_open_positions, get_circuit_breaker_state,
+        )
+        paused = get_paused_strategies()
+        self_rules = get_self_imposed_rules()
+        open_positions = get_open_positions()
+        cb_state = get_circuit_breaker_state()
 
         has_open_position = len(open_positions) > 0
         cb_triggered_today = cb_state.get("triggered_today", False)
@@ -823,18 +803,9 @@ def set_self_tuning_mode():
 @app.route("/rule-probe-status")
 def rule_probe_status():
     try:
-        import psycopg2
-        from database import get_conn
-        conn = get_conn()
-        cur = conn.cursor()
-        cur.execute("SELECT value FROM bot_memory WHERE key='rule_probe_state'")
-        row1 = cur.fetchone()
-        cur.execute("SELECT value FROM bot_memory WHERE key='rule_probe_results'")
-        row2 = cur.fetchone()
-        cur.close(); conn.close()
         return jsonify({
-            "probe_state": row1[0] if row1 and row1[0] else {},
-            "probe_results": row2[0] if row2 and row2[0] else {},
+            "probe_state": safe_load_memory("rule_probe_state", {}),
+            "probe_results": safe_load_memory("rule_probe_results", {}),
         })
     except Exception as e:
         return jsonify({"probe_state": {}, "probe_results": {}, "error": str(e)})
@@ -842,14 +813,7 @@ def rule_probe_status():
 @app.route("/tuning-recommendations")
 def tuning_recommendations():
     try:
-        import psycopg2
-        from database import get_conn
-        conn = get_conn()
-        cur = conn.cursor()
-        cur.execute("SELECT value FROM bot_memory WHERE key='tuning_recommendations'")
-        row = cur.fetchone()
-        cur.close(); conn.close()
-        recs = row[0] if row and row[0] else []
+        recs = safe_load_memory("tuning_recommendations", [])
         recs = list(reversed(recs))[:15]
         return jsonify({"recommendations": recs})
     except Exception as e:
@@ -858,14 +822,7 @@ def tuning_recommendations():
 @app.route("/self-imposed-rules")
 def self_imposed_rules():
     try:
-        import psycopg2
-        from database import get_conn
-        conn = get_conn()
-        cur = conn.cursor()
-        cur.execute("SELECT value FROM bot_memory WHERE key='self_imposed_rules'")
-        row = cur.fetchone()
-        cur.close(); conn.close()
-        rules = row[0] if row and row[0] else {}
+        rules = safe_load_memory("self_imposed_rules", {})
         return jsonify({"rules": rules})
     except Exception as e:
         return jsonify({"rules": {}, "error": str(e)})
@@ -873,14 +830,7 @@ def self_imposed_rules():
 @app.route("/sl-review-results")
 def sl_review_results():
     try:
-        import psycopg2
-        from database import get_conn
-        conn = get_conn()
-        cur = conn.cursor()
-        cur.execute("SELECT value FROM bot_memory WHERE key='sl_review_results'")
-        row = cur.fetchone()
-        cur.close(); conn.close()
-        results = row[0] if row and row[0] else []
+        results = safe_load_memory("sl_review_results", [])
         results = list(reversed(results))[:15]
         return jsonify({"results": results})
     except Exception as e:
@@ -889,14 +839,7 @@ def sl_review_results():
 @app.route("/strategy-findings")
 def strategy_findings():
     try:
-        import psycopg2
-        from database import get_conn
-        conn = get_conn()
-        cur = conn.cursor()
-        cur.execute("SELECT value FROM bot_memory WHERE key='strategy_findings'")
-        row = cur.fetchone()
-        cur.close(); conn.close()
-        findings = row[0] if row and row[0] else {}
+        findings = safe_load_memory("strategy_findings", {})
         return jsonify({"findings": findings})
     except Exception as e:
         return jsonify({"findings": {}, "error": str(e)})
@@ -904,14 +847,7 @@ def strategy_findings():
 @app.route("/diagnostic-lessons")
 def diagnostic_lessons():
     try:
-        import psycopg2
-        from database import get_conn
-        conn = get_conn()
-        cur = conn.cursor()
-        cur.execute("SELECT value FROM bot_memory WHERE key='diagnostic_lessons'")
-        row = cur.fetchone()
-        cur.close(); conn.close()
-        lessons = row[0] if row and row[0] else []
+        lessons = safe_load_memory("diagnostic_lessons", [])
         lessons = list(reversed(lessons))[:20]
         return jsonify({"lessons": lessons})
     except Exception as e:
@@ -920,14 +856,7 @@ def diagnostic_lessons():
 @app.route("/paused-strategies")
 def paused_strategies():
     try:
-        import psycopg2
-        from database import get_conn
-        conn = get_conn()
-        cur = conn.cursor()
-        cur.execute("SELECT value FROM bot_memory WHERE key='paused_strategies'")
-        row = cur.fetchone()
-        cur.close(); conn.close()
-        paused = row[0] if row and row[0] else {}
+        paused = safe_load_memory("paused_strategies", {})
         return jsonify({"paused": paused})
     except Exception as e:
         return jsonify({"paused": {}, "error": str(e)})
@@ -970,14 +899,7 @@ def resume_strategy():
 @app.route("/monitor-report")
 def monitor_report():
     try:
-        import psycopg2
-        from database import get_conn
-        conn = get_conn()
-        cur = conn.cursor()
-        cur.execute("SELECT value FROM bot_memory WHERE key='monitor_reports'")
-        row = cur.fetchone()
-        cur.close(); conn.close()
-        reports = row[0] if row and row[0] else []
+        reports = safe_load_memory("monitor_reports", [])
         latest = reports[-1] if reports else None
         return jsonify({"latest": latest, "total_reports": len(reports)})
     except Exception as e:
