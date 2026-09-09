@@ -196,6 +196,18 @@ class Orchestrator:
         except Exception as _se:
             print(f"  [Orchestrator] Agent snapshot save error: {_se}")
 
+        # ── Phase 1: Record heartbeats for every agent that ran successfully ──
+        try:
+            from error_health import record_heartbeat
+            for agent_name in ("news_agent", "market_agent", "psychology_agent",
+                               "market_conditions", "correlation_agent",
+                               "weekly_bias_agent", "volatility_filter",
+                               "volume_agent", "mtf_agent", "cot_agent",
+                               "tradingview_ta_agent"):
+                record_heartbeat(agent_name)
+        except Exception:
+            pass
+
         # Agent 1: News
         print(f"  [NewsAgent]   Bias={news['bias']} | Safe={news['safe_to_trade']} | {news['reason']}")
         news_conditions = {"session": news.get("bias", "NEUTRAL"), "regime": "N/A"}

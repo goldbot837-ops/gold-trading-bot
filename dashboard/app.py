@@ -140,6 +140,49 @@ def monitor_health_route():
         return jsonify({"status": "error", "message": str(e)}), 500
 
 
+@app.route("/api/health/errors")
+def health_errors():
+    """Recent structured errors from all modules — replaces blind exception swallowing."""
+    if not auth():
+        return jsonify({"error": "unauthorized"}), 401
+    try:
+        from error_health import get_recent_errors
+        limit = request.args.get("limit", 50, type=int)
+        module_filter = request.args.get("module", None)
+        errors = get_recent_errors(limit=limit)
+        if module_filter:
+            errors = [e for e in errors if e["module"] == module_filter]
+        return jsonify({"errors": errors, "total": len(errors)})
+    except Exception as e:
+        return jsonify({"errors": [], "error": str(e)})
+
+
+@app.route("/api/health/agents")
+def health_agents():
+    """Per-agent heartbeat status — shows which agents are alive, warning, or stale."""
+    if not auth():
+        return jsonify({"error": "unauthorized"}), 401
+    try:
+        from error_health import get_heartbeat_status, get_stale_agents
+        status = get_heartbeat_status()
+        stale = get_stale_agents(threshold_minutes=60)
+        healthy_count = sum(1 for s in status if s["status"] == "healthy")
+        warning_count = sum(1 for s in status if s["status"] == "warning")
+        stale_count = len(stale)
+        return jsonify({
+            "agents": status,
+            "summary": {
+                "total": len(status),
+                "healthy": healthy_count,
+                "warning": warning_count,
+                "stale": stale_count,
+            },
+            "stale_agents": stale,
+        })
+    except Exception as e:
+        return jsonify({"agents": [], "summary": {}, "error": str(e)})
+
+
 def update_prices():
     global gold_price, gold_live, last_updated, equity_history
     while True:
