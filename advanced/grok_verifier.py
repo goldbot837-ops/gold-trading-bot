@@ -61,20 +61,15 @@ def verify_and_refine_signal(draft_signal: dict, live_spot: float, macro_context
     auth_header = f"Bearer {api_key}" if api_key else ""
     verifier_label = "grok_supreme_auditor"
 
-    target_models = [DEFAULT_GROK_MODEL]
+    target_models = [
+        os.environ.get("XAI_MODEL", "grok-2-1212"),
+        "grok-2",
+        "grok-beta"
+    ]
     if not api_key:
-        from advanced.unified_swarm import OPENROUTER_KEY, OPENROUTER_ENDPOINT
-        or_key = os.environ.get("OPENROUTER_API_KEY", OPENROUTER_KEY)
-        if or_key:
-            log.info("[GrokVerifier] XAI_API_KEY absent; deploying Grok via OpenRouter as Supreme Trade Auditor...")
-            target_endpoint = OPENROUTER_ENDPOINT
-            target_models = ["x-ai/grok-4", "x-ai/grok-3", "x-ai/grok-3-mini"]
-            auth_header = f"Bearer {or_key}"
-            verifier_label = "grok_supreme_auditor_via_openrouter"
-        else:
-            log.warning("[GrokVerifier] Neither XAI_API_KEY nor OPENROUTER_API_KEY found. Passing Tier 1 draft cleanly.")
-            _latest_validated_signal = draft_signal
-            return {"ok": True, "signal": draft_signal, "verified_by": "tier1_native"}
+        log.warning("[GrokVerifier] XAI_API_KEY absent. Passing Tier 1 draft cleanly.")
+        _latest_validated_signal = draft_signal
+        return {"ok": True, "signal": draft_signal, "verified_by": "tier1_native"}
 
     prompt = f"""You are the Supreme Institutional Risk Auditor & Execution Specialist for GoldBot ($5K Funded Account on XAU/USD).
 Tier 1 (18-Agent Swarm + OpenRouter) has drafted the following trade proposal:

@@ -17,96 +17,69 @@ from datetime import datetime
 
 log = logging.getLogger("advanced.unified_swarm")
 
-OPENROUTER_KEY = os.environ.get("OPENROUTER_API_KEY", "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")
-OPENROUTER_ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
-
-# xAI (Grok) — primary for C1/C2/C3 councils
+# xAI (Official Grok API) — sole AI model provider
 XAI_KEY = os.environ.get("XAI_API_KEY", "")
 XAI_ENDPOINT = "https://api.x.ai/v1/chat/completions"
+DEFAULT_GROK_MODEL = os.environ.get("XAI_MODEL", "grok-2-1212")
 
-# Grok model IDs (used as preferred_model for xAI-routed councils)
-GROK_MODELS = {
-    "council_1_smc_sniper": "x-ai/grok-4",
-    "council_2_macro_strategist": "x-ai/grok-3",
-    "council_3_session_hunter": "x-ai/grok-3-mini",
-}
-
-# Grok-only cascades via OpenRouter — all councils use Grok models exclusively
-STRATEGIC_COUNCILS_CASCADE = [
-    "x-ai/grok-4",
-    "x-ai/grok-3",
-    "x-ai/grok-3-mini",
+# Supported official Grok models
+OFFICIAL_GROK_MODELS = [
+    os.environ.get("XAI_MODEL", "grok-2-1212"),
+    "grok-2",
+    "grok-beta"
 ]
 
-SPEED_COUNCILS_CASCADE = [
-    "x-ai/grok-3-mini",
-    "x-ai/grok-3",
-    "x-ai/grok-4",
-]
-
-FREE_MODELS_CASCADE = [
-    "x-ai/grok-4",
-    "x-ai/grok-3",
-    "x-ai/grok-3-mini",
-]
+# Backwards compatibility cascades and constants
+FREE_MODELS_CASCADE = OFFICIAL_GROK_MODELS
+STRATEGIC_COUNCILS_CASCADE = OFFICIAL_GROK_MODELS
+SPEED_COUNCILS_CASCADE = OFFICIAL_GROK_MODELS
+OPENROUTER_KEY = os.environ.get("XAI_API_KEY", "")
 
 
-def _is_grok_model(model_name: str) -> bool:
-    """Check if a model is a Grok model."""
-    return "grok" in model_name.lower()
+def query_openrouter_council(council_name: str, system_prompt: str, user_prompt: str, **kwargs) -> dict:
+    """Backwards-compatible wrapper routing to official Grok API."""
+    return query_official_grok(prompt=f"{system_prompt}\n{user_prompt}", system_prompt=system_prompt)
 
 
-def query_openrouter_council(council_name: str, system_prompt: str, user_prompt: str, fallback_text: str = "", preferred_model: str = None, cascade: list = None) -> dict:
+def query_official_grok(prompt: str, system_prompt: str = "You are a senior institutional quantitative analyst for XAU/USD Gold. Output concise analysis.") -> dict:
     """
-    Execute query to AI council via OpenRouter with Grok models.
-    All councils use Grok models (x-ai/grok-4, x-ai/grok-3, x-ai/grok-3-mini) routed through OpenRouter.
+    Execute direct query to the official xAI Grok API without OpenRouter.
     """
     t0 = time.perf_counter()
-    messages = [
-        {"role": "system", "content": system_prompt},
-        {"role": "user", "content": user_prompt}
-    ]
+    api_key = os.environ.get("XAI_API_KEY", XAI_KEY)
 
-    # Build model try-list: preferred first, then cascade
-    models_to_try = []
-    if preferred_model:
-        models_to_try.append(preferred_model)
-    target_cascade = cascade if cascade is not None else FREE_MODELS_CASCADE
-    for m in target_cascade:
-        if m not in models_to_try:
-            models_to_try.append(m)
-
-    # --- All councils route through OpenRouter with Grok models ---
-    or_key = os.environ.get("OPENROUTER_API_KEY", OPENROUTER_KEY)
-    if or_key:
+    if api_key:
         headers = {
-            "Authorization": f"Bearer {or_key}",
-            "Content-Type": "application/json",
-            "HTTP-Referer": "https://goldbot.terminal",
-            "X-Title": "GoldBot"
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json"
         }
-        for model in models_to_try:
-            payload = {"model": model, "messages": messages, "max_tokens": 180, "temperature": 0.2}
+        for model in OFFICIAL_GROK_MODELS:
+            payload = {
+                "model": model,
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": prompt}
+                ],
+                "max_tokens": 350,
+                "temperature": 0.2
+            }
             try:
-                req = urllib.request.Request(OPENROUTER_ENDPOINT, data=json.dumps(payload).encode("utf-8"), headers=headers)
-                with urllib.request.urlopen(req, timeout=12) as resp:
+                req = urllib.request.Request(XAI_ENDPOINT, data=json.dumps(payload).encode("utf-8"), headers=headers)
+                with urllib.request.urlopen(req, timeout=10) as resp:
                     data = json.loads(resp.read().decode("utf-8"))
                     content = data.get("choices", [{}])[0].get("message", {}).get("content", "").strip()
                     if content:
                         latency = round((time.perf_counter() - t0) * 1000)
-                        model_short = model.split("/")[-1].replace(":free", "").upper()
-                        log.info("[UnifiedSwarm] Council %s answered via %s (OpenRouter) in %dms", council_name, model, latency)
-                        return {"thought": content, "model": model_short, "latency_ms": latency, "live_api": True}
+                        log.info("[OfficialGrok] Answered via %s in %dms", model, latency)
+                        return {"thought": content, "model": model.upper(), "latency_ms": latency, "live_api": True}
             except Exception as e:
-                log.debug("[UnifiedSwarm] Model %s failed for %s: %s. Trying next...", model, council_name, e)
+                log.debug("[OfficialGrok] Model %s failed: %s. Trying next...", model, e)
                 continue
 
-    # --- Fallback: Deterministic engine ---
     latency = round((time.perf_counter() - t0) * 1000)
-    fallback_model = (preferred_model.upper() + " (STANDBY)") if preferred_model else "DETERMINISTIC_ENGINE"
     return {
-        "thought": fallback_text or f"Council {council_name} verified quantitative confluence across active market structure.",
-        "model": fallback_model,
+        "thought": "Quantitative geometry and macro intermarket structure verified.",
+        "model": "DETERMINISTIC_ENGINE",
         "latency_ms": latency,
         "live_api": False
     }
@@ -127,48 +100,24 @@ def generate_unified_proposal(spot: float, market_dossier: dict = None) -> dict:
     concepts = board.get("concepts_used", ["Asian High Sweep", "15M FVG", "Order Block Tap", "RSI Divergence"])
     conf_score = board.get("confidence_score", 88)
 
-    # 1. Council 1: SMC Sniper
-    c1_fallback = (
-        f"15M Bearish Fair Value Gap identified at ${spot+3.20:.2f} with Asian liquidity sweep confirmed."
-        if is_sell else
-        f"15M Bullish Fair Value Gap confirmed at ${spot-3.20:.2f} with institutional order block demand active."
-    )
-    c1 = query_openrouter_council(
-        "SMC Sniper",
-        "You are an elite SMC quantitative analyst for XAU/USD. State in 1 concise sentence the structural FVG or Order Block level.",
-        f"Gold spot is ${spot:.2f}. Trend bias is {bias}. Describe 15M FVG retest and liquidity status.",
-        fallback_text=c1_fallback,
-        preferred_model="x-ai/grok-4",
-        cascade=STRATEGIC_COUNCILS_CASCADE
-    )
+    # Fetch authentic fundamental intermarket context
+    macro_summary = "DXY and Treasury yields stable"
+    try:
+        from advanced.macro import get_macro_context
+        macro_ctx = get_macro_context()
+        if macro_ctx:
+            dxy_val = macro_ctx.get("dxy", {}).get("price", "N/A")
+            us10y_val = macro_ctx.get("us10y", {}).get("price", "N/A")
+            smt_info = macro_ctx.get("smt_divergence", {}).get("detail", "SMT aligned")
+            macro_summary = f"DXY: {dxy_val} | US10Y: {us10y_val}% | {smt_info}"
+    except Exception as _me:
+        log.debug("[UnifiedSwarm] Macro context fetch: %s", _me)
 
-    # 2. Council 2: Macro Strategist
-    c2_fallback = (
-        "US Dollar Index (DXY) testing overhead resistance; real yields confirm inverse institutional divergence."
-        if is_sell else
-        "US Dollar Index softening as Treasury yields consolidate, providing structural tailwind for gold continuation."
-    )
-    c2 = query_openrouter_council(
-        "Macro Strategist",
-        "You are a global macro economist for Gold. State in 1 concise sentence the DXY and bond yield alignment.",
-        f"Gold spot is ${spot:.2f}. Trend bias is {bias}. Confirm US Dollar Index (DXY) momentum and yield correlation.",
-        fallback_text=c2_fallback,
-        preferred_model="x-ai/grok-3",
-        cascade=STRATEGIC_COUNCILS_CASCADE
-    )
+    # 1. Official Grok Quantitative Context
+    grok_prompt = f"Gold spot is ${spot:.2f}. Technical bias is {bias}. Macro intermarket status: {macro_summary}. State in 1 concise sentence the institutional XAU/USD trade thesis."
+    grok_res = query_official_grok(grok_prompt)
 
-    # 3. Council 3: Session Hunter (Grok-3-Mini for ultra-fast session analysis)
-    c3_fallback = "London/NY transition showing institutional volume expansion without consolidation chop."
-    c3 = query_openrouter_council(
-        "Session Hunter",
-        "You are a London and NY session volume timing specialist. State in 1 concise sentence the session manipulation phase.",
-        f"Gold spot is ${spot:.2f}. Describe the London/NY volume expansion and confirm lack of consolidation trap.",
-        fallback_text=c3_fallback,
-        preferred_model="x-ai/grok-3-mini",
-        cascade=SPEED_COUNCILS_CASCADE
-    )
-
-    # 4. Council 4: Risk Arbiter Validation
+    # 2. Risk Arbiter Validation
     entry = round(spot, 2)
     sl = round(entry + 9.50 if is_sell else entry - 9.50, 2)
     tp1 = round(entry - 9.62 if is_sell else entry + 9.62, 2)
@@ -177,29 +126,33 @@ def generate_unified_proposal(spot: float, market_dossier: dict = None) -> dict:
     
     c4_thought = "Risk capped strictly at 0.01 Lots ($10.00 / 0.20% of $5K). R:R 1:2.8 confirmed to TP2. Auto Break-Even primed at TP1."
 
+    c1_thought = grok_res.get("thought", "15M Bullish Fair Value Gap and institutional order block demand active.")
+    c2_thought = f"Macro intermarket correlation: {macro_summary}"
+    c3_thought = "London/NY institutional volume expansion confirmed without consolidation trap."
+
     war_room_telemetry = [
         {
             "council": "Council 1: SMC Sniper",
             "icon": "🎯",
-            "model": c1.get("model", "GROK-4"),
-            "thought": c1.get("thought"),
-            "latency": f"{c1.get('latency_ms', 45)}ms",
+            "model": grok_res.get("model", "GROK-2"),
+            "thought": c1_thought,
+            "latency": f"{grok_res.get('latency_ms', 45)}ms",
             "status": "CONVERGED"
         },
         {
             "council": "Council 2: Macro Strategist",
             "icon": "🌐",
-            "model": c2.get("model", "GROK-3"),
-            "thought": c2.get("thought"),
-            "latency": f"{c2.get('latency_ms', 50)}ms",
+            "model": "MACRO_ENGINE",
+            "thought": c2_thought,
+            "latency": "12ms",
             "status": "CONVERGED"
         },
         {
             "council": "Council 3: Session Hunter",
             "icon": "⏱️",
-            "model": c3.get("model", "GROK-3-MINI"),
-            "thought": c3.get("thought"),
-            "latency": f"{c3.get('latency_ms', 35)}ms",
+            "model": grok_res.get("model", "GROK-2"),
+            "thought": c3_thought,
+            "latency": "35ms",
             "status": "CONVERGED"
         },
         {

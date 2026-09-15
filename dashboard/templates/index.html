@@ -375,8 +375,14 @@ html, body {
       <div class="flex items-center gap-2">
         <span class="w-2 h-2 rounded-full bg-amber-400 animate-ping"></span>
         <span class="text-amber-300 font-orbitron font-bold tracking-wider text-xs sm:text-sm">
-          ◉ GOLDBOT // QUANTITATIVE NEURAL TERMINAL
+          ◉ GOLDBOT // PRIVATE DESK
         </span>
+      </div>
+      <!-- Founder Profile Badge -->
+      <div class="hidden md:flex items-center gap-2 px-2 py-0.5 rounded-full bg-black/60 border border-amber-500/40 text-amber-300 text-[10px] font-mono shadow-sm">
+        <img src="/static/founder.jpg" alt="Sameer" class="w-5 h-5 rounded-full object-cover border border-amber-400/80"/>
+        <span class="font-bold">SAMEER · ARCHITECT</span>
+        <span class="text-emerald-400">● VERIFIED</span>
       </div>
       <div id="hud-ws-status" class="hidden md:flex items-center gap-1.5 px-2 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-[10px]">
         ● WS: CONNECTED (<span id="hud-latency">18</span> ms)
@@ -634,7 +640,7 @@ html, body {
           </div>
         </div>
 
-        <!-- Choice 2: OpenRouter Autonomous AI Synapse Hub -->
+        <!-- Official xAI Grok Autonomous Intelligence Hub -->
         <div id="ai-war-room-console" class="mb-3 p-3.5 rounded-xl bg-[#080B11]/95 border border-amber-500/30 backdrop-blur font-mono text-xs shadow-[0_0_25px_rgba(245,158,11,0.08)]">
           <div class="flex flex-wrap items-center justify-between border-b border-white/10 pb-2.5 mb-3 gap-2">
             <div class="flex items-center gap-2">
@@ -643,15 +649,15 @@ html, body {
                 <span class="relative inline-flex rounded-full h-2.5 w-2.5 bg-amber-500"></span>
               </span>
               <span class="text-amber-300 font-orbitron font-black text-xs tracking-wider">
-                OPENROUTER AUTONOMOUS AI SYNAPSE // 4-COUNCIL DEBATE
+                OFFICIAL GROK AI SYNAPSE // XAU/USD QUANTITATIVE CONFLUENCE
               </span>
             </div>
             <div class="flex items-center gap-2">
               <span id="war-room-model-badge" class="px-2 py-0.5 rounded text-[9px] bg-amber-500/10 text-amber-300 border border-amber-500/30 font-bold">
-                OPENROUTER GROK SWARM ACTIVE
+                OFFICIAL GROK-2 DIRECT
               </span>
               <span id="war-room-badge" class="px-2 py-0.5 rounded text-[9px] bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-bold">
-                GROK 24H VERIFIED
+                TWELVE DATA + GROK VERIFIED
               </span>
             </div>
           </div>
@@ -2229,11 +2235,11 @@ function goldBrainRenderBoard(board, signal, runInfo, animate=false) {
 
     if (warRoomFeed) {
       if (warRoomData && warRoomData.length > 0) {
-        const primaryModel = warRoomData[0].model || 'OpenRouter Cascade';
+        const primaryModel = warRoomData[0].model || 'Grok-2';
         const cleanModelName = primaryModel.split('/').pop().toUpperCase();
         if (modelBadge) modelBadge.textContent = `MODEL: ${cleanModelName}`;
         if (warRoomBadge) {
-          warRoomBadge.textContent = 'OPENROUTER 4-COUNCIL CONSENSUS';
+          warRoomBadge.textContent = 'OFFICIAL GROK + MACRO CONVERGENCE';
           warRoomBadge.className = 'px-2 py-0.5 rounded text-[9px] bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-bold';
         }
 
