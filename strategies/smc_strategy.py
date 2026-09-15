@@ -54,12 +54,13 @@ class SMCStrategy(Strategy):
         return signals
 
 if __name__ == "__main__":
-    from twelve_data_helper import get_daily
+    import yfinance as yf
     print("Testing BOS Breakout strategy...")
-    df = get_daily("XAU/USD", "1y")
-    if df is None or df.empty:
-        print("No data.")
-        exit()
+    df = yf.download("GLD", period="1y", auto_adjust=True, progress=False)
+    if isinstance(df.columns, pd.MultiIndex):
+        df.columns = df.columns.get_level_values(0)
+    for col in ["Open","High","Low","Close"]:
+        df[col] = df[col] * 10.766
 
     strat   = SMCStrategy()
     signals = strat.generate_signals(df)

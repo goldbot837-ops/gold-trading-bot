@@ -109,10 +109,13 @@ class POCStrategy(Strategy):
 
 
 if __name__ == "__main__":
-    from twelve_data_helper import get_hourly
+    import yfinance as yf
     print("Testing POC Mean Reversion strategy...")
-    df = get_hourly("XAU/USD", "60d")
-    if df is None or df.empty:
+    df = yf.download("GC=F", period="60d", interval="1h",
+                     auto_adjust=True, progress=False)
+    if isinstance(df.columns, pd.MultiIndex):
+        df.columns = df.columns.get_level_values(0)
+    if df.empty:
         print("No data.")
         exit()
 

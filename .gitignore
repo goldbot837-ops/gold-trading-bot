@@ -14,8 +14,4 @@ __pycache__/
 run_local.sh
 scratch/
 
-# Local agent & caches
-.agent/
-.claude-flow/
-.pytest_cache/
-
+.env

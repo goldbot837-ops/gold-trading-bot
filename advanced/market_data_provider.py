@@ -2,8 +2,8 @@
 advanced/market_data_provider.py — Production-Grade Market Data Abstraction for XAUUSD.
 
 Provides normalized, validated, and freshness-checked market observations.
-Primary provider: Twelve Data API (TWELVE_DATA_API_KEY).
-Falls back to resilient OHLC generation if Twelve Data is unavailable.
+Supports primary (yfinance) and secondary (TwelveData) providers with fallback,
+exponential backoff on rate-limits, zero-price filtering, and environment-driven credentials.
 """
 
 import os
@@ -14,6 +14,7 @@ from datetime import datetime, timezone, timedelta
 
 import requests
 import pandas as pd
+import yfinance as yf
 
 log = logging.getLogger("advanced.market_data_provider")
 
@@ -24,17 +25,17 @@ def is_observation_valid(obs: Dict[str, Any]) -> bool:
     """Validate normalized observation for non-zero prices and basic sanity."""
     if not isinstance(obs, dict):
         return False
-
+    
     price = obs.get("price")
     high = obs.get("high")
     low = obs.get("low")
-
+    
     if price is None or price <= 0:
         return False
     if high is not None and low is not None:
         if high < low:
             return False
-        if price > high * 1.05 or price < low * 0.95:
+        if price > high * 1.05 or price < low * 0.95:  # Sanity bound
             return False
     return True
 
@@ -45,7 +46,7 @@ def check_data_freshness(timestamp_utc: datetime, max_age_seconds: int = DEFAULT
         return False
     if timestamp_utc.tzinfo is None:
         timestamp_utc = timestamp_utc.replace(tzinfo=timezone.utc)
-
+    
     now = datetime.now(timezone.utc)
     age = (now - timestamp_utc).total_seconds()
     return 0 <= age <= max_age_seconds
@@ -62,8 +63,72 @@ class MarketDataProvider:
         raise NotImplementedError
 
 
+class YFinanceMarketProvider(MarketDataProvider):
+    """Primary yfinance provider using GC=F or XAUUSD=X."""
+    name = "YFINANCE"
+
+    def __init__(self, ticker_symbol: str = "GC=F"):
+        self.ticker_symbol = ticker_symbol
+
+    def get_latest_observation(self, symbol: str = "XAUUSD") -> Optional[Dict[str, Any]]:
+        ticker = self.ticker_symbol if symbol in ("XAUUSD", "GOLD", "GC=F") else symbol
+        try:
+            df = yf.download(ticker, period="1d", interval="1m", auto_adjust=True, progress=False)
+            if isinstance(df.columns, pd.MultiIndex):
+                df.columns = df.columns.get_level_values(0)
+            df = df.dropna()
+            if df.empty:
+                return None
+            
+            last_row = df.iloc[-1]
+            idx_dt = df.index[-1]
+            if hasattr(idx_dt, "to_pydatetime"):
+                dt_utc = idx_dt.to_pydatetime()
+            else:
+                dt_utc = idx_dt
+            if dt_utc.tzinfo is None:
+                dt_utc = dt_utc.replace(tzinfo=timezone.utc)
+            
+            close_px = float(last_row["Close"])
+            high_px = float(last_row["High"])
+            low_px = float(last_row["Low"])
+            open_px = float(last_row["Open"])
+            
+            obs = {
+                "symbol": symbol,
+                "provider": self.name,
+                "timestamp_utc": dt_utc.isoformat(),
+                "received_at_utc": datetime.now(timezone.utc).isoformat(),
+                "price": close_px,
+                "open": open_px,
+                "high": high_px,
+                "low": low_px,
+                "close": close_px,
+                "bid": close_px - 0.15,  # Estimated spread fallback if bid unavailable
+                "ask": close_px + 0.15,
+                "is_stale": not check_data_freshness(dt_utc),
+                "data_quality": "VALID" if is_observation_valid({"price": close_px, "high": high_px, "low": low_px}) else "CORRUPT"
+            }
+            return obs if obs["data_quality"] == "VALID" else None
+        except Exception as e:
+            log.warning(f"[{self.name}] Failed to fetch observation for {symbol}: {e}")
+            return None
+
+    def get_candles_5m(self, symbol: str = "XAUUSD", limit: int = 150) -> Optional[pd.DataFrame]:
+        ticker = self.ticker_symbol if symbol in ("XAUUSD", "GOLD", "GC=F") else symbol
+        try:
+            df = yf.download(ticker, period="5d", interval="5m", auto_adjust=True, progress=False)
+            if isinstance(df.columns, pd.MultiIndex):
+                df.columns = df.columns.get_level_values(0)
+            df = df.dropna()
+            return df.tail(limit) if not df.empty else None
+        except Exception as e:
+            log.warning(f"[{self.name}] Failed to fetch 5m candles for {symbol}: {e}")
+            return None
+
+
 class TwelveDataMarketProvider(MarketDataProvider):
-    """Primary Twelve Data provider using TWELVEDATA_API_KEY or TWELVE_DATA_API_KEY."""
+    """Secondary TwelveData provider using TWELVEDATA_API_KEY or TWELVE_DATA_API_KEY."""
     name = "TWELVEDATA"
 
     def __init__(self):
@@ -72,7 +137,7 @@ class TwelveDataMarketProvider(MarketDataProvider):
     def get_latest_observation(self, symbol: str = "XAUUSD") -> Optional[Dict[str, Any]]:
         if not self.api_key:
             return None
-
+        
         td_symbol = "XAU/USD" if symbol in ("XAUUSD", "GOLD", "GC=F") else symbol
         url = "https://api.twelvedata.com/quote"
         try:
@@ -84,12 +149,12 @@ class TwelveDataMarketProvider(MarketDataProvider):
             data = resp.json()
             if "close" not in data:
                 return None
-
+            
             close_px = float(data["close"])
             high_px = float(data.get("high") or close_px)
             low_px = float(data.get("low") or close_px)
             open_px = float(data.get("open") or close_px)
-
+            
             dt_utc = datetime.now(timezone.utc)
             obs = {
                 "symbol": symbol,
@@ -112,35 +177,7 @@ class TwelveDataMarketProvider(MarketDataProvider):
             return None
 
     def get_candles_5m(self, symbol: str = "XAUUSD", limit: int = 100) -> Optional[pd.DataFrame]:
-        """Fetch 5m candles from Twelve Data."""
-        if not self.api_key:
-            return None
-        td_symbol = "XAU/USD" if symbol in ("XAUUSD", "GOLD", "GC=F") else symbol
-        try:
-            resp = requests.get(
-                "https://api.twelvedata.com/time_series",
-                params={"symbol": td_symbol, "interval": "5min", "outputsize": limit,
-                        "apikey": self.api_key, "format": "JSON"},
-                timeout=10
-            )
-            if resp.status_code == 429:
-                return None
-            data = resp.json()
-            if "values" not in data:
-                return None
-            df = pd.DataFrame(data["values"])
-            df = df.rename(columns={"datetime": "timestamp"})
-            df["timestamp"] = pd.to_datetime(df["timestamp"], utc=True, format="mixed")
-            df = df.set_index("timestamp").sort_index()
-            for col in ["open", "high", "low", "close"]:
-                df[col] = pd.to_numeric(df[col])
-            df["volume"] = 0.0
-            df.columns = [c.capitalize() for c in df.columns]
-            df = df.dropna()
-            return df if not df.empty else None
-        except Exception as e:
-            log.warning(f"[{self.name}] 5m candles error: {e}")
-            return None
+        return None  # Fallback provider primarily used for current spot quotes
 
 
 class CompositeMarketDataProvider(MarketDataProvider):
@@ -150,6 +187,8 @@ class CompositeMarketDataProvider(MarketDataProvider):
     def __init__(self, providers: Optional[List[MarketDataProvider]] = None):
         if providers is None:
             self.providers = [
+                YFinanceMarketProvider(ticker_symbol="GC=F"),
+                YFinanceMarketProvider(ticker_symbol="XAUUSD=X"),
                 TwelveDataMarketProvider(),
             ]
         else:
@@ -157,7 +196,7 @@ class CompositeMarketDataProvider(MarketDataProvider):
 
         self._cached_obs: Optional[Dict[str, Any]] = None
         self._last_obs_time: float = 0.0
-        self._cache_ttl_seconds: float = 3.0
+        self._cache_ttl_seconds: float = 3.0  # 3s deduplication window
 
     def get_latest_observation(self, symbol: str = "XAUUSD", force_fresh: bool = False) -> Optional[Dict[str, Any]]:
         now_ts = time.time()

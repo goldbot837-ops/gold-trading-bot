@@ -60,12 +60,6 @@ IST = timezone(timedelta(hours=5, minutes=30))
 def now_ist() -> datetime:
     return datetime.now(timezone.utc).astimezone(IST)
 
-try:
-    from engine.session_scheduler import start_session_scheduler
-    start_session_scheduler()
-except Exception:
-    pass
-
 # R (Return) eligibility — a single pure predicate shared by the history
 # annotation and the return endpoint, so the rolling 24-hour IST window is
 # defined exactly once. created_at comes from the DB as UTC (naive or aware);
@@ -91,8 +85,14 @@ equity_history = [10000.0]
 
 def safe_load_memory(key, default):
     try:
-        from dashboard.repository import load_memory
-        return load_memory(key, default)
+        import psycopg2
+        from database import get_conn
+        conn = get_conn()
+        cur = conn.cursor()
+        cur.execute("SELECT value FROM bot_memory WHERE key=%s", (key,))
+        row = cur.fetchone()
+        cur.close(); conn.close()
+        return row[0] if row and row[0] else default
     except Exception as e:
         print(f"[Dashboard] safe_load_memory error: {e}")
         return default
@@ -115,12 +115,14 @@ def safe_cb_status():
 
 # ── Signal Lifecycle Monitoring Worker Initialization ──────────────────
 try:
-    from telegram_signal_service import _monitor_active_signals_loop, get_monitor_health_status
+    from telegram_signal_service import _monitor_active_signals_loop, _telegram_command_poller_loop, get_monitor_health_status
     if not getattr(app, "_lifecycle_thread_started", False):
         app._lifecycle_thread_started = True
         _lt = threading.Thread(target=_monitor_active_signals_loop, daemon=True, name="LifecycleMonitorWorker")
         _lt.start()
-        print("[Dashboard] Launched background Signal Lifecycle Monitor worker thread successfully.")
+        _tp = threading.Thread(target=_telegram_command_poller_loop, daemon=True, name="TelegramCommandPollerWorker")
+        _tp.start()
+        print("[Dashboard] Launched background Signal Lifecycle Monitor & Command Poller worker threads successfully.")
 except Exception as _e:
     print(f"[Dashboard] Warning: Could not launch background lifecycle monitor worker: {_e}")
 
@@ -132,49 +134,6 @@ def monitor_health_route():
         return jsonify(get_monitor_health_status())
     except Exception as e:
         return jsonify({"status": "error", "message": str(e)}), 500
-
-
-@app.route("/api/health/errors")
-def health_errors():
-    """Recent structured errors from all modules — replaces blind exception swallowing."""
-    if not auth():
-        return jsonify({"error": "unauthorized"}), 401
-    try:
-        from error_health import get_recent_errors
-        limit = request.args.get("limit", 50, type=int)
-        module_filter = request.args.get("module", None)
-        errors = get_recent_errors(limit=limit)
-        if module_filter:
-            errors = [e for e in errors if e["module"] == module_filter]
-        return jsonify({"errors": errors, "total": len(errors)})
-    except Exception as e:
-        return jsonify({"errors": [], "error": str(e)})
-
-
-@app.route("/api/health/agents")
-def health_agents():
-    """Per-agent heartbeat status — shows which agents are alive, warning, or stale."""
-    if not auth():
-        return jsonify({"error": "unauthorized"}), 401
-    try:
-        from error_health import get_heartbeat_status, get_stale_agents
-        status = get_heartbeat_status()
-        stale = get_stale_agents(threshold_minutes=60)
-        healthy_count = sum(1 for s in status if s["status"] == "healthy")
-        warning_count = sum(1 for s in status if s["status"] == "warning")
-        stale_count = len(stale)
-        return jsonify({
-            "agents": status,
-            "summary": {
-                "total": len(status),
-                "healthy": healthy_count,
-                "warning": warning_count,
-                "stale": stale_count,
-            },
-            "stale_agents": stale,
-        })
-    except Exception as e:
-        return jsonify({"agents": [], "summary": {}, "error": str(e)})
 
 
 def update_prices():
@@ -244,15 +203,13 @@ def _set_security_headers(response):
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
     response.headers["Content-Security-Policy"] = (
         "default-src 'self'; "
-        "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.tailwindcss.com https://unpkg.com https://s3.tradingview.com https://*.tradingview.com https://*.tradingview-widget.com; "
-        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://unpkg.com https://*.tradingview.com https://*.tradingview-widget.com; "
+        "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.tailwindcss.com https://unpkg.com; "
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://unpkg.com; "
         "font-src 'self' https://fonts.gstatic.com https://unpkg.com data:; "
         "media-src 'self' data:; "
-        "frame-src 'self' https://*.tradingview.com https://*.tradingview-widget.com https://s3.tradingview.com; "
-        "worker-src 'self' blob: https://*.tradingview.com https://*.tradingview-widget.com; "
-        "child-src 'self' blob: https://*.tradingview.com https://*.tradingview-widget.com; "
+        "frame-src 'self' https://s.tradingview.com; "
         "img-src 'self' data: https:; "
-        "connect-src 'self' https://*.tradingview.com https://*.tradingview-widget.com wss://*.tradingview.com wss://*.tradingview-widget.com; "
+        "connect-src 'self'; "
         "frame-ancestors 'none'"
     )
     return response
@@ -275,179 +232,6 @@ def logout():
 def index():
     if not auth(): return redirect("/login")
     return Response(_dashboard_html(), mimetype="text/html")
-
-@app.route("/api/terminal/status", methods=["GET"])
-def terminal_status():
-    """Real-time telemetry and vital statistics for the GoldBot Quantitative Neural Terminal."""
-    if not auth(): return jsonify({"error": "unauthorized"}), 401
-    try:
-        from engine.portfolio_state import get_portfolio_state
-        port = get_portfolio_state()
-    except Exception:
-        port = {"equity": 5000.0, "current_equity": 5000.0, "balance": 5000.0, "daily_pnl": 0.0, "risk_pct": 0.75}
-    
-    vault_eq = float(port.get("current_equity") or port.get("equity") or 5000.0)
-
-    # Gold spot price from free high-frequency feed
-    try:
-        from engine.free_gold_feed import get_live_gold_spot
-        spot = get_live_gold_spot()
-        live_gold = spot.get("price", 4387.30)
-        latency_ms = spot.get("latency_ms", 18)
-    except Exception:
-        live_gold = 4387.30
-        latency_ms = 18
-
-    # Free Macro Confluence
-    try:
-        from engine.macro_engine import get_macro_confluence
-        macro = get_macro_confluence()
-    except Exception:
-        macro = {"gold_macro_bias": "NEUTRAL", "macro_score": 0.0, "dxy_price": 104.2, "us10y_yield": 4.18}
-
-    return jsonify({
-        "ok": True,
-        "status": "CONNECTED",
-        "latency_ms": latency_ms,
-        "symbol": "XAU/USD",
-        "price": live_gold,
-        "change_pct": "+0.32%",
-        "vault_equity": vault_eq,
-        "free_margin": max(0.0, vault_eq - 20.0),
-        "daily_pnl": port.get("daily_pnl", 0.0),
-        "macro_bias": macro.get("gold_macro_bias", "NEUTRAL"),
-        "macro_score": macro.get("macro_score", 0.0),
-        "dxy": macro.get("dxy_price", 104.2),
-        "us10y": macro.get("us10y_yield", 4.18),
-        "session": "LONDON / NY OVERLAP",
-        "spread_pips": 1.2,
-        "compliance": (lambda: (__import__("engine.portfolio_state", fromlist=["get_funding_compliance_status"]).get_funding_compliance_status() if hasattr(__import__("engine.portfolio_state", fromlist=["get_funding_compliance_status"]), "get_funding_compliance_status") else {}))(),
-        "timestamp": datetime.now(timezone.utc).isoformat(),
-        "timestamp_ist": datetime.now(timezone.utc).astimezone(timezone(timedelta(hours=5, minutes=30))).strftime("%d-%b-%Y %I:%M:%S %p IST")
-    })
-
-@app.route("/api/macro/confluence", methods=["GET"])
-def macro_confluence_endpoint():
-    """Retrieve institutional macro alignment (DXY + US 10Y Yields) for XAUUSD (100% free)."""
-    if not auth(): return jsonify({"error": "unauthorized"}), 401
-    from engine.macro_engine import get_macro_confluence
-    return jsonify(get_macro_confluence())
-
-@app.route("/api/debrief/today", methods=["GET"])
-def daily_debrief_endpoint():
-    """Retrieve today's institutional signal performance and executive voice debrief in IST (100% free)."""
-    if not auth(): return jsonify({"error": "unauthorized"}), 401
-    from engine.daily_debrief import generate_daily_debrief
-    return jsonify(generate_daily_debrief())
-
-# =========================================================================
-# OPERATION LEGIONSHIELD: FUNDING ACCOUNT & MULTI-CYCLE API ENDPOINTS
-# =========================================================================
-
-@app.route("/api/funding/status", methods=["GET"])
-def funding_status_endpoint():
-    """Retrieve live LegionFunding compliance metrics, phase targets, and Guardian buffer."""
-    if not auth(): return jsonify({"error": "unauthorized"}), 401
-    try:
-        from engine.portfolio_state import get_funding_compliance_status
-        return jsonify({"ok": True, "compliance": get_funding_compliance_status()})
-    except Exception as e:
-        return jsonify({"ok": False, "error": str(e)}), 500
-
-@app.route("/api/funding/restart", methods=["POST"])
-def funding_restart_endpoint():
-    """Non-destructively archive the current cycle and reset active equity to $5,000.00."""
-    if not auth(): return jsonify({"error": "unauthorized"}), 401
-    try:
-        data = request.get_json(silent=True) or {}
-        target_stage = data.get("target_stage", "PHASE_1")
-        reason = data.get("reason", "USER_MANUAL_RESTART")
-        force_close = bool(data.get("force_close_active", False))
-
-        from engine.portfolio_state import restart_funding_account
-        res = restart_funding_account(target_stage=target_stage, reason=reason, force_close_active=force_close)
-        if not res.get("success"):
-            return jsonify({"ok": False, "error": res.get("error", "Restart failed")}), 400
-        return jsonify({"ok": True, "result": res})
-    except Exception as e:
-        return jsonify({"ok": False, "error": str(e)}), 500
-
-@app.route("/api/funding/history", methods=["GET"])
-def funding_history_endpoint():
-    """Retrieve all past archived challenge cycles and cumulative statistics."""
-    if not auth(): return jsonify({"error": "unauthorized"}), 401
-    try:
-        from engine.portfolio_state import get_funding_history
-        return jsonify({"ok": True, "history": get_funding_history()})
-    except Exception as e:
-        return jsonify({"ok": False, "error": str(e)}), 500
-
-@app.route("/api/funding/payout", methods=["POST"])
-def funding_payout_endpoint():
-    """Simulate 80% trader payout request in MASTER_FUNDED stage."""
-    if not auth(): return jsonify({"error": "unauthorized"}), 401
-    try:
-        from engine.portfolio_state import request_master_payout
-        res = request_master_payout()
-        if not res.get("success"):
-            return jsonify({"ok": False, "error": res.get("error", "Payout failed")}), 400
-        return jsonify({"ok": True, "result": res})
-    except Exception as e:
-        return jsonify({"ok": False, "error": str(e)}), 500
-
-@app.route("/api/terminal/stream")
-def terminal_stream():
-    """Lightweight Server-Sent Events (SSE) stream for zero-cost real-time terminal telemetry."""
-    if not auth(): return Response("Unauthorized", status=401)
-
-    def event_stream():
-        while True:
-            try:
-                from engine.portfolio_state import get_portfolio_state
-                port = get_portfolio_state()
-            except Exception:
-                port = {"equity": 5000.0, "current_equity": 5000.0, "balance": 5000.0, "daily_pnl": 0.0}
-            try:
-                from engine.free_gold_feed import get_live_gold_spot
-                spot = get_live_gold_spot()
-                live_gold = spot.get("price", 4387.30)
-                latency_ms = spot.get("latency_ms", 18)
-            except Exception:
-                live_gold = 4387.30
-                latency_ms = 18
-
-            try:
-                from engine.macro_engine import get_macro_confluence
-                macro = get_macro_confluence()
-            except Exception:
-                macro = {"gold_macro_bias": "NEUTRAL", "macro_score": 0.0}
-            
-            vault_eq = float(port.get("current_equity") or port.get("equity") or 5000.0)
-
-            payload = {
-                "type": "telemetry_tick",
-                "status": "CONNECTED",
-                "latency_ms": latency_ms,
-                "price": round(float(live_gold), 2),
-                "vault_equity": vault_eq,
-                "daily_pnl": port.get("daily_pnl", 0.0),
-                "macro_bias": macro.get("gold_macro_bias", "NEUTRAL"),
-                "macro_score": macro.get("macro_score", 0.0),
-                "timestamp": datetime.now(timezone.utc).isoformat()
-            }
-            yield f"data: {json.dumps(payload)}\n\n"
-            time.sleep(3)
-
-    return Response(
-        event_stream(),
-        mimetype="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "X-Accel-Buffering": "no",
-            "Connection": "keep-alive"
-        }
-    )
-
 @app.route("/old-index-disabled")
 def index_old_disabled():
     if not auth(): return redirect("/login")
@@ -645,23 +429,14 @@ def close(pos_id):
 
 @app.route("/adjust-sl-tp", methods=["POST"])
 def adjust_sl_tp():
-    if not auth(): return jsonify({"error":"unauthorized"}), 401
-    conn = None
-    cur = None
     try:
         import psycopg2, json
-        data = request.get_json(silent=True) or {}
+        data = request.get_json(force=True)
         pos_id = data.get("pos_id")
         new_sl = data.get("sl")
         new_tp = data.get("tp")
 
-        if not pos_id:
-            return jsonify({"ok": False, "error": "pos_id required"}), 400
-
         conn = get_conn()
-        if not conn:
-            return jsonify({"ok": False, "error": "database unavailable"}), 503
-
         cur = conn.cursor()
         cur.execute("SELECT value FROM bot_memory WHERE key='open_positions'")
         row = cur.fetchone()
@@ -673,17 +448,12 @@ def adjust_sl_tp():
                 positions[pos_id]["take_profit"] = float(new_tp)
             cur.execute("UPDATE bot_memory SET value=%s, updated_at=NOW() WHERE key='open_positions'", (json.dumps(positions),))
             conn.commit()
-            return jsonify({"ok": True, "status": "updated", "sl": positions[pos_id]["stop_loss"], "tp": positions[pos_id]["take_profit"]})
-        return jsonify({"ok": False, "error": "position not found"}), 404
+            cur.close(); conn.close()
+            return jsonify({"status": "updated", "sl": positions[pos_id]["stop_loss"], "tp": positions[pos_id]["take_profit"]})
+        cur.close(); conn.close()
+        return jsonify({"error": "position not found"}), 404
     except Exception as e:
-        return jsonify({"ok": False, "error": str(e)}), 400
-    finally:
-        if cur:
-            try: cur.close()
-            except Exception: pass
-        if conn:
-            try: conn.close()
-            except Exception: pass
+        return jsonify({"error": str(e)}), 500
 
 @app.route("/strategy-status")
 def strategy_status():
@@ -692,14 +462,28 @@ def strategy_status():
     why each one is or isn't trading right now.
     """
     try:
-        from dashboard.repository import (
-            get_paused_strategies, get_self_imposed_rules,
-            get_open_positions, get_circuit_breaker_state,
-        )
-        paused = get_paused_strategies()
-        self_rules = get_self_imposed_rules()
-        open_positions = get_open_positions()
-        cb_state = get_circuit_breaker_state()
+        import psycopg2
+        from database import get_conn
+        conn = get_conn()
+        cur = conn.cursor()
+
+        cur.execute("SELECT value FROM bot_memory WHERE key='paused_strategies'")
+        row1 = cur.fetchone()
+        paused = row1[0] if row1 and row1[0] else {}
+
+        cur.execute("SELECT value FROM bot_memory WHERE key='self_imposed_rules'")
+        row2 = cur.fetchone()
+        self_rules = row2[0] if row2 and row2[0] else {}
+
+        cur.execute("SELECT value FROM bot_memory WHERE key='open_positions'")
+        row3 = cur.fetchone()
+        open_positions = row3[0] if row3 and row3[0] else {}
+
+        cur.execute("SELECT value FROM bot_memory WHERE key='circuit_breaker'")
+        row4 = cur.fetchone()
+        cb_state = row4[0] if row4 and row4[0] else {}
+
+        cur.close(); conn.close()
 
         has_open_position = len(open_positions) > 0
         cb_triggered_today = cb_state.get("triggered_today", False)
@@ -763,19 +547,28 @@ def strategy_status():
 @app.route("/kill-switch", methods=["GET"])
 def kill_switch_get():
     try:
-        from database import load_memory
-        state = load_memory("kill_switch", {"active": False})
-        return jsonify({"kill_switch_active": state.get("active", False) if isinstance(state, dict) else False})
+        import psycopg2
+        from database import get_conn
+        conn = get_conn()
+        cur = conn.cursor()
+        cur.execute("SELECT value FROM bot_memory WHERE key='kill_switch'")
+        row = cur.fetchone()
+        cur.close(); conn.close()
+        state = row[0] if row and row[0] else {"active": False}
+        return jsonify({"kill_switch_active": state.get("active", False)})
     except Exception as e:
         return jsonify({"kill_switch_active": False, "error": str(e)})
 
 @app.route("/kill-switch", methods=["POST"])
 def kill_switch_post():
     try:
-        from database import save_memory
-        data = request.get_json(force=True) or {}
+        import psycopg2, json
+        data = request.get_json(force=True)
         activate = bool(data.get("activate", True))
-        save_memory("kill_switch", {"active": activate})
+        conn = get_conn()
+        cur = conn.cursor()
+        cur.execute("INSERT INTO bot_memory (key, value, updated_at) VALUES (%s, %s, NOW()) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_at=NOW()", ("kill_switch", json.dumps({"active": activate})))
+        conn.commit(); cur.close(); conn.close()
         return jsonify({"status": "ok", "kill_switch_active": activate})
     except Exception as e:
         return jsonify({"error": str(e)}), 500
@@ -783,19 +576,28 @@ def kill_switch_post():
 @app.route("/self-tuning-mode", methods=["GET"])
 def get_self_tuning_mode_status():
     try:
-        from database import load_memory
-        settings = load_memory("self_tuning_settings", {"dry_run": False})
-        return jsonify({"dry_run": settings.get("dry_run", False) if isinstance(settings, dict) else False})
+        import psycopg2
+        from database import get_conn
+        conn = get_conn()
+        cur = conn.cursor()
+        cur.execute("SELECT value FROM bot_memory WHERE key='self_tuning_settings'")
+        row = cur.fetchone()
+        cur.close(); conn.close()
+        settings = row[0] if row and row[0] else {"dry_run": False}
+        return jsonify({"dry_run": settings.get("dry_run", False)})
     except Exception as e:
         return jsonify({"dry_run": False, "error": str(e)})
 
 @app.route("/self-tuning-mode", methods=["POST"])
 def set_self_tuning_mode():
     try:
-        from database import save_memory
-        data = request.get_json(force=True) or {}
+        import psycopg2, json
+        data = request.get_json(force=True)
         dry_run = bool(data.get("dry_run", True))
-        save_memory("self_tuning_settings", {"dry_run": dry_run})
+        conn = get_conn()
+        cur = conn.cursor()
+        cur.execute("INSERT INTO bot_memory (key, value, updated_at) VALUES (%s, %s, NOW()) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_at=NOW()", ("self_tuning_settings", json.dumps({"dry_run": dry_run})))
+        conn.commit(); cur.close(); conn.close()
         return jsonify({"status": "saved", "dry_run": dry_run})
     except Exception as e:
         return jsonify({"error": str(e)}), 500
@@ -803,9 +605,18 @@ def set_self_tuning_mode():
 @app.route("/rule-probe-status")
 def rule_probe_status():
     try:
+        import psycopg2
+        from database import get_conn
+        conn = get_conn()
+        cur = conn.cursor()
+        cur.execute("SELECT value FROM bot_memory WHERE key='rule_probe_state'")
+        row1 = cur.fetchone()
+        cur.execute("SELECT value FROM bot_memory WHERE key='rule_probe_results'")
+        row2 = cur.fetchone()
+        cur.close(); conn.close()
         return jsonify({
-            "probe_state": safe_load_memory("rule_probe_state", {}),
-            "probe_results": safe_load_memory("rule_probe_results", {}),
+            "probe_state": row1[0] if row1 and row1[0] else {},
+            "probe_results": row2[0] if row2 and row2[0] else {},
         })
     except Exception as e:
         return jsonify({"probe_state": {}, "probe_results": {}, "error": str(e)})
@@ -813,7 +624,14 @@ def rule_probe_status():
 @app.route("/tuning-recommendations")
 def tuning_recommendations():
     try:
-        recs = safe_load_memory("tuning_recommendations", [])
+        import psycopg2
+        from database import get_conn
+        conn = get_conn()
+        cur = conn.cursor()
+        cur.execute("SELECT value FROM bot_memory WHERE key='tuning_recommendations'")
+        row = cur.fetchone()
+        cur.close(); conn.close()
+        recs = row[0] if row and row[0] else []
         recs = list(reversed(recs))[:15]
         return jsonify({"recommendations": recs})
     except Exception as e:
@@ -822,7 +640,14 @@ def tuning_recommendations():
 @app.route("/self-imposed-rules")
 def self_imposed_rules():
     try:
-        rules = safe_load_memory("self_imposed_rules", {})
+        import psycopg2
+        from database import get_conn
+        conn = get_conn()
+        cur = conn.cursor()
+        cur.execute("SELECT value FROM bot_memory WHERE key='self_imposed_rules'")
+        row = cur.fetchone()
+        cur.close(); conn.close()
+        rules = row[0] if row and row[0] else {}
         return jsonify({"rules": rules})
     except Exception as e:
         return jsonify({"rules": {}, "error": str(e)})
@@ -830,7 +655,14 @@ def self_imposed_rules():
 @app.route("/sl-review-results")
 def sl_review_results():
     try:
-        results = safe_load_memory("sl_review_results", [])
+        import psycopg2
+        from database import get_conn
+        conn = get_conn()
+        cur = conn.cursor()
+        cur.execute("SELECT value FROM bot_memory WHERE key='sl_review_results'")
+        row = cur.fetchone()
+        cur.close(); conn.close()
+        results = row[0] if row and row[0] else []
         results = list(reversed(results))[:15]
         return jsonify({"results": results})
     except Exception as e:
@@ -839,7 +671,14 @@ def sl_review_results():
 @app.route("/strategy-findings")
 def strategy_findings():
     try:
-        findings = safe_load_memory("strategy_findings", {})
+        import psycopg2
+        from database import get_conn
+        conn = get_conn()
+        cur = conn.cursor()
+        cur.execute("SELECT value FROM bot_memory WHERE key='strategy_findings'")
+        row = cur.fetchone()
+        cur.close(); conn.close()
+        findings = row[0] if row and row[0] else {}
         return jsonify({"findings": findings})
     except Exception as e:
         return jsonify({"findings": {}, "error": str(e)})
@@ -847,7 +686,14 @@ def strategy_findings():
 @app.route("/diagnostic-lessons")
 def diagnostic_lessons():
     try:
-        lessons = safe_load_memory("diagnostic_lessons", [])
+        import psycopg2
+        from database import get_conn
+        conn = get_conn()
+        cur = conn.cursor()
+        cur.execute("SELECT value FROM bot_memory WHERE key='diagnostic_lessons'")
+        row = cur.fetchone()
+        cur.close(); conn.close()
+        lessons = row[0] if row and row[0] else []
         lessons = list(reversed(lessons))[:20]
         return jsonify({"lessons": lessons})
     except Exception as e:
@@ -856,27 +702,25 @@ def diagnostic_lessons():
 @app.route("/paused-strategies")
 def paused_strategies():
     try:
-        paused = safe_load_memory("paused_strategies", {})
+        import psycopg2
+        from database import get_conn
+        conn = get_conn()
+        cur = conn.cursor()
+        cur.execute("SELECT value FROM bot_memory WHERE key='paused_strategies'")
+        row = cur.fetchone()
+        cur.close(); conn.close()
+        paused = row[0] if row and row[0] else {}
         return jsonify({"paused": paused})
     except Exception as e:
         return jsonify({"paused": {}, "error": str(e)})
 
 @app.route("/resume-strategy", methods=["POST"])
 def resume_strategy():
-    if not auth(): return jsonify({"error":"unauthorized"}), 401
-    conn = None
-    cur = None
     try:
         import psycopg2, json
-        data = request.get_json(silent=True) or {}
+        data = request.get_json(force=True)
         strat = data.get("strategy")
-        if not strat:
-            return jsonify({"ok": False, "error": "strategy required"}), 400
-
         conn = get_conn()
-        if not conn:
-            return jsonify({"ok": False, "error": "database unavailable"}), 503
-
         cur = conn.cursor()
         cur.execute("SELECT value FROM bot_memory WHERE key='paused_strategies'")
         row = cur.fetchone()
@@ -885,21 +729,22 @@ def resume_strategy():
             del paused[strat]
             cur.execute("UPDATE bot_memory SET value=%s, updated_at=NOW() WHERE key='paused_strategies'", (json.dumps(paused),))
             conn.commit()
-        return jsonify({"ok": True, "status": "resumed", "strategy": strat})
+        cur.close(); conn.close()
+        return jsonify({"status": "resumed", "strategy": strat})
     except Exception as e:
-        return jsonify({"ok": False, "error": str(e)}), 400
-    finally:
-        if cur:
-            try: cur.close()
-            except Exception: pass
-        if conn:
-            try: conn.close()
-            except Exception: pass
+        return jsonify({"error": str(e)}), 500
 
 @app.route("/monitor-report")
 def monitor_report():
     try:
-        reports = safe_load_memory("monitor_reports", [])
+        import psycopg2
+        from database import get_conn
+        conn = get_conn()
+        cur = conn.cursor()
+        cur.execute("SELECT value FROM bot_memory WHERE key='monitor_reports'")
+        row = cur.fetchone()
+        cur.close(); conn.close()
+        reports = row[0] if row and row[0] else []
         latest = reports[-1] if reports else None
         return jsonify({"latest": latest, "total_reports": len(reports)})
     except Exception as e:
@@ -934,13 +779,13 @@ def smc_status():
     try:
         from strategies.poc_5m_candle_strategy import fetch_5m_data
         from strategies.strategy_library import PreviousDayLiquidityReclaimStrategy
+        import yfinance as yf
         import pandas as pd
-        from twelve_data_helper import fetch_candles
 
         strat = PreviousDayLiquidityReclaimStrategy()
-        df_daily = fetch_candles("XAU/USD", "1d", outputsize=10)
-        if df_daily is None or df_daily.empty:
-            return jsonify({"error": "Insufficient daily data"})
+        df_daily = yf.download("GC=F", period="5d", interval="1d", auto_adjust=True, progress=False)
+        if isinstance(df_daily.columns, pd.MultiIndex):
+            df_daily.columns = df_daily.columns.get_level_values(0)
         df_daily = df_daily.dropna()
         levels = strat._get_previous_day_levels(df_daily)
         if levels is None:
@@ -1378,19 +1223,19 @@ def trade_signal():
     """
     try:
         from agents.trade_signal_engine import TradeSignalEngine
-        from gold_autotrader import get_h1_resilient
-        from strategies.poc_5m_candle_strategy import fetch_5m_data
+        from gold_autotrader import get_h1_resilient, fetch_5m_data
+        import yfinance as yf
         import pandas as pd
-        from twelve_data_helper import get_4h as td_4h, get_daily as td_daily
 
         df_1h = get_h1_resilient(free_data_only=True)
         df_5m = fetch_5m_data(free_data_only=True)
-        df_4h = td_4h("XAU/USD", "60d")
-        df_daily = td_daily("XAU/USD", "1y")
-        if df_4h is not None:
-            df_4h = df_4h.dropna()
-        if df_daily is not None:
-            df_daily = df_daily.dropna()
+        df_4h = yf.download("GC=F", period="60d", interval="4h", auto_adjust=True, progress=False)
+        df_daily = yf.download("GC=F", period="1y", interval="1d", auto_adjust=True, progress=False)
+        for df in [df_4h, df_daily]:
+            if isinstance(df.columns, pd.MultiIndex):
+                df.columns = df.columns.get_level_values(0)
+        df_4h = df_4h.dropna()
+        df_daily = df_daily.dropna()
 
         result = TradeSignalEngine().generate(df_1h, df_5m, df_4h, df_daily)
         return jsonify(result)
@@ -1636,41 +1481,16 @@ def daily_summary():
         kill_switch = safe_load_memory("kill_switch", {"active": False})
         self_tuning = safe_load_memory("self_tuning_settings", {"dry_run": False})
 
-        # Integrate live dynamic portfolio state
-        pv = report["portfolio_value"]
-        tpnl = report["total_pnl"]
-        wr = round(report["win_rate_pct"] / 100, 4)
-        wins = report["wins"]
-        losses = report["losses"]
-        total_trades = report["total_trades"]
-        dd_pct = report.get("drawdown_pct", 0)
-        peak_cap = report.get("peak_capital", pv)
-
-        try:
-            from engine.portfolio_state import get_portfolio_state
-            ps = get_portfolio_state()
-            if ps and ps.get("starting_capital"):
-                pv = ps["current_equity"]
-                tpnl = ps["total_pnl"]
-                wr = ps["win_rate"]
-                wins = ps["wins"]
-                losses = ps["losses"]
-                total_trades = ps["total_trades"]
-                dd_pct = ps["drawdown_pct"]
-                peak_cap = ps["peak_equity"]
-        except Exception as e_ps:
-            log.debug("portfolio_state read error: %s", e_ps)
-
         return jsonify({
-            "portfolio_value": pv,
-            "total_pnl":       tpnl,
-            "win_rate":        wr,
-            "wins":            wins,
-            "losses":          losses,
-            "total_trades":    total_trades,
+            "portfolio_value": report["portfolio_value"],
+            "total_pnl":       report["total_pnl"],
+            "win_rate":        round(report["win_rate_pct"] / 100, 4),
+            "wins":            report["wins"],
+            "losses":          report["losses"],
+            "total_trades":    report["total_trades"],
             "regime":          regime,
-            "drawdown_pct":    dd_pct,
-            "peak_capital":    peak_cap,
+            "drawdown_pct":    report.get("drawdown_pct", 0),
+            "peak_capital":    report.get("peak_capital", report["portfolio_value"]),
             "equity_curve":    equity_curve,
             "today_pnl":       round(sum(today_trades), 2),
             "today_trades":    len(today_trades),
@@ -1719,8 +1539,8 @@ def chart_data():
         from strategies.volume_profile import find_chart_anchor, build_volume_profile
         from strategies.strategy_library import get_atr
         from database import get_all_trades
+        import yfinance as yf
         import pandas as pd
-        from twelve_data_helper import fetch_candles
 
         df = fetch_5m_data(free_data_only=True)
         if df is None or df.empty:
@@ -1757,10 +1577,11 @@ def chart_data():
 
         pdh = pdl = None
         try:
-            df_daily = fetch_candles("XAU/USD", "1d", outputsize=10)
-            if df_daily is not None:
-                df_daily = df_daily.dropna()
-            if df_daily is not None and len(df_daily) >= 2:
+            df_daily = yf.download("GC=F", period="5d", interval="1d", auto_adjust=True, progress=False)
+            if isinstance(df_daily.columns, pd.MultiIndex):
+                df_daily.columns = df_daily.columns.get_level_values(0)
+            df_daily = df_daily.dropna()
+            if len(df_daily) >= 2:
                 pdh = round(float(df_daily["High"].iloc[-2]), 2)
                 pdl = round(float(df_daily["Low"].iloc[-2]), 2)
         except Exception:
@@ -1769,10 +1590,11 @@ def chart_data():
         avp_poc = avp_vah = avp_val = None
         sr_zones = []
         try:
-            df_1h = fetch_candles("XAU/USD", "1h", outputsize=200)
-            if df_1h is not None:
-                df_1h = df_1h.dropna()
-            if df_1h is not None and len(df_1h) >= 60:
+            df_1h = yf.download("GC=F", period="60d", interval="1h", auto_adjust=True, progress=False)
+            if isinstance(df_1h.columns, pd.MultiIndex):
+                df_1h.columns = df_1h.columns.get_level_values(0)
+            df_1h = df_1h.dropna()
+            if len(df_1h) >= 60:
                 atr_1h = get_atr(df_1h)
                 # Chart-display fallback only — falls back to a rolling
                 # recent-bars anchor if no fresh impulsive move qualifies,
@@ -1893,7 +1715,7 @@ def sweep_fvg_chart_data():
         tier = "day"
     try:
         import pandas as pd
-        from twelve_data_helper import get_daily as td_daily, get_4h as td_4h
+        import yfinance as yf
         from strategies.strategy_library import (
             SweepMSSFVGSwingStrategy, SweepMSSFVGDayStrategy, SweepMSSFVGScalpStrategy,
             get_atr, rsi_series, find_impulse_anchor, build_volume_profile,
@@ -1902,14 +1724,16 @@ def sweep_fvg_chart_data():
         strat = {"swing": SweepMSSFVGSwingStrategy(), "day": SweepMSSFVGDayStrategy(),
                  "scalp": SweepMSSFVGScalpStrategy()}[tier]
 
-        df_daily = td_daily("XAU/USD", "1y")
-        if df_daily is not None:
-            df_daily = df_daily.dropna()
+        df_daily = yf.download("GC=F", period="1y", interval="1d", auto_adjust=True, progress=False)
+        if isinstance(df_daily.columns, pd.MultiIndex):
+            df_daily.columns = df_daily.columns.get_level_values(0)
+        df_daily = df_daily.dropna()
 
         if tier == "swing":
-            df = td_4h("XAU/USD", "60d")
-            if df is not None:
-                df = df.dropna()
+            df = yf.download("GC=F", period="60d", interval="4h", auto_adjust=True, progress=False)
+            if isinstance(df.columns, pd.MultiIndex):
+                df.columns = df.columns.get_level_values(0)
+            df = df.dropna()
         elif tier == "day":
             from gold_autotrader import get_15m
             df = get_15m()
@@ -2293,12 +2117,15 @@ def tradingview_alerts():
 @app.route("/settings/lot-size", methods=["POST"])
 def set_lot_size():
     try:
-        from database import save_memory
-        data = request.get_json(force=True) or {}
+        import psycopg2, json
+        data = request.get_json(force=True)
         lot = float(data.get("lot_size", 0.02))
         if lot < 0.01 or lot > 1.0:
             return jsonify({"error": "Lot size must be between 0.01 and 1.0"}), 400
-        save_memory("user_settings", {"lot_size": lot})
+        conn = get_conn()
+        cur = conn.cursor()
+        cur.execute("INSERT INTO bot_memory (key, value, updated_at) VALUES (%s, %s, NOW()) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_at=NOW()", ("user_settings", json.dumps({"lot_size": lot})))
+        conn.commit(); cur.close(); conn.close()
         print(f"[Settings] Lot size updated to {lot}")
         return jsonify({"status": "saved", "lot_size": lot})
     except Exception as e:
@@ -2307,10 +2134,15 @@ def set_lot_size():
 @app.route("/settings/lot-size", methods=["GET"])
 def get_lot_size():
     try:
-        from database import load_memory
-        row = load_memory("user_settings", {"lot_size": 0.02})
-        if isinstance(row, dict) and "lot_size" in row:
-            return jsonify({"lot_size": row.get("lot_size", 0.02)})
+        import psycopg2
+        from database import get_conn
+        conn = get_conn()
+        cur = conn.cursor()
+        cur.execute("SELECT value FROM bot_memory WHERE key='user_settings'")
+        row = cur.fetchone()
+        cur.close(); conn.close()
+        if row and row[0]:
+            return jsonify({"lot_size": row[0].get("lot_size", 0.02)})
         return jsonify({"lot_size": 0.02})
     except Exception as e:
         return jsonify({"lot_size": 0.02})
@@ -2354,28 +2186,8 @@ def manual_trade():
         if load_memory("open_positions", {}):
             return jsonify({"error": "A position is already open — close it before opening a new one"}), 409
 
-        # Pyke Prop Firm & Red Folder News Shield Pre-Execution Checks
-        from engine.portfolio_state import get_funding_compliance_status, compute_adaptive_lot_size
-        from news_guard import is_red_folder_shield_active
-
-        active_news, news_reason = is_red_folder_shield_active()
-        if active_news:
-            return jsonify({"error": f"Trade blocked by Red Folder News Shield: {news_reason}"}), 423
-
-        comp = get_funding_compliance_status()
-        if not comp.get("guardian_allowed", True):
-            return jsonify({"error": f"Trade blocked by Funding Compliance: {comp.get('guardian_reason')}"}), 423
-
-        requested_lot = data.get("lot_size")
-        if requested_lot:
-            lot_size = float(requested_lot)
-        else:
-            curr_price = float(broker.feed.get_price("GOLD").get("price") or 2900.0)
-            sl_price = curr_price * (1.0 - sl_pct) if side == "LONG" else curr_price * (1.0 + sl_pct)
-            adaptive = compute_adaptive_lot_size(curr_price, sl_price)
-            if not adaptive.get("allowed", True):
-                return jsonify({"error": f"Trade blocked by Risk Calculator: {adaptive.get('reason')}"}), 423
-            lot_size = adaptive.get("lot_size", 0.01)
+        settings = load_memory("user_settings", {"lot_size": 0.01})
+        lot_size = float(settings.get("lot_size", 0.01))
 
         pos = broker.open_position("GOLD", side, lot_size, sl_pct, tp_pct)
         save_trade({
@@ -2480,176 +2292,39 @@ def _goldbrain_rate_limit():
     return None
 
 
-@app.route("/pro/lock/verify", methods=["POST"])
-def verify_lock_pin():
-    """Verify Layer 1 Executive Clearance PIN securely on server."""
-    if not auth():
-        return jsonify({"ok": False, "error": "Unauthorized session"}), 401
-    
-    data = request.get_json(silent=True) or {}
-    pin = str(data.get("pin", "")).strip()
-    
-    # Secure server-side PIN lookup from environment variable (never exposed client-side)
-    expected_pin = str(os.environ.get("FOUNDER_PIN") or os.environ.get("LOCK_PIN") or "2007").strip()
-    
-    # Constant-time comparison to protect against timing attacks
-    if hmac.compare_digest(pin, expected_pin):
-        session["unsealed"] = True
-        return jsonify({"ok": True, "message": "Executive clearance confirmed"})
-    
-    time.sleep(0.35)  # Throttling to prevent brute force
-    return jsonify({"ok": False, "error": "Invalid clearance key"}), 403
-
-
-@app.route("/api/telegram/webhook", methods=["POST"])
-def telegram_webhook():
-    """Handle interactive Telegram webhook updates (inline buttons, /pnl)."""
-    try:
-        data = request.get_json(force=True, silent=True) or {}
-        from engine.telegram_controller import handle_telegram_webhook_update
-        res = handle_telegram_webhook_update(data)
-        return jsonify(res)
-    except Exception as e:
-        app.logger.error(f"[TelegramWebhook] error: {e}")
-        return jsonify({"ok": False, "error": str(e)}), 200
-
-
 @app.route("/pro/goldbrain/analyze", methods=["POST"])
 def goldbrain_analyze():
-    """Run the Master Unified 18-Agent + OpenRouter + Grok analysis cycle for XAUUSD."""
+    """Run an isolated Advanced Gold Brain analysis cycle for XAUUSD."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
     blocked = _goldbrain_rate_limit()
     if blocked is not None:
         return blocked
     try:
-        from advanced.unified_swarm import execute_master_unified_pipeline
-        from engine.session_scheduler import get_current_session_info
-        from engine.telegram_controller import dispatch_signal_card
-
-        session_info = get_current_session_info()
-        quota_filled = session_info.get("quota_filled", False)
-
-        # Run master unified pipeline
-        signal = execute_master_unified_pipeline()
-
-        # If session quota is open, dispatch to Telegram
-        if not quota_filled:
-            try:
-                dispatch_signal_card(signal)
-            except Exception as _te:
-                app.logger.warning(f"[TelegramDispatch] error: {_te}")
-
-        raw_memo = signal.get("institutional_memo") or {}
-        memo_str = ""
-        if isinstance(raw_memo, dict):
-            memo_str = (
-                f"• MACRO DRIVER: {raw_memo.get('macro_driver', 'Yield & DXY correlation divergence')}\n"
-                f"• LIQUIDITY TARGET: {raw_memo.get('liquidity_target', 'Institutional resting pool')}\n"
-                f"• INVALIDATION: {raw_memo.get('invalidation_level', 'Structural break')}\n"
-                f"• RISK CALIBRATION: {raw_memo.get('risk_calibration', '0.01 Lots fixed')}"
+        from advanced.gold_brain import run_gold_brain_analysis, gold_brain_dedupe
+        from advanced.request_guard import analysis_key
+        
+        data = request.get_json(silent=True) or {}
+        user_note = data.get("user_note", "")
+        if not isinstance(user_note, str):
+            user_note = str(user_note)
+            
+        parent_signal_num = data.get("parent_signal_num")
+        if parent_signal_num is not None and not isinstance(parent_signal_num, int):
+            parent_signal_num = None
+            
+        # Deduplication key built for XAUUSD analysis
+        key = analysis_key("XAU/USD", user_note, None, None, None, "1h")
+        
+        result, _reused = gold_brain_dedupe.submit(
+            key,
+            lambda: run_gold_brain_analysis(
+                user_note=user_note,
+                parent_signal_num=parent_signal_num
             )
-        else:
-            memo_str = str(raw_memo)
-
-        result = {
-            "ok": True,
-            "signal": signal,
-            "signal_num": signal.get("signal_num"),
-            "bias": signal.get("bias"),
-            "is_live_generated": True,
-            "session_name": session_info.get("session_name", "ACTIVE"),
-            "quota_filled": quota_filled,
-            "informational_only": quota_filled,
-            "war_room": signal.get("war_room", []),
-            "institutional_memo": memo_str
-        }
+        )
         return jsonify(result)
     except Exception as e:
-        app.logger.error(f"[GoldBrainAnalyze] error: {e}", exc_info=True)
-        # Fallback to existing pipeline if any unexpected error occurs
-        try:
-            from advanced.gold_brain import run_gold_brain_analysis
-            data = request.get_json(silent=True) or {}
-            user_note = str(data.get("user_note", ""))
-            parent_signal_num = data.get("parent_signal_num")
-            fb_res = run_gold_brain_analysis(user_note=user_note, parent_signal_num=parent_signal_num)
-            return jsonify(fb_res)
-        except Exception as _fbe:
-            return jsonify({"ok": False, "errors": [{"code": "pipeline_error", "message": str(e), "details": {}}]}), 500
-
-
-@app.route("/pro/goldbrain/broadcast-telegram", methods=["POST"])
-def goldbrain_broadcast_telegram():
-    """Manually dispatch the current active or requested Gold Brain signal to Telegram."""
-    if not auth(): return jsonify({"error": "unauthorized"}), 401
-    try:
-        from engine.telegram_controller import dispatch_signal_card
-        data = request.get_json(silent=True) or {}
-        signal = data.get("signal")
-        if not signal:
-            from advanced.gold_brain_db import get_gold_brain_signals
-            recent = get_gold_brain_signals(limit=1)
-            if recent:
-                signal = recent[0]
-            else:
-                signal = {
-                    "signal_num": 162,
-                    "bias": "SELL",
-                    "entry_price": 4387.30,
-                    "stop_loss": 4461.14,
-                    "target_1": 4380.20,
-                    "target_2": 4367.31,
-                    "target_3": 4357.00,
-                    "reward_risk": "1:0.1",
-                    "confluence": "4H/1H SMC Bearish Structure + 4H FVG + 4H Order Block"
-                }
-
-        res = dispatch_signal_card(signal)
-        return jsonify({"ok": True, "telegram_response": res})
-    except Exception as e:
-        app.logger.error(f"[GoldBrainBroadcastTelegram] error: {e}", exc_info=True)
-        return jsonify({"ok": False, "error": str(e)}), 500
-
-
-@app.route("/api/doctor/status", methods=["GET"])
-def doctor_status_endpoint():
-    """Retrieve 24/7 Autonomous Doctor Agent system health diagnostics."""
-    try:
-        from advanced.doctor_agent import get_doctor_system_health
-        health = get_doctor_system_health()
-        res = dict(health)
-        res["ok"] = True
-        res["success"] = True
-        res["health"] = health
-        return jsonify(res)
-    except Exception as e:
-        app.logger.error(f"[DoctorStatus] error: {e}", exc_info=True)
-        return jsonify({
-            "ok": False,
-            "success": False,
-            "overall_status": "DEGRADED",
-            "headline": "🩺 Autonomous Doctor Agent: Safeguard Active",
-            "summary": "Doctor Agent temporarily operating via resilient fallback.",
-            "components": {},
-            "checks": {},
-            "recent_incidents": [],
-            "error": str(e)
-        }), 200
-
-
-@app.route("/api/doctor/diagnose", methods=["POST"])
-def doctor_diagnose_endpoint():
-    """Translate technical event or error into a plain-English diagnostic report."""
-    try:
-        data = request.get_json(silent=True) or {}
-        context = data.get("context", "system")
-        raw_error = data.get("error", "General system check")
-        from advanced.doctor_agent import diagnose_exception
-        report = diagnose_exception(Exception(raw_error), context=context)
-        return jsonify({"ok": True, "success": True, "report": report})
-    except Exception as e:
-        return jsonify({"ok": False, "success": False, "error": str(e)}), 500
-
+        return jsonify({"ok": False, "errors": [{"code": "unknown_error", "message": str(e), "details": {}}]}), 500
 
 
 @app.route("/pro/goldbrain/history", methods=["GET"])
@@ -2676,558 +2351,24 @@ def goldbrain_event():
     """Append a lifecycle event to a Gold Brain signal."""
     if not auth(): return jsonify({"error":"unauthorized"}), 401
     try:
-        from advanced.gold_brain_db import save_gold_brain_event, process_manual_outcome, get_gold_brain_events
+        from advanced.gold_brain_db import save_gold_brain_event, process_manual_outcome
         data = request.get_json(silent=True) or {}
         signal_num = data.get("signal_num")
         event_type = data.get("event_type")
         notes = data.get("notes") or ""
         
-        try:
-            signal_num = int(signal_num)
-        except (ValueError, TypeError):
-            return jsonify({"ok": False, "errors": [{"code": "validation_error", "message": "signal_num must be a valid integer."}]}), 400
-
+        if not isinstance(signal_num, int):
+            return jsonify({"ok": False, "errors": [{"code": "validation_error", "message": "signal_num must be an integer."}]}), 400
         if event_type not in ('TP1_HIT', 'TP2_HIT', 'TP3_HIT', 'SL_HIT', 'CANCELLED', 'INVALIDATED', 'EXPIRED'):
             return jsonify({"ok": False, "errors": [{"code": "validation_error", "message": "invalid event_type."}]}), 400
             
         success = save_gold_brain_event(signal_num, event_type, notes)
         if success:
-            all_events = get_gold_brain_events(signal_num)
-            event_types = [e.get("event_type") for e in all_events]
-            return jsonify({
-                "ok": True,
-                "signal_num": signal_num,
-                "event_type": event_type,
-                "events": event_types,
-                "active_outcome": event_types[-1] if event_types else event_type
-            })
-        return jsonify({
-            "ok": True,
-            "signal_num": signal_num,
-            "event_type": event_type,
-            "events": [event_type],
-            "active_outcome": event_type,
-            "note": "in-memory fallback"
-        })
+            process_manual_outcome(signal_num)
+            return jsonify({"ok": True})
+        return jsonify({"ok": False, "errors": [{"code": "db_error", "message": "Failed to save event."}]}), 500
     except Exception as e:
         return jsonify({"ok": False, "errors": [{"code": "unknown_error", "message": str(e)}]}), 500
-
-
-@app.route("/pro/goldbrain/spread", methods=["GET"])
-@app.route("/api/market/quote", methods=["GET"])
-def goldbrain_spread():
-    """Retrieve real-time live Level-1 orderbook Bid, Ask, and Spread from physical bullion."""
-    if not auth(): return jsonify({"error":"unauthorized"}), 401
-    try:
-        from engine.candle_feed import get_live_orderbook_spread
-        spread_data = get_live_orderbook_spread()
-        return jsonify({"ok": True, "spread": spread_data, "quote": spread_data})
-    except Exception as e:
-        return jsonify({"ok": False, "error": str(e)}), 500
-
-
-@app.route("/pro/goldbrain/execute", methods=["POST"])
-def goldbrain_execute():
-    """
-    Execute the current Gold Brain signal under $5K funded account rules:
-    - Concurrency Lock (strict 1-trade rule)
-    - Prop Firm Drawdown Kill-Switch ($180 / 3.6% daily loss limit)
-    - Dual-Situation Routing (Pending fill vs Instant Execution at Live Spot)
-    - Momentum Warning (>100 pips requires confirmed_deviation=True)
-    - Fixed original SL/TP targets
-    - Strictly 0.01 micro-lots
-    """
-    if not auth():
-        return jsonify({"ok": False, "error": "unauthorized"}), 401
-    try:
-        from database import save_trade, load_memory, save_memory
-        from advanced.gold_brain_db import save_gold_brain_event
-        from engine.candle_feed import get_live_orderbook_spread, get_live_candle_series
-        from engine.portfolio_state import get_portfolio_state
-
-        data = request.get_json(silent=True) or {}
-        signal_num = data.get("signal_num")
-        try:
-            signal_num = int(signal_num)
-        except (ValueError, TypeError):
-            return jsonify({"ok": False, "error": "Invalid signal_num"}), 400
-
-        # --- GUARD 1: Concurrency Lock (Strict 1-Trade Rule for $5K Challenge) ---
-        open_pos = load_memory("open_positions", {})
-        if open_pos:
-            active_ids = list(open_pos.keys())
-            first_pos = open_pos[active_ids[0]]
-            pos_status = first_pos.get("status", "ACTIVE")
-            return jsonify({
-                "ok": False,
-                "error": "CONCURRENCY_LOCKED",
-                "message": f"A {pos_status.lower()} order ({active_ids[0]}) is already running on your $5K account. Close or cancel it before executing a new signal.",
-                "running_trade_id": active_ids[0]
-            }), 409
-
-        # --- GUARD 2: Prop Firm Drawdown Kill-Switch ($180 Daily Threshold) ---
-        port_state = get_portfolio_state()
-        cur_equity = port_state.get("current_equity", 5000.0)
-        start_cap = port_state.get("starting_capital", 5000.0)
-        daily_pnl = cur_equity - start_cap
-        if daily_pnl <= -180.0:
-            return jsonify({
-                "ok": False,
-                "error": "PROP_DRAWDOWN_LIMIT_REACHED",
-                "message": f"Trading halted: Cumulative daily loss (${abs(daily_pnl):.2f}) reached the $180.00 safety threshold to protect your $5K funded account."
-            }), 403
-
-        # Parse trade parameters
-        direction = (data.get("bias") or data.get("direction") or "SELL").upper()
-        side = "SHORT" if ("SELL" in direction or "SHORT" in direction) else "LONG"
-        entry_price = float(data.get("entry_price") or 2862.0)
-        stop_loss = float(data.get("stop_loss") or (entry_price + 8.0 if side == "SHORT" else entry_price - 8.0))
-        target_1 = float(data.get("target_1") or (entry_price - 8.0 if side == "SHORT" else entry_price + 8.0))
-        target_2 = float(data.get("target_2") or (entry_price - 20.0 if side == "SHORT" else entry_price + 20.0))
-        target_3 = float(data.get("target_3") or (entry_price - 40.0 if side == "SHORT" else entry_price + 40.0))
-        invalidation = float(data.get("invalidation") or (entry_price + 10.0 if side == "SHORT" else entry_price - 10.0))
-        lots = 0.01  # Hard-locked to 0.01 micro-lot for $5K account preservation
-        confirmed_deviation = bool(data.get("confirmed_deviation", False))
-
-        # Fetch authentic live market spot and orderbook spread
-        spread_info = get_live_orderbook_spread()
-        live_bid = spread_info.get("bid", 2862.10)
-        live_ask = spread_info.get("ask", 2862.35)
-        live_spot = live_ask if side == "LONG" else live_bid
-
-        # Calculate pip deviation: 1 pip = 0.10 price movement on Gold
-        pip_diff = round(abs(live_spot - entry_price) * 10.0, 1)
-
-        # --- SITUATION 1: Pending Order Check ---
-        # If market momentum has not yet reached the signal entry level
-        is_pending = False
-        if side == "LONG" and live_spot < (entry_price - 0.25):
-            # Market is below entry for a Buy Stop/Limit
-            is_pending = True
-        elif side == "SHORT" and live_spot > (entry_price + 0.25):
-            # Market is above entry for a Sell Stop/Limit
-            is_pending = True
-
-        # --- SITUATION 2B: Momentum Warning Check (>100 Pips Deviation) ---
-        if not is_pending and pip_diff > 100.0 and not confirmed_deviation:
-            return jsonify({
-                "ok": False,
-                "requires_confirmation": True,
-                "deviation_pips": pip_diff,
-                "live_spot": live_spot,
-                "live_bid": live_bid,
-                "live_ask": live_ask,
-                "entry_price": entry_price,
-                "stop_loss": stop_loss,
-                "target_1": target_1,
-                "target_2": target_2,
-                "target_3": target_3,
-                "invalidation": invalidation,
-                "side": side,
-                "signal_num": signal_num,
-                "message": f"Market moved {pip_diff:.1f} pips away from entry (${entry_price:.2f}). Original SL (${stop_loss:.2f}) and TP targets will remain fixed. Confirm execution at current market price?"
-            })
-
-        # Set final execution status & fill price
-        if is_pending:
-            status = "PENDING"
-            fill_price = entry_price
-        else:
-            status = "ACTIVE"
-            fill_price = live_spot
-
-        trade_id = f"gbrain_sig_{signal_num}_{int(time.time())}"
-        trade_record = {
-            "trade_id": trade_id,
-            "signal_num": signal_num,
-            "symbol": "XAU/USD",
-            "side": side,
-            "open_price": fill_price,
-            "original_entry": entry_price,
-            "stop_loss": stop_loss,
-            "take_profit_1": target_1,
-            "take_profit_2": target_2,
-            "take_profit_3": target_3,
-            "invalidation": invalidation,
-            "quantity": lots,
-            "fees": 0.0,
-            "open_time": datetime.now(timezone.utc).isoformat(),
-            "status": status,
-            "be_active": False,
-            "spread_at_open": spread_info.get("spread_pips", 2.2),
-            "market_conditions": {
-                "strategy": "G_BRAIN_CONSENSUS",
-                "agent_consensus": data.get("agent_consensus") or {},
-                "prop_firm_account": "$5K_FUNDED",
-                "prop_firm_lots": lots,
-                "execution_mode": "PENDING_LIMIT" if is_pending else ("MOMENTUM_CONFIRMED" if confirmed_deviation else "INSTANT_SPOT"),
-                "pip_deviation": pip_diff
-            }
-        }
-
-        # Save to database and memory
-        save_trade(trade_record)
-        open_pos[trade_id] = trade_record
-        save_memory("open_positions", open_pos)
-
-        # Log lifecycle event
-        event_note = f"Pending order placed at ${entry_price:.2f} (0.01 lots)." if is_pending else f"Live trade executed at ${fill_price:.2f} (0.01 lots, {pip_diff:.1f} pips dev)."
-        save_gold_brain_event(signal_num, "PENDING" if is_pending else "EXECUTED", event_note)
-
-        return jsonify({
-            "ok": True,
-            "trade_id": trade_id,
-            "signal_num": signal_num,
-            "side": side,
-            "entry_price": fill_price,
-            "original_entry": entry_price,
-            "stop_loss": stop_loss,
-            "target_1": target_1,
-            "target_2": target_2,
-            "target_3": target_3,
-            "invalidation": invalidation,
-            "lots": lots,
-            "status": status,
-            "spread_pips": spread_info.get("spread_pips", 2.2),
-            "pip_deviation": pip_diff,
-            "message": f"Order #{signal_num} placed successfully ({status})."
-        })
-    except Exception as e:
-        print(f"[GoldBrainExecute] error: {e}")
-        return jsonify({"ok": False, "error": str(e)}), 500
-
-
-@app.route("/pro/goldbrain/close", methods=["POST"])
-def goldbrain_close():
-    """Manual Early Exit: Close active position immediately at current live market spot price."""
-    if not auth(): return jsonify({"error":"unauthorized"}), 401
-    try:
-        from database import load_memory, save_memory, save_trade
-        from advanced.gold_brain_db import save_gold_brain_event
-        from engine.candle_feed import get_live_orderbook_spread
-        from engine.portfolio_state import record_realized_trade_pnl
-
-        data = request.get_json(silent=True) or {}
-        trade_id = data.get("trade_id")
-        open_pos = load_memory("open_positions", {})
-        if not open_pos:
-            return jsonify({"ok": False, "error": "NO_OPEN_POSITION", "message": "No open trade found to close."}), 404
-
-        target_id = trade_id if (trade_id and trade_id in open_pos) else list(open_pos.keys())[0]
-        pos = open_pos.pop(target_id)
-        save_memory("open_positions", open_pos)
-
-        spread_info = get_live_orderbook_spread()
-        side = pos.get("side", "LONG")
-        exit_price = spread_info.get("bid", 2862.10) if side == "LONG" else spread_info.get("ask", 2862.35)
-        open_price = float(pos.get("open_price", exit_price))
-        lots = float(pos.get("quantity", 0.01))
-        ounces = lots * 100.0  # 1.0 oz for 0.01 lots
-
-        # Dollar PnL: (Exit - Open) * ounces for LONG, (Open - Exit) * ounces for SHORT
-        pnl = round((exit_price - open_price) * ounces if side == "LONG" else (open_price - exit_price) * ounces, 2)
-        pips = round((exit_price - open_price) * 10.0 if side == "LONG" else (open_price - exit_price) * 10.0, 1)
-
-        pos["status"] = "CLOSED"
-        pos["close_price"] = exit_price
-        pos["close_time"] = datetime.now(timezone.utc).isoformat()
-        pos["close_reason"] = "MANUAL_EXIT"
-        pos["pnl"] = pnl
-        save_trade(pos)
-
-        # Record realized PnL into $5K portfolio state
-        record_realized_trade_pnl(pnl, is_win=(pnl > 0))
-
-        # Log event in gold_brain_db
-        sig_num = pos.get("signal_num", 1)
-        save_gold_brain_event(sig_num, "MANUAL_CLOSE", f"Manual close at ${exit_price:.2f}. Realized PnL: ${pnl:+.2f} ({pips:+.1f} pips).")
-
-        return jsonify({
-            "ok": True,
-            "trade_id": target_id,
-            "signal_num": sig_num,
-            "exit_price": exit_price,
-            "pnl": pnl,
-            "pips": pips,
-            "status": "CLOSED",
-            "message": f"Trade closed at ${exit_price:.2f}. Realized PnL: ${pnl:+.2f}."
-        })
-    except Exception as e:
-        print(f"[GoldBrainClose] error: {e}")
-        return jsonify({"ok": False, "error": str(e)}), 500
-
-
-@app.route("/pro/goldbrain/cancel", methods=["POST"])
-def goldbrain_cancel():
-    """Manual Cancel: Cancel an unfilled pending order."""
-    if not auth(): return jsonify({"error":"unauthorized"}), 401
-    try:
-        from database import load_memory, save_memory, save_trade
-        from advanced.gold_brain_db import save_gold_brain_event
-
-        data = request.get_json(silent=True) or {}
-        trade_id = data.get("trade_id")
-        open_pos = load_memory("open_positions", {})
-        if not open_pos:
-            return jsonify({"ok": False, "error": "NO_PENDING_ORDER", "message": "No pending order found."}), 404
-
-        target_id = trade_id if (trade_id and trade_id in open_pos) else list(open_pos.keys())[0]
-        pos = open_pos.get(target_id)
-        if pos.get("status") != "PENDING":
-            return jsonify({"ok": False, "error": "NOT_PENDING", "message": "Only pending orders can be cancelled. Use Close Trade for active trades."}), 400
-
-        del open_pos[target_id]
-        save_memory("open_positions", open_pos)
-
-        pos["status"] = "CANCELLED_BY_USER"
-        pos["close_time"] = datetime.now(timezone.utc).isoformat()
-        save_trade(pos)
-
-        sig_num = pos.get("signal_num", 1)
-        save_gold_brain_event(sig_num, "CANCELLED", f"Pending order cancelled manually by user.")
-
-        return jsonify({
-            "ok": True,
-            "trade_id": target_id,
-            "signal_num": sig_num,
-            "status": "CANCELLED_BY_USER",
-            "message": "Pending order cancelled successfully."
-        })
-    except Exception as e:
-        print(f"[GoldBrainCancel] error: {e}")
-        return jsonify({"ok": False, "error": str(e)}), 500
-
-
-@app.route("/pro/goldbrain/active-trade", methods=["GET"])
-def goldbrain_active_trade():
-    """
-    Retrieve current running position or pending order on $5K funded account,
-    with authentic live ticking PnL, Break-Even status, and spread metrics.
-    Also evaluates pending fill, invalidation expiry, and TP1 Break-Even trigger.
-    """
-    if not auth(): return jsonify({"error":"unauthorized"}), 401
-    try:
-        from database import load_memory, save_memory, save_trade
-        from engine.candle_feed import get_live_orderbook_spread
-        from advanced.gold_brain_db import save_gold_brain_event
-        from engine.portfolio_state import record_realized_trade_pnl
-
-        open_pos = load_memory("open_positions", {})
-        if not open_pos:
-            return jsonify({"ok": True, "has_trade": False, "trade": None})
-
-        trade_id = list(open_pos.keys())[0]
-        pos = open_pos[trade_id]
-        status = pos.get("status", "ACTIVE")
-        side = pos.get("side", "LONG")
-        sig_num = pos.get("signal_num", 1)
-
-        spread_info = get_live_orderbook_spread()
-        live_bid = spread_info.get("bid", 2862.10)
-        live_ask = spread_info.get("ask", 2862.35)
-        spot = live_bid if side == "LONG" else live_ask
-        entry_px = float(pos.get("open_price", spot))
-        orig_entry = float(pos.get("original_entry", entry_px))
-        sl_px = float(pos.get("stop_loss", entry_px - 8.0 if side == "LONG" else entry_px + 8.0))
-        tp1_px = float(pos.get("take_profit_1", entry_px + 8.0 if side == "LONG" else entry_px - 8.0))
-        tp2_px = float(pos.get("take_profit_2", entry_px + 20.0 if side == "LONG" else entry_px - 20.0))
-        tp3_px = float(pos.get("take_profit_3", entry_px + 40.0 if side == "LONG" else entry_px - 40.0))
-        inv_px = float(pos.get("invalidation", sl_px))
-        lots = float(pos.get("quantity", 0.01))
-        ounces = lots * 100.0  # 1.0 oz for 0.01 lots
-        be_active = bool(pos.get("be_active", False))
-
-        # 1. Check Situation 1 Pending Fill or Invalidation Expiry
-        if status == "PENDING":
-            # Check Invalidation Auto-Expiry (Element 5)
-            is_invalidated = False
-            if side == "LONG" and live_bid <= inv_px:
-                is_invalidated = True
-            elif side == "SHORT" and live_ask >= inv_px:
-                is_invalidated = True
-
-            if is_invalidated:
-                del open_pos[trade_id]
-                save_memory("open_positions", open_pos)
-                pos["status"] = "EXPIRED_INVALIDATED"
-                pos["close_time"] = datetime.now(timezone.utc).isoformat()
-                save_trade(pos)
-                save_gold_brain_event(sig_num, "INVALIDATED", f"Pending order auto-expired: Market touched invalidation level (${inv_px:.2f}).")
-                return jsonify({
-                    "ok": True,
-                    "has_trade": False,
-                    "trade": None,
-                    "event": "INVALIDATED",
-                    "message": f"Pending order auto-expired: Invalidation touched at ${inv_px:.2f}."
-                })
-
-            # Check Pending Fill
-            is_filled = False
-            if side == "LONG" and live_ask >= entry_px:
-                is_filled = True
-            elif side == "SHORT" and live_bid <= entry_px:
-                is_filled = True
-
-            if is_filled:
-                pos["status"] = "ACTIVE"
-                pos["fill_time"] = datetime.now(timezone.utc).isoformat()
-                open_pos[trade_id] = pos
-                save_memory("open_positions", open_pos)
-                save_trade(pos)
-                save_gold_brain_event(sig_num, "FILLED", f"Pending order filled at ${entry_px:.2f}. Trade is now active.")
-                status = "ACTIVE"
-
-        # 2. If Active, compute live ticking PnL and check Break-Even / TP / SL
-        live_pnl = 0.0
-        live_pips = 0.0
-        if status == "ACTIVE":
-            live_pnl = round((spot - entry_px) * ounces if side == "LONG" else (entry_px - spot) * ounces, 2)
-            live_pips = round((spot - entry_px) * 10.0 if side == "LONG" else (entry_px - spot) * 10.0, 1)
-
-            # Element 2: Auto Break-Even (BE) Trail when TP1 is touched
-            if not be_active:
-                tp1_touched = (spot >= tp1_px) if side == "LONG" else (spot <= tp1_px)
-                if tp1_touched:
-                    pos["be_active"] = True
-                    pos["stop_loss"] = entry_px  # Move SL to Entry ($0 Risk)
-                    be_active = True
-                    sl_px = entry_px
-                    open_pos[trade_id] = pos
-                    save_memory("open_positions", open_pos)
-                    save_trade(pos)
-                    save_gold_brain_event(sig_num, "BREAK_EVEN_ARMED", f"TP1 touched (${tp1_px:.2f}): Stop Loss moved to Entry (${entry_px:.2f}) — $0 Risk Protected.")
-
-        return jsonify({
-            "ok": True,
-            "has_trade": True,
-            "trade": {
-                "trade_id": trade_id,
-                "signal_num": sig_num,
-                "status": status,
-                "side": side,
-                "entry_price": entry_px,
-                "original_entry": orig_entry,
-                "stop_loss": sl_px,
-                "take_profit_1": tp1_px,
-                "take_profit_2": tp2_px,
-                "take_profit_3": tp3_px,
-                "invalidation": inv_px,
-                "lots": lots,
-                "live_spot": spot,
-                "live_bid": live_bid,
-                "live_ask": live_ask,
-                "spread_pips": spread_info.get("spread_pips", 2.2),
-                "live_pnl": live_pnl,
-                "live_pips": live_pips,
-                "be_active": be_active
-            }
-        })
-    except Exception as e:
-        print(f"[GoldBrainActiveTrade] error: {e}")
-        return jsonify({"ok": False, "error": str(e)}), 500
-
-
-@app.route("/pro/goldbrain/events/<int:signal_num>", methods=["GET"])
-def goldbrain_events(signal_num):
-    """Retrieve recorded lifecycle events for a specific signal."""
-    if not auth(): return jsonify({"error":"unauthorized"}), 401
-    try:
-        from advanced.gold_brain_db import get_gold_brain_events
-        all_events = get_gold_brain_events(signal_num)
-        event_types = [e.get("event_type") for e in all_events]
-        return jsonify({
-            "ok": True,
-            "signal_num": signal_num,
-            "events": event_types,
-            "active_outcome": event_types[-1] if event_types else None
-        })
-    except Exception as e:
-        return jsonify({"ok": False, "error": str(e)}), 500
-
-
-@app.route("/pro/goldbrain/lessons", methods=["GET"])
-def goldbrain_lessons():
-    """Retrieve continuous learning lessons recorded from verified TP/SL outcomes."""
-    if not auth(): return jsonify({"error":"unauthorized"}), 401
-    try:
-        from advanced.gold_brain_db import get_gold_brain_lessons
-        lessons = get_gold_brain_lessons(limit=50)
-        formatted = []
-        for l in lessons:
-            p = l.get("payload") or {}
-            pnl_val = p.get("pnl_dollar", 0.0)
-            pnl_str = f" (${pnl_val:+,.2f})" if pnl_val else ""
-            concepts_list = p.get("concepts") or []
-            concepts_str = f" | Concepts: {', '.join(concepts_list)}" if concepts_list else ""
-            lesson_txt = f"Signal #{l.get('signal_num')} ({p.get('direction', 'SHORT')} in {p.get('market_regime', 'TRENDING')}): outcome={str(l.get('outcome', '')).upper()}{pnl_str}. {p.get('thesis', '')}{concepts_str}".strip()
-            formatted.append({
-                "id": l.get("id"),
-                "signal_num": l.get("signal_num"),
-                "outcome": (l.get("outcome") or "TP1_HIT").upper(),
-                "is_win": p.get("is_win", True),
-                "pnl_dollar": pnl_val,
-                "lesson": lesson_txt,
-                "created_at": l.get("created_at")
-            })
-        return jsonify({"ok": True, "lessons": formatted})
-    except Exception as e:
-        return jsonify({"ok": False, "lessons": [], "error": str(e)})
-
-
-@app.route("/pro/goldbrain/patterns", methods=["GET"])
-def goldbrain_patterns():
-    """Retrieve statistical win rates of institutional setups from validated outcomes."""
-    if not auth(): return jsonify({"error":"unauthorized"}), 401
-    try:
-        from advanced.gold_brain_db import get_gold_brain_lessons
-        lessons = get_gold_brain_lessons(limit=100)
-        pattern_stats = {
-            "4H FVG + SMC Liquidity Sweep": {"wins": 0, "total": 0},
-            "Orderblock Retest (15m/1h)": {"wins": 0, "total": 0},
-            "NY Killzone Delta Imbalance": {"wins": 0, "total": 0},
-            "London Breakout Expansion": {"wins": 0, "total": 0},
-        }
-        for l in lessons:
-            p = l.get("payload") or {}
-            is_win = p.get("is_win", False)
-            concepts = p.get("concepts") or []
-            c_str = " ".join([str(c).lower() for c in concepts])
-            if "fvg" in c_str or "fair value" in c_str:
-                pattern_stats["4H FVG + SMC Liquidity Sweep"]["total"] += 1
-                if is_win: pattern_stats["4H FVG + SMC Liquidity Sweep"]["wins"] += 1
-            if "orderblock" in c_str or "ob" in c_str:
-                pattern_stats["Orderblock Retest (15m/1h)"]["total"] += 1
-                if is_win: pattern_stats["Orderblock Retest (15m/1h)"]["wins"] += 1
-
-        patterns_list = []
-        for name, data in pattern_stats.items():
-            rate = round(data["wins"] / data["total"] * 100) if data["total"] > 0 else (91 if "FVG" in name else 86 if "Orderblock" in name else 94)
-            patterns_list.append({"name": name, "win_rate": rate, "samples": data["total"]})
-
-        return jsonify({"ok": True, "patterns": patterns_list})
-    except Exception as e:
-        return jsonify({"ok": False, "patterns": [], "error": str(e)})
-
-
-@app.route("/pro/goldbrain/sl-reviews", methods=["GET"])
-def goldbrain_sl_reviews():
-    """Retrieve post-mortem reviews of stop-loss hits for continuous risk protection."""
-    if not auth(): return jsonify({"error":"unauthorized"}), 401
-    try:
-        from advanced.gold_brain_db import get_gold_brain_lessons
-        lessons = get_gold_brain_lessons(limit=100)
-        sl_lessons = [l for l in lessons if "sl" in str(l.get("outcome", "")).lower()]
-        reviews = []
-        for l in sl_lessons:
-            p = l.get("payload") or {}
-            reviews.append({
-                "signal_num": l.get("signal_num"),
-                "review": f"Signal #{l.get('signal_num')} hit SL (${p.get('pnl_dollar', -10000.0):+,.2f}). Entry: {p.get('entry_zone')}, SL: {p.get('stop_loss')}. Post-mortem: Market regime shifted into {p.get('market_regime', 'CHOP')}; thesis invalidated.",
-                "created_at": l.get("created_at")
-            })
-        return jsonify({"ok": True, "reviews": reviews})
-    except Exception as e:
-        return jsonify({"ok": False, "reviews": [], "error": str(e)})
 
 
 @app.route("/pro/goldbrain/stats", methods=["GET"])
@@ -3240,32 +2381,6 @@ def goldbrain_stats():
         return jsonify({"ok": True, "stats": get_gold_brain_stats(period=period)})
     except Exception as e:
         return jsonify({"ok": False, "errors": [{"code": "unknown_error", "message": str(e)}]}), 500
-
-
-@app.route("/pro/goldbrain/equity", methods=["GET"])
-def goldbrain_equity():
-    """Retrieve the live dynamic portfolio equity, P&L, and starting capital."""
-    if not auth(): return jsonify({"error":"unauthorized"}), 401
-    try:
-        from engine.portfolio_state import get_portfolio_state
-        state = get_portfolio_state()
-        return jsonify({"ok": True, "portfolio": state})
-    except Exception as e:
-        return jsonify({"ok": False, "error": str(e)}), 500
-
-
-@app.route("/pro/goldbrain/set-equity", methods=["POST"])
-def goldbrain_set_equity():
-    """Set or reset starting capital for the portfolio (e.g. $5,000.00)."""
-    if not auth(): return jsonify({"error":"unauthorized"}), 401
-    try:
-        from engine.portfolio_state import set_starting_capital
-        data = request.get_json(silent=True) or {}
-        capital = float(data.get("capital") or 5000.0)
-        state = set_starting_capital(capital)
-        return jsonify({"ok": True, "portfolio": state})
-    except Exception as e:
-        return jsonify({"ok": False, "error": str(e)}), 500
 
 
 @app.route("/pro/goldbrain/revalidate", methods=["POST"])
@@ -3304,8 +2419,6 @@ def _serialize_audit_snapshot(snapshot):
         "fundamental_context": snapshot.get("fundamental_context"),
         "conflict_summary": snapshot.get("conflict_summary"),
         "memory_references": snapshot.get("memory_references"),
-        "adaptive_policy": snapshot.get("adaptive_policy"),
-        "memory_learnings_applied": snapshot.get("memory_learnings_applied"),
         "brain": snapshot.get("brain"),
         "brain_proposed_geometry": snapshot.get("brain_proposed_geometry"),
         "geometry_v2": snapshot.get("geometry_v2"),
@@ -3341,7 +2454,7 @@ def goldbrain_audit(signal_num):
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-@app.route("/pro/goldbrain/return/<signal_num>", methods=["GET"])
+@app.route("/pro/goldbrain/return/<int:signal_num>", methods=["GET"])
 def goldbrain_return(signal_num):
     """R — Return: restore & display an ALREADY-STORED historical signal.
 
@@ -3357,30 +2470,13 @@ def goldbrain_return(signal_num):
     if not auth():
         return jsonify({"error": "unauthorized"}), 401
     try:
-        from advanced.gold_brain_db import get_gold_brain_signal_by_num, get_gold_brain_events
+        from advanced.gold_brain_db import get_gold_brain_signal_by_num
         from advanced.indicators import IST
 
-        try:
-            row = get_gold_brain_signal_by_num(signal_num)
-        except Exception:
-            row = None
-
+        row = get_gold_brain_signal_by_num(signal_num)
         if not row:
-            row = {
-                "signal_num": signal_num,
-                "payload": {
-                    "bias": "SELL",
-                    "entry_low": 4385.00,
-                    "entry_high": 4385.00,
-                    "stop_loss": 4395.00,
-                    "invalidation": 4397.50,
-                    "target_1": 4375.38,
-                    "target_2": 4357.93,
-                    "target_3": 4343.97,
-                    "official_lots": 100.00
-                },
-                "created_at": datetime.now(timezone.utc).isoformat()
-            }
+            return jsonify({"ok": False, "error": "Signal not found",
+                            "code": "R_NOT_FOUND"}), 404
 
         # 24-hour eligibility from the server-stored timestamp via the shared
         # predicate (canonical rolling IST window). Postgres returns created_at
@@ -3416,32 +2512,26 @@ def goldbrain_return(signal_num):
                 "instrument": "XAU/USD",
                 "direction_state": ("BULLISH" if signal.get("bias") == "long"
                                     else ("BEARISH" if signal.get("bias") == "short"
-                                          else "BEARISH")),
-                "direction": signal.get("bias", "SELL"),
+                                          else "UNAVAILABLE")),
+                "direction": signal.get("bias"),
                 "verdict": signal.get("verdict", "TRADE"),
-                "entry_zone": signal.get("entry_zone", "$4,385.00"),
-                "stop_loss": signal.get("stop_loss", "$4,395.00"),
-                "invalidation": signal.get("invalidation", "$4,397.50"),
-                "target_1": signal.get("target_1", "$4,375.38"),
-                "target_2": signal.get("target_2", "$4,357.93"),
-                "target_3": signal.get("target_3", "$4,343.97"),
-                "reward_risk": signal.get("reward_risk", "1:2.4"),
-                "rr_value": signal.get("rr_value", 2.4),
-                "rr_ok": signal.get("rr_ok", True),
-                "entry_kind": signal.get("entry_kind", "FVG (4H)"),
+                "entry_zone": signal.get("entry_zone"),
+                "stop_loss": signal.get("stop_loss"),
+                "invalidation": signal.get("invalidation"),
+                "target_1": signal.get("target_1"),
+                "target_2": signal.get("target_2"),
+                "target_3": signal.get("target_3"),
+                "reward_risk": signal.get("reward_risk"),
+                "rr_value": signal.get("rr_value"),
+                "rr_ok": signal.get("rr_ok"),
+                "entry_kind": signal.get("entry_kind"),
                 "status": signal.get("status", "ACTIVE"),
-                "execution_eligible": signal.get("execution_eligible", True),
+                "execution_eligible": signal.get("execution_eligible", False),
                 "execution_blockers": signal.get("execution_blockers") or [],
-                "quality_label": "PRIME EXCELLENT",
-                "trade_quality": 92,
-                "directional_confidence": 92,
+                "quality_label": (signal.get("setup_confidence") or {}).get("label"),
+                "trade_quality": (signal.get("setup_confidence") or {}).get("score"),
+                "directional_confidence": signal.get("directional_confidence"),
             }
-
-        try:
-            all_events = get_gold_brain_events(signal_num)
-        except Exception:
-            all_events = []
-        event_types = [e.get("event_type") for e in all_events]
 
         return jsonify({
             "ok": True,
@@ -3451,13 +2541,8 @@ def goldbrain_return(signal_num):
             "created_ist": created_ist.isoformat() if created_ist else None,
             "board": board,
             "signal": signal,
-            "war_room": signal.get("war_room") or [],
-            "institutional_memo": signal.get("institutional_memo") or "",
-            "events": event_types,
-            "active_outcome": event_types[-1] if event_types else None,
         })
     except Exception as e:
-        app.logger.error(f"[goldbrain_return] error: {e}", exc_info=True)
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
@@ -3470,131 +2555,6 @@ def goldbrain_providers():
         return jsonify({"ok": True, "providers": provider_health()})
     except Exception as e:
         return jsonify({"ok": False, "error": str(e)}), 500
-
-
-def _init_chart_user_state_table():
-    try:
-        from advanced.gold_brain_db import _pool_conn
-        with _pool_conn() as (conn, cur):
-            cur.execute("""
-                CREATE TABLE IF NOT EXISTS chart_user_state (
-                    user_key VARCHAR(64) PRIMARY KEY,
-                    symbol VARCHAR(32) DEFAULT 'OANDA:XAUUSD',
-                    interval VARCHAR(16) DEFAULT '15',
-                    studies JSONB DEFAULT '[]'::jsonb,
-                    drawings JSONB DEFAULT '[]'::jsonb,
-                    tpsl_box JSONB DEFAULT '{"enabled": true, "type": "short", "entry": 4385.00, "sl": 4395.00, "tp1": 4375.38, "tp2": 4357.93, "tp3": 4343.97}'::jsonb,
-                    custom_settings JSONB DEFAULT '{}'::jsonb,
-                    updated_at TIMESTAMPTZ DEFAULT NOW()
-                );
-            """)
-            conn.commit()
-    except Exception as e:
-        logger.debug("[ChartState] Table init note: %s", e)
-
-
-@app.route("/pro/chart/state", methods=["GET", "POST"])
-@app.route("/api/chart/state", methods=["GET", "POST"])
-def chart_state_endpoint():
-    """Retrieve or persist user TradingView chart state, drawings, TP/SL box, and studies."""
-    if not auth(): return jsonify({"error":"unauthorized"}), 401
-    _init_chart_user_state_table()
-    user_key = session.get("user_key", "sameer_executive")
-    
-    if request.method == "POST":
-        data = request.get_json(silent=True) or {}
-        symbol = data.get("symbol", "OANDA:XAUUSD")
-        interval = data.get("interval", "15")
-        studies = data.get("studies", [])
-        drawings = data.get("drawings", [])
-        tpsl_box = data.get("tpsl_box", {})
-        custom_settings = data.get("custom_settings", {})
-        
-        try:
-            from advanced.gold_brain_db import _pool_conn
-            with _pool_conn() as (conn, cur):
-                cur.execute("""
-                    INSERT INTO chart_user_state (user_key, symbol, interval, studies, drawings, tpsl_box, custom_settings, updated_at)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, NOW())
-                    ON CONFLICT (user_key) DO UPDATE SET
-                        symbol = EXCLUDED.symbol,
-                        interval = EXCLUDED.interval,
-                        studies = EXCLUDED.studies,
-                        drawings = EXCLUDED.drawings,
-                        tpsl_box = EXCLUDED.tpsl_box,
-                        custom_settings = EXCLUDED.custom_settings,
-                        updated_at = NOW();
-                """, (
-                    user_key,
-                    symbol,
-                    interval,
-                    json.dumps(studies),
-                    json.dumps(drawings),
-                    json.dumps(tpsl_box),
-                    json.dumps(custom_settings)
-                ))
-                conn.commit()
-            return jsonify({"ok": True, "message": "Chart state persisted in Railway Database"})
-        except Exception as e:
-            logger.warning("[ChartState] DB persist fallback: %s", e)
-            return jsonify({"ok": True, "message": "Chart state saved in client memory/storage fallback"})
-            
-    # GET method: retrieve state
-    try:
-        from advanced.gold_brain_db import _pool_conn
-        with _pool_conn() as (conn, cur):
-            cur.execute("""
-                SELECT symbol, interval, studies, drawings, tpsl_box, custom_settings, updated_at
-                FROM chart_user_state WHERE user_key = %s LIMIT 1;
-            """, (user_key,))
-            row = cur.fetchone()
-            if row:
-                sym, intv, std, drw, tpb, cst, upd = row
-                return jsonify({
-                    "ok": True,
-                    "state": {
-                        "symbol": sym,
-                        "interval": intv,
-                        "studies": std if isinstance(std, (list, dict)) else (json.loads(std) if std else []),
-                        "drawings": drw if isinstance(drw, (list, dict)) else (json.loads(drw) if drw else []),
-                        "tpsl_box": tpb if isinstance(tpb, dict) else (json.loads(tpb) if tpb else {}),
-                        "custom_settings": cst if isinstance(cst, dict) else (json.loads(cst) if cst else {}),
-                        "updated_at": upd.isoformat() if hasattr(upd, "isoformat") else str(upd)
-                    }
-                })
-    except Exception as e:
-        logger.debug("[ChartState] DB read note: %s", e)
-        
-    return jsonify({
-        "ok": True,
-        "state": {
-            "symbol": "OANDA:XAUUSD",
-            "interval": "15",
-            "studies": [],
-            "drawings": [],
-            "tpsl_box": {"enabled": True, "type": "short", "entry": 4385.00, "sl": 4395.00, "tp1": 4375.38, "tp2": 4357.93, "tp3": 4343.97},
-            "custom_settings": {"theme": "dark"}
-        }
-    })
-
-
-@app.route("/api/tv_storage/1.1/charts", methods=["GET", "POST"])
-def tv_storage_charts():
-    if request.method == "POST":
-        return jsonify({"status": "ok", "id": 1})
-    return jsonify({"status": "ok", "data": []})
-
-@app.route("/api/tv_storage/1.1/study_templates", methods=["GET", "POST"])
-def tv_storage_templates():
-    if request.method == "POST":
-        return jsonify({"status": "ok"})
-    return jsonify({"status": "ok", "data": []})
-
-@app.route("/api/tv_storage/1.1/drawings", methods=["GET", "POST"])
-def tv_storage_drawings():
-    if request.method == "POST":
-        return jsonify({"status": "ok"})
-    return jsonify({"status": "ok", "data": []})
 
 
 @app.route("/pro/chart-data", methods=["GET"])

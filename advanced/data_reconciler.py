@@ -26,7 +26,7 @@ def reconcile_market_feeds(symbol: str, frames: Dict[str, Any], warnings: List[s
     """
     live_price = float(frames.get("live_price") or 0.0)
     frame_1h = frames.get("1h") or {}
-    primary_source = str(frame_1h.get("source", "twelve_data"))
+    primary_source = str(frame_1h.get("source", "yfinance"))
 
     df_1h = frame_1h.get("df")
     secondary_price = None

@@ -307,34 +307,3 @@ def get_episodes():
     except Exception as e:
         print(f"[DB] get_episodes error: {e}")
         return []
-
-
-# ── Phase 1: Health tables for silent-failure visibility ──────────────────────
-def init_health_tables():
-    """Create error_log and heartbeat tables for Phase 1 visibility.
-    Called once at startup — idempotent (CREATE IF NOT EXISTS)."""
-    try:
-        with _pool_conn(commit=True) as (conn, cur):
-            cur.execute("""
-                CREATE TABLE IF NOT EXISTS error_log (
-                    id            SERIAL PRIMARY KEY,
-                    module        TEXT,
-                    function_name TEXT,
-                    error_type    TEXT,
-                    error_message TEXT,
-                    severity      TEXT DEFAULT 'error',
-                    created_at    TIMESTAMP DEFAULT NOW()
-                );
-                CREATE TABLE IF NOT EXISTS heartbeat (
-                    id         SERIAL PRIMARY KEY,
-                    agent_name TEXT UNIQUE,
-                    last_seen  TIMESTAMP DEFAULT NOW()
-                );
-                CREATE INDEX IF NOT EXISTS idx_error_log_created
-                    ON error_log (created_at DESC);
-                CREATE INDEX IF NOT EXISTS idx_error_log_module
-                    ON error_log (module);
-            """)
-        print("[DB] Health tables ready.")
-    except Exception as e:
-        print(f"[DB] init_health_tables error: {e}")

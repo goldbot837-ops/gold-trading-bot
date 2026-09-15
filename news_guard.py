@@ -103,10 +103,9 @@ def get_upcoming_high_impact():
             continue
     return results
 
-def is_news_blackout(now=None):
+def is_news_blackout():
     events = _fetch_ff_calendar()
-    if now is None:
-        now = datetime.now(timezone.utc)
+    now    = datetime.now(timezone.utc)
 
     # NOTE: previously this failed CLOSED (blocked all trading) whenever the
     # calendar feed had never successfully fetched — e.g. on a cloud host
@@ -139,55 +138,15 @@ def is_news_blackout(now=None):
             continue
     return False, ""
 
-
-def is_red_folder_shield_active(now=None, pre_minutes=30, post_minutes=15):
-    """
-    Focused Red Folder News Shield for Prop Firm accounts.
-    Locks trading 30m prior and 15m after high-impact USD economic releases
-    (CPI, NFP, FOMC, Fed Rate Decisions, Core PCE, Unemployment).
-    """
-    events = _fetch_ff_calendar()
-    if now is None:
-        now = datetime.now(timezone.utc)
-
-    if not events and not _calendar_ever_succeeded():
-        return False, ""
-
-    for e in events:
-        if e.get("country", "").upper() != "USD":
-            continue
-        if e.get("impact", "").lower() != "high":
-            continue
-        title = e.get("title", "").lower()
-        if not any(kw in title for kw in HIGH_IMPACT_KEYWORDS):
-            continue
-        try:
-            event_time  = datetime.fromisoformat(e["date"].replace("Z", "+00:00"))
-            block_start = event_time - timedelta(minutes=pre_minutes)
-            block_end   = event_time + timedelta(minutes=post_minutes)
-            if block_start <= now <= block_end:
-                return True, f"Red Folder News Shield: {e.get('title')} at {event_time.strftime('%H:%M UTC')} (locked {pre_minutes}m pre / {post_minutes}m post)"
-        except Exception:
-            continue
-    return False, ""
-
-
-def is_market_hours(now=None):
-    if now is None:
-        now     = datetime.now(timezone.utc)
+def is_market_hours():
+    now     = datetime.now(timezone.utc)
     weekday = now.weekday()
     hour    = now.hour
     minute  = now.minute
-
-    # Friday Pre-Weekend Lockout (Past 20:00 UTC):
-    # Closes new trade entries 2 hours before Friday 22:00 UTC close to eliminate Sunday gap-risk
-    if weekday == 4 and hour >= 20:
-        return False, "Weekend gap protection — no new trades within 2h of Friday close"
     if weekday == 5:
         return False, "Weekend — gold market closed"
-    # Sunday Open Buffer: Wait until 22:30 UTC for spreads to stabilize
-    if weekday == 6 and (hour < 22 or (hour == 22 and minute < 30)):
-        return False, "Sunday market open — spread stabilization buffer (opens 22:30 UTC)"
+    if weekday == 6 and hour < 22:
+        return False, "Weekend — gold market closed"
     if weekday == 4 and hour >= 22:
         return False, "Weekend — gold market closed"
     if hour == 21 and minute >= 55:

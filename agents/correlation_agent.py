@@ -32,12 +32,11 @@ class CorrelationAgent:
                   "oil_trend": "NEUTRAL", "oil_change": 0,
                   "vix_bias": "NEUTRAL", "vix_change": 0}
         try:
-            from twelve_data_helper import fetch_ticker
-            dxy = fetch_ticker("DXY", period="5d", interval="1h")
-            if dxy is None:
-                dxy = pd.DataFrame()
-            else:
-                dxy = dxy.dropna()
+            import yfinance as yf
+            dxy = yf.download("DX-Y.NYB", period="5d", interval="1h", auto_adjust=True, progress=False)
+            if isinstance(dxy.columns, pd.MultiIndex):
+                dxy.columns = dxy.columns.get_level_values(0)
+            dxy = dxy.dropna()
 
             if len(dxy) < 5:
                 result["reason"] = "DXY data unavailable — not blocking"
@@ -74,12 +73,12 @@ class CorrelationAgent:
 
     def _add_context(self, result: dict, signal_direction: str):
         """Advisory-only Silver/Oil/VIX context — never touches result['confirmed']."""
-        from twelve_data_helper import fetch_ticker
+        import yfinance as yf
 
         def pct_change(ticker):
-            df = fetch_ticker(ticker, period="5d", interval="1h")
-            if df is None:
-                return None
+            df = yf.download(ticker, period="5d", interval="1h", auto_adjust=True, progress=False)
+            if isinstance(df.columns, pd.MultiIndex):
+                df.columns = df.columns.get_level_values(0)
             df = df.dropna()
             if len(df) < 5:
                 return None
@@ -153,12 +152,12 @@ class CorrelationAgent:
                 except Exception:
                     pass
 
-            from twelve_data_helper import fetch_ticker
+            import yfinance as yf
 
             def change_1h(ticker):
-                df = fetch_ticker(ticker, period="5d", interval="1h")
-                if df is None:
-                    return None
+                df = yf.download(ticker, period="5d", interval="1h", auto_adjust=True, progress=False)
+                if isinstance(df.columns, pd.MultiIndex):
+                    df.columns = df.columns.get_level_values(0)
                 df = df.dropna()
                 if len(df) < 2:
                     return None

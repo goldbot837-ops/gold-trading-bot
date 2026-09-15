@@ -46,13 +46,14 @@ class BacktestResult:
 
 def _fetch_history(symbol, period="1y"):
     try:
-        from twelve_data_helper import fetch_candles
-        td_symbol = symbol.replace("GC=F", "XAU/USD").replace("GLD", "XAU/USD")
-        df = fetch_candles(td_symbol, "1d", outputsize=200)
-        if df is not None and not df.empty:
+        import yfinance as yf
+        df = yf.download(symbol, period=period, auto_adjust=True, progress=False)
+        if isinstance(df.columns, pd.MultiIndex):
+            df.columns = df.columns.get_level_values(0)
+        if not df.empty:
             return df, "real"
     except Exception as e:
-        print(f"  [Backtest] Twelve Data error for {symbol}: {e}")
+        print(f"  [Backtest] yfinance error for {symbol}: {e}")
     return None, None
 
 def _make_synthetic(symbol, seed_price, n_bars=365):

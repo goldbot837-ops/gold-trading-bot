@@ -24,10 +24,11 @@ _CACHE_TTL_SEC = 300  # 5 minutes
 
 
 def _fetch_ticker_history(ticker, period="5d", interval="1h"):
-    """Fetch short OHLCV series for a macro ticker via Twelve Data."""
+    """Fetch short OHLCV series for a macro ticker using yfinance safely."""
     try:
-        from twelve_data_helper import fetch_ticker
-        df = fetch_ticker(ticker, period=period, interval=interval)
+        import yfinance as yf
+        t = yf.Ticker(ticker)
+        df = t.history(period=period, interval=interval)
         if df is not None and not df.empty:
             return df
     except Exception as e:

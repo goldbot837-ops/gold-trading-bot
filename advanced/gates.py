@@ -23,7 +23,6 @@ soft_flags, warnings}`` so the pipeline can hard-stop on a closed market /
 blackout while still surfacing the softer context.
 """
 import logging
-from datetime import datetime, timezone
 
 log = logging.getLogger("advanced.gates")
 
@@ -53,6 +52,7 @@ def market_hours_gate(inst_config):
         
     try:
         from .instrument_profiles import PROFILES
+        from datetime import datetime, timezone
         
         prof = PROFILES.get(inst_config.get("td"), {})
         mh = prof.get("market_hours", "")
@@ -72,18 +72,10 @@ def market_hours_gate(inst_config):
         hour = now.hour
         minute = now.minute
         
-        # Friday pre-close lockout: block new trades after 20:00 UTC (market closes 22:00 UTC)
-        # Prop firm safety: avoids holding positions into weekend price gap risk
-        if weekday == 4 and hour >= 20:
-            return {"allowed": False, "code": _MARKET_CLOSED, "reason": f"Weekend gap protection — no new trades within 2h of Friday close ({prof.get('label', 'market')} closes 22:00 UTC)"}
-
         if weekday == 5:
             return {"allowed": False, "code": _MARKET_CLOSED, "reason": f"Weekend — {prof.get('label', 'market')} closed"}
-
-        # Sunday open buffer: wait 30 mins after 22:00 UTC open (until 22:30 UTC) for spread stabilization
-        if weekday == 6 and (hour < 22 or (hour == 22 and minute < 30)):
-            return {"allowed": False, "code": _MARKET_CLOSED, "reason": f"Sunday market open — spread stabilization buffer ({prof.get('label', 'market')} opens 22:30 UTC)"}
-
+        if weekday == 6 and hour < 22:
+            return {"allowed": False, "code": _MARKET_CLOSED, "reason": f"Weekend — {prof.get('label', 'market')} closed"}
         if weekday == 4 and hour >= 22:
             return {"allowed": False, "code": _MARKET_CLOSED, "reason": f"Weekend — {prof.get('label', 'market')} closed"}
             
@@ -130,42 +122,11 @@ def session_gate(snap):
         return {"allowed": True, "code": None, "reason": ""}
 
 
-def guardian_risk_gate():
-    """Hard gate: enforce Guardian Protocol (-$75 daily loss circuit breaker, 3 trades/day cap)."""
-    try:
-        from engine.portfolio_state import evaluate_guardian_circuit_breaker
-        res = evaluate_guardian_circuit_breaker()
-        if not res.get("allowed"):
-            return {
-                "allowed": False,
-                "code": res.get("code", "GUARDIAN_LOCKED"),
-                "reason": res.get("reason", "Guardian Protocol risk limit engaged")
-            }
-        return {"allowed": True, "code": None, "reason": ""}
-    except Exception as e:
-        log.error("guardian_risk_gate failed open: %s", e)
-        return {"allowed": True, "code": None, "reason": "", "warning": f"guardian gate failed open: {e}"}
-
-
-def pyke_funding_compliance_gate():
-    """Hard gate: verifies active Pyke challenge rules (equity above floor, daily loss buffer remaining, stage not completed)."""
-    try:
-        from engine.portfolio_state import get_pyke_compliance
-        comp = get_pyke_compliance()
-        if not comp.get("can_trade", True):
-            reason = comp.get("reason", "Pyke funding compliance restriction active")
-            return {"allowed": False, "code": "FUNDING_COMPLIANCE_RESTRICTION", "reason": reason}
-        return {"allowed": True, "code": None, "reason": ""}
-    except Exception as e:
-        log.error("pyke_funding_compliance_gate failed open: %s", e)
-        return {"allowed": True, "code": None, "reason": "", "warning": f"funding gate failed open: {e}"}
-
-
 def evaluate_gates(snap, inst_config=None):
     """Aggregate every gate into one decision dict.
 
     Returns ``{allowed, codes, reasons, soft_flags, warnings}``. ``allowed`` is
-    False only when a HARD gate blocks (market closed / news blackout / guardian lock / funding compliance). Soft
+    False only when a HARD gate blocks (market closed / news blackout). Soft
     session flags ride in ``soft_flags`` so the pipeline can surface them on
     the signal without stopping it.
 
@@ -173,12 +134,7 @@ def evaluate_gates(snap, inst_config=None):
     function returns ``allowed=True`` with a warning rather than crashing.
     """
     try:
-        hard = [
-            market_hours_gate(inst_config),
-            news_blackout_gate(),
-            guardian_risk_gate(),
-            pyke_funding_compliance_gate()
-        ]
+        hard = [market_hours_gate(inst_config), news_blackout_gate()]
         soft = session_gate(snap)
 
         codes, reasons, warnings = [], [], []

@@ -169,8 +169,10 @@ CACHE_SECONDS          = _env_int("ADV_CACHE_SECONDS", 150)
 RETRY_COOLDOWN_SECONDS = _env_int("ADV_RETRY_COOLDOWN_SECONDS", 60)
 
 # HTTP retry policy for market-data fetchers (exponential backoff, capped).
-# Twelve Data is the sole provider.
+# TD gets more attempts than yfinance: TD is the primary exact-data provider,
+# yfinance is already the fallback and does its own internal retries.
 TD_MAX_RETRIES     = _env_int("ADV_TD_MAX_RETRIES", 3)
+YF_MAX_RETRIES     = _env_int("ADV_YF_MAX_RETRIES", 2)
 RETRY_BASE_SECONDS = _env_float("ADV_RETRY_BASE_SECONDS", 2.0)
 RETRY_CAP_SECONDS  = _env_float("ADV_RETRY_CAP_SECONDS", 10.0)
 

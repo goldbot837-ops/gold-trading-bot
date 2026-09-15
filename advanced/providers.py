@@ -1,13 +1,12 @@
 """
 LLM provider router for the advanced package — ordered rotation:
-Grok/OpenRouter (primary) → Grok/xAI → Gemini → NVIDIA → Groq.
+NVIDIA → Grok/xAI → Gemini → OpenRouter → Groq.
 
-  * Grok via OpenRouter (OPENROUTER_API_KEY) is the FIRST/primary provider.
-    All councils and analysis use Grok models (x-ai/grok-4, x-ai/grok-3, etc.)
-    routed through OpenRouter.
-  * Grok/xAI (XAI_API_KEY) is the second tier — direct xAI endpoint.
+  * NVIDIA (NVIDIA_API_KEY) is the FIRST/primary provider in the chain.
+  * Grok/xAI (XAI_API_KEY) is the second tier — becomes the de-facto primary
+    when NVIDIA is unconfigured.
   * Gemini (GEMINI_API_KEY) is the third tier — same OpenAI-compatible shape.
-  * NVIDIA (NVIDIA_API_KEY) is the fourth tier.
+  * OpenRouter (OPENROUTER_API_KEY) is the fourth tier.
   * Groq (GROQ_API_KEY) is the final optional tier; skipped when unconfigured.
 
 Order is authoritative in PROVIDER_CHAIN below; keep this doc in sync with it.
@@ -67,12 +66,20 @@ log = logging.getLogger("advanced.providers")
 #   default_model
 PROVIDER_CHAIN = [
     {
-        "name": "openrouter_grok",
-        "label": "Grok (OpenRouter)",
-        "endpoint": "https://openrouter.ai/api/v1/chat/completions",
-        "key_env": "OPENROUTER_API_KEY",
-        "model_env": "OPENROUTER_MODEL",
-        "default_model": "x-ai/grok-4",
+        "name": "groq",
+        "label": "Groq",
+        "endpoint": "https://api.groq.com/openai/v1/chat/completions",
+        "key_env": "GROQ_API_KEY",
+        "model_env": "GROQ_MODEL",
+        "default_model": "openai/gpt-oss-120b",
+    },
+    {
+        "name": "nvidia",
+        "label": "NVIDIA NIM",
+        "endpoint": "https://integrate.api.nvidia.com/v1/chat/completions",
+        "key_env": "NVIDIA_API_KEY",
+        "model_env": "NVIDIA_MODEL",
+        "default_model": "meta/llama-3.3-70b-instruct",
     },
     {
         "name": "grok",
@@ -91,20 +98,12 @@ PROVIDER_CHAIN = [
         "default_model": "gemini-2.5-flash",
     },
     {
-        "name": "nvidia",
-        "label": "NVIDIA NIM",
-        "endpoint": "https://integrate.api.nvidia.com/v1/chat/completions",
-        "key_env": "NVIDIA_API_KEY",
-        "model_env": "NVIDIA_MODEL",
-        "default_model": "meta/llama-3.3-70b-instruct",
-    },
-    {
-        "name": "groq",
-        "label": "Groq",
-        "endpoint": "https://api.groq.com/openai/v1/chat/completions",
-        "key_env": "GROQ_API_KEY",
-        "model_env": "GROQ_MODEL",
-        "default_model": "openai/gpt-oss-120b",
+        "name": "openrouter",
+        "label": "OpenRouter",
+        "endpoint": "https://openrouter.ai/api/v1/chat/completions",
+        "key_env": "OPENROUTER_API_KEY",
+        "model_env": "OPENROUTER_MODEL",
+        "default_model": "x-ai/grok-4.5",
     },
 ]
 
@@ -303,9 +302,6 @@ def _post(provider, body):
     """
     headers = {"Content-Type": "application/json",
                "Authorization": f"Bearer {provider['key']}"}
-    if provider["name"] in ("openrouter_grok", "openrouter"):
-        headers["HTTP-Referer"] = "https://goldbot.terminal"
-        headers["X-Title"] = "GoldBot"
     resp = None
     for attempt in range(_PER_PROVIDER_ATTEMPTS):
         try:
@@ -433,7 +429,7 @@ def chat_completion(system, user, *, tools=None, tool_choice=None,
         attempt_start = time.monotonic()
         try:
             active_body = dict(body)
-            is_json_mode = "8b" in p["model"].lower() or "gpt-oss" in p["model"].lower() or p["name"] in ("groq", "openrouter_grok")
+            is_json_mode = "8b" in p["model"].lower() or "gpt-oss" in p["model"].lower() or p["name"] == "groq"
             if is_json_mode and tools:
                 active_body.pop("tools", None)
                 active_body.pop("tool_choice", None)

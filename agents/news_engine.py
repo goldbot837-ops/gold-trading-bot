@@ -13,7 +13,7 @@ Every module uses real, already-accessible data:
 - Economic Calendar / Central Bank: the same free ForexFactory global
   calendar feed news_guard.py already fetches (99 real events/week,
   covering all 8 major central banks by country code).
-- USD/Bond/Commodity/Equity/Fear: real Twelve Data tickers.
+- USD/Bond/Commodity/Equity/Fear: real yfinance tickers.
 - Gold Market: reuses COTAgent's real CFTC positioning data.
 - Liquidity: reuses SessionPersonalityAgent's real UTC session state.
 - Volatility: reuses the same ATR/ADX already computed elsewhere.
@@ -140,7 +140,7 @@ class NewsEngineAgent:
         except Exception as e:
             return {"banks": {}, "total": 0, "error": str(e)}
 
-    # ── shared real-market-data helper (Twelve Data, cached) ────────────
+    # ── shared real-market-data helper (yfinance, cached) ────────────
     def _market_snapshot(self) -> dict:
         cached = load_memory("news_engine_markets", {})
         ct = cached.get("time")
@@ -150,31 +150,38 @@ class NewsEngineAgent:
                     return cached
             except Exception:
                 pass
-        from twelve_data_helper import fetch_multi_snapshot, YF_TO_TD
+        import yfinance as yf
         import pandas as pd
 
-        tickers_map_td = {
-            "dxy": YF_TO_TD.get("DX-Y.NYB", "DXY"), "vix": YF_TO_TD.get("^VIX", "VIX"),
-            "us5y": YF_TO_TD.get("^FVX", "US5Y"), "us10y": YF_TO_TD.get("^TNX", "US10Y"),
-            "us30y": YF_TO_TD.get("^TYX", "US30Y"),
-            "wti": YF_TO_TD.get("CL=F", "WTI"), "brent": YF_TO_TD.get("BZ=F", "BRENT"),
-            "silver": YF_TO_TD.get("SI=F", "XAG/USD"),
-            "copper": YF_TO_TD.get("HG=F", "COPPER"),
-            "platinum": YF_TO_TD.get("PL=F", "PLAT/USD"),
-            "palladium": YF_TO_TD.get("PA=F", "PALL/USD"),
-            "sp500": YF_TO_TD.get("^GSPC", "SPX"), "nasdaq": YF_TO_TD.get("^IXIC", "NDX"),
-            "dow": YF_TO_TD.get("^DJI", "DJI"),
-            "nikkei": YF_TO_TD.get("^N225", "NIKKEI"), "hangseng": YF_TO_TD.get("^HSI", "HANGSENG"),
+        tickers_map = {
+            "dxy": "DX-Y.NYB", "vix": "^VIX",
+            "us5y": "^FVX", "us10y": "^TNX", "us30y": "^TYX",
+            "wti": "CL=F", "brent": "BZ=F", "silver": "SI=F",
+            "copper": "HG=F", "platinum": "PL=F", "palladium": "PA=F",
+            "sp500": "^GSPC", "nasdaq": "^IXIC", "dow": "^DJI",
+            "nikkei": "^N225", "hangseng": "^HSI",
         }
         snapshot = {"time": datetime.now(timezone.utc).isoformat()}
-
+        
         try:
-            td_snapshot = fetch_multi_snapshot(tickers_map_td, period="5d", interval="1h")
-            for key in tickers_map_td.keys():
-                snapshot[key] = td_snapshot.get(key, {"price": None, "change_1h_pct": None})
+            ticker_str = " ".join(tickers_map.values())
+            df = yf.download(ticker_str, period="5d", interval="1h", auto_adjust=True, progress=False, group_by="ticker")
+            
+            for key, t in tickers_map.items():
+                price, chg = None, None
+                try:
+                    if t in df.columns.levels[0]:
+                        sub_df = df[t].dropna()
+                        if len(sub_df) >= 2:
+                            close = sub_df["Close"].values
+                            price = round(float(close[-1]), 3)
+                            chg = round(float((close[-1] - close[-2]) / close[-2] * 100), 3)
+                except Exception:
+                    pass
+                snapshot[key] = {"price": price, "change_1h_pct": chg}
         except Exception as e:
             print(f"  [NewsEngine] _market_snapshot fetch error: {e}")
-            for key in tickers_map_td.keys():
+            for key in tickers_map.keys():
                 snapshot[key] = {"price": None, "change_1h_pct": None}
 
         save_memory("news_engine_markets", snapshot)

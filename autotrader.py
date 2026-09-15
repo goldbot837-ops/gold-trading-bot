@@ -10,6 +10,7 @@ from engine.price_feed import get_feed
 from engine.broker import HonestBroker
 from config import STOP_LOSS_PCT, TAKE_PROFIT_PCT
 from strategies.strategies import SMACrossover
+import yfinance as yf
 import pandas as pd
 from datetime import datetime
 
@@ -19,10 +20,9 @@ strategy = SMACrossover()
 CHECK_INTERVAL = 60 * 60 * 4   # every 4 hours
 
 def get_recent_history():
-    from twelve_data_helper import fetch_ticker
-    df = fetch_ticker("BTC-USD", period="6mo", interval="1d")
-    if df is None or df.empty:
-        return pd.DataFrame()
+    df = yf.download("BTC-USD", period="6mo", auto_adjust=True, progress=False)
+    if isinstance(df.columns, pd.MultiIndex):
+        df.columns = df.columns.get_level_values(0)
     return df
 
 def has_open_btc():

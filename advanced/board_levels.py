@@ -295,22 +295,6 @@ def _levels_for(snap, side, price, atr, decimals, tf=None):
     rr_ok = rr_val is not None and rr_val >= MIN_RR
     rr_extreme = rr_val is not None and rr_val > RR_EXTREME
 
-    # ── Dollar Valuations & Dynamic Position Sizing ───────────────────────
-    dollar_vals = {}
-    try:
-        from engine.portfolio_state import calculate_signal_dollar_values
-        entry_mid = (entry_low + entry_high) / 2.0
-        dollar_vals = calculate_signal_dollar_values(
-            entry_price=entry_mid,
-            stop_loss=sl,
-            tp1=tp1,
-            tp2=tp2,
-            tp3=tp3,
-            side="BUY" if side == "buy" else "SELL"
-        )
-    except Exception:
-        dollar_vals = {}
-
     return {
         "entry_zone": {"low": entry_low, "high": entry_high},
         "entry_kind": e_kind,
@@ -325,16 +309,4 @@ def _levels_for(snap, side, price, atr, decimals, tf=None):
         "rr_ok": rr_ok,
         "extreme_rr": rr_extreme,
         "target_source": _src,
-        "dollar_values": dollar_vals,
-        "sl_dollar": dollar_vals.get("sl_dollar_formatted"),
-        "tp1_dollar": dollar_vals.get("tp1_dollar_formatted"),
-        "tp2_dollar": dollar_vals.get("tp2_dollar_formatted"),
-        "tp3_dollar": dollar_vals.get("tp3_dollar_formatted"),
-        "sl_summary": dollar_vals.get("sl_summary"),
-        "tp1_summary": dollar_vals.get("tp1_summary"),
-        "tp2_summary": dollar_vals.get("tp2_summary"),
-        "tp3_summary": dollar_vals.get("tp3_summary"),
-        "lots": dollar_vals.get("lots"),
-        "ounces": dollar_vals.get("ounces"),
-        "target_risk_dollars": dollar_vals.get("target_risk_dollars"),
     }, None

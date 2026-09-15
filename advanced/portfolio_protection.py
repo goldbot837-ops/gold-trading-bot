@@ -73,7 +73,7 @@ def _save_protection_state(state: Dict[str, Any]) -> None:
 
 
 def _compute_daily_drawdown() -> float:
-    """Compute today's realized PnL as a % of the active cycle baseline equity."""
+    """Compute today's realized PnL as a % of a baseline equity."""
     try:
         journal = load_memory("adv_journal", [])
         today = datetime.now(timezone.utc).date().isoformat()
@@ -83,12 +83,8 @@ def _compute_daily_drawdown() -> float:
             and (t.get("close_time") or "")[:10] == today
         ]
         total_pnl = sum(t.get("realized_pnl", 0.0) for t in today_closed)
-        try:
-            from engine.portfolio_state import get_active_cycle
-            baseline = float(get_active_cycle().get("day_start_equity", 5000.0))
-        except Exception:
-            baseline = 5000.0
-        return round(-total_pnl / max(100.0, baseline) * 100.0, 3)
+        # Use a fixed baseline of $10,000 (the default paper equity)
+        return round(-total_pnl / 10000.0 * 100.0, 3)
     except Exception:
         return 0.0
 

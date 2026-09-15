@@ -77,11 +77,12 @@ def test_supported_instruments_sorted():
 
 def test_retry_and_staleness_config_wired():
     from advanced.config import (
-        TD_MAX_RETRIES,
+        TD_MAX_RETRIES, YF_MAX_RETRIES,
         RETRY_BASE_SECONDS, RETRY_CAP_SECONDS,
         STALE_AFTER_SECONDS,
     )
     assert TD_MAX_RETRIES >= 2
+    assert YF_MAX_RETRIES >= 2
     assert RETRY_BASE_SECONDS > 0
     assert RETRY_CAP_SECONDS >= RETRY_BASE_SECONDS
     assert STALE_AFTER_SECONDS["1h"] >= 7200
