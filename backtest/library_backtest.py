@@ -63,29 +63,24 @@ def fetch_backtest_data():
     and a note explaining why is added to `notes` — callers must check
     for empty frames rather than assume success.
     """
-    import yfinance as yf
+    from twelve_data_helper import fetch_candles
     notes = []
 
-    def _dl(period, interval):
+    def _dl(symbol, interval, outputsize=200):
         try:
-            df = yf.download("GC=F", period=period, interval=interval,
-                              auto_adjust=True, progress=False)
-            if isinstance(df.columns, pd.MultiIndex):
-                df.columns = df.columns.get_level_values(0)
+            df = fetch_candles(symbol, interval, outputsize=outputsize)
+            if df is None or df.empty:
+                notes.append(f"{interval} fetch returned no data")
+                return pd.DataFrame()
             df = df.dropna()
-            # Yahoo returns tz-aware (America/New_York) index for intraday
-            # bars but tz-naive for daily bars — normalize everything to
-            # tz-naive UTC so slicing/comparisons across timeframes work.
-            if df.index.tz is not None:
-                df.index = df.index.tz_convert("UTC").tz_localize(None)
             return df
         except Exception as e:
             notes.append(f"{interval} fetch failed: {e}")
             return pd.DataFrame()
 
-    df_5m    = _dl("60d", "5m")     # Yahoo's real ceiling for 5-minute bars
-    df_1h    = _dl("730d", "1h")    # Yahoo's real ceiling for hourly bars
-    df_daily = _dl("8y", "1d")
+    df_5m    = _dl("XAU/USD", "5m", 200)
+    df_1h    = _dl("XAU/USD", "1h", 200)
+    df_daily = _dl("XAU/USD", "1d", 200)
 
     df_4h = pd.DataFrame()
     if not df_1h.empty:

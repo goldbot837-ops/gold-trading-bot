@@ -111,7 +111,7 @@ def _anchor_entry(signal, snapshot, side, atr):
             "market", "no demand/supply zone within ATR — market entry")
 
 
-def _find_structural_sl(side, entry_low, entry_high, key_prices, zones, atr):
+def _find_structural_sl(side, entry_low, entry_high, key_prices, zones, atr, buffer_multiplier=1.0):
     """Find the best structural SL level and its invalidation reference.
 
     Priority: key level → FVG/OB zone edge → ATR fallback.
@@ -126,7 +126,7 @@ def _find_structural_sl(side, entry_low, entry_high, key_prices, zones, atr):
     actually approaches genuine invalidation rather than floating inside the
     noise band ahead of it.
     """
-    buffer = _SL_BUFFER * atr
+    buffer = _SL_BUFFER * atr * buffer_multiplier
 
     if side == "buy":
         # Key levels below entry, far enough to be noise-defensible,
@@ -220,8 +220,10 @@ def _anchor_sl(signal, snapshot, side, entry_low, entry_high, atr, decimals):
         # Risk distance of a candidate stop from the entry edge
         return (entry_low - p) if side == "buy" else (p - entry_high)
 
+    adapt = signal.get("adaptive_policy") or {}
+    buf_mult = adapt.get("sl_buffer_multiplier", 1.0)
     struct_sl, sl_kind, inv_level = _find_structural_sl(
-        side, entry_low, entry_high, key_prices, zones, atr)
+        side, entry_low, entry_high, key_prices, zones, atr, buffer_multiplier=buf_mult)
 
     sl = struct_sl
 
@@ -255,9 +257,10 @@ def _anchor_sl(signal, snapshot, side, entry_low, entry_high, atr, decimals):
                 else:
                     shortfall = inv_level - brain_sl
                 if shortfall > _SL_NOISE_GAP_ATR * atr:
-                    sl = (inv_level - _SL_BUFFER * atr if side == "buy"
-                          else inv_level + _SL_BUFFER * atr)
-                    sl_kind = "structural_noise_guard"
+                    effective_buffer = _SL_BUFFER * buf_mult * atr
+                    sl = (inv_level - effective_buffer if side == "buy"
+                          else inv_level + effective_buffer)
+                    sl_kind = "structural_noise_guard" if buf_mult == 1.0 else "structural_noise_guard_adaptive"
                     issues.append(
                         "SL %s sits %.2f×ATR short of structural invalidation "
                         "%s — widened to survive normal noise"
@@ -683,17 +686,20 @@ def _compute_rr(entry_low, entry_high, sl, tp1, side):
       rr_ok      — geometry quality floor (MIN_RR 1.0): passes geometry repair gate.
       exec_rr_ok — execution floor (EXEC_MIN_RR 1.3): used for UI "meets floor" display.
     """
-    if side == "buy":
+    side_lower = str(side or "").lower()
+    if side_lower in ("buy", "long"):
         entry = entry_high
+        risk = (entry - sl) if (entry is not None and sl is not None) else None
+        reward = (tp1 - entry) if (entry is not None and tp1 is not None) else None
     else:
         entry = entry_low
+        risk = (sl - entry) if (entry is not None and sl is not None) else None
+        reward = (entry - tp1) if (entry is not None and tp1 is not None) else None
 
-    if entry is None or sl is None or tp1 is None:
+    if entry is None or sl is None or tp1 is None or risk is None or reward is None:
         return None, None, False, False
 
-    risk = abs(entry - sl)
-    reward = abs(tp1 - entry)
-    if risk <= 0:
+    if risk <= 0 or reward <= 0:
         return None, None, False, False
 
     rr_val = round(reward / risk, 2)
@@ -701,6 +707,61 @@ def _compute_rr(entry_low, entry_high, sl, tp1, side):
     rr_ok = rr_val >= MIN_RR
     exec_rr_ok = rr_val >= EXEC_MIN_RR
     return rr_val, rr_str, rr_ok, exec_rr_ok
+
+
+def compute_prop_firm_risk(entry_price: float, sl_price: float, side: str, account_size: float = 5000.0, target_risk_pct: float = 0.75) -> dict:
+    """
+    Calculate institutional lot size and dollar risk calibrated specifically for a $5,000 prop firm challenge.
+    Caps max dollar loss to ~0.75% ($37.50) to protect daily drawdown rules.
+    1 standard lot on XAU/USD = $10 per pip ($1 move in price = 10 pips = $100 per 1.0 lot, or $1 per 0.01 lot).
+    """
+    try:
+        entry = float(entry_price or 0.0)
+        sl = float(sl_price or 0.0)
+        if entry <= 0 or sl <= 0 or entry == sl:
+            return {
+                "account_size": account_size,
+                "recommended_lots": 0.02,
+                "max_risk_dollar": 35.0,
+                "risk_pct": 0.70,
+                "sl_distance_pips": 25.0,
+                "drawdown_safe": True
+            }
+
+        sl_distance_dollar = abs(entry - sl)
+        sl_distance_pips = round(sl_distance_dollar * 10.0, 1)
+
+        target_risk_dollars = account_size * (target_risk_pct / 100.0)
+
+        raw_lots = target_risk_dollars / (100.0 * sl_distance_dollar)
+        recommended_lots = max(0.01, min(0.25, round(raw_lots, 2)))
+        actual_risk_dollars = round(recommended_lots * 100.0 * sl_distance_dollar, 2)
+        actual_risk_pct = round((actual_risk_dollars / account_size) * 100.0, 2)
+
+        badge = f"$5K Prop Risk: {recommended_lots:.2f} Lots | Max Loss: ${actual_risk_dollars:.2f} ({actual_risk_pct:.2f}%) | Drawdown Safe: {'✔' if actual_risk_pct <= 0.85 else '⚠️'}"
+        return {
+            "account_size": account_size,
+            "recommended_lots": recommended_lots,
+            "max_risk_dollar": actual_risk_dollars,
+            "potential_loss_dollars": actual_risk_dollars,
+            "risk_pct": actual_risk_pct,
+            "sl_distance_pips": sl_distance_pips,
+            "sl_distance_dollar": round(sl_distance_dollar, 2),
+            "drawdown_safe": actual_risk_pct <= 0.85,
+            "badge_text": badge
+        }
+    except Exception as e:
+        log.debug("compute_prop_firm_risk error: %s", e)
+        return {
+            "account_size": account_size,
+            "recommended_lots": 0.02,
+            "max_risk_dollar": 30.0,
+            "potential_loss_dollars": 30.0,
+            "risk_pct": 0.60,
+            "sl_distance_pips": 20.0,
+            "drawdown_safe": True,
+            "badge_text": "$5K Prop Risk: 0.02 Lots | Max Loss: $30.00 (0.60%) | Drawdown Safe: ✔"
+        }
 
 
 def _reconstruct_geometry(geo, snapshot, side, atr, decimals):
@@ -936,11 +997,17 @@ def build_geometry(signal, snapshot, board):
     for _k, _key in _final_key.items():
         geo["target_source"][_k] = tp_sources.get(_k) or "atr_fallback"
 
+    # Exact $5,000 Prop Firm Risk Profile Calculation
+    mid_entry = round((entry_low + entry_high) / 2.0, 2) if (entry_low and entry_high) else price
+    sl_val = geo.get("stop_loss")
+    geo["prop_firm_risk"] = compute_prop_firm_risk(mid_entry, sl_val, side, account_size=5000.0, target_risk_pct=0.75)
+
     log.info("[Geometry] %s %s — entry_kind=%s sl_kind=%s repairs=%d "
-             "obstructions=%d joint_rr=%s downgrade=%s",
+             "obstructions=%d joint_rr=%s downgrade=%s prop_lot=%s",
              bias, side, entry_kind, sl_kind, len(recon_issues), len(tp_issues),
              whole.get("joint_rr"),
-             "yes" if whole.get("quality_downgrade") else "no")
+             "yes" if whole.get("quality_downgrade") else "no",
+             geo["prop_firm_risk"].get("recommended_lots"))
 
     return geo, issues, trace
 

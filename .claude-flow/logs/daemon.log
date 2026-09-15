@@ -1950,3 +1950,24 @@
 [2026-07-09T19:10:45.563Z] [INFO] Stopped worker: backup
 [2026-07-09T19:10:45.563Z] [INFO] Stopped worker: harness
 [2026-07-09T19:10:45.565Z] [INFO] Daemon stopped
+[2026-09-06T15:59:46.865Z] [INFO] AI workers disabled (default) - all workers run local-only. Enable with `daemon start --headless`, daemon.aiWorkers.enabled=true, or RUFLO_DAEMON_AI_WORKERS=1 (#2661)
+[2026-09-06T15:59:46.866Z] [INFO] Worker audit was mid-flight at last crash (started 2026-07-09T18:53:16.776Z); counted as failure, will retry at next scheduled interval
+[2026-09-06T15:59:46.876Z] [INFO] Scheduled map (interval: 900s, first run in 0s)
+[2026-09-06T15:59:46.876Z] [INFO] Scheduled audit (interval: 600s, first run in 120s)
+[2026-09-06T15:59:46.876Z] [INFO] Scheduled optimize (interval: 900s, first run in 240s)
+[2026-09-06T15:59:46.876Z] [INFO] Scheduled consolidate (interval: 1800s, first run in 360s)
+[2026-09-06T15:59:46.876Z] [INFO] Scheduled testgaps (interval: 1200s, first run in 480s)
+[2026-09-06T15:59:46.876Z] [INFO] Scheduled backup (interval: 86400s, first run in 600s)
+[2026-09-06T15:59:46.876Z] [INFO] Scheduled harness (interval: 21600s, first run in 720s)
+[2026-09-06T15:59:46.876Z] [INFO] Lifecycle monitor active (workspace-removal, ttl=43200s, idle=1800s)
+[2026-09-06T15:59:46.886Z] [INFO] Daemon started (PID: 51853, CPUs: 10, workers: 7, maxCpuLoad: 8, minFreeMemoryPercent: 5%)
+[2026-09-06T15:59:46.886Z] [INFO] Worker map deferred: Memory too low: 1.0% free
+[2026-09-06T16:00:46.879Z] [INFO] Daemon self-shutdown: idle for 1800s (no worker activity)
+[2026-09-06T16:00:46.881Z] [INFO] Stopped worker: map
+[2026-09-06T16:00:46.881Z] [INFO] Stopped worker: audit
+[2026-09-06T16:00:46.881Z] [INFO] Stopped worker: optimize
+[2026-09-06T16:00:46.881Z] [INFO] Stopped worker: consolidate
+[2026-09-06T16:00:46.881Z] [INFO] Stopped worker: testgaps
+[2026-09-06T16:00:46.881Z] [INFO] Stopped worker: backup
+[2026-09-06T16:00:46.882Z] [INFO] Stopped worker: harness
+[2026-09-06T16:00:46.892Z] [INFO] Daemon stopped

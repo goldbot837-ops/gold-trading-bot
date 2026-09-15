@@ -1,6 +1,6 @@
 {
   "running": false,
-  "startedAt": "2026-07-09T07:00:33.792Z",
+  "startedAt": "2026-09-06T15:59:46.875Z",
   "workers": {
     "map": {
       "runCount": 117,
@@ -9,18 +9,18 @@
       "averageDurationMs": 1.3589743589743588,
       "lastRun": "2026-07-09T18:53:16.770Z",
       "lastStartedAt": "2026-07-09T18:53:16.769Z",
-      "nextRun": "2026-07-09T19:08:16.771Z",
+      "nextRun": "2026-09-06T16:14:46.887Z",
       "isRunning": false
     },
     "audit": {
       "runCount": 107,
       "successCount": 99,
-      "failureCount": 8,
+      "failureCount": 9,
       "averageDurationMs": 377092.4823221024,
       "lastRun": "2026-07-09T18:36:32.314Z",
       "lastStartedAt": "2026-07-09T18:53:16.776Z",
-      "nextRun": "2026-07-09T18:46:32.315Z",
-      "isRunning": true
+      "nextRun": "2026-09-06T16:01:46.876Z",
+      "isRunning": false
     },
     "optimize": {
       "runCount": 93,
@@ -29,7 +29,7 @@
       "averageDurationMs": 348524.6703507477,
       "lastRun": "2026-07-09T18:53:16.794Z",
       "lastStartedAt": "2026-07-09T18:53:16.771Z",
-      "nextRun": "2026-07-09T19:08:16.794Z",
+      "nextRun": "2026-09-06T16:03:46.876Z",
       "isRunning": false
     },
     "consolidate": {
@@ -39,7 +39,7 @@
       "averageDurationMs": 6.70967741935484,
       "lastRun": "2026-07-09T18:53:16.768Z",
       "lastStartedAt": "2026-07-09T18:53:16.760Z",
-      "nextRun": "2026-07-09T19:23:16.769Z",
+      "nextRun": "2026-09-06T16:05:46.876Z",
       "isRunning": false
     },
     "testgaps": {
@@ -49,7 +49,7 @@
       "averageDurationMs": 435234.38810770964,
       "lastRun": "2026-07-09T18:53:16.775Z",
       "lastStartedAt": "2026-07-09T18:36:32.318Z",
-      "nextRun": "2026-07-09T18:56:32.313Z",
+      "nextRun": "2026-09-06T16:07:46.876Z",
       "isRunning": false
     },
     "backup": {
@@ -59,7 +59,7 @@
       "averageDurationMs": 15,
       "lastRun": "2026-07-09T18:53:16.799Z",
       "lastStartedAt": "2026-07-09T18:53:16.794Z",
-      "nextRun": "2026-07-10T18:53:16.793Z",
+      "nextRun": "2026-09-06T16:09:46.876Z",
       "isRunning": false
     },
     "harness": {
@@ -69,7 +69,7 @@
       "averageDurationMs": 9,
       "lastRun": "2026-07-09T13:27:06.623Z",
       "lastStartedAt": "2026-07-09T13:27:06.617Z",
-      "nextRun": "2026-07-09T19:27:06.613Z",
+      "nextRun": "2026-09-06T16:11:46.876Z",
       "isRunning": false
     },
     "predict": {
@@ -89,8 +89,8 @@
   },
   "config": {
     "autoStart": false,
-    "logDir": "/Users/shaikmahammadsiddiq/trading-bot/.claude-flow/logs",
-    "stateFile": "/Users/shaikmahammadsiddiq/trading-bot/.claude-flow/daemon-state.json",
+    "logDir": "/Users/shaikmahammadsiddiq/.gemini/antigravity/scratch/gold-trading-bot/.claude-flow/logs",
+    "stateFile": "/Users/shaikmahammadsiddiq/.gemini/antigravity/scratch/gold-trading-bot/.claude-flow/daemon-state.json",
     "maxConcurrent": 2,
     "workerTimeoutMs": 960000,
     "resourceThresholds": {
@@ -98,7 +98,8 @@
       "minFreeMemoryPercent": 5
     },
     "ttlMs": 43200000,
-    "idleShutdownMs": 0,
+    "idleShutdownMs": 1800000,
+    "aiWorkersEnabled": false,
     "workers": [
       {
         "type": "map",
@@ -174,5 +175,5 @@
       }
     ]
   },
-  "savedAt": "2026-07-09T19:10:45.564Z"
+  "savedAt": "2026-09-06T16:00:46.882Z"
 }

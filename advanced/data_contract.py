@@ -18,7 +18,7 @@ class MarketDataContract:
     price: float
     ohlcv: Dict[str, Any]             # {"1h": df/bars, "4h": df/bars, "1d": df/bars}
     timeframe: str = "1h"
-    source: str = "yfinance"
+    source: str = "twelve_data"
     price_type: str = "spot"           # spot vs futures
     bars_type: str = "futures"         # spot vs futures
     universe_consistent: bool = True   # True if price_type == bars_type
@@ -34,7 +34,7 @@ class MarketDataContract:
     def from_market_context(cls, symbol: str, frames: Dict[str, Any], warnings: List[str]) -> "MarketDataContract":
         """Build a canonical MarketDataContract from market.get_market_context()."""
         frame_1h = frames.get("1h") or {}
-        source_1h = str(frame_1h.get("source", "yfinance"))
+        source_1h = str(frame_1h.get("source", "twelve_data"))
         stale_1h = bool(frame_1h.get("stale", False))
 
         # Extract live price

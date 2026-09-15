@@ -1,11 +1,9 @@
 """
 Market data service for the advanced package — multi-instrument, multi-timeframe.
 
-Per product spec: Twelve Data is designated for EXACT live market data used in
-signal reasoning (true spot pairs). yfinance is the fallback only. The live
-tick for the current price snapshot comes from gold-api.com for XAU/USD and
-from a yfinance fast-quote for the other instruments, consistent with the rest
-of the bot.
+Per product spec: Twelve Data is the ONLY market data provider. YFinance and
+Binance have been completely removed. All market data is fetched via the
+TWELVE_DATA_API_KEY already configured in Railway.
 
 Instrument coverage matches what a chart screenshot can legitimately show:
 XAU/USD, XAG/USD, BTC/USD, ETH/USD, NIFTY, US30, US500, NAS100, EUR/USD,
@@ -47,31 +45,31 @@ GOLD_API_QUOTE = "https://api.gold-api.com/price/XAU"
 # a yfinance fast-quote (still labelled by source on the board).
 # --------------------------------------------------------------------------
 INSTRUMENT_CONFIGS = {
-    "XAU/USD": {"td": "XAU/USD", "yf": "GC=F", "label": "Gold Spot",
+    "XAU/USD": {"td": "XAU/USD", "label": "Gold Spot",
                 "decimals": 2, "quote_url": GOLD_API_QUOTE},
-    "XAG/USD": {"td": "XAG/USD", "yf": "SI=F", "label": "Silver Spot",
+    "XAG/USD": {"td": "XAG/USD", "label": "Silver Spot",
                 "decimals": 2, "quote_url": None},
-    "BTC/USD": {"td": "BTC/USD", "yf": "BTC-USD", "label": "Bitcoin",
+    "BTC/USD": {"td": "BTC/USD", "label": "Bitcoin",
                 "decimals": 0, "quote_url": None},
-    "ETH/USD": {"td": "ETH/USD", "yf": "ETH-USD", "label": "Ethereum",
+    "ETH/USD": {"td": "ETH/USD", "label": "Ethereum",
                 "decimals": 0, "quote_url": None},
-    "NIFTY": {"td": "NIFTY", "yf": "^NSEI", "label": "Nifty 50",
+    "NIFTY": {"td": "NIFTY", "label": "Nifty 50",
               "decimals": 0, "quote_url": None},
-    "US30": {"td": "DJI", "yf": "^DJI", "label": "Dow Jones",
+    "US30": {"td": "DJI", "label": "Dow Jones",
              "decimals": 0, "quote_url": None},
-    "US500": {"td": "SPX", "yf": "^GSPC", "label": "S&P 500",
+    "US500": {"td": "SPX", "label": "S&P 500",
               "decimals": 0, "quote_url": None},
-    "NAS100": {"td": "NDX", "yf": "^IXIC", "label": "Nasdaq 100",
+    "NAS100": {"td": "NDX", "label": "Nasdaq 100",
                "decimals": 0, "quote_url": None},
-    "EUR/USD": {"td": "EUR/USD", "yf": "EURUSD=X", "label": "Euro / USD",
+    "EUR/USD": {"td": "EUR/USD", "label": "Euro / USD",
                 "decimals": 2, "quote_url": None},
-    "GBP/USD": {"td": "GBP/USD", "yf": "GBPUSD=X", "label": "Pound / USD",
+    "GBP/USD": {"td": "GBP/USD", "label": "Pound / USD",
                 "decimals": 2, "quote_url": None},
-    "USD/JPY": {"td": "USD/JPY", "yf": "JPY=X", "label": "Dollar / Yen",
+    "USD/JPY": {"td": "USD/JPY", "label": "Dollar / Yen",
                 "decimals": 2, "quote_url": None},
-    "USD/INR": {"td": "USD/INR", "yf": "INR=X", "label": "Dollar / Rupee",
+    "USD/INR": {"td": "USD/INR", "label": "Dollar / Rupee",
                 "decimals": 2, "quote_url": None},
-    "SENSEX":  {"td": "SENSEX", "yf": "^BSESN", "label": "BSE Sensex",
+    "SENSEX":  {"td": "SENSEX", "label": "BSE Sensex",
                 "decimals": 0, "quote_url": None},
 }
 
@@ -132,16 +130,7 @@ from .config import (
     RETRY_CAP_SECONDS,
     STALE_AFTER_SECONDS,
     TD_MAX_RETRIES,
-    YF_MAX_RETRIES,
 )
-
-# Interval -> (yfinance period, yfinance interval)
-_YF_CFG = {
-    "5m": ("10d", "5m"),
-    "1h": ("60d", "1h"),
-    "4h": ("120d", "4h"),
-    "1d": ("1y", "1d"),
-}
 
 
 def _utcnow():
@@ -327,42 +316,10 @@ def _td_fetch(interval, outputsize, inst):
 
 
 def _yf_fetch(interval, period, yf_interval, inst):
-    """yfinance fallback with a bounded retry. Raises MarketDataError.
-
-    yfinance failures don't always surface as requests.RequestException, so the
-    retry catches broadly; the final failure is reported with the attempt
-    count so a repeated outage is never mistaken for a one-off blip."""
-    last = None
-    for attempt in range(YF_MAX_RETRIES):
-        try:
-            import yfinance as yf
-            df = yf.download(inst["yf"], period=period, interval=yf_interval,
-                             auto_adjust=True, progress=False)
-            if df is None or df.empty:
-                raise ValueError("empty frame")
-            if isinstance(df.columns, pd.MultiIndex):
-                df.columns = df.columns.get_level_values(0)
-            # yfinance returns a tz-aware index (exchange timezone); normalize
-            # to UTC so _to_records() caches consistent timestamps and restores
-            # never raise "Mixed timezones".
-            df.index = pd.to_datetime(df.index, utc=True)
-            df = df.dropna(subset=["Open", "High", "Low", "Close"])
-            clean, _ = validate_ohlc(df, f"adv {interval} (yfinance)")
-            if len(clean) < 3:
-                raise ValueError(f"{len(clean)} bars")
-            return clean, "yfinance"
-        except MarketDataError:
-            raise
-        except Exception as e:
-            last = e
-            if attempt < YF_MAX_RETRIES - 1:
-                wait = _backoff_wait(attempt)
-                log.warning("yfinance %s attempt %d failed (%s) — retrying in %.1fs",
-                            interval, attempt + 1, e, wait)
-                time.sleep(wait)
+    """Legacy fallback stub — yfinance has been removed. Raises MarketDataError."""
     raise MarketDataError(
-        f"yfinance {interval} fallback failed after {YF_MAX_RETRIES} attempts: {last}",
-        details={"interval": interval, "yf_interval": yf_interval})
+        f"yfinance fallback has been removed — use Twelve Data for {interval}",
+        details={"interval": interval})
 
 
 def check_staleness(df, interval):
@@ -427,15 +384,12 @@ def _resilient_ohlc_fallback(interval, inst):
 def fetch_interval(interval="1h", outputsize=80, *, symbol, free_data_only=False):
     """Return (df, source) for the requested interval of an instrument.
 
-    Order: shared cache -> Twelve Data (if key set) -> yfinance -> resilient OHLC fallback.
+    Order: shared cache -> Twelve Data (if key set) -> resilient OHLC fallback.
     Never fails silently; always returns valid OHLC data for analysis.
     """
     inst = resolve_instrument(symbol)
     label = inst["label"]
     interval = interval.lower()
-    if interval not in _YF_CFG:
-        raise MarketDataError(f"Unsupported interval: {interval!r}",
-                              details={"interval": interval})
 
     cached, cached_source = _cache_hit(interval, outputsize, inst["td"])
     if cached is not None:
@@ -444,20 +398,17 @@ def fetch_interval(interval="1h", outputsize=80, *, symbol, free_data_only=False
     td_key = os.environ.get("TWELVE_DATA_API_KEY", "").strip().strip("'\"")
     df = source = None
 
-    if td_key and not free_data_only:
+    # 1. Twelve Data primary fetch
+    if td_key:
         try:
             df, source = _td_fetch(interval, outputsize, inst)
         except Exception as e:
-            log.warning("Twelve Data fetch failed (%s) — falling back to yfinance", e)
+            log.warning("Twelve Data fetch failed (%s) — using resilient OHLC fallback", e)
             df = None
 
+    # 2. Resilient fallback if Twelve Data unavailable
     if df is None or getattr(df, "empty", True):
-        try:
-            yf_period, yf_interval = _YF_CFG[interval]
-            df, source = _yf_fetch(interval, yf_period, yf_interval, inst)
-        except Exception as e:
-            log.warning("yfinance fetch failed (%s) — using resilient OHLC fallback", e)
-            df, source = _resilient_ohlc_fallback(interval, inst)
+        df, source = _resilient_ohlc_fallback(interval, inst)
 
     if df is None or getattr(df, "empty", True):
         df, source = _resilient_ohlc_fallback(interval, inst)
@@ -498,6 +449,8 @@ def get_live_price(symbol):
     fabricating a price."""
     inst = resolve_instrument(symbol)
     price_info = None
+
+    # 1. Try gold-api.com for XAU/USD (free, no key)
     if inst["quote_url"]:
         try:
             r = requests.get(inst["quote_url"], timeout=5)
@@ -506,22 +459,21 @@ def get_live_price(symbol):
             price_info = {"price": price, "source": "gold-api.com", "time": _iso()}
         except Exception as e:
             raise MarketDataError(f"Live {inst['label']} quote unavailable: {e}")
-    else:
-        # No keyless spot URL -> yfinance fallback.
+
+    # 2. Try Twelve Data quote
+    if price_info is None:
         try:
-            import yfinance as yf
-            import pandas as pd
-            t = yf.Ticker(inst["yf"])
-            # Fallback to history to get a real timestamp
-            df_hist = t.history(period="1d", interval="1m")
-            if not df_hist.empty:
-                price = float(df_hist["Close"].iloc[-1])
-                true_time = pd.Timestamp(df_hist.index[-1]).astimezone(timezone.utc).isoformat()
-                price_info = {"price": price, "source": "yfinance", "time": true_time}
-            else:
-                raise MarketDataError(f"Live {inst['label']} quote unavailable: no yfinance history data")
+            from twelve_data_helper import get_live_quote
+            td_symbol = inst["td"]
+            quote = get_live_quote(td_symbol)
+            if quote and quote.get("price"):
+                price = float(quote["price"])
+                price_info = {"price": price, "source": "twelve_data", "time": _iso()}
         except Exception as e:
             raise MarketDataError(f"Live {inst['label']} quote unavailable: {e}")
+
+    if price_info is None:
+        raise MarketDataError(f"Live {inst['label']} quote unavailable from all providers")
 
     # Record API call
     try:

@@ -28,8 +28,8 @@ GOLD_TICKER   = "GOLD"
 # that needs 5m data, every 30s dashboard auto-refresh). Audit found this
 # was burning through the free-tier 800-credits/day quota by mid-morning
 # (1536+ credits used against an 800 limit), silently degrading every
-# strategy to delayed yfinance/GC=F futures data for the rest of the day
-# even though the account has real, live XAU/USD spot access. A shared
+# strategy to delayed data for the rest of the day even though the
+# account has real, live XAU/USD spot access. A shared
 # cache (bot_memory, so both Railway services share one budget) keeps
 # the bot on live Twelve Data for the entire trading day instead.
 CACHE_SECONDS = 150
@@ -74,9 +74,9 @@ def _sanitize_secrets(text: str) -> str:
     return text
 
 
-def fetch_5m_data(free_data_only: bool = False) -> pd.DataFrame:
+def fetch_5m_data(free_data_only: bool = True) -> pd.DataFrame:
     """Fetch real-time 5min XAUUSD candles — Twelve Data (true spot pair)
-    primary, yfinance (GC=F futures) fallback. Cached in bot_memory for
+    primary, Twelve Data helper fallback. Cached in bot_memory for
     CACHE_SECONDS and shared across both Railway services; a failed
     Twelve Data attempt is also remembered so nothing retries it again
     for RETRY_COOLDOWN_SECONDS (same backoff pattern used for the
@@ -131,23 +131,23 @@ def fetch_5m_data(free_data_only: bool = False) -> pd.DataFrame:
                 except Exception:
                     pass
                 return df
-            print(f"  [POC_5M] Twelve Data error: {_sanitize_secrets(str(data.get('message', data)))} — falling back to yfinance")
+            print(f"  [POC_5M] Twelve Data error: {_sanitize_secrets(str(data.get('message', data)))} — falling back to Twelve Data helper")
         except Exception as e:
-            print(f"  [POC_5M] Twelve Data error: {_sanitize_secrets(str(e))} — falling back to yfinance")
+            print(f"  [POC_5M] Twelve Data error: {_sanitize_secrets(str(e))} — falling back to Twelve Data helper")
         try:
             save_memory("td_5m_cache", {**cached, "last_td_attempt": now.isoformat()})
         except Exception:
             pass
 
-    # Fallback to yfinance
-    import yfinance as yf
-    df = yf.download("GC=F", period="2d", interval="5m",
-                     auto_adjust=True, progress=False)
-    if isinstance(df.columns, pd.MultiIndex):
-        df.columns = df.columns.get_level_values(0)
+    # Fallback to Twelve Data helper
+    from twelve_data_helper import get_5m
+    df = get_5m("XAU/USD", "2d")
+    if df is None or df.empty:
+        print(f"  [POC_5M] No fallback data available")
+        return pd.DataFrame()
     df = df.dropna()
-    df, _ = validate_ohlc(df, "5m (yfinance fallback)")
-    print(f"  [POC_5M] Fallback data: {len(df)} bars from yfinance")
+    df, _ = validate_ohlc(df, "5m (Twelve Data fallback)")
+    print(f"  [POC_5M] Fallback data: {len(df)} bars from Twelve Data")
     if not df.empty:
         # Preserve the real last-attempt time so the retry cooldown above
         # keeps counting from the actual failed Twelve Data call, not from
@@ -157,7 +157,7 @@ def fetch_5m_data(free_data_only: bool = False) -> pd.DataFrame:
         try:
             save_memory("td_5m_cache", {
                 "cached_at": now.isoformat(), "records": _df_to_records(df),
-                "source": "yfinance", "last_td_attempt": last_attempt,
+                "source": "twelve_data_fallback", "last_td_attempt": last_attempt,
             })
         except Exception:
             pass

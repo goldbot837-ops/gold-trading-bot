@@ -9,9 +9,9 @@ from circuit_breaker import CircuitBreaker
 
 from news_guard import safe_to_trade, get_upcoming_high_impact
 from brain import BotBrain
-from database import init_db, save_memory, load_memory
+from database import init_db, init_health_tables, save_memory, load_memory
+from error_health import record_error
 from data_quality import validate_ohlc
-import yfinance as yf
 import pandas as pd
 from datetime import datetime, timezone, timedelta
 
@@ -26,6 +26,7 @@ def ist_str(fmt: str = "%Y-%m-%d %H:%M:%S IST") -> str:
     return now_ist().strftime(fmt)
 
 init_db()
+init_health_tables()
 brain  = BotBrain()
 
 POC_INTERVAL    = 60 * 5       # 5 minutes — main loop cadence
@@ -697,27 +698,29 @@ def get_regime():
 
 
 def get_daily():
-    df = yf.download("GC=F", period="1y", auto_adjust=True, progress=False)
-    if isinstance(df.columns, pd.MultiIndex):
-        df.columns = df.columns.get_level_values(0)
+    from twelve_data_helper import get_daily as td_daily
+    df = td_daily("XAU/USD", "1y")
+    if df is None or df.empty:
+        # Return empty DataFrame if Twelve Data unavailable
+        return pd.DataFrame()
     df, _ = validate_ohlc(df, "daily")
     return df
 
 
 def get_h1():
-    df = yf.download("GC=F", period="60d", interval="1h",
-                     auto_adjust=True, progress=False)
-    if isinstance(df.columns, pd.MultiIndex):
-        df.columns = df.columns.get_level_values(0)
+    from twelve_data_helper import get_hourly as td_hourly
+    df = td_hourly("XAU/USD", "60d")
+    if df is None or df.empty:
+        return pd.DataFrame()
     df, _ = validate_ohlc(df, "1h")
     return df
 
 
 def get_15m():
-    df = yf.download("GC=F", period="30d", interval="15m",
-                     auto_adjust=True, progress=False)
-    if isinstance(df.columns, pd.MultiIndex):
-        df.columns = df.columns.get_level_values(0)
+    from twelve_data_helper import get_15m as td_15m
+    df = td_15m("XAU/USD", "30d")
+    if df is None or df.empty:
+        return pd.DataFrame()
     df, _ = validate_ohlc(df, "15m")
     return df
 
@@ -923,6 +926,7 @@ def _check_and_save_stops_impl():
                                  reason=c.close_reason or "unknown", strategy=get_strategy_for_trade(c.id))
         except Exception as nce:
             print(f"  [Notifier] Close notification error: {nce}")
+            record_error("autotrader", "notify_trade_closed", str(nce))
         if c.close_reason == "stop_loss":
             queue_stop_loss_for_review(c)
         try:
@@ -930,6 +934,7 @@ def _check_and_save_stops_impl():
             record_agent_outcome(c.id, c.pnl or 0)
         except Exception as ae:
             print(f"  [AgentMemory] Outcome hook error: {ae}")
+            record_error("autotrader", "agent_memory_outcome", str(ae))
 
         try:
             from agents.quality_scorer import TradeQualityScorer
@@ -941,6 +946,7 @@ def _check_and_save_stops_impl():
                     break
         except Exception as qe:
             print(f"  [QualityScorer] Outcome hook error: {qe}")
+            record_error("autotrader", "quality_scorer", str(qe))
 
         try:
             strategy_name = get_strategy_for_trade(c.id)
@@ -950,6 +956,7 @@ def _check_and_save_stops_impl():
                 check_and_demote_custom_exit_mode(strategy_name)
         except Exception as spe:
             print(f"  [SMCAgent] Self-pause hook error: {spe}")
+            record_error("autotrader", "self_pause_hook", str(spe))
 
         try:
             from agents.strategy_selector_agent import StrategySelectorAgent
@@ -974,6 +981,7 @@ def _check_and_save_stops_impl():
                                        "WIN" if (c.pnl or 0) > 0 else "LOSS")
         except Exception as sse:
             print(f"  [StrategySelector] Outcome hook error: {sse}")
+            record_error("autotrader", "strategy_selector", str(sse))
 
         try:
             entry_ctx = get_entry_context_for_trade(c.id)
@@ -983,6 +991,7 @@ def _check_and_save_stops_impl():
                 TPSLAgent().evolve(tpsl_key, "WIN" if (c.pnl or 0) > 0 else "LOSS")
         except Exception as tpe:
             print(f"  [TPSLAgent] Outcome hook error: {tpe}")
+            record_error("autotrader", "tpsl_evolve", str(tpe))
         try:
             from agents.trade_manager_agent import TradeManagerAgent
             tm = TradeManagerAgent()
@@ -990,6 +999,7 @@ def _check_and_save_stops_impl():
             tm.record_outcome(c.id, final_r, "WIN" if (c.pnl or 0) > 0 else "LOSS")
         except Exception as tme:
             print(f"  [TradeManager] Outcome hook error: {tme}")
+            record_error("autotrader", "trade_manager", str(tme))
 
         try:
             if get_strategy_for_trade(c.id) == "HOURLY_CONFLUENCE":
@@ -1002,6 +1012,7 @@ def _check_and_save_stops_impl():
                                                    "WIN" if (c.pnl or 0) > 0 else "LOSS")
         except Exception as hee:
             print(f"  [HourlyEngine] Outcome hook error: {hee}")
+            record_error("autotrader", "hourly_engine", str(hee))
 
         try:
             diagnosis = write_diagnostic_lesson(c)
@@ -1036,6 +1047,7 @@ def _check_and_save_stops_impl():
                         print(f"  [RuleRetest] Recorded probe outcome for {strategy_name_for_cluster} {probe_rule_type}='{probe_rule_value}': PnL ${c.pnl:.2f}")
             except Exception as ste:
                 print(f"  [SelfTune] Hook error: {ste}")
+                record_error("autotrader", "self_tune_hook", str(ste))
 
             # Self-evolving agent thresholds: CorrelationAgent, WeeklyBiasAgent,
             # VolumeAgent, MTFAgent, VolatilityFilterAgent, RiskAgent, and
@@ -1110,8 +1122,16 @@ def _check_and_save_stops_impl():
                     MarketIntuitionAgent().evolve(evo_ctx.get("intuition_momentum", 0),
                                                    evo_ctx.get("intuition_pre_session", 0),
                                                    evo_ctx.get("intuition_microstructure", 0), outcome)
+
+                # ── Phase 1: Heartbeats for humanoid layer agents ──
+                from error_health import record_heartbeat
+                for _hname in ("risk_personality", "market_memory", "conviction_scorer",
+                               "session_personality", "trade_narrator",
+                               "false_signal_detector", "market_intuition"):
+                    record_heartbeat(_hname)
             except Exception as aee:
                 print(f"  [AgentEvolve] Hook error: {aee}")
+                record_error("autotrader", "agent_evolve", str(aee))
 
             cluster_msg = detect_overtrading_cluster(strategy_name_for_cluster)
             if cluster_msg:
@@ -1127,6 +1147,7 @@ def _check_and_save_stops_impl():
                 save_memory("diagnostic_lessons", diag_lessons2)
         except Exception as de:
             print(f"  [Diagnosis] Error: {de}")
+            record_error("autotrader", "diagnosis", str(de))
         try:
             strategy_name = get_strategy_for_trade(c.id)
             check_rapid_loss_streak(strategy_name)
@@ -1134,6 +1155,7 @@ def _check_and_save_stops_impl():
             check_and_demote_custom_exit_mode(strategy_name)
         except Exception as pe:
             print(f"  [AutoPause] Hook error: {pe}")
+            record_error("autotrader", "auto_pause", str(pe))
         try:
             portfolio_val = broker.status_report()["portfolio_value"]
             safe, reason = cb.record_loss(c.pnl, portfolio_val)
@@ -1141,6 +1163,7 @@ def _check_and_save_stops_impl():
                 print(f"  [CircuitBreaker] ⛔ {reason}")
         except Exception as ce:
             print(f"  [CircuitBreaker] Error: {ce}")
+            record_error("autotrader", "circuit_breaker", str(ce))
     return stopped
 
 
@@ -2165,25 +2188,23 @@ def _sanitize_secrets(text: str) -> str:
     return text
 
 
-def get_h1_resilient(free_data_only: bool = False) -> pd.DataFrame:
+def get_h1_resilient(free_data_only: bool = True) -> pd.DataFrame:
     """
-    Fetch 1H XAUUSD candles without depending on a single data source.
-    Tries yfinance first (GC=F futures), then Twelve Data (if an API key is
-    configured) as a fallback. Yahoo Finance is known to rate-limit or
-    silently return empty frames when called from some cloud-hosting IP
-    ranges (Railway included) — without a fallback that starves every
-    strategy that needs OHLC data with no visible error.
+    Fetch 1H XAUUSD candles via Twelve Data (sole data provider).
     """
     try:
         df = get_h1()
         if not df.empty and len(df) >= 60:
             return df
+        if free_data_only:
+            return df
         print(f"  [EMA50] yfinance returned {len(df)} bars — trying Twelve Data fallback")
     except Exception as e:
+        if free_data_only:
+            return pd.DataFrame()
         print(f"  [EMA50] yfinance error: {_sanitize_secrets(str(e))} — trying Twelve Data fallback")
 
     if free_data_only:
-        print("  [EMA50] free_data_only=True — skipping Twelve Data fallback")
         return pd.DataFrame()
 
     api_key = os.environ.get("TWELVE_DATA_API_KEY", "").strip().strip("'\"")

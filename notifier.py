@@ -58,20 +58,40 @@ def send_email(subject: str, body: str):
         print(f"[Notifier] Email failed: {e}")
 
 
+def _ensure_identity_header(text: str) -> str:
+    s = text.strip()
+    if s.startswith("⚡ <b>Gold Neural Bot</b> ⚡") or s.startswith("⚡ Gold Neural Bot ⚡"):
+        return text
+    for old_tag in [
+        "⚡ <b>Neural Web Bot</b> ⚡\n━━━━━━━━━━━━━━━━━━━━\n",
+        "⚡ Neural Web Bot ⚡\n━━━━━━━━━━━━━━━━━━━━\n",
+        "⚡ <b>Neural Gold Bot</b> ⚡\n━━━━━━━━━━━━━━━━━━━━\n",
+        "⚡ Neural Gold Bot ⚡\n━━━━━━━━━━━━━━━━━━━━\n",
+    ]:
+        if text.startswith(old_tag):
+            text = text[len(old_tag):]
+            break
+    header = "⚡ <b>Gold Neural Bot</b> ⚡\n━━━━━━━━━━━━━━━━━━━━\n"
+    return header + text
+
+
 def send_telegram(text: str):
     """Sends a plain-text message via a Telegram bot — near-instant mobile
     push notification, no email client needed. Set TELEGRAM_BOT_TOKEN (from
     @BotFather) and TELEGRAM_CHAT_ID (your own chat id, from @userinfobot or
     the bot's getUpdates response) to enable."""
     global _warned_telegram
-    if not (TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID):
+    token = os.environ.get("TELEGRAM_BOT_TOKEN", "")
+    chat_id = os.environ.get("TELEGRAM_CHAT_ID", "6180371132")
+    if not (token and chat_id):
         if not _warned_telegram:
             print("[Notifier] Telegram not configured — set TELEGRAM_BOT_TOKEN/TELEGRAM_CHAT_ID to enable it")
             _warned_telegram = True
         return
+    formatted_text = _ensure_identity_header(text)
     try:
-        url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
-        resp = requests.post(url, json={"chat_id": TELEGRAM_CHAT_ID, "text": text, "parse_mode": "HTML"}, timeout=10)
+        url = f"https://api.telegram.org/bot{token}/sendMessage"
+        resp = requests.post(url, json={"chat_id": chat_id, "text": formatted_text, "parse_mode": "HTML"}, timeout=10)
         if resp.status_code != 200:
             print(f"[Notifier] Telegram failed: {resp.status_code} {resp.text[:200]}")
     except Exception as e:
