@@ -2526,7 +2526,17 @@ async function runAdvancedAnalyze() {
 
 function renderSignalData(sig) {
   const body = $('#signalsBody');
-  const act = (sig.action || 'WAIT').toUpperCase();
+  const act = (sig.action || sig.bias || 'WAIT').toUpperCase();
+  const sl = sig.sl !== undefined ? sig.sl : sig.stop_loss;
+  const tp1 = sig.tp1 !== undefined ? sig.tp1 : sig.target_1;
+  const tp2 = sig.tp2 !== undefined ? sig.tp2 : sig.target_2;
+  const sigNum = sig.signal_num || sig.signal_number || '01';
+  sig.action = act;
+  sig.sl = sl;
+  sig.tp1 = tp1;
+  sig.tp2 = tp2;
+  state.activeSignal = sig;
+
   const isBuy = act.includes('BUY');
   const isSell = act.includes('SELL');
   const tagClass = isBuy ? 'long' : isSell ? 'short' : 'neutral';
@@ -2544,17 +2554,28 @@ function renderSignalData(sig) {
   if (elSentiBuyTxt) elSentiBuyTxt.textContent = buyPct + '%';
   if (elSentiSellTxt) elSentiSellTxt.textContent = sellPct + '%';
 
+  const memo = sig.institutional_memo;
+  const memoHtml = memo ? `
+    <div style="margin-top:8px;padding:8px 10px;background:rgba(217,180,92,0.06);border:1px solid rgba(217,180,92,0.2);border-radius:6px;font-size:10px;line-height:1.45;color:var(--txt-2)">
+      <div style="color:var(--gold-2);font-weight:700;margin-bottom:3px">INSTITUTIONAL QUANT MEMO</div>
+      ${memo.invalidation_level ? `<div>• <b>Invalidation:</b> ${memo.invalidation_level}</div>` : ''}
+      ${memo.liquidity_target ? `<div>• <b>Targeting:</b> ${memo.liquidity_target}</div>` : ''}
+      ${memo.macro_driver ? `<div>• <b>Macro:</b> ${memo.macro_driver}</div>` : ''}
+    </div>` : '';
+
   body.innerHTML = `
     <div class="signal" style="border:1px solid ${isBuy ? 'rgba(32,201,151,0.3)' : isSell ? 'rgba(255,80,105,0.3)' : 'rgba(217,180,92,0.3)'}">
       <div class="sig-hd">
-        <strong>18-Agent Consensus #S${sig.signal_number || '01'}</strong>
+        <strong>18-Agent Consensus #S${sigNum}</strong>
         <span class="tag ${tagClass}">${act} (${conf}%)</span>
       </div>
       <div class="sig-txt" style="margin:6px 0;line-height:1.4">
-        <b>Entry:</b> ${fmt(sig.entry_price, 2)} · <b>SL:</b> ${fmt(sig.sl, 2)} · <b>TP1:</b> ${fmt(sig.tp1, 2)}
+        <b>Entry:</b> ${fmt(sig.entry_price, 2)} · <b>SL:</b> ${fmt(sl, 2)} · <b>TP1:</b> ${fmt(tp1, 2)}
       </div>
       <div class="conf"><i style="width:${conf}%;background:${isBuy ? 'var(--up)' : isSell ? 'var(--dn)' : 'var(--gold)'}"></i></div>
     </div>
+
+    ${memoHtml}
 
     ${sig.grok_analysis || sig.thesis ? `
     <div class="signal" style="margin-top:8px;background:rgba(217,180,92,0.04)">
