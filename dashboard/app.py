@@ -3758,19 +3758,17 @@ def adv_chart_data():
 
         sym = request.args.get("symbol", "XAU/USD")
         tf = request.args.get("timeframe", "1h").lower()
-        if tf not in ("1h", "4h", "15m", "1d"):
+        if tf not in ("1m", "5m", "15m", "30m", "1h", "4h", "1d"):
             tf = "1h"
 
-        # Chart data should use free data only to protect Twelve Data API credits
-        frames, warnings = get_market_context(sym, free_data_only=True)
-        if not frames:
-            return jsonify({"ok": False, "error": "Failed to load market data", "candles": []}), 500
-
-        frame_obj = frames.get(tf) or frames.get("1h")
-        if not frame_obj or frame_obj.get("df") is None or frame_obj["df"].empty:
+        from advanced.market import fetch_interval
+        df, src = fetch_interval(tf, outputsize=160, symbol=sym, free_data_only=True)
+        if df is None or getattr(df, "empty", True):
+            df, src = fetch_interval("1h", outputsize=160, symbol=sym, free_data_only=True)
+        if df is None or getattr(df, "empty", True):
             return jsonify({"ok": False, "error": "No price bars available", "candles": []}), 500
 
-        df = frame_obj["df"].tail(150)
+        df = df.tail(150)
         candles = []
         ema8_pts, ema21_pts, ema50_pts = [], [], []
 

@@ -2,7 +2,7 @@
 <head>
 <meta charset="UTF-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
-<title>GOLDBOT PRO // MEHTA PRIVATE DESK — QUANTITATIVE TERMINAL</title>
+<title>GOLDBOT PRO // SAMEER PRIVATE DESK — QUANTITATIVE TERMINAL</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -627,7 +627,7 @@ table.tbl tbody tr:hover{background:rgba(255,255,255,.026)}
     <div class="brand">
       <div class="brand-mark">Au</div>
       <div class="brand-txt">
-        <strong>MEHTA PRIVATE DESK</strong>
+        <strong>SAMEER PRIVATE DESK</strong>
         <span>XAUUSD TERMINAL · v2.4</span>
       </div>
     </div>
@@ -652,7 +652,7 @@ table.tbl tbody tr:hover{background:rgba(255,255,255,.026)}
       <div class="session-pill" id="sessionPill">
         <span class="dot"></span><span id="sessionTxt">—</span>
       </div>
-      <div class="clock"><svg class="i sm"><use href="#i-clock"/></svg><span id="clockTxt">--:--:-- UTC</span></div>
+      <div class="clock"><svg class="i sm"><use href="#i-clock"/></svg><span id="clockTxt">--:--:-- IST</span></div>
       <button class="icon-btn" id="searchBtn" data-tip="Search instruments" aria-label="Search">
         <svg class="i"><use href="#i-search"/></svg>
       </button>
@@ -663,8 +663,8 @@ table.tbl tbody tr:hover{background:rgba(255,255,255,.026)}
         <svg class="i"><use href="#i-sliders"/></svg>
       </button>
       <button class="founder-chip" id="founderChip" aria-label="Founder profile">
-        <img src="https://www.designarena.ai/u/fd84353e-fc0a-48e7-8362-97a069d5b55c" alt="Arjun Mehta, Founder"/>
-        <span class="fc-meta"><strong>Arjun Mehta</strong><span>FOUNDER · DESK</span></span>
+        <img src="https://www.designarena.ai/u/fd84353e-fc0a-48e7-8362-97a069d5b55c" alt="Sameer, Founder"/>
+        <span class="fc-meta"><strong>Sameer</strong><span>FOUNDER · DESK</span></span>
       </button>
     </div>
   </header>
@@ -674,8 +674,8 @@ table.tbl tbody tr:hover{background:rgba(255,255,255,.026)}
     <aside class="sidebar" id="sidebar">
       <div class="side-top">
         <button class="founder" id="founderBtn" data-tip="Founder profile">
-          <img src="https://www.designarena.ai/u/fd84353e-fc0a-48e7-8362-97a069d5b55c" alt="Arjun Mehta"/>
-          <span class="f-meta"><strong>Arjun Mehta</strong><em>FOUNDER · HEAD OF DESK</em></span>
+          <img src="https://www.designarena.ai/u/fd84353e-fc0a-48e7-8362-97a069d5b55c" alt="Sameer"/>
+          <span class="f-meta"><strong>Sameer</strong><em>FOUNDER · HEAD OF DESK</em></span>
           <span class="live-dot"></span>
         </button>
       </div>
@@ -753,7 +753,11 @@ table.tbl tbody tr:hover{background:rgba(255,255,255,.026)}
                   <button data-tf="4H">4H</button>
                   <button data-tf="1D">1D</button>
                 </div>
-                <span class="desk-badge"><svg class="i sm gold"><use href="#i-shield"/></svg>MEHTA PRIVATE · DESK SEAT 01</span>
+                <div class="seg gold" id="chartModeGroup" style="margin-left:4px">
+                  <button id="modeTvBtn" data-mode="tv" class="active" data-tip="Official TradingView Advanced Chart">📈 TradingView</button>
+                  <button id="modeCanvasBtn" data-mode="canvas" data-tip="Private Desk SMC Canvas + Overlays">⚡ Private Desk</button>
+                </div>
+                <span class="desk-badge"><svg class="i sm gold"><use href="#i-shield"/></svg>SAMEER PRIVATE · DESK SEAT 01</span>
               </div>
               <div class="ct-right">
                 <div class="seg" id="typeGroup">
@@ -864,7 +868,7 @@ table.tbl tbody tr:hover{background:rgba(255,255,255,.026)}
                 <div class="field">
                   <label>VOLUME <em id="lotUnit">lots</em></label>
                   <div class="input-wrap" id="lotsWrap">
-                    <input type="number" id="ordLots" value="0.10" step="0.01" min="0.01" inputmode="decimal"/>
+                    <input type="number" id="ordLots" value="0.01" step="0.01" min="0.01" max="0.01" inputmode="decimal"/>
                     <div class="stepper">
                       <button type="button" id="lotUp"><svg class="i sm"><use href="#i-chev-up"/></svg></button>
                       <button type="button" id="lotDown"><svg class="i sm"><use href="#i-chev-down"/></svg></button>
@@ -884,12 +888,9 @@ table.tbl tbody tr:hover{background:rgba(255,255,255,.026)}
               </div>
 
               <div class="quick">
-                <button class="qbtn" data-lot="0.01">0.01</button>
-                <button class="qbtn" data-lot="0.05">0.05</button>
-                <button class="qbtn" data-lot="0.10">0.10</button>
-                <button class="qbtn" data-lot="0.50">0.50</button>
-                <button class="qbtn" data-lot="1.00">1.00</button>
-                <button class="qbtn" id="maxLotBtn">MAX</button>
+                <button class="qbtn active" data-lot="0.01">0.01 (Micro)</button>
+                <button class="qbtn" id="maxLotBtn">MAX (0.01)</button>
+                <span style="font-size:10px;color:var(--gold);margin-left:auto;align-self:center;letter-spacing:0.04em">⚡ $5K Prop Rule: 0.01 Max</span>
               </div>
 
               <div class="field-row">
@@ -927,7 +928,7 @@ table.tbl tbody tr:hover{background:rgba(255,255,255,.026)}
                   <label>RISK AMOUNT</label>
                   <div class="input-wrap">
                     <span class="pre">$</span>
-                    <input type="number" id="ordRiskAmt" value="2500" step="10" min="0" inputmode="decimal"/>
+                    <input type="number" id="ordRiskAmt" value="50.00" step="5" min="0" inputmode="decimal"/>
                   </div>
                 </div>
               </div>
@@ -1066,7 +1067,7 @@ table.tbl tbody tr:hover{background:rgba(255,255,255,.026)}
 
 <script>
 /* ============================================================
-   GOLDBOT PRO // MEHTA PRIVATE DESK — XAUUSD QUANTITATIVE TERMINAL
+   GOLDBOT PRO // SAMEER PRIVATE DESK — XAUUSD QUANTITATIVE TERMINAL
    Engine: 18-Agent Swarm + xAI Grok + Railway Live Feed
    ============================================================ */
 const $ = (s, r = document) => r.querySelector(s);
@@ -1081,6 +1082,20 @@ function fmt(n, d = 2) {
 }
 function money(n) { return (n < 0 ? '-' : '') + '$' + fmt(Math.abs(n), 2); }
 function signed(n, d = 2) { return (n >= 0 ? '+' : '−') + fmt(Math.abs(n), d); }
+
+// IST (Indian Standard Time, UTC+5:30) Formatter with AM/PM
+function fmtIST(d, withSeconds = true) {
+  if (!d) return '—';
+  const dateObj = (d instanceof Date) ? d : new Date(d);
+  if (isNaN(dateObj.getTime())) return '—';
+  return dateObj.toLocaleTimeString('en-US', {
+    timeZone: 'Asia/Kolkata',
+    hour: 'numeric',
+    minute: '2-digit',
+    ...(withSeconds ? { second: '2-digit' } : {}),
+    hour12: true
+  });
+}
 
 /* ---------------- SYMBOL UNIVERSE ---------------- */
 const SYMBOLS = {
@@ -1108,8 +1123,12 @@ const TF = {
 const state = {
   symbol: 'XAUUSD',
   tf: '5m',
+  chartMode: 'tv',
   chartType: 'candles',
   candles: [],
+  fvg_zones: [],
+  order_blocks: { bullish: [], bearish: [] },
+  key_levels: [],
   price: 4387.30,
   prevClose: 4380.00,
   bid: 4387.15,
@@ -1165,7 +1184,7 @@ function armLockScreenFirstInteraction() {
   });
 }
 
-/* ---------------- TRADINGVIEW WIDGET PERSISTENCE COMPATIBILITY ---------------- */
+/* ---------------- TRADINGVIEW & CHART PERSISTENCE ENGINE ---------------- */
 const goldbot_tv_state = {
   save_chart_properties_to_local_storage: true,
   use_localstorage_for_settings: true,
@@ -1179,22 +1198,111 @@ function initTradingViewChart(forceRecreate = false) {
   if (!container || typeof TradingView === 'undefined') return;
   if (isTVWidgetCreated && !forceRecreate) return;
 
+  const tvIntervalMap = {
+    '1m': '1', '5m': '5', '15m': '15', '30m': '30',
+    '1h': '60', '1H': '60', '4h': '240', '4H': '240',
+    '1d': 'D', '1D': 'D'
+  };
+  const interval = tvIntervalMap[state.tf] || '5';
+  const sym = state.symbol === 'XAUUSD' ? 'OANDA:XAUUSD' : (state.symbol === 'XAGUSD' ? 'OANDA:XAGUSD' : (state.symbol || 'OANDA:XAUUSD'));
+
   try {
+    container.innerHTML = '';
     new TradingView.widget({
       container_id: 'tradingview_xauusd',
-      symbol: 'OANDA:XAUUSD',
-      interval: goldbot_tv_state.interval || '5',
-      timezone: 'Etc/UTC',
+      symbol: sym,
+      interval: interval,
+      timezone: 'Asia/Kolkata',
       theme: 'dark',
       style: '1',
       locale: 'en',
+      toolbar_bg: '#050608',
       enable_publishing: false,
       hide_side_toolbar: false,
       allow_symbol_change: true,
       save_chart_properties_to_local_storage: true,
-      use_localstorage_for_settings: true
+      use_localstorage_for_settings: true,
+      autosize: true
     });
     isTVWidgetCreated = true;
+  } catch (e) {
+    console.warn('[TV] Widget init error:', e);
+  }
+}
+
+function setChartMode(mode) {
+  state.chartMode = mode;
+  const tvContainer = document.getElementById('tradingview_xauusd');
+  const canvas = document.getElementById('chart');
+  const tools = document.getElementById('tools');
+  const typeGroup = document.getElementById('typeGroup');
+  const indGroup = document.getElementById('indGroup');
+  const tvBtn = document.getElementById('modeTvBtn');
+  const canvasBtn = document.getElementById('modeCanvasBtn');
+
+  if (mode === 'tv') {
+    if (tvBtn) tvBtn.classList.add('active');
+    if (canvasBtn) canvasBtn.classList.remove('active');
+    if (tvContainer) tvContainer.style.display = 'block';
+    if (canvas) canvas.style.display = 'none';
+    if (tools) tools.style.display = 'none';
+    if (typeGroup) typeGroup.style.display = 'none';
+    if (indGroup) indGroup.style.display = 'none';
+    initTradingViewChart(true);
+  } else {
+    if (canvasBtn) canvasBtn.classList.add('active');
+    if (tvBtn) tvBtn.classList.remove('active');
+    if (canvas) canvas.style.display = 'block';
+    if (tvContainer) tvContainer.style.display = 'none';
+    if (tools) tools.style.display = 'flex';
+    if (typeGroup) typeGroup.style.display = 'flex';
+    if (indGroup) indGroup.style.display = 'flex';
+    scheduleRender();
+  }
+  persistChartState();
+}
+
+async function persistChartState() {
+  try {
+    await fetch('/pro/chart/state', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        symbol: state.symbol || 'XAUUSD',
+        interval: state.tf || '5m',
+        drawings: state.drawings || [],
+        custom_settings: {
+          alerts: state.alerts || [],
+          chartMode: state.chartMode || 'tv',
+          indicators: state.indicators,
+          chartType: state.chartType
+        }
+      })
+    });
+  } catch (e) {}
+}
+
+async function loadPersistedChartState() {
+  try {
+    const res = await fetch('/pro/chart/state');
+    if (res.ok) {
+      const data = await res.json();
+      if (data && data.state) {
+        if (Array.isArray(data.state.drawings) && data.state.drawings.length) {
+          state.drawings = data.state.drawings;
+        }
+        if (data.state.custom_settings) {
+          const cs = data.state.custom_settings;
+          if (Array.isArray(cs.alerts) && cs.alerts.length) {
+            state.alerts = cs.alerts;
+            renderAlerts();
+          }
+          if (cs.chartMode) {
+            setChartMode(cs.chartMode);
+          }
+        }
+      }
+    }
   } catch (e) {}
 }
 
@@ -1267,6 +1375,9 @@ async function loadSymbol(sym, tf, opts = {}) {
           c: Number(c.close),
           v: Number(c.volume || 120)
         }));
+        state.fvg_zones = data.fvg_zones || [];
+        state.order_blocks = data.order_blocks || { bullish: [], bearish: [] };
+        state.key_levels = data.key_levels || [];
         const lastCandle = state.candles[state.candles.length - 1];
         state.price = lastCandle.c;
         state.bid = +(state.price - 0.15).toFixed(SYMBOLS[sym].dec);
@@ -1280,6 +1391,10 @@ async function loadSymbol(sym, tf, opts = {}) {
     }
   } catch (err) {
     state.candles = buildCandles(sym, tf);
+  }
+
+  if (state.chartMode === 'tv') {
+    initTradingViewChart(true);
   }
 
   updateHeaderQuote();
@@ -1386,10 +1501,10 @@ function visibleRange(w, barW, offset, total) {
 }
 
 function fmtTimeLabel(d, tf) {
-  if (['1D', '4H'].includes(tf)) {
-    return `${d.getUTCMonth() + 1}/${d.getUTCDate()}`;
+  if (['1D', '4H', '1d', '4h'].includes(tf)) {
+    return d.toLocaleDateString('en-US', { timeZone: 'Asia/Kolkata', month: 'short', day: 'numeric' });
   }
-  return `${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}`;
+  return d.toLocaleTimeString('en-US', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit', hour12: true });
 }
 
 function roundRect(c, x, y, w, h, r) {
@@ -1540,6 +1655,75 @@ function render() {
       ctx.stroke();
     });
     ctx.setLineDash([]);
+  }
+
+  // Smart Money Concepts (SMC) Zones Overlay
+  if (state.fvg_zones && state.fvg_zones.length) {
+    state.fvg_zones.forEach(f => {
+      if (f.top && f.bottom) {
+        const yTop = yOf(Math.max(f.top, f.bottom));
+        const yBot = yOf(Math.min(f.top, f.bottom));
+        const zh = Math.max(2, yBot - yTop);
+        const isBull = f.side === 'bullish';
+        ctx.fillStyle = isBull ? 'rgba(32,201,151,0.08)' : 'rgba(255,80,105,0.08)';
+        ctx.fillRect(0, yTop, plotW, zh);
+        ctx.strokeStyle = isBull ? 'rgba(32,201,151,0.3)' : 'rgba(255,80,105,0.3)';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([2, 3]);
+        ctx.strokeRect(0, yTop, plotW, zh);
+        ctx.setLineDash([]);
+        ctx.fillStyle = isBull ? '#20c997' : '#ff5069';
+        ctx.font = '9px var(--mono)';
+        ctx.textAlign = 'right';
+        ctx.fillText(`FVG [${f.side.toUpperCase()}]`, plotW - 8, yTop + 10);
+      }
+    });
+  }
+
+  const allOBs = [
+    ...(state.order_blocks?.bullish || []),
+    ...(state.order_blocks?.bearish || [])
+  ];
+  if (allOBs.length) {
+    allOBs.slice(-4).forEach(ob => {
+      if (ob.top && ob.bottom) {
+        const yTop = yOf(Math.max(ob.top, ob.bottom));
+        const yBot = yOf(Math.min(ob.top, ob.bottom));
+        const zh = Math.max(2, yBot - yTop);
+        const isBull = ob.side === 'bullish';
+        ctx.fillStyle = isBull ? 'rgba(217,180,92,0.1)' : 'rgba(235,94,85,0.1)';
+        ctx.fillRect(0, yTop, plotW, zh);
+        ctx.strokeStyle = isBull ? 'rgba(217,180,92,0.45)' : 'rgba(235,94,85,0.45)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(0, yTop, plotW, zh);
+        ctx.fillStyle = isBull ? '#d9b45c' : '#eb5e55';
+        ctx.font = '600 9px var(--mono)';
+        ctx.textAlign = 'left';
+        ctx.fillText(`OB [${ob.side.toUpperCase()}]`, 8, yTop + 10);
+      }
+    });
+  }
+
+  if (state.key_levels && state.key_levels.length) {
+    state.key_levels.slice(0, 4).forEach(kl => {
+      if (kl.price) {
+        const y = yOf(kl.price);
+        if (y >= padT && y <= padT + plotH) {
+          ctx.strokeStyle = 'rgba(217,180,92,0.25)';
+          ctx.lineWidth = 1;
+          ctx.setLineDash([3, 4]);
+          ctx.beginPath();
+          ctx.moveTo(0, y);
+          ctx.lineTo(plotW, y);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.fillStyle = 'rgba(217,180,92,0.6)';
+          ctx.font = '9px var(--mono)';
+          ctx.textAlign = 'right';
+          ctx.fillText(`KEY ${fmt(kl.price, 2)} (${kl.touches || 1}t)`, plotW - 8, y - 3);
+        }
+      }
+    });
   }
 
   // Candlesticks / Line / Area
@@ -1801,7 +1985,7 @@ function updateTip(x, y) {
   tip.innerHTML = `
     <div><b>O</b> ${fmt(c.o, dec)} <b>H</b> ${fmt(c.h, dec)}</div>
     <div><b>L</b> ${fmt(c.l, dec)} <b>C</b> <span class="${c.c >= c.o ? 'up' : 'dn'}">${fmt(c.c, dec)}</span></div>
-    <div style="color:var(--txt-3);font-size:9.5px">${pad2(c.t.getUTCHours())}:${pad2(c.t.getUTCMinutes())} UTC · Vol ${c.v}</div>
+    <div style="color:var(--txt-3);font-size:9.5px">${fmtIST(c.t, false)} IST · Vol ${c.v}</div>
   `;
 }
 
@@ -1879,9 +2063,7 @@ function updateMarketStrip() {
 }
 
 function updateClock() {
-  const d = new Date();
-  const utc = `${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}:${pad2(d.getUTCSeconds())} UTC`;
-  $('#clockTxt').textContent = utc;
+  $('#clockTxt').textContent = `${fmtIST(new Date(), true)} IST`;
 }
 
 /* ---------------- TERMINAL STATUS & ACCOUNT TELEMETRY (3500ms) ---------------- */
@@ -2277,7 +2459,7 @@ function renderDock() {
         <th>Time</th><th>Symbol</th><th>Side</th><th>Volume</th><th>Entry</th><th>Exit</th><th>P/L</th>
       </tr></thead><tbody>
       ${state.history.map(h => `<tr>
-        <td>${pad2(h.time.getUTCHours())}:${pad2(h.time.getUTCMinutes())}:${pad2(h.time.getUTCSeconds())}</td>
+        <td>${fmtIST(h.time, true)}</td>
         <td><b>${h.symbol}</b></td>
         <td><span class="side-tag ${h.side}">${h.side.toUpperCase()}</span></td>
         <td>0.01</td>
@@ -2289,7 +2471,7 @@ function renderDock() {
   } else {
     body.innerHTML = `<div class="log-view">${state.logs.map(l => `
       <div class="log-line">
-        <span class="t">${pad2(l.time.getUTCHours())}:${pad2(l.time.getUTCMinutes())}:${pad2(l.time.getUTCSeconds())}</span>
+        <span class="t">${fmtIST(l.time, true)}</span>
         <span class="lv ${l.level}">${l.level.toUpperCase()}</span>
         <span class="m">${l.msg}</span>
       </div>`).join('')}</div>`;
@@ -2349,6 +2531,18 @@ function renderSignalData(sig) {
   const isSell = act.includes('SELL');
   const tagClass = isBuy ? 'long' : isSell ? 'short' : 'neutral';
   const conf = sig.confidence || 88;
+
+  // Dynamically update Desk Sentiment based on 18-Agent Swarm consensus
+  const buyPct = isBuy ? clamp(conf, 55, 92) : (isSell ? clamp(100 - conf, 8, 45) : 50);
+  const sellPct = 100 - buyPct;
+  const elSentiBuy = document.getElementById('sentiBuy');
+  const elSentiSell = document.getElementById('sentiSell');
+  const elSentiBuyTxt = document.getElementById('sentiBuyTxt');
+  const elSentiSellTxt = document.getElementById('sentiSellTxt');
+  if (elSentiBuy) elSentiBuy.style.width = buyPct + '%';
+  if (elSentiSell) elSentiSell.style.width = sellPct + '%';
+  if (elSentiBuyTxt) elSentiBuyTxt.textContent = buyPct + '%';
+  if (elSentiSellTxt) elSentiSellTxt.textContent = sellPct + '%';
 
   body.innerHTML = `
     <div class="signal" style="border:1px solid ${isBuy ? 'rgba(32,201,151,0.3)' : isSell ? 'rgba(255,80,105,0.3)' : 'rgba(217,180,92,0.3)'}">
@@ -2444,10 +2638,8 @@ const watch = [
 const watchData = {};
 watch.forEach(w => {
   const cfg = SYMBOLS[w.sym];
-  const spark = [];
-  let p = cfg.base * 0.997;
-  for (let i = 0; i < 30; i++) { p += (Math.random() - 0.48) * cfg.vol; spark.push(p); }
-  watchData[w.sym] = { price: cfg.base, chg: 0.12, spark };
+  const spark = Array(30).fill(cfg.base);
+  watchData[w.sym] = { price: cfg.base, chg: 0.0, spark };
 });
 
 function renderWatchlist() {
@@ -2482,10 +2674,40 @@ async function pollMacro() {
     const res = await fetch('/api/macro/confluence');
     if (res.ok) {
       const data = await res.json();
-      if (data.dxy) watchData['DXY'].price = Number(data.dxy);
-      if (data.us10y) watchData['US10Y'].price = Number(data.us10y);
-      if (data.xagusd) watchData['XAGUSD'].price = Number(data.xagusd);
-      watchData['XAUUSD'].price = state.price;
+      if (data.dxy && watchData['DXY']) {
+        const val = Number(data.dxy);
+        watchData['DXY'].price = val;
+        watchData['DXY'].chg = Number(data.dxy_chg || 0.05);
+        if (watchData['DXY'].spark) {
+          watchData['DXY'].spark.push(val);
+          if (watchData['DXY'].spark.length > 30) watchData['DXY'].spark.shift();
+        }
+      }
+      if (data.us10y && watchData['US10Y']) {
+        const val = Number(data.us10y);
+        watchData['US10Y'].price = val;
+        watchData['US10Y'].chg = Number(data.us10y_chg || -0.02);
+        if (watchData['US10Y'].spark) {
+          watchData['US10Y'].spark.push(val);
+          if (watchData['US10Y'].spark.length > 30) watchData['US10Y'].spark.shift();
+        }
+      }
+      if (data.xagusd && watchData['XAGUSD']) {
+        const val = Number(data.xagusd);
+        watchData['XAGUSD'].price = val;
+        watchData['XAGUSD'].chg = Number(data.silver_chg || 0.15);
+        if (watchData['XAGUSD'].spark) {
+          watchData['XAGUSD'].spark.push(val);
+          if (watchData['XAGUSD'].spark.length > 30) watchData['XAGUSD'].spark.shift();
+        }
+      }
+      if (state.price && watchData['XAUUSD']) {
+        watchData['XAUUSD'].price = state.price;
+        if (watchData['XAUUSD'].spark) {
+          watchData['XAUUSD'].spark.push(state.price);
+          if (watchData['XAUUSD'].spark.length > 30) watchData['XAUUSD'].spark.shift();
+        }
+      }
       renderWatchlist();
     }
   } catch (e) {}
@@ -2556,11 +2778,11 @@ function founderModal() {
     </div>
     <div class="modal-bd">
       <div class="founder-hero">
-        <img src="https://www.designarena.ai/u/fd84353e-fc0a-48e7-8362-97a069d5b55c" alt="Arjun Mehta" onerror="this.src='/static/founder.jpg'"/>
+        <img src="https://www.designarena.ai/u/fd84353e-fc0a-48e7-8362-97a069d5b55c" alt="Sameer, Founder" onerror="this.src='/static/founder.jpg'"/>
         <div>
-          <h2>Sameer / Arjun Mehta</h2>
+          <h2>Sameer</h2>
           <div class="role">Founder · Head of Quantitative Trading Desk</div>
-          <p>Mehta Private Desk operates with an institutional mandate: trade XAUUSD exclusively when London–New York liquidity confluences align with algorithmic order blocks and invalidation boundaries. Zero emotional drift, zero unmanaged exposure.</p>
+          <p>Sameer Private Desk operates with an institutional mandate: trade XAUUSD exclusively when London–New York liquidity confluences align with algorithmic order blocks and invalidation boundaries. Zero emotional drift, zero unmanaged exposure.</p>
         </div>
       </div>
       <div class="stat-grid">
@@ -2574,7 +2796,7 @@ function founderModal() {
         <div class="stat"><span>MAX LOT SIZE</span><b>0.01 MICRO</b></div>
       </div>
       <div class="hint" style="text-align:left;margin-top:14px">
-        “The edge is not the entry — it is refusing the trade that does not fit the plan.” — Mehta Desk
+        “The edge is not the entry — it is refusing the trade that does not fit the plan.” — Sameer Desk
       </div>
     </div>
     <div class="modal-ft"><button class="btn" data-close>Close</button></div>`);
@@ -2723,7 +2945,11 @@ $$('#ordTypeGroup button').forEach(b => b.addEventListener('click', () => {
 
 function step(input, delta, min) {
   const v = (parseFloat(input.value) || 0) + delta;
-  input.value = Math.max(min ?? 0, v).toFixed(2);
+  if (input === ordLots) {
+    input.value = '0.01';
+  } else {
+    input.value = Math.max(min ?? 0, v).toFixed(2);
+  }
   calcOrder();
 }
 $('#lotUp').addEventListener('click', () => step(ordLots, 0.01, 0.01));
@@ -2735,11 +2961,56 @@ $('#slDown').addEventListener('click', () => step(ordSL, -1.0, 0));
 $('#tpUp').addEventListener('click', () => step(ordTP, 1.0, 0));
 $('#tpDown').addEventListener('click', () => step(ordTP, -1.0, 0));
 
+$$('.qbtn[data-lot]').forEach(b => b.addEventListener('click', () => {
+  ordLots.value = '0.01';
+  calcOrder();
+}));
+$('#maxLotBtn')?.addEventListener('click', () => {
+  ordLots.value = '0.01';
+  calcOrder();
+});
+$$('.qbtn[data-risk]').forEach(b => b.addEventListener('click', () => {
+  const pct = parseFloat(b.dataset.risk) || 1.0;
+  ordRisk.value = pct.toFixed(1);
+  const bal = state.balance || 5000;
+  ordRiskAmt.value = ((bal * pct) / 100).toFixed(2);
+  calcOrder();
+}));
+$('#ordRisk')?.addEventListener('input', () => {
+  const pct = parseFloat(ordRisk.value) || 0;
+  const bal = state.balance || 5000;
+  ordRiskAmt.value = ((bal * pct) / 100).toFixed(2);
+  calcOrder();
+});
+$('#ordRiskAmt')?.addEventListener('input', () => {
+  const amt = parseFloat(ordRiskAmt.value) || 0;
+  const bal = state.balance || 5000;
+  ordRisk.value = ((amt / bal) * 100).toFixed(2);
+  calcOrder();
+});
+
 [ordLots, ordEntry, ordSL, ordTP].forEach(i => i.addEventListener('input', calcOrder));
 $('#placeBtn').addEventListener('click', placeOrder);
 
-// Auto SL/TP
+// Auto SL/TP — Sync with Live Swarm SMC Signal Targets or Dynamic ATR
 $('#autoSlTpBtn').addEventListener('click', () => {
+  if (state.activeSignal && state.activeSignal.sl && state.activeSignal.tp1) {
+    ordSL.value = Number(state.activeSignal.sl).toFixed(2);
+    ordTP.value = Number(state.activeSignal.tp1).toFixed(2);
+    if (state.activeSignal.action) {
+      const act = state.activeSignal.action.toLowerCase();
+      if (act.includes('buy')) {
+        state.side = 'buy';
+        $$('.side-btn').forEach(b => b.classList.toggle('on', b.dataset.side === 'buy'));
+      } else if (act.includes('sell')) {
+        state.side = 'sell';
+        $$('.side-btn').forEach(b => b.classList.toggle('on', b.dataset.side === 'sell'));
+      }
+    }
+    calcOrder();
+    toast('ok', 'SMC Signal Targets Applied', `SL: ${fmt(state.activeSignal.sl, 2)} · TP: ${fmt(state.activeSignal.tp1, 2)}`);
+    return;
+  }
   const entry = entryPrice();
   const a = atr(state.candles, 14) || 2.5;
   const sl = state.side === 'buy' ? entry - a * 1.5 : entry + a * 1.5;
@@ -2747,8 +3018,12 @@ $('#autoSlTpBtn').addEventListener('click', () => {
   ordSL.value = sl.toFixed(2);
   ordTP.value = tp.toFixed(2);
   calcOrder();
-  toast('info', 'Auto SL/TP Set', `SL: ${fmt(sl, 2)} · TP: ${fmt(tp, 2)}`);
+  toast('info', 'Dynamic ATR Targets Applied', `SL: ${fmt(sl, 2)} · TP: ${fmt(tp, 2)}`);
 });
+
+// Chart Mode Switches (TradingView vs Private Desk Canvas)
+$('#modeTvBtn')?.addEventListener('click', () => setChartMode('tv'));
+$('#modeCanvasBtn')?.addEventListener('click', () => setChartMode('canvas'));
 
 // Dock Tabs
 $$('.dtab').forEach(t => t.addEventListener('click', () => {
@@ -2779,6 +3054,7 @@ $('#addAlertBtn').addEventListener('click', () => {
   state.alerts.unshift({ id: uid(), symbol: state.symbol, dir: $('#alertDir').value, price: v, active: true, triggered: false });
   $('#alertPrice').value = '';
   renderAlerts();
+  persistChartState();
   toast('ok', 'Alert Armed', `${state.symbol} ${$('#alertDir').value} ${fmt(v, 2)}`);
 });
 
@@ -2787,6 +3063,7 @@ $('#alertList').addEventListener('click', e => {
   if (!b) return;
   state.alerts = state.alerts.filter(a => a.id !== b.dataset.del);
   renderAlerts();
+  persistChartState();
 });
 
 // Modal buttons
@@ -2815,12 +3092,13 @@ window.addEventListener('resize', () => {
 
 /* ---------------- BOOTSTRAP ---------------- */
 async function boot() {
-  log('ok', 'Mehta Private Desk terminal online · Seat 01 initialized');
+  log('ok', 'Sameer Private Desk terminal online · Seat 01 initialized');
   log('ok', 'Live Railway telemetry & G-Brain neural engine connected');
   log('info', 'Funded Rules: Max daily loss $75.00 · Max 0.01 micro-lots · Max 1 active position');
 
   armLockScreenFirstInteraction();
-  initTradingViewChart(false);
+  await loadPersistedChartState();
+  setChartMode(state.chartMode || 'tv');
 
   loadSymbol('XAUUSD', '5m');
   renderWatchlist();
@@ -2838,7 +3116,7 @@ async function boot() {
 
   // Periodic intervals
   setInterval(pollTicker, 1200);           // Live market prices
-  setInterval(updateClock, 1000);          // UTC clock
+  setInterval(updateClock, 1000);          // IST clock
   setInterval(pollTerminalStatus, 3500);   // Account equity & risk status
   setInterval(pollPositions, 3000);        // Positions & MT5 trade updates
   setInterval(pollMacro, 6000);            // Macro tickers
