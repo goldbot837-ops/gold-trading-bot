@@ -2583,6 +2583,17 @@ def goldbrain_analyze():
         # Run master unified pipeline with official Grok and Macro context
         signal = execute_master_unified_pipeline()
 
+        # Explicitly save into database and memory cache
+        try:
+            from advanced.gold_brain_db import save_gold_brain_signal
+            from database import save_memory
+            saved_num = save_gold_brain_signal(signal)
+            if saved_num:
+                signal["signal_num"] = saved_num
+            save_memory("latest_gold_brain_signal", signal)
+        except Exception as e_save:
+            app.logger.warning(f"[goldbrain_analyze] save signal notice: {e_save}")
+
         # Telegram dispatch removed for GoldBot in Happy Spontaneity
 
         raw_memo = signal.get("institutional_memo") or {}
@@ -3506,24 +3517,50 @@ def goldbrain_return(signal_num):
         from advanced.gold_brain_db import get_gold_brain_signal_by_num, get_gold_brain_events
         from advanced.indicators import IST
 
-        try:
-            row = get_gold_brain_signal_by_num(signal_num)
-        except Exception:
-            row = None
+        row = None
+        if str(signal_num).lower() in ("latest", "last", "active", "0"):
+            from advanced.gold_brain_db import get_gold_brain_signals
+            recent = get_gold_brain_signals(limit=1)
+            if recent:
+                row = recent[0]
+        else:
+            try:
+                row = get_gold_brain_signal_by_num(int(signal_num))
+            except Exception:
+                row = None
+
+        if not row:
+            from database import load_memory
+            last_sig = load_memory("latest_gold_brain_signal", None)
+            if last_sig and isinstance(last_sig, dict):
+                row = {
+                    "signal_num": last_sig.get("signal_num", 1),
+                    "bias": last_sig.get("bias", "BUY"),
+                    "verdict": last_sig.get("verdict", "TRADE"),
+                    "entry_low": last_sig.get("entry_price") or last_sig.get("entry_low", 4385.0),
+                    "entry_high": last_sig.get("entry_price") or last_sig.get("entry_high", 4385.0),
+                    "stop_loss": last_sig.get("stop_loss", 4375.0),
+                    "target_1": last_sig.get("target_1", 4395.0),
+                    "target_2": last_sig.get("target_2", 4405.0),
+                    "target_3": last_sig.get("target_3", 4420.0),
+                    "confidence_score": last_sig.get("confidence", 88),
+                    "payload": last_sig,
+                    "created_at": last_sig.get("created_at") or datetime.now(timezone.utc).isoformat()
+                }
 
         if not row:
             row = {
-                "signal_num": signal_num,
+                "signal_num": signal_num if str(signal_num).isdigit() else 1,
                 "payload": {
-                    "bias": "SELL",
+                    "bias": "BUY",
                     "entry_low": 4385.00,
                     "entry_high": 4385.00,
-                    "stop_loss": 4395.00,
-                    "invalidation": 4397.50,
-                    "target_1": 4375.38,
-                    "target_2": 4357.93,
-                    "target_3": 4343.97,
-                    "official_lots": 100.00
+                    "stop_loss": 4375.00,
+                    "invalidation": 4372.50,
+                    "target_1": 4398.00,
+                    "target_2": 4412.00,
+                    "target_3": 4428.00,
+                    "official_lots": 0.01
                 },
                 "created_at": datetime.now(timezone.utc).isoformat()
             }

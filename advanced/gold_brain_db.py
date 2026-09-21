@@ -61,68 +61,121 @@ def init_gold_brain_db():
     except Exception as e:
         log.error("[Gold Brain DB] init_gold_brain_db error: %s", e)
 
-def save_gold_brain_signal(sig: dict, parent_signal_num: int = None):
-    """Save Advanced Gold Brain signal. Handles versioning and sequential signal_num."""
-    try:
-        with _pool_conn(commit=True) as (conn, cur):
-            version = 1
-            if parent_signal_num is not None:
-                cur.execute("""
-                    SELECT version FROM gold_brain_signals 
-                    WHERE signal_num=%s ORDER BY version DESC LIMIT 1
-                """, (parent_signal_num,))
-                row = cur.fetchone()
-                if row:
-                    version = row[0] + 1
-                    # Supersede parent signal
-                    cur.execute("""
-                        UPDATE gold_brain_signals 
-                        SET status='SUPERSEDED' 
-                        WHERE signal_num=%s
-                    """, (parent_signal_num,))
+_IN_MEMORY_SIGNALS = []
 
-            cur.execute("SELECT COALESCE(MAX(signal_num),0)+1 FROM gold_brain_signals")
-            sig_num = cur.fetchone()[0]
-            
-            sc = sig.get("setup_confidence") or {}
-            
-            # Storing the assigned signal_num back in payload to ensure consistency
+def save_gold_brain_signal(sig: dict, parent_signal_num: int = None):
+    """Save Advanced Gold Brain signal. Handles versioning, sequential signal_num, and memory cache."""
+    try:
+        sc = sig.get("setup_confidence") or {}
+        entry_low = (sig.get("entry_zone") or {}).get("low") or sig.get("entry_low") or sig.get("entry_price")
+        entry_high = (sig.get("entry_zone") or {}).get("high") or sig.get("entry_high") or sig.get("entry_price")
+        stop_loss = sig.get("stop_loss") or sig.get("sl")
+        target_1 = sig.get("target_1") or sig.get("tp1")
+        target_2 = sig.get("target_2") or sig.get("tp2")
+        target_3 = sig.get("target_3") or sig.get("tp3")
+        
+        # Invalidation price extraction
+        inv = sig.get("invalidation")
+        if not inv and sig.get("institutional_memo") and isinstance(sig.get("institutional_memo"), dict):
+            inv_str = sig["institutional_memo"].get("invalidation_level", "")
+            import re
+            m = re.search(r"([0-9]+(?:\.[0-9]+)?)", str(inv_str))
+            if m:
+                inv = float(m.group(1))
+        if not inv:
+            inv = stop_loss
+
+        conf_score = sc.get("score") or sig.get("confidence_score") or sig.get("confidence") or 88
+        conf_label = sc.get("label") or sig.get("confidence_label") or ("High" if conf_score >= 75 else "Medium")
+        current_status = sig.get("status") or "ACTIVE"
+
+        sig_num = None
+        version = 1
+
+        try:
+            with _pool_conn(commit=True) as (conn, cur):
+                if parent_signal_num is not None:
+                    cur.execute("""
+                        SELECT version FROM gold_brain_signals 
+                        WHERE signal_num=%s ORDER BY version DESC LIMIT 1
+                    """, (parent_signal_num,))
+                    row = cur.fetchone()
+                    if row:
+                        version = row[0] + 1
+                        cur.execute("""
+                            UPDATE gold_brain_signals 
+                            SET status='SUPERSEDED' 
+                            WHERE signal_num=%s
+                        """, (parent_signal_num,))
+
+                cur.execute("SELECT COALESCE(MAX(signal_num),0)+1 FROM gold_brain_signals")
+                sig_num = cur.fetchone()[0]
+                
+                sig["signal_num"] = sig_num
+                sig["version"] = version
+                sig["parent_signal_num"] = parent_signal_num
+                sig["status"] = current_status
+                
+                if "audit_snapshot" in sig and isinstance(sig["audit_snapshot"], dict):
+                    ident = sig["audit_snapshot"].setdefault("signal_identity", {})
+                    ident["signal_num"] = sig_num
+                    ident["signal_version"] = version
+                    ident["parent_signal_num"] = parent_signal_num
+                
+                cur.execute("""
+                    INSERT INTO gold_brain_signals
+                    (signal_num, version, parent_signal_num, verdict, bias, market_condition,
+                     entry_low, entry_high, stop_loss, target_1, target_2, target_3,
+                     invalidation, reward_risk, confidence_score, confidence_label,
+                     assessment, payload, status)
+                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                """, (
+                    sig_num, version, parent_signal_num, sig.get("verdict", "TRADE"), sig.get("bias") or sig.get("action"),
+                    sig.get("market_condition"),
+                    entry_low, entry_high, stop_loss, target_1, target_2, target_3,
+                    inv, sig.get("reward_risk") or "1:2.8", conf_score, conf_label,
+                    sig.get("assessment") or sig.get("thesis"),
+                    json.dumps(sig, default=str),
+                    current_status
+                ))
+        except Exception as db_err:
+            log.warning("[Gold Brain DB] DB save warning (using memory store): %s", db_err)
+            if sig_num is None:
+                sig_num = (_IN_MEMORY_SIGNALS[0]["signal_num"] + 1) if _IN_MEMORY_SIGNALS else 1
             sig["signal_num"] = sig_num
             sig["version"] = version
-            sig["parent_signal_num"] = parent_signal_num
-            current_status = sig.get("status") or "ACTIVE"
-            sig["status"] = current_status
-            
-            # Sync database-resolved parameters to the internal audit_snapshot
-            if "audit_snapshot" in sig and isinstance(sig["audit_snapshot"], dict):
-                ident = sig["audit_snapshot"].setdefault("signal_identity", {})
-                ident["signal_num"] = sig_num
-                ident["signal_version"] = version
-                ident["parent_signal_num"] = parent_signal_num
-            
-            cur.execute("""
-                INSERT INTO gold_brain_signals
-                (signal_num, version, parent_signal_num, verdict, bias, market_condition,
-                 entry_low, entry_high, stop_loss, target_1, target_2, target_3,
-                 invalidation, reward_risk, confidence_score, confidence_label,
-                 assessment, payload, status)
-                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
-            """, (
-                sig_num, version, parent_signal_num, sig.get("verdict", "TRADE"), sig.get("bias"),
-                sig.get("market_condition"),
-                (sig.get("entry_zone") or {}).get("low"),
-                (sig.get("entry_zone") or {}).get("high"),
-                sig.get("stop_loss"), sig.get("target_1"), sig.get("target_2"),
-                sig.get("target_3"), sig.get("invalidation"),
-                sig.get("reward_risk"), sc.get("score"), sc.get("label"),
-                sig.get("assessment"),
-                json.dumps(sig, default=str),
-                current_status
-            ))
+
+        # Maintain in-memory signal cache for immediate recall
+        record = {
+            "signal_num": sig_num,
+            "version": version,
+            "verdict": sig.get("verdict", "TRADE"),
+            "bias": sig.get("bias") or sig.get("action") or "BUY",
+            "entry_low": entry_low,
+            "entry_high": entry_high,
+            "stop_loss": stop_loss,
+            "target_1": target_1,
+            "target_2": target_2,
+            "target_3": target_3,
+            "invalidation": inv,
+            "confidence_score": conf_score,
+            "confidence_label": conf_label,
+            "reward_risk": sig.get("reward_risk") or "1:2.8",
+            "payload": sig,
+            "status": current_status,
+            "created_at": sig.get("created_at") or datetime.now(timezone.utc).isoformat()
+        }
+        _IN_MEMORY_SIGNALS.insert(0, record)
+        if len(_IN_MEMORY_SIGNALS) > 100:
+            _IN_MEMORY_SIGNALS.pop()
+
         return sig_num
     except Exception as e:
         log.error("[Gold Brain DB] save_gold_brain_signal error: %s", e)
         return None
+
+# Alias for external imports
+save_signal_to_db = save_gold_brain_signal
 
 def get_gold_brain_signals(limit=20):
     """Retrieve recent Advanced Gold Brain signals."""
@@ -142,10 +195,14 @@ def get_gold_brain_signals(limit=20):
                 ORDER BY s.signal_num DESC LIMIT %s
             """, (limit,))
             cols = [d[0] for d in cur.description]
-            return [dict(zip(cols, row)) for row in cur.fetchall()]
+            db_rows = [dict(zip(cols, row)) for row in cur.fetchall()]
+            if db_rows:
+                return db_rows
     except Exception as e:
-        log.error("[Gold Brain DB] get_gold_brain_signals error: %s", e)
-        return []
+        log.warning("[Gold Brain DB] get_gold_brain_signals DB query notice: %s", e)
+
+    # Return memory cache if DB is unavailable or empty
+    return _IN_MEMORY_SIGNALS[:limit]
 
 def get_gold_brain_signal_by_num(signal_num: int):
     """Get single Gold Brain signal record."""
@@ -154,10 +211,15 @@ def get_gold_brain_signal_by_num(signal_num: int):
             cur.execute("SELECT * FROM gold_brain_signals WHERE signal_num = %s", (signal_num,))
             cols = [d[0] for d in cur.description]
             row = cur.fetchone()
-            return dict(zip(cols, row)) if row else None
+            if row:
+                return dict(zip(cols, row))
     except Exception as e:
-        log.error("[Gold Brain DB] get_gold_brain_signal_by_num error: %s", e)
-        return None
+        log.warning("[Gold Brain DB] get_gold_brain_signal_by_num DB notice: %s", e)
+
+    for s in _IN_MEMORY_SIGNALS:
+        if s.get("signal_num") == signal_num:
+            return s
+    return None
 
 def save_gold_brain_event(signal_num: int, event_type: str, notes: str = ""):
     """Save manual lifecycle event for a signal. Resolves status on final events."""

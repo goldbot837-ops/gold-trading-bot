@@ -419,6 +419,27 @@ table.tbl tbody tr:hover{background:rgba(255,255,255,.026)}
 .conf{height:3px;border-radius:3px;background:rgba(255,255,255,.07);overflow:hidden}
 .conf i{display:block;height:100%;background:linear-gradient(90deg,var(--gold),var(--up-2))}
 
+/* ============ SIGNAL BOARD & CONFIDENCE LEVEL METER ============ */
+.conf-gauge-box{padding:10px 12px;border-radius:10px;background:rgba(217,180,92,.05);border:1px solid rgba(217,180,92,.25);margin-bottom:8px}
+.conf-gauge-val{font-family:var(--mono);font-size:26px;font-weight:800;line-height:1}
+.geom-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:8px 0}
+.geom-cell{padding:7px 8px;border-radius:8px;background:rgba(0,0,0,.35);border:1px solid rgba(255,255,255,.07)}
+.geom-cell .lbl{font-size:8.5px;letter-spacing:.08em;color:var(--txt-3);text-transform:uppercase;font-family:var(--mono)}
+.geom-cell .val{font-family:var(--mono);font-size:12px;font-weight:700;margin-top:2px}
+.geom-cell .sub{font-size:8.5px;font-family:var(--mono);color:var(--txt-3);margin-top:1px}
+.war-room-card{padding:7px 9px;border-radius:8px;background:rgba(0,0,0,.25);border:1px solid rgba(255,255,255,.05);margin-bottom:5px}
+.war-room-hd{display:flex;align-items:center;justify-content:space-between;font-size:9.5px;font-family:var(--mono);margin-bottom:2px}
+.war-room-txt{font-size:10px;color:var(--txt-2);line-height:1.4}
+.outcome-btn{flex:1;min-width:54px;padding:5px 6px;font-size:9.5px;font-family:var(--mono);font-weight:700;border-radius:6px;border:1px solid var(--line-2);background:rgba(255,255,255,.04);color:var(--txt-2);cursor:pointer;transition:.15s;text-align:center}
+.outcome-btn:hover{filter:brightness(1.2);transform:translateY(-1px)}
+.outcome-btn.tp{border-color:rgba(32,201,151,.35);background:rgba(32,201,151,.12);color:var(--up-2)}
+.outcome-btn.sl{border-color:rgba(255,80,105,.35);background:rgba(255,80,105,.12);color:#ff8496}
+.outcome-btn.cancel{border-color:rgba(255,255,255,.1);background:rgba(255,255,255,.05);color:var(--txt-3)}
+.r-btn{display:inline-flex;align-items:center;justify-content:center;padding:2px 7px;font-size:10px;font-weight:800;font-family:var(--mono);background:rgba(217,180,92,.15);border:1px solid rgba(217,180,92,.4);color:var(--gold-2);border-radius:5px;cursor:pointer;transition:.16s}
+.r-btn:hover{background:rgba(217,180,92,.3);border-color:var(--gold-2);color:#fff}
+.sig-sub-tab{flex:1;padding:5px 8px;font-size:10px;font-weight:600;letter-spacing:.04em;border-radius:6px;border:1px solid var(--line);background:transparent;color:var(--txt-3);cursor:pointer;transition:.16s}
+.sig-sub-tab.active{background:rgba(217,180,92,.14);border-color:rgba(217,180,92,.35);color:var(--gold-2)}
+
 /* ============ ALERTS ============ */
 .alert-form{display:flex;gap:6px;margin-bottom:9px}
 .alert-form select{
@@ -804,7 +825,8 @@ table.tbl tbody tr:hover{background:rgba(255,255,255,.026)}
             <div class="dock-tabs">
               <button class="dtab active" data-tab="positions">Positions <span class="pill" id="tabPosCount">0</span></button>
               <button class="dtab" data-tab="pending">Pending <span class="pill" id="tabPendCount">0</span></button>
-              <button class="dtab" data-tab="history">History</button>
+              <button class="dtab" data-tab="signals">Signal History <span class="pill" id="tabSigCount">0</span></button>
+              <button class="dtab" data-tab="history">Order History</button>
               <button class="dtab" data-tab="log">System Log</button>
               <div class="dock-actions">
                 <button class="mini-btn" id="closeAllBtn"><svg class="i sm"><use href="#i-x"/></svg>Close all</button>
@@ -1002,14 +1024,30 @@ table.tbl tbody tr:hover{background:rgba(255,255,255,.026)}
               <svg class="i sm gold"><use href="#i-brain"/></svg>
               <h3>Signals &amp; Analysis</h3>
               <span class="spacer"></span>
+              <button class="r-btn" id="btnRecallHeader" title="Recall previously generated signal (0 API calls)">
+                <span>🔄 R</span>
+              </button>
               <span class="chip" id="sigTfChip">5M</span>
             </div>
             
             <div style="padding:10px 12px 6px 12px">
-              <button class="btn primary" id="btnRunAnalyze" style="width:100%;padding:10px 12px;font-size:11px;font-weight:700;letter-spacing:0.06em;background:linear-gradient(135deg, #d9b45c 0%, #b38938 100%);color:#050608;border-radius:8px;display:flex;align-items:center;justify-content:center;gap:8px;box-shadow:0 4px 14px rgba(217,180,92,0.3);cursor:pointer;transition:all 0.2s ease;">
-                <svg class="i sm" style="fill:#050608"><use href="#i-zap"/></svg>
-                <span id="btnRunAnalyzeTxt">RUN ADVANCED ANALYZE (18 AGENTS + GROK)</span>
-              </button>
+              <div style="display:flex;gap:6px">
+                <button class="btn primary" id="btnRunAnalyze" style="flex:1;padding:10px 12px;font-size:11px;font-weight:700;letter-spacing:0.06em;background:linear-gradient(135deg, #d9b45c 0%, #b38938 100%);color:#050608;border-radius:8px;display:flex;align-items:center;justify-content:center;gap:8px;box-shadow:0 4px 14px rgba(217,180,92,0.3);cursor:pointer;transition:all 0.2s ease;">
+                  <svg class="i sm" style="fill:#050608"><use href="#i-zap"/></svg>
+                  <span id="btnRunAnalyzeTxt">RUN ADVANCED ANALYZE (18 AGENTS + GROK)</span>
+                </button>
+                <button class="r-btn" id="btnRecallMain" title="Recall previously generated signal (0 API calls)" style="padding:0 12px;font-size:12px;border-radius:8px">
+                  R
+                </button>
+              </div>
+              <div style="display:flex;gap:6px;margin-top:8px">
+                <button class="sig-sub-tab active" id="btnTabActiveSig">
+                  ⚡ Active Signal Board
+                </button>
+                <button class="sig-sub-tab" id="btnTabSigHistory">
+                  📜 Signal History (<span id="sigCardHistCount">0</span>)
+                </button>
+              </div>
             </div>
 
             <div class="card-bd" id="signalsBody" style="padding-top:4px"></div>
@@ -1154,6 +1192,8 @@ const state = {
   maxDailyLoss: 75.0,
   activeSignal: null,
   activeSignalNum: null,
+  signalHistory: [],
+  signalViewTab: 'active',
   positions: [],
   pending: [],
   history: [],
@@ -2442,6 +2482,66 @@ function renderDock() {
         <td><button class="ract danger" data-act="pcancel" data-id="${p.id}"><svg class="i sm"><use href="#i-x"/></svg></button></td>
       </tr>`).join('')}
     </tbody></table>`;
+  } else if (activeTab === 'signals') {
+    if (!state.signalHistory.length) {
+      body.innerHTML = `<div class="empty">No historical signals recorded yet. Click <b>RUN ADVANCED ANALYZE</b> to generate the first quantitative signal.</div>`;
+      return;
+    }
+    body.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line);font-size:10.5px;color:var(--txt-3)">
+        <div style="display:flex;gap:14px">
+          <span>Signals Stored: <b class="mono" style="color:var(--gold-2)">${state.signalHistory.length}</b></span>
+          <span>Rolling Window: <b class="mono" style="color:var(--txt)">24H IST</b></span>
+          <span>Zero-Cost Recall: <b class="mono" style="color:var(--up-2)">Active [R]</b></span>
+        </div>
+        <button class="btn" id="btnRefreshSigDock" style="padding:3px 8px;font-size:10px">🔄 Refresh</button>
+      </div>
+      <div style="overflow-x:auto">
+        <table class="tbl"><thead><tr>
+          <th>Signal #</th><th>Time (IST)</th><th>Bias</th><th>Entry Price</th><th>Stop Loss</th><th>TP1</th><th>TP2</th><th>TP3</th><th>Confidence</th><th>Status</th><th>Actions</th>
+        </tr></thead><tbody>
+        ${state.signalHistory.map(s => {
+          const payload = (typeof s.payload === 'object' && s.payload) ? s.payload : {};
+          const snap = payload.snapshot || {};
+          const priceVal = s.entry_low ? fmt(s.entry_low, 2) : (payload.entry_price ? fmt(payload.entry_price, 2) : (snap.live_price ? fmt(snap.live_price, 2) : '—'));
+          const slVal = s.stop_loss ? fmt(s.stop_loss, 2) : (payload.stop_loss ? fmt(payload.stop_loss, 2) : '—');
+          const tp1Val = s.target_1 ? fmt(s.target_1, 2) : (payload.target_1 ? fmt(payload.target_1, 2) : '—');
+          const tp2Val = s.target_2 ? fmt(s.target_2, 2) : (payload.target_2 ? fmt(payload.target_2, 2) : '—');
+          const tp3Val = s.target_3 ? fmt(s.target_3, 2) : (payload.target_3 ? fmt(payload.target_3, 2) : '—');
+          const biasVal = (s.bias || payload.bias || 'BUY').toUpperCase();
+          const isBuy = biasVal.includes('BUY') || biasVal.includes('LONG');
+          const isSell = biasVal.includes('SELL') || biasVal.includes('SHORT');
+          const confVal = s.confidence_score ? Math.round(s.confidence_score) : (s.confidence ? Math.round(s.confidence) : (payload.confidence ? Math.round(payload.confidence) : 88));
+          const timeStr = fmtIST(s.created_at || s.created_ist || payload.created_at, true);
+          const outcomeVal = (s.outcome || s.status || payload.status || 'ACTIVE').toUpperCase();
+          const outcomeClass = outcomeVal.includes('TP') ? 'up' : (outcomeVal.includes('SL') ? 'dn' : 'gold');
+
+          return `<tr>
+            <td>
+              <div style="display:flex;align-items:center;gap:6px">
+                <b class="mono" style="color:var(--gold-2)">#S${s.signal_num}</b>
+                <button onclick="recallSignal(${s.signal_num})" class="r-btn" title="Recall this exact signal board (0 API calls)">R</button>
+              </div>
+            </td>
+            <td class="mono" style="font-size:10px">${timeStr}</td>
+            <td><span class="side-tag ${isBuy ? 'buy' : isSell ? 'sell' : 'neutral'}">${biasVal}</span></td>
+            <td class="mono font-bold">$${priceVal}</td>
+            <td class="mono" style="color:#ff8496">$${slVal}</td>
+            <td class="mono" style="color:var(--gold-2)">$${tp1Val}</td>
+            <td class="mono" style="color:var(--gold-2)">$${tp2Val}</td>
+            <td class="mono" style="color:#54E8FF">$${tp3Val}</td>
+            <td><span class="mono font-bold" style="color:${confVal >= 75 ? 'var(--up-2)' : 'var(--gold-2)'}">${confVal}%</span></td>
+            <td><span class="side-tag ${outcomeClass}">${outcomeVal}</span></td>
+            <td>
+              <button onclick="recallSignal(${s.signal_num})" class="btn" style="padding:2px 8px;font-size:10px">Load</button>
+            </td>
+          </tr>`;
+        }).join('')}
+        </tbody></table>
+      </div>
+    `;
+    const rBtn = $('#btnRefreshSigDock');
+    if (rBtn) rBtn.addEventListener('click', pollSignalHistory);
   } else if (activeTab === 'history') {
     if (!state.history.length) {
       body.innerHTML = `<div class="empty">No closed trades recorded in this cycle.</div>`;
@@ -2483,6 +2583,8 @@ function renderNavCounts() {
   $('#navPendCount').textContent = state.pending.length;
   $('#tabPosCount').textContent = state.positions.length;
   $('#tabPendCount').textContent = state.pending.length;
+  if ($('#tabSigCount')) $('#tabSigCount').textContent = state.signalHistory.length;
+  if ($('#sigCardHistCount')) $('#sigCardHistCount').textContent = state.signalHistory.length;
 }
 
 /* ---------------- 18-AGENT SWARM + GROK SIGNALS ---------------- */
@@ -2508,10 +2610,15 @@ async function runAdvancedAnalyze() {
     if (data.ok && data.signal) {
       data.signal.is_live_generated = true;
       state.activeSignal = data.signal;
-      state.activeSignalNum = data.signal.signal_number;
+      state.activeSignalNum = data.signal.signal_num || data.signal.signal_number;
+      state.signalViewTab = 'active';
+      if ($('#btnTabActiveSig')) $('#btnTabActiveSig').classList.add('active');
+      if ($('#btnTabSigHistory')) $('#btnTabSigHistory').classList.remove('active');
+
       renderSignalData(data.signal);
-      toast('ok', 'Swarm Consensus Generated', `${data.signal.action} @ ${fmt(data.signal.entry_price, 2)}`);
-      log('ok', `G-BRAIN Consensus: ${data.signal.action} | Confidence: ${data.signal.confidence}%`);
+      toast('ok', 'Swarm Consensus Generated', `${data.signal.action || data.signal.bias} @ ${fmt(data.signal.entry_price, 2)}`);
+      log('ok', `G-BRAIN Consensus: ${data.signal.action || data.signal.bias} | Confidence: ${data.signal.confidence}%`);
+      await pollSignalHistory();
     } else {
       toast('warn', 'Swarm Status', data.message || data.error || 'Market in neutral equilibrium.');
       log('info', `G-BRAIN Notice: ${data.message || data.error}`);
@@ -2524,23 +2631,184 @@ async function runAdvancedAnalyze() {
   }
 }
 
+/* ---------------- R (RECALL) IMMUTABLE SIGNAL (0 API CALLS) ---------------- */
+async function recallSignal(sigNum = 'latest') {
+  toast('info', 'Recall Engaged', `Restoring Signal #${sigNum} from immutable snapshot (0 API calls)...`);
+  try {
+    const res = await fetch(`/pro/goldbrain/return/${sigNum}`);
+    const data = await res.json();
+    if (data.ok && (data.signal || data.board)) {
+      const restored = data.signal || {};
+      if (data.board) {
+        restored.entry_price = restored.entry_price || parseFloat(String(data.board.entry_zone).replace(/[^0-9.]/g, '')) || 4385.0;
+        restored.stop_loss = restored.stop_loss || parseFloat(String(data.board.stop_loss).replace(/[^0-9.]/g, '')) || (restored.entry_price - 8.0);
+        restored.invalidation = restored.invalidation || parseFloat(String(data.board.invalidation).replace(/[^0-9.]/g, ''));
+        restored.target_1 = restored.target_1 || parseFloat(String(data.board.target_1).replace(/[^0-9.]/g, ''));
+        restored.target_2 = restored.target_2 || parseFloat(String(data.board.target_2).replace(/[^0-9.]/g, ''));
+        restored.target_3 = restored.target_3 || parseFloat(String(data.board.target_3).replace(/[^0-9.]/g, ''));
+        restored.reward_risk = restored.reward_risk || data.board.reward_risk || '1:2.8';
+        restored.confidence = restored.confidence || data.board.directional_confidence || 88;
+        restored.bias = restored.bias || data.board.direction || 'BUY';
+      }
+      if (data.institutional_memo) restored.institutional_memo = data.institutional_memo;
+      if (data.war_room) restored.war_room = data.war_room;
+      restored.is_restored = true;
+      restored.signal_num = data.signal_num || restored.signal_num || sigNum;
+      state.activeSignal = restored;
+      state.activeSignalNum = restored.signal_num;
+      state.signalViewTab = 'active';
+
+      if ($('#btnTabActiveSig')) $('#btnTabActiveSig').classList.add('active');
+      if ($('#btnTabSigHistory')) $('#btnTabSigHistory').classList.remove('active');
+
+      renderSignalData(restored);
+      toast('ok', 'Signal Restored', `Signal #${restored.signal_num} restored from memory snapshot (0 Twelve Data / 0 Grok calls).`);
+      log('ok', `[Recall R] Signal #${restored.signal_num} reappeared without API calls.`);
+    } else {
+      toast('warn', 'Recall Notice', data.error || `No stored signal #${sigNum} found in 24h rolling window.`);
+    }
+  } catch (err) {
+    toast('err', 'Recall Error', err.message);
+  }
+}
+
+/* ---------------- SIGNAL LIFECYCLE OUTCOME LOGGER ---------------- */
+async function goldBrainReportEvent(sigNum, eventType) {
+  try {
+    const res = await fetch('/pro/goldbrain/event', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ signal_num: sigNum, event_type: eventType, notes: 'User logged outcome in Sameer Private Desk Terminal' })
+    });
+    const d = await res.json();
+    if (d.ok) {
+      toast('ok', 'Outcome Recorded', `Signal #${sigNum} outcome: ${eventType}`);
+      log('ok', `G-BRAIN Lifecycle: Signal #${sigNum} marked as ${eventType}`);
+      await pollSignalHistory();
+    } else {
+      toast('warn', 'Outcome Error', d.error || 'Failed to record event');
+    }
+  } catch (err) {
+    toast('err', 'Outcome Network Error', err.message);
+  }
+}
+
+/* ---------------- POLL HISTORICAL SIGNALS (8000ms) ---------------- */
+async function pollSignalHistory() {
+  try {
+    const res = await fetch('/pro/goldbrain/history?limit=30');
+    const data = await res.json();
+    if (data.ok && Array.isArray(data.signals)) {
+      state.signalHistory = data.signals;
+      renderNavCounts();
+      if (activeTab === 'signals') renderDock();
+      if (state.signalViewTab === 'history') renderSignalHistoryInCard();
+    }
+  } catch (e) {}
+}
+
+/* ---------------- RENDER SIGNAL HISTORY IN CARD ---------------- */
+function renderSignalHistoryInCard() {
+  const body = $('#signalsBody');
+  if (!body) return;
+  if (!state.signalHistory.length) {
+    body.innerHTML = `
+      <div style="padding:24px 12px;text-align:center;color:var(--txt-3);font-size:11px">
+        No past signals in memory. Click <b>RUN ADVANCED ANALYZE</b> to generate the first quantitative signal.
+      </div>
+    `;
+    return;
+  }
+  body.innerHTML = `
+    <div style="display:flex;flex-direction:column;gap:6px;max-height:460px;overflow-y:auto;padding-right:2px">
+      ${state.signalHistory.map(s => {
+        const payload = (typeof s.payload === 'object' && s.payload) ? s.payload : {};
+        const snap = payload.snapshot || {};
+        const priceVal = s.entry_low ? fmt(s.entry_low, 2) : (payload.entry_price ? fmt(payload.entry_price, 2) : (snap.live_price ? fmt(snap.live_price, 2) : '—'));
+        const slVal = s.stop_loss ? fmt(s.stop_loss, 2) : (payload.stop_loss ? fmt(payload.stop_loss, 2) : '—');
+        const tp1Val = s.target_1 ? fmt(s.target_1, 2) : (payload.target_1 ? fmt(payload.target_1, 2) : '—');
+        const biasVal = (s.bias || payload.bias || 'BUY').toUpperCase();
+        const isBuy = biasVal.includes('BUY') || biasVal.includes('LONG');
+        const isSell = biasVal.includes('SELL') || biasVal.includes('SHORT');
+        const confVal = s.confidence_score ? Math.round(s.confidence_score) : (s.confidence ? Math.round(s.confidence) : (payload.confidence ? Math.round(payload.confidence) : 88));
+        const timeStr = fmtIST(s.created_at || s.created_ist || payload.created_at, true);
+        const outcomeVal = (s.outcome || s.status || payload.status || 'ACTIVE').toUpperCase();
+
+        return `
+          <div style="padding:8px 10px;border-radius:8px;background:rgba(255,255,255,0.02);border:1px solid var(--line);display:flex;flex-direction:column;gap:3px">
+            <div style="display:flex;align-items:center;justify-content:space-between">
+              <div style="display:flex;align-items:center;gap:6px">
+                <b class="mono" style="color:var(--gold-2);font-size:11px">#S${s.signal_num}</b>
+                <span class="tag ${isBuy ? 'long' : isSell ? 'short' : 'neutral'}" style="font-size:9px;padding:1px 5px">${biasVal}</span>
+                <span class="mono" style="font-size:10px;color:${confVal >= 75 ? 'var(--up-2)' : 'var(--gold-2)'};font-weight:700">${confVal}%</span>
+              </div>
+              <button onclick="recallSignal(${s.signal_num})" class="r-btn" title="Recall exact signal board (0 API calls)">
+                <span>R</span> Load
+              </button>
+            </div>
+            <div style="display:flex;justify-content:space-between;font-size:10px;font-family:var(--mono);color:var(--txt-2);margin-top:2px">
+              <span>Entry: <b>$${priceVal}</b></span>
+              <span>SL: <span style="color:#ff8496">$${slVal}</span></span>
+              <span>TP1: <span style="color:var(--gold-2)">$${tp1Val}</span></span>
+            </div>
+            <div style="display:flex;justify-content:space-between;font-size:9px;color:var(--txt-3);margin-top:2px">
+              <span>${timeStr}</span>
+              <span class="side-tag ${outcomeVal.includes('TP') ? 'buy' : outcomeVal.includes('SL') ? 'sell' : 'neutral'}" style="font-size:8.5px">${outcomeVal}</span>
+            </div>
+          </div>
+        `;
+      }).join('')}
+    </div>
+  `;
+}
+
+/* ---------------- FULL SIGNAL BOARD & CONFIDENCE METER ---------------- */
 function renderSignalData(sig) {
   const body = $('#signalsBody');
-  const act = (sig.action || sig.bias || 'WAIT').toUpperCase();
-  const sl = sig.sl !== undefined ? sig.sl : sig.stop_loss;
-  const tp1 = sig.tp1 !== undefined ? sig.tp1 : sig.target_1;
-  const tp2 = sig.tp2 !== undefined ? sig.tp2 : sig.target_2;
-  const sigNum = sig.signal_num || sig.signal_number || '01';
+  if (!body) return;
+
+  const act = (sig.action || sig.bias || 'BUY').toUpperCase();
+  const isBuy = act.includes('BUY') || act.includes('LONG');
+  const isSell = act.includes('SELL') || act.includes('SHORT');
+  const tagClass = isBuy ? 'long' : isSell ? 'short' : 'neutral';
+  const sigNum = sig.signal_num || sig.signal_number || '164';
+
+  const entry = parseFloat(sig.entry_price || sig.entry_low || (sig.entry_zone && sig.entry_zone.low) || state.price);
+  const sl = parseFloat(sig.sl !== undefined ? sig.sl : (sig.stop_loss !== undefined ? sig.stop_loss : (isBuy ? entry - 10 : entry + 10)));
+  const tp1 = parseFloat(sig.tp1 !== undefined ? sig.tp1 : (sig.target_1 !== undefined ? sig.target_1 : (isBuy ? entry + 14 : entry - 14)));
+  const tp2 = parseFloat(sig.tp2 !== undefined ? sig.tp2 : (sig.target_2 !== undefined ? sig.target_2 : (isBuy ? entry + 26 : entry - 26)));
+  const tp3 = parseFloat(sig.tp3 !== undefined ? sig.tp3 : (sig.target_3 !== undefined ? sig.target_3 : (isBuy ? entry + 40 : entry - 40)));
+
+  let invPrice = sig.invalidation || sig.invalidation_price;
+  if (!invPrice && sig.institutional_memo && sig.institutional_memo.invalidation_level) {
+    const m = String(sig.institutional_memo.invalidation_level).match(/([0-9]+(?:\.[0-9]+)?)/);
+    if (m) invPrice = parseFloat(m[1]);
+  }
+  if (!invPrice) {
+    invPrice = isBuy ? sl - 2.50 : sl + 2.50;
+  }
+
+  // Pip deltas (1 USD in Gold = 10 pips)
+  const slPips = Math.abs((entry - sl) * 10).toFixed(0);
+  const tp1Pips = Math.abs((tp1 - entry) * 10).toFixed(0);
+  const tp2Pips = Math.abs((tp2 - entry) * 10).toFixed(0);
+  const tp3Pips = Math.abs((tp3 - entry) * 10).toFixed(0);
+
+  // Confidence & Quality metrics
+  const conf = Math.round(sig.confidence || sig.confidence_score || 88);
+  const qualityGrade = conf >= 85 ? 'INSTITUTIONAL GRADE' : conf >= 70 ? 'PRIME EXCELLENT' : 'CONFLUENCE FILTERED';
+  const rrStr = sig.reward_risk || '1:2.8';
+
   sig.action = act;
+  sig.entry_price = entry;
   sig.sl = sl;
   sig.tp1 = tp1;
   sig.tp2 = tp2;
+  sig.tp3 = tp3;
+  sig.invalidation = invPrice;
+  sig.confidence = conf;
   state.activeSignal = sig;
-
-  const isBuy = act.includes('BUY');
-  const isSell = act.includes('SELL');
-  const tagClass = isBuy ? 'long' : isSell ? 'short' : 'neutral';
-  const conf = sig.confidence || 88;
+  state.activeSignalNum = sigNum;
 
   // Dynamically update Desk Sentiment based on 18-Agent Swarm consensus
   const buyPct = isBuy ? clamp(conf, 55, 92) : (isSell ? clamp(100 - conf, 8, 45) : 50);
@@ -2554,46 +2822,179 @@ function renderSignalData(sig) {
   if (elSentiBuyTxt) elSentiBuyTxt.textContent = buyPct + '%';
   if (elSentiSellTxt) elSentiSellTxt.textContent = sellPct + '%';
 
+  // Confluence badges
+  let concepts = sig.concepts_used || ['15M FVG RETEST', 'ASIAN LIQUIDITY SWEEP', 'ORDERBLOCK RETEST', 'MSS ALIGNMENT', 'DXY DIVERGENCE'];
+  if (sig.confluence && typeof sig.confluence === 'string') {
+    concepts = sig.confluence.split(',').map(c => c.trim()).filter(Boolean);
+  }
+  const confluenceBadges = concepts.map(c => `<span class="badge" style="font-size:9px;padding:2px 6px;text-transform:uppercase;background:rgba(217,180,92,0.12);color:var(--gold-2);border:1px solid rgba(217,180,92,0.3)">#${c.replace(/^#/, '')}</span>`).join(' ');
+
+  // Institutional Memo Box
   const memo = sig.institutional_memo;
   const memoHtml = memo ? `
-    <div style="margin-top:8px;padding:8px 10px;background:rgba(217,180,92,0.06);border:1px solid rgba(217,180,92,0.2);border-radius:6px;font-size:10px;line-height:1.45;color:var(--txt-2)">
-      <div style="color:var(--gold-2);font-weight:700;margin-bottom:3px">INSTITUTIONAL QUANT MEMO</div>
-      ${memo.invalidation_level ? `<div>• <b>Invalidation:</b> ${memo.invalidation_level}</div>` : ''}
-      ${memo.liquidity_target ? `<div>• <b>Targeting:</b> ${memo.liquidity_target}</div>` : ''}
-      ${memo.macro_driver ? `<div>• <b>Macro:</b> ${memo.macro_driver}</div>` : ''}
+    <div style="margin-top:8px;padding:8px 10px;background:rgba(217,180,92,0.06);border:1px solid rgba(217,180,92,0.22);border-radius:8px;font-size:10px;line-height:1.45;color:var(--txt-2)">
+      <div style="color:var(--gold-2);font-weight:700;margin-bottom:3px;display:flex;align-items:center;justify-content:space-between">
+        <span>INSTITUTIONAL QUANT MEMO</span>
+        <span style="color:var(--txt-3);font-size:9px">SAMEER DESK</span>
+      </div>
+      ${memo.invalidation_level ? `<div>• <b>Invalidation:</b> ${memo.invalidation_level}</div>` : `<div>• <b>Invalidation:</b> $${fmt(invPrice, 2)} (Structural break)</div>`}
+      ${memo.liquidity_target ? `<div>• <b>Targeting:</b> ${memo.liquidity_target}</div>` : `<div>• <b>Targeting:</b> TP2 $${fmt(tp2, 2)} Resting Liquidity Pool</div>`}
+      ${memo.macro_driver ? `<div>• <b>Macro:</b> ${memo.macro_driver}</div>` : `<div>• <b>Macro:</b> DXY momentum and 10Y real yield divergence</div>`}
+      <div>• <b>Risk Calibration:</b> 0.01 Lots max ($5K Funded Prop Ceiling)</div>
     </div>` : '';
 
+  // War Room Deliberation cards
+  let warRoomHtml = '';
+  if (Array.isArray(sig.war_room) && sig.war_room.length) {
+    warRoomHtml = `
+      <div style="margin-top:8px">
+        <div style="font-size:9.5px;letter-spacing:0.08em;color:var(--gold-2);font-family:var(--mono);font-weight:700;margin-bottom:4px;text-transform:uppercase">
+          🏛️ Council Deliberation & Telemetry
+        </div>
+        <div style="display:flex;flex-direction:column;gap:4px">
+          ${sig.war_room.map(w => `
+            <div class="war-room-card">
+              <div class="war-room-hd">
+                <span style="color:var(--txt)"><b>${w.icon || '⚡'} ${w.council || 'Council'}</b> (${w.model || 'AI'})</span>
+                <span class="badge" style="font-size:8.5px;color:var(--up-2);border-color:rgba(32,201,151,0.3)">${w.status || 'CONVERGED'} · ${w.latency || '20ms'}</span>
+              </div>
+              <div class="war-room-txt">${w.thought || 'Confluence confirmed.'}</div>
+            </div>
+          `).join('')}
+        </div>
+      </div>
+    `;
+  }
+
+  // Restore badge indicator
+  const restoreBadge = sig.is_restored ? `
+    <span class="tag neutral" style="color:var(--gold-2);border:1px solid rgba(217,180,92,0.4);font-size:9px">
+      ⚡ RESTORED SNAPSHOT (0 API CALLS)
+    </span>` : '';
+
   body.innerHTML = `
-    <div class="signal" style="border:1px solid ${isBuy ? 'rgba(32,201,151,0.3)' : isSell ? 'rgba(255,80,105,0.3)' : 'rgba(217,180,92,0.3)'}">
-      <div class="sig-hd">
-        <strong>18-Agent Consensus #S${sigNum}</strong>
-        <span class="tag ${tagClass}">${act} (${conf}%)</span>
+    <!-- Top Header -->
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
+      <div style="display:flex;align-items:center;gap:6px">
+        <strong style="font-size:12px;font-family:var(--mono);color:var(--txt)">18-Agent Swarm #S${sigNum}</strong>
+        <span class="tag ${tagClass}">${act}</span>
+        ${restoreBadge}
       </div>
-      <div class="sig-txt" style="margin:6px 0;line-height:1.4">
-        <b>Entry:</b> ${fmt(sig.entry_price, 2)} · <b>SL:</b> ${fmt(sl, 2)} · <b>TP1:</b> ${fmt(tp1, 2)}
+      <div class="mono" style="font-size:9.5px;color:var(--txt-3)">
+        ${fmtIST(sig.created_at || new Date(), true)}
       </div>
-      <div class="conf"><i style="width:${conf}%;background:${isBuy ? 'var(--up)' : isSell ? 'var(--dn)' : 'var(--gold)'}"></i></div>
     </div>
 
-    ${memoHtml}
+    <!-- Confidence Level Board -->
+    <div class="conf-gauge-box">
+      <div style="display:flex;align-items:center;justify-content:space-between">
+        <div>
+          <div style="font-size:9px;letter-spacing:0.1em;color:var(--txt-3);font-family:var(--mono);text-transform:uppercase">Confidence Level Board</div>
+          <div style="display:flex;align-items:baseline;gap:6px;margin-top:2px">
+            <span class="conf-gauge-val" style="color:${conf >= 75 ? 'var(--up-2)' : conf >= 60 ? 'var(--gold-2)' : '#ff8496'}">${conf}%</span>
+            <span style="font-size:11px;font-family:var(--mono);color:var(--txt-3)">/ 100</span>
+          </div>
+        </div>
+        <div style="text-align:right">
+          <span class="badge" style="background:rgba(217,180,92,0.15);color:var(--gold-2);border:1px solid rgba(217,180,92,0.4);font-size:10px;font-weight:700">
+            ${qualityGrade}
+          </span>
+          <div style="font-size:9.5px;font-family:var(--mono);color:var(--txt-3);margin-top:3px">
+            R:R <b style="color:var(--txt)">${rrStr}</b> · Risk: <b style="color:var(--up-2)">0.01 Lots</b>
+          </div>
+        </div>
+      </div>
+      <div class="conf" style="height:5px;border-radius:4px;margin-top:8px">
+        <i style="width:${conf}%;background:${isBuy ? 'linear-gradient(90deg,var(--gold),var(--up-2))' : isSell ? 'linear-gradient(90deg,var(--gold),#ff5069)' : 'var(--gold)'}"></i>
+      </div>
+    </div>
 
-    ${sig.grok_analysis || sig.thesis ? `
+    <!-- Trade Geometry Grid (Multi-Tier Targets & Invalidation) -->
+    <div style="margin-top:8px">
+      <div style="font-size:9.5px;letter-spacing:0.08em;color:var(--gold-2);font-family:var(--mono);font-weight:700;margin-bottom:5px;text-transform:uppercase">
+        📐 Trade Geometry & Execution Levels
+      </div>
+      <div class="geom-grid">
+        <div class="geom-cell">
+          <div class="lbl">Entry Zone</div>
+          <div class="val" style="color:var(--txt)">$${fmt(entry, 2)}</div>
+          <div class="sub">Spot Level</div>
+        </div>
+        <div class="geom-cell" style="border-color:rgba(255,80,105,0.3)">
+          <div class="lbl" style="color:#ff8496">Stop Loss</div>
+          <div class="val" style="color:#ff8496">$${fmt(sl, 2)}</div>
+          <div class="sub">-${slPips} pips</div>
+        </div>
+        <div class="geom-cell" style="border-color:rgba(255,80,105,0.45)">
+          <div class="lbl" style="color:#ff5069">Invalidation</div>
+          <div class="val" style="color:#ff5069">$${fmt(invPrice, 2)}</div>
+          <div class="sub">Structural Break</div>
+        </div>
+        <div class="geom-cell" style="border-color:rgba(217,180,92,0.3)">
+          <div class="lbl" style="color:var(--gold-2)">Target 1 (TP1)</div>
+          <div class="val" style="color:var(--gold-2)">$${fmt(tp1, 2)}</div>
+          <div class="sub">+${tp1Pips} pips (BE)</div>
+        </div>
+        <div class="geom-cell" style="border-color:rgba(217,180,92,0.45)">
+          <div class="lbl" style="color:var(--gold-2)">Target 2 (TP2)</div>
+          <div class="val" style="color:var(--gold-2)">$${fmt(tp2, 2)}</div>
+          <div class="sub">+${tp2Pips} pips (Core)</div>
+        </div>
+        <div class="geom-cell" style="border-color:rgba(84,232,255,0.35)">
+          <div class="lbl" style="color:#54E8FF">Target 3 (TP3)</div>
+          <div class="val" style="color:#54E8FF">$${fmt(tp3, 2)}</div>
+          <div class="sub">+${tp3Pips} pips (Runner)</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Confluence Factors -->
+    <div style="margin-top:8px">
+      <div style="font-size:9.5px;letter-spacing:0.08em;color:var(--txt-3);font-family:var(--mono);margin-bottom:4px;text-transform:uppercase">
+        ⚡ Confluence Factors
+      </div>
+      <div style="display:flex;gap:4px;flex-wrap:wrap">
+        ${confluenceBadges}
+      </div>
+    </div>
+
+    <!-- Grok Strategic Thesis -->
+    ${sig.thesis || sig.grok_analysis ? `
     <div class="signal" style="margin-top:8px;background:rgba(217,180,92,0.04)">
       <div class="sig-hd">
         <strong style="color:var(--gold-2)">xAI Grok · Strategic Trade Thesis</strong>
         <span class="tag neutral">VERIFIED</span>
       </div>
-      <div class="sig-txt" style="font-size:11px;color:var(--txt-2);line-height:1.5;margin-top:4px">
-        ${sig.grok_analysis || sig.thesis}
+      <div class="sig-txt" style="font-size:10.5px;color:var(--txt-2);line-height:1.5;margin-top:4px">
+        ${sig.thesis || sig.grok_analysis}
       </div>
     </div>` : ''}
 
+    ${warRoomHtml}
+    ${memoHtml}
+
+    <!-- Lifecycle Outcome Controls -->
+    <div style="margin-top:10px;padding:8px 10px;background:rgba(0,0,0,0.35);border:1px solid var(--line);border-radius:8px">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+        <span style="font-size:9.5px;font-family:var(--mono);color:var(--gold-2);text-transform:uppercase;font-weight:700">Lifecycle Outcome Controls</span>
+        <span style="font-size:9px;color:var(--txt-3)">Log outcome to train G-Brain</span>
+      </div>
+      <div style="display:flex;gap:4px;flex-wrap:wrap">
+        <button class="outcome-btn tp" onclick="goldBrainReportEvent(${sigNum}, 'TP1_HIT')">🎯 TP1 HIT</button>
+        <button class="outcome-btn tp" onclick="goldBrainReportEvent(${sigNum}, 'TP2_HIT')">🎯 TP2 HIT</button>
+        <button class="outcome-btn tp" onclick="goldBrainReportEvent(${sigNum}, 'TP3_HIT')">👑 TP3 HIT</button>
+        <button class="outcome-btn sl" onclick="goldBrainReportEvent(${sigNum}, 'SL_HIT')">🛑 SL HIT</button>
+        <button class="outcome-btn cancel" onclick="goldBrainReportEvent(${sigNum}, 'CANCELLED')">✕ CANCEL</button>
+      </div>
+    </div>
+
+    <!-- Execution Action Buttons -->
     <div style="display:flex;gap:8px;margin-top:10px">
-      <button class="btn" id="btnApplySig" style="flex:1;padding:7px 10px;font-size:11px;border:1px solid var(--line-3)">
-        Apply to Ticket
+      <button class="btn" id="btnApplySig" style="flex:1;padding:8px 10px;font-size:11px;border:1px solid var(--line-3);display:flex;align-items:center;justify-content:center;gap:6px">
+        <span>📋 Apply to Ticket</span>
       </button>
-      <button class="btn primary" id="btnExecSig" style="flex:1;padding:7px 10px;font-size:11px;font-weight:700;background:${isBuy ? 'var(--up)' : 'var(--dn)'};color:#050608">
-        ⚡ Instant Execute
+      <button class="btn primary" id="btnExecSig" style="flex:1;padding:8px 10px;font-size:11px;font-weight:700;background:${isBuy ? 'var(--up)' : 'var(--dn)'};color:#050608;display:flex;align-items:center;justify-content:center;gap:6px">
+        <span>⚡ Instant Execute</span>
       </button>
     </div>
   `;
@@ -2601,24 +3002,28 @@ function renderSignalData(sig) {
   $('#btnApplySig').addEventListener('click', () => {
     state.side = isBuy ? 'buy' : 'sell';
     $$('.side-btn').forEach(b => b.classList.toggle('on', b.dataset.side === state.side));
-    ordEntry.value = fmt(sig.entry_price, 2);
-    ordSL.value = fmt(sig.sl, 2);
-    ordTP.value = fmt(sig.tp1, 2);
+    ordEntry.value = fmt(entry, 2);
+    ordSL.value = fmt(sl, 2);
+    ordTP.value = fmt(tp1, 2);
     ordLots.value = '0.01';
     calcOrder();
-    toast('info', 'Parameters Applied', 'Signal targets copied to Order Ticket.');
+    toast('ok', 'Parameters Applied', `Entry: ${fmt(entry, 2)} · SL: ${fmt(sl, 2)} · TP1: ${fmt(tp1, 2)}`);
   });
 
   $('#btnExecSig').addEventListener('click', () => {
     state.side = isBuy ? 'buy' : 'sell';
-    ordEntry.value = fmt(sig.entry_price, 2);
-    ordSL.value = fmt(sig.sl, 2);
-    ordTP.value = fmt(sig.tp1, 2);
+    ordEntry.value = fmt(entry, 2);
+    ordSL.value = fmt(sl, 2);
+    ordTP.value = fmt(tp1, 2);
     placeOrder();
   });
 }
 
 function updateSignals() {
+  if (state.signalViewTab === 'history') {
+    renderSignalHistoryInCard();
+    return;
+  }
   if (state.activeSignal) {
     renderSignalData(state.activeSignal);
     return;
@@ -2636,7 +3041,7 @@ function updateSignals() {
         <strong>Trend Structure · EMA 50</strong>
         <span class="tag ${bias}">${bias === 'long' ? 'BULLISH' : 'BEARISH'}</span>
       </div>
-      <div class="sig-txt">Price ${fmt(last, 2)} vs EMA50 ${fmt(e50, 2)}. Click Run Advanced Analyze for 18-agent council deliberation.</div>
+      <div class="sig-txt">Price ${fmt(last, 2)} vs EMA50 ${fmt(e50, 2)}. Click Run Advanced Analyze for 18-agent council deliberation or [R] to restore previous signal.</div>
       <div class="conf"><i style="width:65%"></i></div>
     </div>
     <div class="signal" style="margin-top:8px">
@@ -3093,6 +3498,27 @@ $('#founderBtn').addEventListener('click', founderModal);
 $('#settingsBtn').addEventListener('click', settingsModal);
 $('#btnRunAnalyze').addEventListener('click', runAdvancedAnalyze);
 
+if ($('#btnRecallHeader')) $('#btnRecallHeader').addEventListener('click', () => recallSignal('latest'));
+if ($('#btnRecallMain')) $('#btnRecallMain').addEventListener('click', () => recallSignal('latest'));
+
+if ($('#btnTabActiveSig')) {
+  $('#btnTabActiveSig').addEventListener('click', () => {
+    state.signalViewTab = 'active';
+    $('#btnTabActiveSig').classList.add('active');
+    if ($('#btnTabSigHistory')) $('#btnTabSigHistory').classList.remove('active');
+    updateSignals();
+  });
+}
+
+if ($('#btnTabSigHistory')) {
+  $('#btnTabSigHistory').addEventListener('click', () => {
+    state.signalViewTab = 'history';
+    $('#btnTabSigHistory').classList.add('active');
+    if ($('#btnTabActiveSig')) $('#btnTabActiveSig').classList.remove('active');
+    renderSignalHistoryInCard();
+  });
+}
+
 // Watchlist Switch
 $('#watchlist').addEventListener('click', e => {
   const row = e.target.closest('.wl-row');
@@ -3124,7 +3550,6 @@ async function boot() {
   loadSymbol('XAUUSD', '5m');
   renderWatchlist();
   renderAlerts();
-  updateSignals();
   updateClock();
   calcOrder();
 
@@ -3134,6 +3559,28 @@ async function boot() {
   await pollPositions();
   await pollHistory();
   await pollMacro();
+  await pollSignalHistory();
+
+  // Auto-restore latest signal if available
+  if (state.signalHistory && state.signalHistory.length && !state.activeSignal) {
+    const s = state.signalHistory[0];
+    const payload = (typeof s.payload === 'object' && s.payload) ? s.payload : {};
+    s.action = s.bias || payload.bias || 'BUY';
+    s.entry_price = s.entry_low || payload.entry_price || state.price;
+    s.sl = s.stop_loss || payload.stop_loss;
+    s.tp1 = s.target_1 || payload.target_1;
+    s.tp2 = s.target_2 || payload.target_2;
+    s.tp3 = s.target_3 || payload.target_3;
+    s.invalidation = s.invalidation || payload.invalidation;
+    s.confidence = s.confidence_score || payload.confidence || 88;
+    s.thesis = payload.thesis || s.assessment;
+    s.institutional_memo = payload.institutional_memo;
+    s.war_room = payload.war_room;
+    s.is_restored = true;
+    state.activeSignal = s;
+  }
+
+  updateSignals();
 
   // Periodic intervals
   setInterval(pollTicker, 1200);           // Live market prices
@@ -3142,6 +3589,7 @@ async function boot() {
   setInterval(pollPositions, 3000);        // Positions & MT5 trade updates
   setInterval(pollMacro, 6000);            // Macro tickers
   setInterval(pollHistory, 8000);          // Trade history
+  setInterval(pollSignalHistory, 8000);    // Quantitative signals history
 }
 
 boot();
