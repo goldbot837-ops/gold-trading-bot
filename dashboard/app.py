@@ -3594,25 +3594,37 @@ def goldbrain_return(signal_num):
         # fields (legacy signals stored before the snapshot existed).
         board = payload.get("_board_snapshot")
         signal = {k: v for k, v in payload.items() if k != "_board_snapshot"}
+        
+        # Ensure all key fields are normalized in signal from row and payload
+        signal["signal_num"] = row.get("signal_num") or signal.get("signal_num")
+        signal["target_1"] = signal.get("target_1") or signal.get("tp1") or row.get("target_1")
+        signal["target_2"] = signal.get("target_2") or signal.get("tp2") or row.get("target_2")
+        signal["target_3"] = signal.get("target_3") or signal.get("tp3") or row.get("target_3")
+        signal["stop_loss"] = signal.get("stop_loss") or signal.get("sl") or row.get("stop_loss")
+        signal["invalidation"] = signal.get("invalidation") or row.get("invalidation")
+        signal["confidence"] = signal.get("confidence") or signal.get("confidence_score") or row.get("confidence_score") or 88
+        signal["confidence_score"] = signal["confidence"]
+        signal["direction"] = (signal.get("direction") or signal.get("bias") or row.get("bias") or "BUY").upper()
+        signal["entry_price"] = signal.get("entry_price") or signal.get("entry_low") or row.get("entry_low")
+
         if board is None:
+            dir_state = "BULLISH" if signal["direction"] in ("BUY", "LONG") else "BEARISH"
             board = {
                 "instrument": "XAU/USD",
-                "direction_state": ("BULLISH" if signal.get("bias") == "long"
-                                    else ("BEARISH" if signal.get("bias") == "short"
-                                          else "BEARISH")),
-                "direction": signal.get("bias", "SELL"),
-                "verdict": signal.get("verdict", "TRADE"),
-                "entry_zone": signal.get("entry_zone", "$4,385.00"),
-                "stop_loss": signal.get("stop_loss", "$4,395.00"),
-                "invalidation": signal.get("invalidation", "$4,397.50"),
-                "target_1": signal.get("target_1", "$4,375.38"),
-                "target_2": signal.get("target_2", "$4,357.93"),
-                "target_3": signal.get("target_3", "$4,343.97"),
-                "reward_risk": signal.get("reward_risk", "1:2.4"),
+                "direction_state": dir_state,
+                "direction": signal["direction"],
+                "verdict": signal.get("verdict") or row.get("verdict") or "TRADE",
+                "entry_zone": f"${float(signal['entry_price']):,.2f}" if signal.get("entry_price") else "$4,385.00",
+                "stop_loss": f"${float(signal['stop_loss']):,.2f}" if signal.get("stop_loss") else "$4,395.00",
+                "invalidation": signal.get("invalidation") or row.get("invalidation") or "$4,397.50",
+                "target_1": f"${float(signal['target_1']):,.2f}" if signal.get("target_1") else "$4,375.38",
+                "target_2": f"${float(signal['target_2']):,.2f}" if signal.get("target_2") else "$4,357.93",
+                "target_3": f"${float(signal['target_3']):,.2f}" if signal.get("target_3") else "$4,343.97",
+                "reward_risk": signal.get("reward_risk") or row.get("reward_risk") or "1:2.4",
                 "rr_value": signal.get("rr_value", 2.4),
                 "rr_ok": signal.get("rr_ok", True),
-                "entry_kind": signal.get("entry_kind", "FVG (4H)"),
-                "status": signal.get("status", "ACTIVE"),
+                "entry_kind": signal.get("entry_kind", "FVG (15M)"),
+                "status": signal.get("status") or row.get("status") or "ACTIVE",
                 "execution_eligible": signal.get("execution_eligible", True),
                 "execution_blockers": signal.get("execution_blockers") or [],
                 "quality_label": "PRIME EXCELLENT",
@@ -3673,7 +3685,7 @@ def _init_chart_user_state_table():
             """)
             conn.commit()
     except Exception as e:
-        logger.debug("[ChartState] Table init note: %s", e)
+        app.logger.debug("[ChartState] Table init note: %s", e)
 
 
 @app.route("/pro/chart/state", methods=["GET", "POST"])
@@ -3719,7 +3731,7 @@ def chart_state_endpoint():
                 conn.commit()
             return jsonify({"ok": True, "message": "Chart state persisted in Railway Database"})
         except Exception as e:
-            logger.warning("[ChartState] DB persist fallback: %s", e)
+            app.logger.warning("[ChartState] DB persist fallback: %s", e)
             return jsonify({"ok": True, "message": "Chart state saved in client memory/storage fallback"})
             
     # GET method: retrieve state
@@ -3746,7 +3758,7 @@ def chart_state_endpoint():
                     }
                 })
     except Exception as e:
-        logger.debug("[ChartState] DB read note: %s", e)
+        app.logger.debug("[ChartState] DB read note: %s", e)
         
     return jsonify({
         "ok": True,

@@ -89,8 +89,8 @@ def save_gold_brain_signal(sig: dict, parent_signal_num: int = None):
         conf_label = sc.get("label") or sig.get("confidence_label") or ("High" if conf_score >= 75 else "Medium")
         current_status = sig.get("status") or "ACTIVE"
 
-        sig_num = None
-        version = 1
+        sig_num = sig.get("signal_num")
+        version = sig.get("version", 1)
 
         try:
             with _pool_conn(commit=True) as (conn, cur):
@@ -108,8 +108,9 @@ def save_gold_brain_signal(sig: dict, parent_signal_num: int = None):
                             WHERE signal_num=%s
                         """, (parent_signal_num,))
 
-                cur.execute("SELECT COALESCE(MAX(signal_num),0)+1 FROM gold_brain_signals")
-                sig_num = cur.fetchone()[0]
+                if sig_num is None:
+                    cur.execute("SELECT COALESCE(MAX(signal_num),0)+1 FROM gold_brain_signals")
+                    sig_num = cur.fetchone()[0]
                 
                 sig["signal_num"] = sig_num
                 sig["version"] = version

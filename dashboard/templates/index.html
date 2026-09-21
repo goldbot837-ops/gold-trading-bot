@@ -2823,11 +2823,17 @@ function renderSignalData(sig) {
   if (elSentiSellTxt) elSentiSellTxt.textContent = sellPct + '%';
 
   // Confluence badges
-  let concepts = sig.concepts_used || ['15M FVG RETEST', 'ASIAN LIQUIDITY SWEEP', 'ORDERBLOCK RETEST', 'MSS ALIGNMENT', 'DXY DIVERGENCE'];
-  if (sig.confluence && typeof sig.confluence === 'string') {
+  let concepts = ['15M FVG RETEST', 'ASIAN LIQUIDITY SWEEP', 'ORDERBLOCK RETEST', 'MSS ALIGNMENT', 'DXY DIVERGENCE'];
+  if (Array.isArray(sig.confluence_factors) && sig.confluence_factors.length) {
+    concepts = sig.confluence_factors;
+  } else if (Array.isArray(sig.concepts_used) && sig.concepts_used.length) {
+    concepts = sig.concepts_used;
+  } else if (sig.confluence && typeof sig.confluence === 'string') {
     concepts = sig.confluence.split(',').map(c => c.trim()).filter(Boolean);
+  } else if (Array.isArray(sig.confluence) && sig.confluence.length) {
+    concepts = sig.confluence;
   }
-  const confluenceBadges = concepts.map(c => `<span class="badge" style="font-size:9px;padding:2px 6px;text-transform:uppercase;background:rgba(217,180,92,0.12);color:var(--gold-2);border:1px solid rgba(217,180,92,0.3)">#${c.replace(/^#/, '')}</span>`).join(' ');
+  const confluenceBadges = concepts.map(c => `<span class="badge" style="font-size:9px;padding:2px 6px;text-transform:uppercase;background:rgba(217,180,92,0.12);color:var(--gold-2);border:1px solid rgba(217,180,92,0.3)">#${c.replace(/^#/, '').toUpperCase()}</span>`).join(' ');
 
   // Institutional Memo Box
   const memo = sig.institutional_memo;
