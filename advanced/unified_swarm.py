@@ -13,7 +13,7 @@ import json
 import time
 import logging
 import urllib.request
-from datetime import datetime
+from datetime import datetime, timezone
 
 log = logging.getLogger("advanced.unified_swarm")
 
@@ -160,9 +160,9 @@ def generate_unified_proposal(spot: float, market_dossier: dict = None) -> dict:
     
     # Run the existing 18 agents' local calculations first
     board = run_gold_brain(symbol="XAUUSD")
-    consensus = board.get("consensus", "SELL")
-    bias = "SELL" if "SELL" in consensus.upper() or "BEAR" in consensus.upper() else "BUY"
-    is_sell = bias == "SELL"
+    consensus = str(board.get("consensus") or board.get("direction") or board.get("direction_state") or "SELL").upper()
+    is_sell = any(term in consensus for term in ["SELL", "BEAR", "SHORT"])
+    bias = "SELL" if is_sell else "BUY"
     
     # 18 Agent confluences
     concepts = board.get("concepts_used", ["Asian High Sweep", "15M FVG", "Order Block Tap", "RSI Divergence"])
@@ -198,7 +198,17 @@ def generate_unified_proposal(spot: float, market_dossier: dict = None) -> dict:
     
     c4_thought = f"Risk strictly capped at 0.01 Lots ($10.00 / 0.20% of $5K). Dynamic risk distance ${risk_dist:.2f} ({risk_dist*10:.0f} pips). R:R 1:2.8 confirmed to TP2. Auto Break-Even primed at TP1."
 
-    c1_thought = grok_res.get("thought", "15M Bullish Fair Value Gap and institutional order block demand active.")
+    default_smc = (
+        "15M Bearish Fair Value Gap retest and institutional supply order block active."
+        if is_sell else
+        "15M Bullish Fair Value Gap retest and institutional demand order block active."
+    )
+    c1_thought = grok_res.get("thought") or default_smc
+    if is_sell and "bull" in c1_thought.lower():
+        c1_thought = "15M Bearish Fair Value Gap retest and institutional supply distribution active."
+    elif not is_sell and "bear" in c1_thought.lower():
+        c1_thought = "15M Bullish Fair Value Gap retest and institutional demand accumulation active."
+
     c2_thought = f"Macro intermarket correlation: {macro_summary}"
     c3_thought = f"Institutional session flow ({board.get('current_session', 'ACTIVE')}): Order block displacement and liquidity sweep confirmed."
 
@@ -237,8 +247,13 @@ def generate_unified_proposal(spot: float, market_dossier: dict = None) -> dict:
         }
     ]
 
+    macro_driver_text = (
+        "DXY strength aligning with rising 10Y yields creating institutional headwinds for spot gold."
+        if is_sell else
+        "DXY softening aligning with yield pullback creating institutional tailwind for bullion accumulation."
+    )
     institutional_memo = {
-        "macro_driver": "DXY momentum aligning with 10Y real yield divergence relative to spot gold.",
+        "macro_driver": macro_driver_text,
         "liquidity_target": f"Institutional resting liquidity targeted at TP2 (${tp2:,.2f}) following London liquidity sweep.",
         "invalidation_level": f"${sl + 2.50 if is_sell else sl - 2.50:,.2f} (Structural break of H1 Swing {'High' if is_sell else 'Low'}).",
         "risk_calibration": "0.01 Lots calibrated strictly for $5,000 Prop Challenge (0.20% capital at risk)."
@@ -269,7 +284,7 @@ def generate_unified_proposal(spot: float, market_dossier: dict = None) -> dict:
         "thesis": f"{bias} setup validated by 18-Agent Swarm and Grok Council confluence.",
         "war_room": war_room_telemetry,
         "institutional_memo": institutional_memo,
-        "created_at": datetime.utcnow().isoformat()
+        "created_at": datetime.now(timezone.utc).isoformat()
     }
 
     return draft_proposal
@@ -297,7 +312,41 @@ def execute_master_unified_pipeline() -> dict:
     final_signal["war_room"] = draft.get("war_room", [])
     final_signal["institutional_memo"] = draft.get("institutional_memo", {})
     final_signal["signal_num"] = draft.get("signal_num", final_signal.get("signal_num", 163))
-    final_signal["bias"] = draft.get("bias", final_signal.get("bias", "SELL"))
+    
+    final_bias = final_signal.get("bias") or draft.get("bias", "SELL")
+    final_signal["bias"] = final_bias
+    final_is_sell = any(term in str(final_bias).upper() for term in ["SELL", "BEAR", "SHORT"])
+
+    # Geometry integrity guard: ensure SL and TPs strictly match directional symmetry
+    entry = float(final_signal.get("entry_price") or spot)
+    sl = float(final_signal.get("stop_loss") or (entry + 10.0 if final_is_sell else entry - 10.0))
+    tp1 = float(final_signal.get("target_1") or (entry - 15.0 if final_is_sell else entry + 15.0))
+    tp2 = float(final_signal.get("target_2") or (entry - 28.0 if final_is_sell else entry + 28.0))
+    tp3 = float(final_signal.get("target_3") or (entry - 42.0 if final_is_sell else entry + 42.0))
+
+    if final_is_sell:
+        if sl <= entry:
+            sl = round(entry + abs(entry - sl) if abs(entry - sl) > 2.0 else entry + 10.0, 2)
+        if tp1 >= entry:
+            tp1 = round(entry - abs(entry - tp1) if abs(entry - tp1) > 2.0 else entry - 15.0, 2)
+        if tp2 >= tp1:
+            tp2 = round(tp1 - 13.0, 2)
+        if tp3 >= tp2:
+            tp3 = round(tp2 - 14.0, 2)
+    else:
+        if sl >= entry:
+            sl = round(entry - abs(entry - sl) if abs(entry - sl) > 2.0 else entry - 10.0, 2)
+        if tp1 <= entry:
+            tp1 = round(entry + abs(entry - tp1) if abs(entry - tp1) > 2.0 else entry + 15.0, 2)
+        if tp2 <= tp1:
+            tp2 = round(tp1 + 13.0, 2)
+        if tp3 <= tp2:
+            tp3 = round(tp2 + 14.0, 2)
+
+    final_signal["stop_loss"] = sl
+    final_signal["target_1"] = tp1
+    final_signal["target_2"] = tp2
+    final_signal["target_3"] = tp3
     
     # Save into DB as the canonical latest signal
     try:

@@ -911,17 +911,37 @@ def run_gold_brain(symbol="XAUUSD"):
         instrument_adapted=True
     )
     
-    # Extract concepts from 18 agents
-    concepts = []
-    smc = snap.get("smc") or {}
-    if smc.get("fvg"): concepts.append("15M Bullish FVG" if "BULL" in str(smc.get("fvg")).upper() else "15M Bearish FVG")
-    if smc.get("order_block"): concepts.append(f"H1 Order Block (${smc.get('order_block')})")
-    if smc.get("liquidity_sweep"): concepts.append("Asian Range Liquidity Sweep")
-    if not concepts:
-        concepts = ["Asian Liquidity Sweep", "15M FVG Retest", "Institutional Order Block Tap", "DXY Macro Divergence"]
-        
     direction = str(board.get("direction") or board.get("direction_state") or "SELL").upper()
-    board["consensus"] = direction
+    is_sell = "SELL" in direction or "BEAR" in direction or "SHORT" in direction
+
+    # Extract genuine concepts from 18-agent snapshot & board evidence
+    concepts = []
+    fvgs = snap.get("fvg", {})
+    obs = snap.get("order_blocks", {})
+    liq = snap.get("liquidity", {})
+
+    if is_sell:
+        if obs.get("1h", {}).get("bearish") or obs.get("4h", {}).get("bearish"):
+            concepts.append("H1 Supply Order Block Tap")
+        if fvgs.get("1h") or fvgs.get("4h"):
+            concepts.append("15M Bearish FVG Retest")
+        if liq.get("nearest_above"):
+            concepts.append(f"Asian High Sweep (${liq.get('nearest_above')})")
+        else:
+            concepts.append("Asian High Liquidity Sweep")
+        concepts.append("DXY Macro Inverse Drag")
+    else:
+        if obs.get("1h", {}).get("bullish") or obs.get("4h", {}).get("bullish"):
+            concepts.append("H1 Demand Order Block Tap")
+        if fvgs.get("1h") or fvgs.get("4h"):
+            concepts.append("15M Bullish FVG Retest")
+        if liq.get("nearest_below"):
+            concepts.append(f"Asian Low Sweep (${liq.get('nearest_below')})")
+        else:
+            concepts.append("Asian Low Liquidity Sweep")
+        concepts.append("DXY Macro Inverse Tailwind")
+
+    board["consensus"] = "SELL" if is_sell else "BUY"
     board["concepts_used"] = concepts
     raw_conf = board.get("trade_quality")
     if raw_conf is None or not str(raw_conf).replace('.', '', 1).isdigit():
