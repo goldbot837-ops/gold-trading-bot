@@ -2781,7 +2781,7 @@ function renderSignalData(sig) {
 
   let invPrice = sig.invalidation || sig.invalidation_price;
   if (!invPrice && sig.institutional_memo && sig.institutional_memo.invalidation_level) {
-    const m = String(sig.institutional_memo.invalidation_level).match(/([0-9]+(?:\.[0-9]+)?)/);
+    const m = String(sig.institutional_memo.invalidation_level).replace(/,/g, '').match(/([0-9]+(?:\.[0-9]+)?)/);
     if (m) invPrice = parseFloat(m[1]);
   }
   if (!invPrice) {

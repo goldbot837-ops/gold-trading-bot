@@ -275,6 +275,7 @@ def generate_unified_proposal(spot: float, market_dossier: dict = None) -> dict:
         "bias": bias,
         "entry_price": entry,
         "stop_loss": sl,
+        "invalidation": round(sl + 2.50 if is_sell else sl - 2.50, 2),
         "target_1": tp1,
         "target_2": tp2,
         "target_3": tp3,
@@ -344,6 +345,7 @@ def execute_master_unified_pipeline() -> dict:
             tp3 = round(tp2 + 14.0, 2)
 
     final_signal["stop_loss"] = sl
+    final_signal["invalidation"] = round(sl + 2.50 if final_is_sell else sl - 2.50, 2)
     final_signal["target_1"] = tp1
     final_signal["target_2"] = tp2
     final_signal["target_3"] = tp3
