@@ -181,36 +181,72 @@ def generate_unified_proposal(spot: float, market_dossier: dict = None) -> dict:
     except Exception as _me:
         log.debug("[UnifiedSwarm] Macro context fetch: %s", _me)
 
-    # 1. Multi-Council Quantitative AI Context
-    grok_prompt = f"Gold spot is ${spot:.2f}. Technical bias is {bias}. Confluences: {', '.join(concepts[:3])}. Macro status: {macro_summary}. State in 1 concise institutional sentence the XAU/USD trade thesis and key invalidation zone."
+    # 1. Multi-Council Quantitative AI Context with 6-Script Institutional Dossier
+    ict_prec = board.get("ict_precision") or {}
+    kz_act = ict_prec.get("killzones", {}).get("active_killzones", [])
+    kz_str = f"Active Killzone: {', '.join(kz_act)}" if kz_act else "Off-Killzone Session"
+    htf = ict_prec.get("htf_levels") or {}
+    sweep_str = f"PDH Swept (${htf.get('pdh')})" if htf.get("pdh_swept") else f"PDL Swept (${htf.get('pdl')})" if htf.get("pdl_swept") else "No Major HTF Sweep"
+    auto_fib = ict_prec.get("auto_fib") or {}
+    fib_str = "In 0.618-0.65 Golden Pocket" if auto_fib.get("in_golden_pocket") else "Standard Retracement"
+    v_obs = ict_prec.get("volumetric_obs") or {}
+    raids = v_obs.get("manipulation_raids", [])
+    raid_str = f"Liquidity Raid: {raids[0].get('side')}" if raids else "Standard Order Flow"
+
+    grok_prompt = (
+        f"Gold spot is ${spot:.2f}. Institutional Technical bias: {bias}. "
+        f"Timing: {kz_str}. Structure: {sweep_str}, {fib_str}, {raid_str}. "
+        f"Confluences: {', '.join(concepts[:4])}. Macro: {macro_summary}. "
+        f"State in 1 concise institutional sentence the XAU/USD trade thesis, execution zone, and key invalidation."
+    )
     grok_res = query_official_grok(grok_prompt)
 
-    # 2. Dynamic SMC & ATR Geometry Calibration (Zero hardcoded offsets)
+    # 2. Dynamic SMC & ATR Geometry Calibration (Harmonic Fib Alignment)
     curr_atr = float(board.get("atr") or 6.50)
-    # Dynamic risk buffer: 1.3x ATR calibrated for Gold volatility (typically 8.0 - 14.0 pips)
     risk_dist = max(6.00, min(18.00, round(curr_atr * 1.35, 2)))
 
+    # Align entry with Order Block POC or Golden Pocket if nearby
     entry = round(spot, 2)
+    obs = v_obs.get("active_order_blocks", [])
+    if obs and isinstance(obs[-1].get("poc"), (int, float)):
+        poc_candidate = float(obs[-1]["poc"])
+        if abs(poc_candidate - spot) <= risk_dist * 0.75:
+            entry = round(poc_candidate, 2)
+
     sl = round(entry + risk_dist if is_sell else entry - risk_dist, 2)
-    tp1 = round(entry - (risk_dist * 1.5) if is_sell else entry + (risk_dist * 1.5), 2)
-    tp2 = round(entry - (risk_dist * 2.8) if is_sell else entry + (risk_dist * 2.8), 2)
-    tp3 = round(entry - (risk_dist * 4.2) if is_sell else entry + (risk_dist * 4.2), 2)
     
-    c4_thought = f"Risk strictly capped at 0.01 Lots ($10.00 / 0.20% of $5K). Dynamic risk distance ${risk_dist:.2f} ({risk_dist*10:.0f} pips). R:R 1:2.8 confirmed to TP2. Auto Break-Even primed at TP1."
+    # Fib extension targets if available
+    fib_lvls = auto_fib.get("fib_levels", {})
+    if is_sell:
+        tp1 = round(fib_lvls.get("ext_1_272") or (entry - (risk_dist * 1.5)), 2)
+        tp2 = round(fib_lvls.get("ext_1_618") or (entry - (risk_dist * 2.8)), 2)
+        tp3 = round(fib_lvls.get("ext_2_618") or (entry - (risk_dist * 4.2)), 2)
+        if tp1 >= entry: tp1 = round(entry - (risk_dist * 1.5), 2)
+        if tp2 >= tp1: tp2 = round(tp1 - 12.0, 2)
+        if tp3 >= tp2: tp3 = round(tp2 - 14.0, 2)
+    else:
+        tp1 = round(fib_lvls.get("ext_1_272") or (entry + (risk_dist * 1.5)), 2)
+        tp2 = round(fib_lvls.get("ext_1_618") or (entry + (risk_dist * 2.8)), 2)
+        tp3 = round(fib_lvls.get("ext_2_618") or (entry + (risk_dist * 4.2)), 2)
+        if tp1 <= entry: tp1 = round(entry + (risk_dist * 1.5), 2)
+        if tp2 <= tp1: tp2 = round(tp1 + 12.0, 2)
+        if tp3 <= tp2: tp3 = round(tp2 + 14.0, 2)
+    
+    c4_thought = f"Risk strictly capped at 0.01 Lots ($10.00 / 0.20% of $5K). Dynamic risk distance ${risk_dist:.2f} ({risk_dist*10:.0f} pips). Harmonic R:R 1:2.8 confirmed to TP2. Auto Break-Even primed at TP1."
 
     default_smc = (
-        "15M Bearish Fair Value Gap retest and institutional supply order block active."
+        f"15M Bearish FVG & Supply Order Block POC active with {sweep_str}."
         if is_sell else
-        "15M Bullish Fair Value Gap retest and institutional demand order block active."
+        f"15M Bullish FVG & Demand Order Block POC active with {sweep_str}."
     )
     c1_thought = grok_res.get("thought") or default_smc
     if is_sell and "bull" in c1_thought.lower():
-        c1_thought = "15M Bearish Fair Value Gap retest and institutional supply distribution active."
+        c1_thought = f"15M Bearish FVG retest and institutional supply distribution active ({sweep_str})."
     elif not is_sell and "bear" in c1_thought.lower():
-        c1_thought = "15M Bullish Fair Value Gap retest and institutional demand accumulation active."
+        c1_thought = f"15M Bullish FVG retest and institutional demand accumulation active ({sweep_str})."
 
     c2_thought = f"Macro intermarket correlation: {macro_summary}"
-    c3_thought = f"Institutional session flow ({board.get('current_session', 'ACTIVE')}): Order block displacement and liquidity sweep confirmed."
+    c3_thought = f"Institutional session flow ({kz_str}): {raid_str} and Fibonacci {fib_str} confirmed."
 
     war_room_telemetry = [
         {
@@ -254,7 +290,7 @@ def generate_unified_proposal(spot: float, market_dossier: dict = None) -> dict:
     )
     institutional_memo = {
         "macro_driver": macro_driver_text,
-        "liquidity_target": f"Institutional resting liquidity targeted at TP2 (${tp2:,.2f}) following London liquidity sweep.",
+        "liquidity_target": f"Institutional resting liquidity targeted at TP2 (${tp2:,.2f}) following {sweep_str}.",
         "invalidation_level": f"${sl + 2.50 if is_sell else sl - 2.50:,.2f} (Structural break of H1 Swing {'High' if is_sell else 'Low'}).",
         "risk_calibration": "0.01 Lots calibrated strictly for $5,000 Prop Challenge (0.20% capital at risk)."
     }

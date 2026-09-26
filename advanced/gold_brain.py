@@ -919,6 +919,25 @@ def run_gold_brain(symbol="XAUUSD"):
     fvgs = snap.get("fvg", {})
     obs = snap.get("order_blocks", {})
     liq = snap.get("liquidity", {})
+    ict_info = snap.get("ict", {})
+
+    # Pull in 6 Pine Script confluences
+    kz = ict_info.get("killzones", {})
+    if kz.get("active_killzones"):
+        concepts.append(f"ICT Killzone: {', '.join(kz['active_killzones'])}")
+    htf = ict_info.get("htf_levels", {})
+    if htf.get("pdh_swept"):
+        concepts.append(f"PDH Swept (${htf.get('pdh')})")
+    elif htf.get("pdl_swept"):
+        concepts.append(f"PDL Swept (${htf.get('pdl')})")
+
+    v_obs = ict_info.get("volumetric_obs", {})
+    for raid in v_obs.get("manipulation_raids", []):
+        concepts.append("Volumetric Raid (Turtle Soup Sweep)")
+
+    auto_fib = ict_info.get("auto_fib", {})
+    if auto_fib.get("in_golden_pocket"):
+        concepts.append("Fib Golden Pocket (0.618-0.65) Retest")
 
     if is_sell:
         if obs.get("1h", {}).get("bearish") or obs.get("4h", {}).get("bearish"):
@@ -950,4 +969,6 @@ def run_gold_brain(symbol="XAUUSD"):
     board["confidence_score"] = float(raw_conf)
     board["live_price"] = price_now
     board["snapshot"] = snap
+    board["ict_precision"] = ict_info
     return board
+

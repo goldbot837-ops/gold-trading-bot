@@ -465,6 +465,48 @@ def _ev_ict(snap, w=None):
         ev_list.append(_ev("NY Silver Bullet Model", side, w.get("ict_model", 3),
                            sb.get("detail", "NY Silver Bullet")))
 
+    # 4. ICT Killzones & HTF Level Sweeps (TradeForOpp)
+    htf = ict.get("htf_levels") or {}
+    if htf.get("pdl_swept") or htf.get("pwl_swept"):
+        ev_list.append(_ev("HTF Liquidity Sweep (PDL/PWL)", "buy", 5,
+                           f"Price swept prior low ({htf.get('pdl')}) into discount demand"))
+    if htf.get("pdh_swept") or htf.get("pwh_swept"):
+        ev_list.append(_ev("HTF Liquidity Sweep (PDH/PWH)", "sell", 5,
+                           f"Price swept prior high ({htf.get('pdh')}) into premium supply"))
+
+    # 5. Volumetric Order Block Manipulation Raids (LuxAlgo Order Flow)
+    v_obs = ict.get("volumetric_obs") or {}
+    for raid in v_obs.get("manipulation_raids", []):
+        if "BULLISH" in raid.get("side", ""):
+            ev_list.append(_ev("Volumetric Manipulation Raid", "buy", 6,
+                               raid.get("description", "Demand raid reclaim")))
+        elif "BEARISH" in raid.get("side", ""):
+            ev_list.append(_ev("Volumetric Manipulation Raid", "sell", 6,
+                               raid.get("description", "Supply raid reclaim")))
+
+    # 6. Auto Fib Golden Pocket (TradingView Auto Fib)
+    auto_fib = ict.get("auto_fib") or {}
+    if auto_fib.get("in_golden_pocket"):
+        fib_dir = auto_fib.get("impulse_direction")
+        if fib_dir == "BULLISH_EXPANSION":
+            ev_list.append(_ev("Auto Fib Golden Pocket (0.618-0.65)", "buy", 5,
+                               "Price testing 0.618-0.65 Golden Pocket in bullish expansion"))
+        elif fib_dir == "BEARISH_EXPANSION":
+            ev_list.append(_ev("Auto Fib Golden Pocket (0.618-0.65)", "sell", 5,
+                               "Price testing 0.618-0.65 Golden Pocket in bearish expansion"))
+
+    # 7. Volumetric Supply & Demand Fresh Zone (BOSWaves)
+    sd = ict.get("supply_demand_zones") or {}
+    for zone in sd.get("active_sd_zones", []):
+        if "FRESH" in zone.get("status", ""):
+            z_type = zone.get("type")
+            if z_type == "DEMAND":
+                ev_list.append(_ev("Fresh Volumetric Demand Zone", "buy", 4,
+                                   f"Untested fresh demand at {zone.get('poc')}"))
+            elif z_type == "SUPPLY":
+                ev_list.append(_ev("Fresh Volumetric Supply Zone", "sell", 4,
+                                   f"Untested fresh supply at {zone.get('poc')}"))
+
     return ev_list
 
 
