@@ -20,9 +20,16 @@ log = logging.getLogger("advanced.unified_swarm")
 # xAI (Official Grok API) — sole AI model provider
 XAI_KEY = os.environ.get("XAI_API_KEY", "")
 XAI_ENDPOINT = "https://api.x.ai/v1/chat/completions"
+DEFAULT_MODEL = os.environ.get("OPENROUTER_MODEL", "openai/gpt-oss-120b")
 DEFAULT_GROK_MODEL = os.environ.get("XAI_MODEL", "grok-2-1212")
 
-# Supported official Grok models
+# Supported models
+OPENROUTER_MODELS = [
+    os.environ.get("OPENROUTER_MODEL", "openai/gpt-oss-120b"),
+    "openai/gpt-oss-120b",
+    "deepseek/deepseek-chat",
+    "meta-llama/llama-3.3-70b-instruct"
+]
 OFFICIAL_GROK_MODELS = [
     os.environ.get("XAI_MODEL", "grok-2-1212"),
     "grok-2",
@@ -30,9 +37,9 @@ OFFICIAL_GROK_MODELS = [
 ]
 
 # Backwards compatibility cascades and constants
-FREE_MODELS_CASCADE = OFFICIAL_GROK_MODELS
-STRATEGIC_COUNCILS_CASCADE = OFFICIAL_GROK_MODELS
-SPEED_COUNCILS_CASCADE = OFFICIAL_GROK_MODELS
+FREE_MODELS_CASCADE = OPENROUTER_MODELS + OFFICIAL_GROK_MODELS
+STRATEGIC_COUNCILS_CASCADE = OPENROUTER_MODELS + OFFICIAL_GROK_MODELS
+SPEED_COUNCILS_CASCADE = OPENROUTER_MODELS + OFFICIAL_GROK_MODELS
 OPENROUTER_KEY = os.environ.get("OPENROUTER_API_KEY", "")
 GROQ_KEY = os.environ.get("GROQ_API_KEY", "")
 
@@ -45,17 +52,49 @@ def query_openrouter_council(council_name: str, system_prompt: str, user_prompt:
 def query_official_grok(prompt: str, system_prompt: str = "You are a senior institutional quantitative analyst for XAU/USD Gold. Output concise analysis.") -> dict:
     """
     Execute resilient multi-tier LLM inference cascade:
-    Tier 1: Official xAI Grok (if XAI_API_KEY is present)
-    Tier 2: OpenRouter (DeepSeek / Llama via OPENROUTER_API_KEY)
+    Tier 1: OpenRouter (Primary: openai/gpt-oss-120b via OPENROUTER_API_KEY)
+    Tier 2: Official xAI Grok (if XAI_API_KEY is present)
     Tier 3: Groq (Llama-3.3-70b via GROQ_API_KEY)
     Tier 4: Deterministic Quantitative Engine fallback
     """
     t0 = time.perf_counter()
-    xai_api_key = os.environ.get("XAI_API_KEY", XAI_KEY)
     openrouter_api_key = os.environ.get("OPENROUTER_API_KEY", OPENROUTER_KEY)
+    xai_api_key = os.environ.get("XAI_API_KEY", XAI_KEY)
     groq_api_key = os.environ.get("GROQ_API_KEY", GROQ_KEY)
 
-    # 1. Official xAI Grok
+    # 1. Primary AI Tier: OpenRouter (openai/gpt-oss-120b)
+    if openrouter_api_key:
+        or_headers = {
+            "Authorization": f"Bearer {openrouter_api_key}",
+            "Content-Type": "application/json",
+            "HTTP-Referer": "https://goldbot.trading",
+            "X-Title": "GoldBot Institutional Desk"
+        }
+        for or_model in OPENROUTER_MODELS:
+            payload = {
+                "model": or_model,
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": prompt}
+                ],
+                "max_tokens": 350,
+                "temperature": 0.2
+            }
+            try:
+                req = urllib.request.Request("https://openrouter.ai/api/v1/chat/completions", data=json.dumps(payload).encode("utf-8"), headers=or_headers)
+                with urllib.request.urlopen(req, timeout=12) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                    content = data.get("choices", [{}])[0].get("message", {}).get("content", "").strip()
+                    if content:
+                        latency = round((time.perf_counter() - t0) * 1000)
+                        model_name = or_model.split("/")[-1].upper()
+                        log.info("[OpenRouter] Answered via %s in %dms", or_model, latency)
+                        return {"thought": content, "model": f"OPENROUTER ({model_name})", "latency_ms": latency, "live_api": True}
+            except Exception as e:
+                log.debug("[OpenRouter] Model %s notice: %s", or_model, e)
+                continue
+
+    # 2. Secondary AI Tier: Official xAI Grok
     if xai_api_key:
         headers = {
             "Authorization": f"Bearer {xai_api_key}",
@@ -82,38 +121,6 @@ def query_official_grok(prompt: str, system_prompt: str = "You are a senior inst
                         return {"thought": content, "model": model.upper(), "latency_ms": latency, "live_api": True}
             except Exception as e:
                 log.debug("[OfficialGrok] Model %s failed: %s. Trying next...", model, e)
-                continue
-
-    # 2. OpenRouter Cascade (DeepSeek Chat / Llama 3.3)
-    if openrouter_api_key:
-        or_headers = {
-            "Authorization": f"Bearer {openrouter_api_key}",
-            "Content-Type": "application/json",
-            "HTTP-Referer": "https://goldbot.trading",
-            "X-Title": "GoldBot Institutional Desk"
-        }
-        or_models = ["deepseek/deepseek-chat", "meta-llama/llama-3.3-70b-instruct", "google/gemini-2.0-flash-exp:free"]
-        for or_model in or_models:
-            payload = {
-                "model": or_model,
-                "messages": [
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": prompt}
-                ],
-                "max_tokens": 300,
-                "temperature": 0.2
-            }
-            try:
-                req = urllib.request.Request("https://openrouter.ai/api/v1/chat/completions", data=json.dumps(payload).encode("utf-8"), headers=or_headers)
-                with urllib.request.urlopen(req, timeout=9) as resp:
-                    data = json.loads(resp.read().decode("utf-8"))
-                    content = data.get("choices", [{}])[0].get("message", {}).get("content", "").strip()
-                    if content:
-                        latency = round((time.perf_counter() - t0) * 1000)
-                        log.info("[OpenRouter] Answered via %s in %dms", or_model, latency)
-                        return {"thought": content, "model": f"OPENROUTER ({or_model.split('/')[-1].upper()})", "latency_ms": latency, "live_api": True}
-            except Exception as e:
-                log.debug("[OpenRouter] Model %s notice: %s", or_model, e)
                 continue
 
     # 3. Groq Cascade (Llama 3.3 70B)

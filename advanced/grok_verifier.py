@@ -55,19 +55,30 @@ def verify_and_refine_signal(draft_signal: dict, live_spot: float, macro_context
     _session_grok_calls += 1
     log.info("[GrokVerifier] Calling Grok Supreme Auditor (Call #%d of session)...", _session_grok_calls)
 
-    api_key = os.environ.get("XAI_API_KEY", XAI_API_KEY)
-    target_endpoint = GROK_ENDPOINT
-    target_model = DEFAULT_GROK_MODEL
-    auth_header = f"Bearer {api_key}" if api_key else ""
-    verifier_label = "grok_supreme_auditor"
-
-    target_models = [
-        os.environ.get("XAI_MODEL", "grok-2-1212"),
-        "grok-2",
-        "grok-beta"
-    ]
-    if not api_key:
-        log.warning("[GrokVerifier] XAI_API_KEY absent. Passing Tier 1 draft cleanly.")
+    openrouter_key = os.environ.get("OPENROUTER_API_KEY", "")
+    xai_key = os.environ.get("XAI_API_KEY", XAI_API_KEY)
+    
+    if openrouter_key:
+        api_key = openrouter_key
+        target_endpoint = "https://openrouter.ai/api/v1/chat/completions"
+        target_models = [
+            os.environ.get("OPENROUTER_MODEL", "openai/gpt-oss-120b"),
+            "openai/gpt-oss-120b"
+        ]
+        auth_header = f"Bearer {openrouter_key}"
+        verifier_label = "gpt_oss_supreme_auditor"
+    elif xai_key:
+        api_key = xai_key
+        target_endpoint = GROK_ENDPOINT
+        target_models = [
+            os.environ.get("XAI_MODEL", "grok-2-1212"),
+            "grok-2",
+            "grok-beta"
+        ]
+        auth_header = f"Bearer {xai_key}"
+        verifier_label = "grok_supreme_auditor"
+    else:
+        log.warning("[GrokVerifier] No LLM API key present. Passing Tier 1 draft cleanly.")
         _latest_validated_signal = draft_signal
         return {"ok": True, "signal": draft_signal, "verified_by": "tier1_native"}
 

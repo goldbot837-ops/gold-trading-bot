@@ -68,11 +68,11 @@ log = logging.getLogger("advanced.providers")
 PROVIDER_CHAIN = [
     {
         "name": "openrouter_grok",
-        "label": "Grok (OpenRouter)",
+        "label": "OpenAI GPT-OSS-120B (OpenRouter)",
         "endpoint": "https://openrouter.ai/api/v1/chat/completions",
         "key_env": "OPENROUTER_API_KEY",
         "model_env": "OPENROUTER_MODEL",
-        "default_model": "x-ai/grok-4",
+        "default_model": "openai/gpt-oss-120b",
     },
     {
         "name": "grok",
