@@ -20,6 +20,7 @@ _CACHE_TTL = {
     "1m": 4.0,     # 4 seconds
     "5m": 12.0,    # 12 seconds
     "15m": 30.0,   # 30 seconds
+    "30m": 45.0,   # 45 seconds
     "1h": 60.0,    # 60 seconds
     "4h": 300.0,   # 5 minutes
     "1d": 300.0    # 5 minutes
@@ -29,6 +30,7 @@ _INTERVAL_MAP = {
     "1m": "1m",
     "5m": "5m",
     "15m": "15m",
+    "30m": "30m",
     "1h": "1h",
     "4h": "4h",
     "1d": "1day"

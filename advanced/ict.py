@@ -666,6 +666,18 @@ def analyze_ict_precision(df, session_range=None, atr=None, regime="bullish", de
     liq_swings = compute_liquidity_swings(df)
     auto_fib = compute_auto_fib_extensions(df)
 
+    # 7. 4H Value Zone + 30M Inversion + 5M Structure Shift & Tape Absorption -> Target VWAP
+    four_hour_vwap = {}
+    try:
+        from strategies.four_hour_value_zone_strategy import evaluate_4h_30m_5m_vwap_strategy
+        from engine.candle_feed import get_live_candle_df
+        df_4h = get_live_candle_df("4h", limit=35)
+        df_30m = get_live_candle_df("30m", limit=30)
+        df_5m = get_live_candle_df("5m", limit=30)
+        four_hour_vwap = evaluate_4h_30m_5m_vwap_strategy(df_4h, df_30m, df_5m)
+    except Exception as _fe:
+        log.debug("4H VWAP evaluation note: %s", _fe)
+
     parts = []
     if ote.get("status") == "ok":
         parts.append(ote["summary"])
@@ -681,6 +693,10 @@ def analyze_ict_precision(df, session_range=None, atr=None, regime="bullish", de
         parts.append("Order Flow Manipulation Raid Confirmed")
     if auto_fib.get("in_golden_pocket"):
         parts.append("Fib Golden Pocket (0.618-0.65) Active")
+    if four_hour_vwap.get("setup_detected"):
+        parts.append(f"4H Value Zone {four_hour_vwap['bias']} (Target VWAP: ${four_hour_vwap['target_vwap']:.2f})")
+    elif four_hour_vwap.get("4h_analysis", {}).get("in_value_zone"):
+        parts.append(f"4H in {four_hour_vwap['4h_analysis']['zone_type']}")
 
     summary = " · ".join(parts) if parts else "Standard SMC structure"
 
@@ -695,6 +711,7 @@ def analyze_ict_precision(df, session_range=None, atr=None, regime="bullish", de
         "supply_demand_zones": sd_zones,
         "liquidity_swings": liq_swings,
         "auto_fib": auto_fib,
+        "four_hour_vwap_strategy": four_hour_vwap,
         "summary": summary
     }
 

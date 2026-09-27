@@ -507,6 +507,13 @@ def _ev_ict(snap, w=None):
                 ev_list.append(_ev("Fresh Volumetric Supply Zone", "sell", 4,
                                    f"Untested fresh supply at {zone.get('poc')}"))
 
+    # 8. 4H Value Zone + 30M Inversion + 5M Structure Shift & Tape Absorption -> Target VWAP
+    four_h_strat = ict.get("four_hour_vwap_strategy") or {}
+    if four_h_strat.get("setup_detected") or (four_h_strat.get("confluence_score", 0) >= 60):
+        strat_bias = four_h_strat.get("bias", "BUY").lower()
+        ev_list.append(_ev("4H Value Zone & VWAP Inversion", strat_bias, 6,
+                           four_h_strat.get("status_description", "4H Value Zone + 30M Inversion + 5M MSS -> Target VWAP")))
+
     return ev_list
 
 

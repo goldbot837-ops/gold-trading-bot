@@ -200,15 +200,20 @@ def generate_unified_proposal(spot: float, market_dossier: dict = None) -> dict:
     raids = v_obs.get("manipulation_raids", [])
     raid_str = f"Liquidity Raid: {raids[0].get('side')}" if raids else "Standard Order Flow"
 
+    four_h_v = ict_prec.get("four_hour_vwap_strategy") or {}
+    four_h_str = four_h_v.get("status_description") or "4H-30M-5M Structure Normal"
+    vwap_tgt = four_h_v.get("target_vwap")
+
     grok_prompt = (
         f"Gold spot is ${spot:.2f}. Institutional Technical bias: {bias}. "
         f"Timing: {kz_str}. Structure: {sweep_str}, {fib_str}, {raid_str}. "
-        f"Confluences: {', '.join(concepts[:4])}. Macro: {macro_summary}. "
+        f"4H-30M-5M Flow: {four_h_str}. "
+        f"Confluences: {', '.join(concepts[:5])}. Macro: {macro_summary}. "
         f"State in 1 concise institutional sentence the XAU/USD trade thesis, execution zone, and key invalidation."
     )
     grok_res = query_official_grok(grok_prompt)
 
-    # 2. Dynamic SMC & ATR Geometry Calibration (Harmonic Fib Alignment)
+    # 2. Dynamic SMC & ATR Geometry Calibration (Harmonic Fib & VWAP Alignment)
     curr_atr = float(board.get("atr") or 6.50)
     risk_dist = max(6.00, min(18.00, round(curr_atr * 1.35, 2)))
 
@@ -222,10 +227,12 @@ def generate_unified_proposal(spot: float, market_dossier: dict = None) -> dict:
 
     sl = round(entry + risk_dist if is_sell else entry - risk_dist, 2)
     
-    # Fib extension targets if available
+    # Fib extension targets or Session VWAP
     fib_lvls = auto_fib.get("fib_levels", {})
     if is_sell:
         tp1 = round(fib_lvls.get("ext_1_272") or (entry - (risk_dist * 1.5)), 2)
+        if vwap_tgt and float(vwap_tgt) < entry - 2.0:
+            tp1 = round(float(vwap_tgt), 2)
         tp2 = round(fib_lvls.get("ext_1_618") or (entry - (risk_dist * 2.8)), 2)
         tp3 = round(fib_lvls.get("ext_2_618") or (entry - (risk_dist * 4.2)), 2)
         if tp1 >= entry: tp1 = round(entry - (risk_dist * 1.5), 2)
@@ -233,6 +240,8 @@ def generate_unified_proposal(spot: float, market_dossier: dict = None) -> dict:
         if tp3 >= tp2: tp3 = round(tp2 - 14.0, 2)
     else:
         tp1 = round(fib_lvls.get("ext_1_272") or (entry + (risk_dist * 1.5)), 2)
+        if vwap_tgt and float(vwap_tgt) > entry + 2.0:
+            tp1 = round(float(vwap_tgt), 2)
         tp2 = round(fib_lvls.get("ext_1_618") or (entry + (risk_dist * 2.8)), 2)
         tp3 = round(fib_lvls.get("ext_2_618") or (entry + (risk_dist * 4.2)), 2)
         if tp1 <= entry: tp1 = round(entry + (risk_dist * 1.5), 2)
@@ -295,9 +304,10 @@ def generate_unified_proposal(spot: float, market_dossier: dict = None) -> dict:
         if is_sell else
         "DXY softening aligning with yield pullback creating institutional tailwind for bullion accumulation."
     )
+    target_desc = f"Session VWAP (${float(vwap_tgt):,.2f}) key liquidity reversion target following {sweep_str}." if vwap_tgt else f"Institutional resting liquidity targeted at TP2 (${tp2:,.2f}) following {sweep_str}."
     institutional_memo = {
         "macro_driver": macro_driver_text,
-        "liquidity_target": f"Institutional resting liquidity targeted at TP2 (${tp2:,.2f}) following {sweep_str}.",
+        "liquidity_target": target_desc,
         "invalidation_level": f"${sl + 2.50 if is_sell else sl - 2.50:,.2f} (Structural break of H1 Swing {'High' if is_sell else 'Low'}).",
         "risk_calibration": "0.01 Lots calibrated strictly for $5,000 Prop Challenge (0.20% capital at risk)."
     }

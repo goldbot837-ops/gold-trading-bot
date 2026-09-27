@@ -939,6 +939,10 @@ def run_gold_brain(symbol="XAUUSD"):
     if auto_fib.get("in_golden_pocket"):
         concepts.append("Fib Golden Pocket (0.618-0.65) Retest")
 
+    four_h_v = ict_info.get("four_hour_vwap_strategy", {})
+    if four_h_v.get("concepts_used"):
+        concepts.extend(four_h_v["concepts_used"])
+
     if is_sell:
         if obs.get("1h", {}).get("bearish") or obs.get("4h", {}).get("bearish"):
             concepts.append("H1 Supply Order Block Tap")
