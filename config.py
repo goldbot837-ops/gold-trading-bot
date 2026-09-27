@@ -11,6 +11,9 @@ MAX_POSITION_PCT = 0.10
 STOP_LOSS_PCT = 0.02
 TAKE_PROFIT_PCT = 0.04
 MAX_DRAWDOWN_RESET = 0.20
+USE_ASYMMETRIC_FIXED_LOT = os.getenv("USE_ASYMMETRIC_FIXED_LOT", "false").lower() == "true"
+ASYMMETRIC_LOT_SIZE = float(os.getenv("ASYMMETRIC_LOT_SIZE", "0.10"))
+ASYMMETRIC_RR_RATIO = float(os.getenv("ASYMMETRIC_RR_RATIO", "1.75"))
 CRYPTO_SYMBOLS = {"bitcoin": "BTC", "ethereum": "ETH", "solana": "SOL"}
 STOCK_SYMBOLS = ["AAPL", "MSFT", "SPY"]
 COINGECKO_BASE = "https://api.coingecko.com/api/v3"

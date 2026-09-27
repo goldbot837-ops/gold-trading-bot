@@ -2846,7 +2846,8 @@ function renderSignalData(sig) {
       ${memo.invalidation_level ? `<div>• <b>Invalidation:</b> ${memo.invalidation_level}</div>` : `<div>• <b>Invalidation:</b> $${fmt(invPrice, 2)} (Structural break)</div>`}
       ${memo.liquidity_target ? `<div>• <b>Targeting:</b> ${memo.liquidity_target}</div>` : `<div>• <b>Targeting:</b> TP2 $${fmt(tp2, 2)} Resting Liquidity Pool</div>`}
       ${memo.macro_driver ? `<div>• <b>Macro:</b> ${memo.macro_driver}</div>` : `<div>• <b>Macro:</b> DXY momentum and 10Y real yield divergence</div>`}
-      <div>• <b>Risk Calibration:</b> 0.01 Lots max ($5K Funded Prop Ceiling)</div>
+      ${memo.microstructure_quant ? `<div>• <b>Microstructure Quant:</b> <span style="color:var(--gold-2)">${memo.microstructure_quant}</span></div>` : ''}
+      <div>• <b>Risk Calibration:</b> ${memo.risk_calibration || '0.01 Lots max ($5K Funded Prop Ceiling)'}</div>
     </div>` : '';
 
   // War Room Deliberation cards

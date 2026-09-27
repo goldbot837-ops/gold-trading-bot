@@ -2260,12 +2260,114 @@ class StochasticMeanReversionStrategy:
             return {"signal": "NONE", "reason": f"Stochastic Mean Reversion error: {e}"}
 
 
+class GrandUnifiedMicrostructureAlphaStrategy:
+    """
+    Grand Unified Institutional Microstructure & Statistical Arbitrage Strategy.
+    Synthesizes:
+    - Hasbrouck & Lee-Ready (1991): Order Flow Z-Score & signed tick direction
+    - Okunev & White (2003): Autocorrelation unsmoothed momentum & volatility expansion
+    - Leung & Li (2015): Ornstein-Uhlenbeck (OU) optimal mean-reversion with stop-loss dead-zone exclusion
+    - Hilary Till (2002): Commodity kurtosis catastrophe filter
+    - Patnaik & Thomas (2004): 1-bar delay to eliminate bid-ask bounce
+    - Kakushadze & Serur (2024): 1:1.75 asymmetric risk-to-reward ratio
+    """
+    name = "GRAND_UNIFIED_MICROSTRUCTURE_ALPHA"
+    ideal_conditions = {
+        "regime": ["TRENDING", "RANGING", "VOLATILE"],
+        "session": ["LONDON", "NEW_YORK", "ASIAN"]
+    }
+
+    def get_signal(self, df_1h, df_5m, df_4h=None, df_daily=None):
+        try:
+            # Use 5M for high-frequency microstructure precision if available, fallback to 1H
+            df_exec = df_5m if (df_5m is not None and len(df_5m) >= 40) else df_1h
+            if df_exec is None or len(df_exec) < 40:
+                return {"signal": "NONE", "reason": "Insufficient candle data for microstructure modeling"}
+
+            from strategies.microstructure_quant import (
+                net_order_flow_zscore,
+                okunev_white_unsmooth,
+                ornstein_uhlenbeck_parameters,
+                check_commodity_circuit_breaker
+            )
+
+            atr = get_atr(df_exec)
+            if atr <= 0:
+                atr = 4.50
+
+            # 1. Hilary Till (2002) Commodity Kurtosis Circuit Breaker
+            is_shock, shock_reason = check_commodity_circuit_breaker(df_exec, atr, threshold_mult=3.0)
+            if is_shock:
+                return {"signal": "NONE", "reason": f"Till Catastrophe Circuit Breaker tripped: {shock_reason}"}
+
+            # 2. Hasbrouck & Lee-Ready (1991) Order Flow Z-Score
+            _, flow_zscore = net_order_flow_zscore(df_exec, lag_len=8, window=50)
+            latest_z = float(flow_zscore.iloc[-1])
+            prev_z = float(flow_zscore.iloc[-2]) if len(flow_zscore) > 1 else latest_z
+
+            # 3. Okunev & White (2003) Autocorrelation Unsmoothed Momentum
+            unsmooth_res = okunev_white_unsmooth(df_exec, window=24)
+            unsmoothed_mom = unsmooth_res.get("unsmoothed_momentum", 0.0)
+            is_vol_spike = unsmooth_res.get("is_vol_spike", False)
+
+            # 4. Leung & Li (2015) Ornstein-Uhlenbeck Parameters & Dead-Zone Check
+            ou_res = ornstein_uhlenbeck_parameters(df_exec, lookback=30, entry_mult=1.0, stop_mult=3.0)
+            if ou_res.get("in_stop_dead_zone", False):
+                return {"signal": "NONE", "reason": f"Leung-Li Stop-Loss Dead Zone active (Z-Dist: {ou_res.get('z_distance')} >= 3.0)"}
+
+            # 5. Patnaik & Thomas (2004) Skip-Period Evaluation
+            shock_bull = (prev_z >= 1.0 or (unsmoothed_mom > 0 and is_vol_spike))
+            shock_bear = (prev_z <= -1.0 or (unsmoothed_mom < 0 and is_vol_spike))
+
+            cur_close = float(df_exec["Close"].iloc[-1])
+            ou_theta = ou_res.get("theta", cur_close)
+
+            # Execution with Asymmetric 1:1.75 Risk-to-Reward (Kakushadze & Serur)
+            sl_dist = round(1.5 * atr, 2)
+            tp_dist = round(2.625 * atr, 2)
+
+            # BULLISH Momentum / OU Continuation
+            if shock_bull and cur_close > ou_theta:
+                entry = cur_close
+                sl = round(entry - sl_dist, 2)
+                tp = round(entry + tp_dist, 2)
+                return {
+                    "signal": "LONG",
+                    "entry": entry,
+                    "sl": sl,
+                    "tp": tp,
+                    "rr": 1.75,
+                    "reason": f"Microstructure Climax + OU Drift Bullish (Flow Z: {latest_z:.2f}, Unsmoothed Mom: {unsmoothed_mom:.4f})",
+                    "concepts": ["Lee-Ready Order Flow", "Okunev-White Unsmoothed", "Leung-Li OU Drift", "1:1.75 Payoff"]
+                }
+
+            # BEARISH Momentum / OU Continuation
+            if shock_bear and cur_close < ou_theta:
+                entry = cur_close
+                sl = round(entry + sl_dist, 2)
+                tp = round(entry - tp_dist, 2)
+                return {
+                    "signal": "SHORT",
+                    "entry": entry,
+                    "sl": sl,
+                    "tp": tp,
+                    "rr": 1.75,
+                    "reason": f"Microstructure Breakdown + OU Drift Bearish (Flow Z: {latest_z:.2f}, Unsmoothed Mom: {unsmoothed_mom:.4f})",
+                    "concepts": ["Lee-Ready Order Flow", "Okunev-White Unsmoothed", "Leung-Li OU Drift", "1:1.75 Payoff"]
+                }
+
+            return {"signal": "NONE", "reason": "No institutional order flow climax or OU entry conditions met"}
+        except Exception as e:
+            return {"signal": "NONE", "reason": f"Grand Unified Microstructure Strategy error: {e}"}
+
+
 # ── Strategy Registry ────────────────────────────────────────────
 # Strategies 1-37 (the original SMC/ICT institutional set) were removed
 # at the user's explicit request — kept only the newest, most recently
 # built and verified strategies. Still in git history if ever needed
 # again.
 ALL_STRATEGIES = [
+    GrandUnifiedMicrostructureAlphaStrategy(),
     EMA2050RetestStrategy(),
     PreviousDayLiquidityReclaimStrategy(),
     AnchoredVolumeProfileMeanReversionStrategy(),
@@ -2287,3 +2389,4 @@ ALL_STRATEGIES = [
 ]
 
 STRATEGY_MAP = {s.name: s for s in ALL_STRATEGIES}
+

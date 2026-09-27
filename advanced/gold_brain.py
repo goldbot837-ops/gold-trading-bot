@@ -913,6 +913,17 @@ def run_gold_brain(symbol="XAUUSD"):
     
     direction = str(board.get("direction") or board.get("direction_state") or "SELL").upper()
     is_sell = "SELL" in direction or "BEAR" in direction or "SHORT" in direction
+    try:
+        from engine.macro_engine import get_macro_confluence
+        macro_res = get_macro_confluence()
+        if macro_res and macro_res.get("gold_macro_bias"):
+            mb = str(macro_res.get("gold_macro_bias")).upper()
+            if mb in ("BEARISH", "SELL", "SHORT"):
+                is_sell = True
+            elif mb in ("BULLISH", "BUY", "LONG"):
+                is_sell = False
+    except Exception:
+        pass
 
     # Extract genuine concepts from 18-agent snapshot & board evidence
     concepts = []
@@ -964,6 +975,28 @@ def run_gold_brain(symbol="XAUUSD"):
             concepts.append("Asian Low Liquidity Sweep")
         concepts.append("DXY Macro Inverse Tailwind")
 
+    # Pull in Microstructure Quantitative Metrics (Hasbrouck, Okunev-White, Leung-Li, Hilary Till, Patnaik)
+    mq_metrics = {}
+    try:
+        from advanced.indicators import compute_microstructure_quant_metrics
+        df_for_mq = frames.get("15m", {}).get("df") if frames.get("15m") else (frames.get("5m", {}).get("df") if frames.get("5m") else h1_df)
+        if df_for_mq is not None and len(df_for_mq) >= 20:
+            mq_metrics = compute_microstructure_quant_metrics(df_for_mq)
+            if mq_metrics:
+                board["microstructure_quant"] = mq_metrics
+                if mq_metrics.get("is_flow_climax"):
+                    concepts.append(f"Lee-Ready Order Flow Climax ({mq_metrics.get('flow_bias')} Z:{mq_metrics.get('order_flow_zscore')})")
+                if mq_metrics.get("is_vol_spike"):
+                    concepts.append("Okunev-White Unsmoothed Volatility Expansion")
+                if mq_metrics.get("in_optimal_long_zone"):
+                    concepts.append(f"Leung-Li OU Optimal Long Zone (Z:{mq_metrics.get('ou_z_distance')}s)")
+                elif mq_metrics.get("in_optimal_short_zone"):
+                    concepts.append(f"Leung-Li OU Optimal Short Zone (Z:{mq_metrics.get('ou_z_distance')}s)")
+                if mq_metrics.get("in_stop_dead_zone"):
+                    concepts.append("Leung-Li Stop Dead-Zone Guard Active")
+    except Exception as _mq_err:
+        log.debug("[Gold Brain] Microstructure quant computation error: %s", _mq_err)
+
     board["consensus"] = "SELL" if is_sell else "BUY"
     board["concepts_used"] = concepts
     raw_conf = board.get("trade_quality")
@@ -973,6 +1006,7 @@ def run_gold_brain(symbol="XAUUSD"):
     board["confidence_score"] = float(raw_conf)
     board["live_price"] = price_now
     board["snapshot"] = snap
+
     board["ict_precision"] = ict_info
     return board
 

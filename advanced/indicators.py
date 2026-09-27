@@ -683,3 +683,43 @@ def supertrend_indicator(df, period=10, multiplier=3):
         "supertrend": supertrend,
         "trend": trend
     }
+
+
+def compute_microstructure_quant_metrics(df: pd.DataFrame) -> dict:
+    """
+    Computes institutional microstructure and statistical arbitrage metrics:
+    - Lee & Ready (1991) Trade Direction (+1 buyer / -1 seller)
+    - Hasbrouck (1991) Net Order Flow & 50-bar Z-Score
+    - Okunev & White (2003) Autocorrelation Unsmoothed Returns & Volatility Spikes
+    - Leung & Li (2015) Ornstein-Uhlenbeck (OU) Mean Reversion & Dead Zone Exclusion
+    """
+    if df is None or len(df) < 10:
+        return {}
+
+    from strategies.microstructure_quant import (
+        net_order_flow_zscore,
+        okunev_white_unsmooth,
+        ornstein_uhlenbeck_parameters
+    )
+
+    _, flow_zscore = net_order_flow_zscore(df, lag_len=8, window=50)
+    unsmooth_res = okunev_white_unsmooth(df, window=24)
+    ou_res = ornstein_uhlenbeck_parameters(df, lookback=30)
+
+    latest_zscore = float(flow_zscore.iloc[-1]) if len(flow_zscore) > 0 else 0.0
+
+    return {
+        "order_flow_zscore": round(latest_zscore, 2),
+        "is_flow_climax": abs(latest_zscore) >= 1.15,
+        "flow_bias": "BULLISH" if latest_zscore > 0 else ("BEARISH" if latest_zscore < 0 else "NEUTRAL"),
+        "okunev_white_c1": unsmooth_res.get("c1", 0.0),
+        "unsmoothed_momentum": unsmooth_res.get("unsmoothed_momentum", 0.0),
+        "is_vol_spike": unsmooth_res.get("is_vol_spike", False),
+        "ou_theta": ou_res.get("theta", 0.0),
+        "ou_sigma": ou_res.get("sigma", 0.0),
+        "ou_z_distance": ou_res.get("z_distance", 0.0),
+        "in_optimal_long_zone": ou_res.get("in_optimal_long_zone", False),
+        "in_optimal_short_zone": ou_res.get("in_optimal_short_zone", False),
+        "in_stop_dead_zone": ou_res.get("in_stop_dead_zone", False),
+    }
+
