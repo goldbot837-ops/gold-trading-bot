@@ -109,3 +109,25 @@ def test_llm_rejection_downgrades_to_stand_aside():
             assert refined['action'] == 'STAND ASIDE'
             assert refined['grok_audit_verdict'] == 'REJECTED'
             assert 'Auditor rejected trade' in refined['thesis']
+
+def test_risk_gatekeeper_blocks_when_daily_loss_limit_exceeded():
+    from engine.risk_gatekeeper import validate_and_size_order
+    with patch('engine.risk_gatekeeper.get_portfolio_state', return_value={'current_equity': 4780.0, 'daily_pnl': -220.0}):
+        ok, reason, telemetry = validate_and_size_order({'entry_price': 2860.0, 'stop_loss': 2850.0})
+        assert ok is False
+        assert "Daily Loss Ceiling Hit" in reason
+        assert telemetry["status"] == "BLOCKED_DRAWDOWN"
+
+def test_risk_gatekeeper_dynamic_lot_sizing():
+    from engine.risk_gatekeeper import validate_and_size_order
+    # With $5000 equity, 0.5% risk = $25 max loss.
+    # Entry 2860, SL 2850 -> sl_dist = $10 (1000 pips).
+    # 0.01 lot * $10 * 100 = $10.
+    # 0.02 lot * $10 * 100 = $20.
+    # $25 / 1000 = 0.025 -> rounded to 0.03 or 0.02.
+    with patch('engine.risk_gatekeeper.get_portfolio_state', return_value={'current_equity': 5000.0, 'daily_pnl': 0.0}):
+        ok, reason, approved = validate_and_size_order({'entry_price': 2860.0, 'stop_loss': 2850.0})
+        assert ok is True
+        assert 0.01 <= approved['lots'] <= 0.05
+        assert approved['risk_dollars'] <= 35.0
+

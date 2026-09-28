@@ -163,12 +163,12 @@ def generate_unified_proposal(spot: float, market_dossier: dict = None) -> dict:
     Synthesize 18 Quantitative Agents + Multi-Council AI into ONE Master Proposal.
     Derives genuine dynamic SMC invalidation and target levels.
     """
-    # --- GATEKEEPER 1: HIGH-IMPACT NEWS BLACKOUT SHIELD ---
+    # --- AGENT 1: SENTINEL (MARKET HEALTH & SPREAD GUARD) ---
     try:
-        from news_guard import is_news_blackout
-        in_blackout, blackout_reason = is_news_blackout()
-        if in_blackout:
-            log.warning("[UnifiedSwarm] Active news blackout: %s. Emitting STAND ASIDE defense.", blackout_reason)
+        from engine.sentinel_agent import evaluate_market_health
+        is_healthy, health_reason, sentinel_telemetry = evaluate_market_health()
+        if not is_healthy:
+            log.warning("[UnifiedSwarm] Sentinel defense triggered: %s. Emitting STAND ASIDE.", health_reason)
             return {
                 "signal_num": 164,
                 "symbol": "XAUUSD",
@@ -186,39 +186,38 @@ def generate_unified_proposal(spot: float, market_dossier: dict = None) -> dict:
                 "tp3": round(spot, 2),
                 "reward_risk": "0:0",
                 "confidence": 10,
-                "confluence": f"High-Impact News Defense: {blackout_reason}",
-                "thesis": f"DEFENSIVE STAND ASIDE: High-impact economic event ({blackout_reason}) active. Spread expansion and slippage risk high. Capital preservation active.",
+                "confluence": f"Sentinel Defense: {health_reason}",
+                "thesis": f"DEFENSIVE STAND ASIDE: {health_reason}. Capital preservation active.",
                 "war_room": [
                     {
                         "council": "Council 4: Risk Arbiter",
                         "icon": "🛡️",
                         "model": "INSTITUTIONAL_GUARD",
-                        "thought": f"HIGH-IMPACT NEWS LOCK: {blackout_reason}. Execution halted for spread defense.",
+                        "thought": f"SENTINEL LOCK: {health_reason}. Execution halted for spread/news defense.",
                         "latency": "1ms",
                         "status": "HALTED"
                     }
                 ],
                 "institutional_memo": {
-                    "macro_driver": f"Active economic release ({blackout_reason})",
-                    "liquidity_target": "N/A (Market in Volatility Lockout)",
+                    "macro_driver": f"Sentinel Gate ({health_reason})",
+                    "liquidity_target": "N/A (Market in Defense Lockout)",
                     "invalidation_level": "N/A",
-                    "risk_calibration": "0.00 Lots (Trading Halted for News Defense)",
+                    "risk_calibration": "0.00 Lots (Trading Halted)",
                     "microstructure_quant": "Order Flow Halted: Spread defense protocol active."
                 },
                 "is_defensive_stand_aside": True,
-                "stand_aside_reason": blackout_reason,
+                "stand_aside_reason": health_reason,
                 "created_at": datetime.now(timezone.utc).isoformat()
             }
-    except Exception as _e_news:
-        log.debug("[UnifiedSwarm] News guard check notice: %s", _e_news)
+    except Exception as _e_sentinel:
+        log.debug("[UnifiedSwarm] Sentinel evaluation notice: %s", _e_sentinel)
 
     from advanced.gold_brain import run_gold_brain
     
     # Run the existing 18 agents' local calculations first
     board = run_gold_brain(symbol="XAUUSD")
 
-    # --- GATEKEEPER 2: LOW-VOLATILITY / COMPRESSION CHOP FILTER ---
-    # Check if market is stuck in dead equilibrium without institutional displacement
+    # --- AGENT 2: MACRO & REGIME ARBITER ---
     curr_atr = float(board.get("atr") or 6.50)
     ict_prec = board.get("ict_precision") or {}
     htf = ict_prec.get("htf_levels") or {}
@@ -226,7 +225,7 @@ def generate_unified_proposal(spot: float, market_dossier: dict = None) -> dict:
     v_obs = ict_prec.get("volumetric_obs") or {}
     has_raids = bool(v_obs.get("manipulation_raids"))
 
-    # If ATR is severely compressed (< 3.0 USD) and no liquidity sweeps or raids exist, stand aside
+    # If ATR is severely compressed (< 3.20 USD) and no liquidity sweeps or raids exist, stand aside
     if curr_atr < 3.20 and not has_htf_sweep and not has_raids:
         log.info("[UnifiedSwarm] ATR (%.2f) compressed without liquidity sweeps. Emitting STAND ASIDE chop defense.", curr_atr)
         return {
@@ -469,6 +468,63 @@ def generate_unified_proposal(spot: float, market_dossier: dict = None) -> dict:
         "microstructure_quant": mq,
         "created_at": datetime.now(timezone.utc).isoformat()
     }
+
+    # --- AGENT 5: RISK & CAPITAL GATEKEEPER VALIDATION ---
+    try:
+        from engine.risk_gatekeeper import validate_and_size_order
+        risk_ok, risk_msg, sized_ticket = validate_and_size_order(draft_proposal)
+        if not risk_ok:
+            log.warning("[UnifiedSwarm] Risk gatekeeper blocked execution: %s. Emitting STAND ASIDE.", risk_msg)
+            return {
+                "signal_num": sig_num,
+                "symbol": "XAUUSD",
+                "bias": "STAND ASIDE",
+                "action": "STAND ASIDE",
+                "entry_price": round(spot, 2),
+                "stop_loss": round(spot, 2),
+                "sl": round(spot, 2),
+                "invalidation": round(spot, 2),
+                "target_1": round(spot, 2),
+                "tp1": round(spot, 2),
+                "target_2": round(spot, 2),
+                "tp2": round(spot, 2),
+                "target_3": round(spot, 2),
+                "tp3": round(spot, 2),
+                "reward_risk": "0:0",
+                "confidence": 10,
+                "confluence": f"Risk Gatekeeper: {risk_msg}",
+                "thesis": f"DEFENSIVE STAND ASIDE: {risk_msg}. Capital preservation enforced.",
+                "war_room": [
+                    {
+                        "council": "Council 4: Risk Arbiter",
+                        "icon": "🛡️",
+                        "model": "INSTITUTIONAL_GUARD",
+                        "thought": f"RISK LOCK: {risk_msg}. Maximum drawdown ceiling reached.",
+                        "latency": "1ms",
+                        "status": "HALTED"
+                    }
+                ],
+                "institutional_memo": {
+                    "macro_driver": "Risk Gatekeeper Halt",
+                    "liquidity_target": "N/A",
+                    "invalidation_level": "N/A",
+                    "risk_calibration": "0.00 Lots (Trading Halted for Daily Drawdown)",
+                    "microstructure_quant": "Risk lock engaged. No order execution permitted."
+                },
+                "is_defensive_stand_aside": True,
+                "stand_aside_reason": risk_msg,
+                "created_at": datetime.now(timezone.utc).isoformat()
+            }
+        else:
+            draft_proposal["lots"] = sized_ticket.get("lots", 0.01)
+            draft_proposal["risk_dollars"] = sized_ticket.get("risk_dollars", 15.00)
+            draft_proposal["institutional_memo"]["risk_calibration"] = (
+                f"{draft_proposal['lots']:.2f} Lots (${draft_proposal['risk_dollars']:.2f} / "
+                f"{(draft_proposal['risk_dollars']/sized_ticket.get('equity_at_time', 5000.0))*100:.2f}% equity at risk)."
+            )
+    except Exception as _re:
+        log.debug("[UnifiedSwarm] Risk gatekeeper sizing notice: %s", _re)
+        draft_proposal["lots"] = 0.01
 
     return draft_proposal
 

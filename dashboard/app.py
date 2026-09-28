@@ -2843,7 +2843,9 @@ def goldbrain_execute():
         target_2 = float(data.get("target_2") or (entry_price - 20.0 if side == "SHORT" else entry_price + 20.0))
         target_3 = float(data.get("target_3") or (entry_price - 40.0 if side == "SHORT" else entry_price + 40.0))
         invalidation = float(data.get("invalidation") or (entry_price + 10.0 if side == "SHORT" else entry_price - 10.0))
-        lots = 0.01  # Hard-locked to 0.01 micro-lot for $5K account preservation
+        # Agent 5 Risk Gatekeeper sizing: clamped strictly between 0.01 and 0.10 lots
+        requested_lots = float(data.get("lots") or 0.01)
+        lots = max(0.01, min(0.10, round(requested_lots, 2)))
         confirmed_deviation = bool(data.get("confirmed_deviation", False))
 
         # Fetch authentic live market spot and orderbook spread

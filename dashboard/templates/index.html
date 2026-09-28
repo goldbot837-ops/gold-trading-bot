@@ -2261,7 +2261,7 @@ async function placeOrder() {
     target_1: tp,
     target_2: tp ? (state.side === 'buy' ? tp + 10 : tp - 10) : 0,
     target_3: tp ? (state.side === 'buy' ? tp + 20 : tp - 20) : 0,
-    lots: 0.01,
+    lots: parseFloat(ordLots.value) || (state.activeSignal && state.activeSignal.lots) || 0.01,
     confirmed_deviation: true
   };
 
@@ -2908,7 +2908,7 @@ function renderSignalData(sig) {
             ${qualityGrade}
           </span>
           <div style="font-size:9.5px;font-family:var(--mono);color:var(--txt-3);margin-top:3px">
-            R:R <b style="color:var(--txt)">${rrStr}</b> · Risk: <b style="color:var(--up-2)">0.01 Lots</b>
+            R:R <b style="color:var(--txt)">${rrStr}</b> · Risk: <b style="color:var(--up-2)">${(sig.lots || 0.01).toFixed(2)} Lots</b>
           </div>
         </div>
       </div>
@@ -3020,9 +3020,9 @@ function renderSignalData(sig) {
       ordEntry.value = fmt(entry, 2);
       ordSL.value = fmt(sl, 2);
       ordTP.value = fmt(tp1, 2);
-      ordLots.value = '0.01';
+      ordLots.value = (sig.lots || 0.01).toFixed(2);
       calcOrder();
-      toast('ok', 'Parameters Applied', `Entry: ${fmt(entry, 2)} · SL: ${fmt(sl, 2)} · TP1: ${fmt(tp1, 2)}`);
+      toast('ok', 'Parameters Applied', `Entry: ${fmt(entry, 2)} · SL: ${fmt(sl, 2)} · TP1: ${fmt(tp1, 2)} · Lots: ${(sig.lots || 0.01).toFixed(2)}`);
     });
 
     $('#btnExecSig').addEventListener('click', () => {
