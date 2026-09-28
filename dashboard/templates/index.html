@@ -2768,9 +2768,10 @@ function renderSignalData(sig) {
   if (!body) return;
 
   const act = (sig.action || sig.bias || 'BUY').toUpperCase();
-  const isBuy = act.includes('BUY') || act.includes('LONG');
-  const isSell = act.includes('SELL') || act.includes('SHORT');
-  const tagClass = isBuy ? 'long' : isSell ? 'short' : 'neutral';
+  const isStandAside = act.includes('STAND ASIDE') || act.includes('NO TRADE') || act.includes('DEFENSIVE') || act.includes('WAIT');
+  const isBuy = !isStandAside && (act.includes('BUY') || act.includes('LONG'));
+  const isSell = !isStandAside && (act.includes('SELL') || act.includes('SHORT'));
+  const tagClass = isStandAside ? 'neutral' : (isBuy ? 'long' : 'short');
   const sigNum = sig.signal_num || sig.signal_number || '164';
 
   const entry = parseFloat(sig.entry_price || sig.entry_low || (sig.entry_zone && sig.entry_zone.low) || state.price);
@@ -2997,33 +2998,41 @@ function renderSignalData(sig) {
 
     <!-- Execution Action Buttons -->
     <div style="display:flex;gap:8px;margin-top:10px">
-      <button class="btn" id="btnApplySig" style="flex:1;padding:8px 10px;font-size:11px;border:1px solid var(--line-3);display:flex;align-items:center;justify-content:center;gap:6px">
-        <span>📋 Apply to Ticket</span>
-      </button>
-      <button class="btn primary" id="btnExecSig" style="flex:1;padding:8px 10px;font-size:11px;font-weight:700;background:${isBuy ? 'var(--up)' : 'var(--dn)'};color:#050608;display:flex;align-items:center;justify-content:center;gap:6px">
-        <span>⚡ Instant Execute</span>
-      </button>
+      ${isStandAside ? `
+        <div style="flex:1;padding:10px;background:rgba(217,180,92,0.08);border:1px dashed var(--gold);border-radius:8px;text-align:center;font-size:11px;color:var(--gold-2);font-weight:600">
+          🛡️ CAPITAL PRESERVATION ACTIVE — DO NOT FORCE TRADES
+        </div>
+      ` : `
+        <button class="btn" id="btnApplySig" style="flex:1;padding:8px 10px;font-size:11px;border:1px solid var(--line-3);display:flex;align-items:center;justify-content:center;gap:6px">
+          <span>📋 Apply to Ticket</span>
+        </button>
+        <button class="btn primary" id="btnExecSig" style="flex:1;padding:8px 10px;font-size:11px;font-weight:700;background:${isBuy ? 'var(--up)' : 'var(--dn)'};color:#050608;display:flex;align-items:center;justify-content:center;gap:6px">
+          <span>⚡ Instant Execute</span>
+        </button>
+      `}
     </div>
   `;
 
-  $('#btnApplySig').addEventListener('click', () => {
-    state.side = isBuy ? 'buy' : 'sell';
-    $$('.side-btn').forEach(b => b.classList.toggle('on', b.dataset.side === state.side));
-    ordEntry.value = fmt(entry, 2);
-    ordSL.value = fmt(sl, 2);
-    ordTP.value = fmt(tp1, 2);
-    ordLots.value = '0.01';
-    calcOrder();
-    toast('ok', 'Parameters Applied', `Entry: ${fmt(entry, 2)} · SL: ${fmt(sl, 2)} · TP1: ${fmt(tp1, 2)}`);
-  });
+  if (!isStandAside) {
+    $('#btnApplySig').addEventListener('click', () => {
+      state.side = isBuy ? 'buy' : 'sell';
+      $$('.side-btn').forEach(b => b.classList.toggle('on', b.dataset.side === state.side));
+      ordEntry.value = fmt(entry, 2);
+      ordSL.value = fmt(sl, 2);
+      ordTP.value = fmt(tp1, 2);
+      ordLots.value = '0.01';
+      calcOrder();
+      toast('ok', 'Parameters Applied', `Entry: ${fmt(entry, 2)} · SL: ${fmt(sl, 2)} · TP1: ${fmt(tp1, 2)}`);
+    });
 
-  $('#btnExecSig').addEventListener('click', () => {
-    state.side = isBuy ? 'buy' : 'sell';
-    ordEntry.value = fmt(entry, 2);
-    ordSL.value = fmt(sl, 2);
-    ordTP.value = fmt(tp1, 2);
-    placeOrder();
-  });
+    $('#btnExecSig').addEventListener('click', () => {
+      state.side = isBuy ? 'buy' : 'sell';
+      ordEntry.value = fmt(entry, 2);
+      ordSL.value = fmt(sl, 2);
+      ordTP.value = fmt(tp1, 2);
+      placeOrder();
+    });
+  }
 }
 
 function updateSignals() {

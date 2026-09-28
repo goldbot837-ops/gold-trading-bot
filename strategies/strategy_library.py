@@ -2326,8 +2326,18 @@ class GrandUnifiedMicrostructureAlphaStrategy:
             sl_dist = round(1.5 * atr, 2)
             tp_dist = round(2.625 * atr, 2)
 
-            # BULLISH Momentum / OU Continuation
-            if shock_bull and cur_close > ou_theta:
+            # 6. Higher Timeframe Regime Alignment (Prevent fighting dominant trend)
+            h1_df = frames.get("1h", {}).get("df") if isinstance(frames, dict) else None
+            h1_bull = True
+            h1_bear = True
+            if h1_df is not None and len(h1_df) >= 20:
+                h1_ema20 = float(h1_df["Close"].ewm(span=20).mean().iloc[-1])
+                h1_ema50 = float(h1_df["Close"].ewm(span=50).mean().iloc[-1])
+                h1_bull = h1_ema20 >= h1_ema50
+                h1_bear = h1_ema20 <= h1_ema50
+
+            # BULLISH Momentum / OU Continuation (Only if not fighting strong H1 Bear trend)
+            if shock_bull and cur_close > ou_theta and not (h1_bear and not h1_bull):
                 entry = cur_close
                 sl = round(entry - sl_dist, 2)
                 tp = round(entry + tp_dist, 2)
@@ -2338,11 +2348,11 @@ class GrandUnifiedMicrostructureAlphaStrategy:
                     "tp": tp,
                     "rr": 1.75,
                     "reason": f"Microstructure Climax + OU Drift Bullish (Flow Z: {latest_z:.2f}, Unsmoothed Mom: {unsmoothed_mom:.4f})",
-                    "concepts": ["Lee-Ready Order Flow", "Okunev-White Unsmoothed", "Leung-Li OU Drift", "1:1.75 Payoff"]
+                    "concepts": ["Lee-Ready Order Flow", "Okunev-White Unsmoothed", "Leung-Li OU Drift", "1:1.75 Payoff", "HTF Trend Aligned"]
                 }
 
-            # BEARISH Momentum / OU Continuation
-            if shock_bear and cur_close < ou_theta:
+            # BEARISH Momentum / OU Continuation (Only if not fighting strong H1 Bull trend)
+            if shock_bear and cur_close < ou_theta and not (h1_bull and not h1_bear):
                 entry = cur_close
                 sl = round(entry + sl_dist, 2)
                 tp = round(entry - tp_dist, 2)
@@ -2353,7 +2363,7 @@ class GrandUnifiedMicrostructureAlphaStrategy:
                     "tp": tp,
                     "rr": 1.75,
                     "reason": f"Microstructure Breakdown + OU Drift Bearish (Flow Z: {latest_z:.2f}, Unsmoothed Mom: {unsmoothed_mom:.4f})",
-                    "concepts": ["Lee-Ready Order Flow", "Okunev-White Unsmoothed", "Leung-Li OU Drift", "1:1.75 Payoff"]
+                    "concepts": ["Lee-Ready Order Flow", "Okunev-White Unsmoothed", "Leung-Li OU Drift", "1:1.75 Payoff", "HTF Trend Aligned"]
                 }
 
             return {"signal": "NONE", "reason": "No institutional order flow climax or OU entry conditions met"}

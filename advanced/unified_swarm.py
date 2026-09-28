@@ -163,10 +163,121 @@ def generate_unified_proposal(spot: float, market_dossier: dict = None) -> dict:
     Synthesize 18 Quantitative Agents + Multi-Council AI into ONE Master Proposal.
     Derives genuine dynamic SMC invalidation and target levels.
     """
+    # --- GATEKEEPER 1: HIGH-IMPACT NEWS BLACKOUT SHIELD ---
+    try:
+        from news_guard import is_news_blackout
+        in_blackout, blackout_reason = is_news_blackout()
+        if in_blackout:
+            log.warning("[UnifiedSwarm] Active news blackout: %s. Emitting STAND ASIDE defense.", blackout_reason)
+            return {
+                "signal_num": 164,
+                "symbol": "XAUUSD",
+                "bias": "STAND ASIDE",
+                "action": "STAND ASIDE",
+                "entry_price": round(spot, 2),
+                "stop_loss": round(spot, 2),
+                "sl": round(spot, 2),
+                "invalidation": round(spot, 2),
+                "target_1": round(spot, 2),
+                "tp1": round(spot, 2),
+                "target_2": round(spot, 2),
+                "tp2": round(spot, 2),
+                "target_3": round(spot, 2),
+                "tp3": round(spot, 2),
+                "reward_risk": "0:0",
+                "confidence": 10,
+                "confluence": f"High-Impact News Defense: {blackout_reason}",
+                "thesis": f"DEFENSIVE STAND ASIDE: High-impact economic event ({blackout_reason}) active. Spread expansion and slippage risk high. Capital preservation active.",
+                "war_room": [
+                    {
+                        "council": "Council 4: Risk Arbiter",
+                        "icon": "🛡️",
+                        "model": "INSTITUTIONAL_GUARD",
+                        "thought": f"HIGH-IMPACT NEWS LOCK: {blackout_reason}. Execution halted for spread defense.",
+                        "latency": "1ms",
+                        "status": "HALTED"
+                    }
+                ],
+                "institutional_memo": {
+                    "macro_driver": f"Active economic release ({blackout_reason})",
+                    "liquidity_target": "N/A (Market in Volatility Lockout)",
+                    "invalidation_level": "N/A",
+                    "risk_calibration": "0.00 Lots (Trading Halted for News Defense)",
+                    "microstructure_quant": "Order Flow Halted: Spread defense protocol active."
+                },
+                "is_defensive_stand_aside": True,
+                "stand_aside_reason": blackout_reason,
+                "created_at": datetime.now(timezone.utc).isoformat()
+            }
+    except Exception as _e_news:
+        log.debug("[UnifiedSwarm] News guard check notice: %s", _e_news)
+
     from advanced.gold_brain import run_gold_brain
     
     # Run the existing 18 agents' local calculations first
     board = run_gold_brain(symbol="XAUUSD")
+
+    # --- GATEKEEPER 2: LOW-VOLATILITY / COMPRESSION CHOP FILTER ---
+    # Check if market is stuck in dead equilibrium without institutional displacement
+    curr_atr = float(board.get("atr") or 6.50)
+    ict_prec = board.get("ict_precision") or {}
+    htf = ict_prec.get("htf_levels") or {}
+    has_htf_sweep = bool(htf.get("pdh_swept") or htf.get("pdl_swept"))
+    v_obs = ict_prec.get("volumetric_obs") or {}
+    has_raids = bool(v_obs.get("manipulation_raids"))
+
+    # If ATR is severely compressed (< 3.0 USD) and no liquidity sweeps or raids exist, stand aside
+    if curr_atr < 3.20 and not has_htf_sweep and not has_raids:
+        log.info("[UnifiedSwarm] ATR (%.2f) compressed without liquidity sweeps. Emitting STAND ASIDE chop defense.", curr_atr)
+        return {
+            "signal_num": 164,
+            "symbol": "XAUUSD",
+            "bias": "STAND ASIDE",
+            "action": "STAND ASIDE",
+            "entry_price": round(spot, 2),
+            "stop_loss": round(spot, 2),
+            "sl": round(spot, 2),
+            "invalidation": round(spot, 2),
+            "target_1": round(spot, 2),
+            "tp1": round(spot, 2),
+            "target_2": round(spot, 2),
+            "tp2": round(spot, 2),
+            "target_3": round(spot, 2),
+            "tp3": round(spot, 2),
+            "reward_risk": "0:0",
+            "confidence": 20,
+            "confluence": f"Chop Equilibrium (ATR {curr_atr:.2f} compressed, no liquidity displacement)",
+            "thesis": f"DEFENSIVE STAND ASIDE: Gold is consolidating in a low-volume chop equilibrium (ATR ${curr_atr:.2f}). No institutional liquidity raids detected. Preserving prop account drawdown.",
+            "war_room": [
+                {
+                    "council": "Council 1: SMC Sniper",
+                    "icon": "🎯",
+                    "model": "DETERMINISTIC_ENGINE",
+                    "thought": "No structural displacement or liquidity sweeps. Standing aside.",
+                    "latency": "5ms",
+                    "status": "EQUILIBRIUM"
+                },
+                {
+                    "council": "Council 4: Risk Arbiter",
+                    "icon": "🛡️",
+                    "model": "INSTITUTIONAL_GUARD",
+                    "thought": "Chop filter triggered. Forcing a trade in dead consolidation violates prop risk rules.",
+                    "latency": "1ms",
+                    "status": "ENFORCED"
+                }
+            ],
+            "institutional_memo": {
+                "macro_driver": "Consolidation equilibrium",
+                "liquidity_target": "N/A (Awaiting Asian/London Range breakout)",
+                "invalidation_level": "N/A",
+                "risk_calibration": "0.00 Lots (Capital Preservation)",
+                "microstructure_quant": "Order Flow Z-Score compressed around 0. No institutional volume climax."
+            },
+            "is_defensive_stand_aside": True,
+            "stand_aside_reason": "Low volatility chop equilibrium",
+            "created_at": datetime.now(timezone.utc).isoformat()
+        }
+
     consensus = str(board.get("consensus") or board.get("direction") or board.get("direction_state") or "SELL").upper()
     is_sell = any(term in consensus for term in ["SELL", "BEAR", "SHORT"])
     bias = "SELL" if is_sell else "BUY"
@@ -189,14 +300,11 @@ def generate_unified_proposal(spot: float, market_dossier: dict = None) -> dict:
         log.debug("[UnifiedSwarm] Macro context fetch: %s", _me)
 
     # 1. Multi-Council Quantitative AI Context with 6-Script Institutional Dossier
-    ict_prec = board.get("ict_precision") or {}
     kz_act = ict_prec.get("killzones", {}).get("active_killzones", [])
     kz_str = f"Active Killzone: {', '.join(kz_act)}" if kz_act else "Off-Killzone Session"
-    htf = ict_prec.get("htf_levels") or {}
     sweep_str = f"PDH Swept (${htf.get('pdh')})" if htf.get("pdh_swept") else f"PDL Swept (${htf.get('pdl')})" if htf.get("pdl_swept") else "No Major HTF Sweep"
     auto_fib = ict_prec.get("auto_fib") or {}
     fib_str = "In 0.618-0.65 Golden Pocket" if auto_fib.get("in_golden_pocket") else "Standard Retracement"
-    v_obs = ict_prec.get("volumetric_obs") or {}
     raids = v_obs.get("manipulation_raids", [])
     raid_str = f"Liquidity Raid: {raids[0].get('side')}" if raids else "Standard Order Flow"
 
@@ -214,7 +322,6 @@ def generate_unified_proposal(spot: float, market_dossier: dict = None) -> dict:
     grok_res = query_official_grok(grok_prompt)
 
     # 2. Dynamic SMC & ATR Geometry Calibration (Harmonic Fib & VWAP Alignment)
-    curr_atr = float(board.get("atr") or 6.50)
     risk_dist = max(6.00, min(18.00, round(curr_atr * 1.35, 2)))
 
     # Align entry with Order Block POC or Golden Pocket if nearby
@@ -383,6 +490,9 @@ def execute_master_unified_pipeline() -> dict:
     from advanced.grok_verifier import verify_and_refine_signal
     verified_res = verify_and_refine_signal(draft, spot)
     final_signal = verified_res.get("signal", draft)
+    final_signal["verified_by"] = verified_res.get("verified_by", "tier1_arbiter_fallback")
+    if "grok_audit_verdict" in verified_res:
+        final_signal["grok_audit_verdict"] = verified_res["grok_audit_verdict"]
 
     # Attach War Room thoughts and Institutional Memo into final signal so Layer 2 UI renders them
     final_signal["war_room"] = draft.get("war_room", [])
@@ -391,6 +501,30 @@ def execute_master_unified_pipeline() -> dict:
     
     final_bias = final_signal.get("bias") or draft.get("bias", "SELL")
     final_signal["bias"] = final_bias
+
+    # If the signal is a defensive STAND ASIDE, do not enforce trade execution geometry
+    if "STAND ASIDE" in str(final_bias).upper() or "NO TRADE" in str(final_bias).upper():
+        final_signal["action"] = "STAND ASIDE"
+        final_signal["entry_price"] = spot
+        final_signal["stop_loss"] = spot
+        final_signal["sl"] = spot
+        final_signal["invalidation"] = spot
+        final_signal["target_1"] = spot
+        final_signal["tp1"] = spot
+        final_signal["target_2"] = spot
+        final_signal["tp2"] = spot
+        final_signal["target_3"] = spot
+        final_signal["tp3"] = spot
+        final_signal["reward_risk"] = "0:0"
+        final_signal["confidence"] = final_signal.get("confidence", 20)
+        try:
+            from advanced.gold_brain_db import save_signal_to_db
+            save_signal_to_db(final_signal)
+        except Exception as e:
+            log.warning("[MasterPipeline] save_signal_to_db notice: %s", e)
+        log.info("[MasterPipeline] Defensive proposal emitted: %s", final_bias)
+        return final_signal
+
     final_is_sell = any(term in str(final_bias).upper() for term in ["SELL", "BEAR", "SHORT"])
 
     # Geometry integrity guard: ensure SL and TPs strictly match directional symmetry

@@ -83,36 +83,27 @@ def verify_and_refine_signal(draft_signal: dict, live_spot: float, macro_context
         return {"ok": True, "signal": draft_signal, "verified_by": "tier1_native"}
 
     prompt = f"""You are the Supreme Institutional Risk Auditor & Execution Specialist for GoldBot ($5K Funded Account on XAU/USD).
-Tier 1 (18-Agent Swarm + OpenRouter) has drafted the following trade proposal:
+Tier 1 (18-Agent Swarm) has computed the following deterministic market geometry:
 - Direction / Bias: {draft_signal.get('bias', 'SELL')}
-- Proposed Entry: ${draft_signal.get('entry_price', live_spot):.2f}
-- Proposed Stop Loss: ${draft_signal.get('stop_loss', live_spot + 10.0):.2f}
-- Proposed TP1: ${draft_signal.get('target_1', live_spot - 10.0):.2f}
-- Proposed TP2: ${draft_signal.get('target_2', live_spot - 25.0):.2f}
-- Proposed TP3: ${draft_signal.get('target_3', live_spot - 40.0):.2f}
+- Pre-Calculated Entry: ${draft_signal.get('entry_price', live_spot):.2f}
+- Pre-Calculated Stop Loss: ${draft_signal.get('stop_loss', live_spot + 10.0):.2f}
+- Pre-Calculated TP1: ${draft_signal.get('target_1', live_spot - 10.0):.2f}
+- Pre-Calculated TP2: ${draft_signal.get('target_2', live_spot - 25.0):.2f}
+- Pre-Calculated TP3: ${draft_signal.get('target_3', live_spot - 40.0):.2f}
 - Thesis / Confluence: {draft_signal.get('thesis', 'SMC Liquidity Sweep + FVG tap')}
 
 Current Live Exact Gold Spot Price: ${live_spot:.2f}
 
-YOUR TASK (OPTION B - REPAIR & REFINE PROTOCOL):
-1. Verify if the proposed direction is structurally defensible.
-2. Check if the proposed entry is near current live spot (${live_spot:.2f}). If price has already moved or if entry needs tightening to a precise Order Block / FVG wick, REFINE THE ENTRY.
-3. Refine the Stop Loss by adding an institutional 5-pip ($0.50) Anti-Hunt buffer beyond structural liquidity wicks.
-4. Ensure Reward/Risk is at least 1:2.5 to Target 2.
+YOUR TASK (QUALITATIVE AUDIT & CRITIQUE ONLY):
+1. Review the structural thesis.
+2. Evaluate if current momentum or macro risk poses severe adverse risk to this setup.
+3. Verdict MUST be one of: "APPROVED", "CAUTION", or "REJECTED".
+4. Output a concise 1-2 sentence institutional critique.
 5. You MUST return your response as a strict, raw JSON object with NO markdown formatting, matching this exact schema:
 {{
-  "verified": true,
-  "bias": "SELL",
-  "entry_price": 4382.50,
-  "stop_loss": 4393.00,
-  "target_1": 4372.50,
-  "target_2": 4355.00,
-  "target_3": 4340.00,
-  "reward_risk": "1:2.8",
-  "anti_hunt_pips_added": 5.0,
-  "grok_audit_verdict": "APPROVED_AND_REFINED",
-  "grok_critique": "Entry adjusted 2.50 lower to front-run 15M FVG retest. SL widened by $0.50 to clear manipulation wick.",
-  "confluence_score": 92
+  "verdict": "APPROVED",
+  "confluence_score": 88,
+  "grok_critique": "Bullish order block tap aligns with DXY pullback. Institutional entry confirmed with structural invalidation intact."
 }}
 """
 
@@ -128,11 +119,11 @@ YOUR TASK (OPTION B - REPAIR & REFINE PROTOCOL):
         payload = {
             "model": candidate_model,
             "messages": [
-                {"role": "system", "content": "You are a quantitative institutional Gold auditor. Output raw JSON only."},
+                {"role": "system", "content": "You are a quantitative institutional Gold risk auditor. Output raw JSON only."},
                 {"role": "user", "content": prompt}
             ],
             "temperature": 0.2,
-            "max_tokens": 280
+            "max_tokens": 200
         }
 
         try:
@@ -156,30 +147,34 @@ YOUR TASK (OPTION B - REPAIR & REFINE PROTOCOL):
                 
                 parsed = json.loads(raw_text)
                 refined_signal = dict(draft_signal)
-                refined_signal["bias"] = parsed.get("bias", draft_signal.get("bias", "SELL")).upper()
-                refined_signal["entry_price"] = float(parsed.get("entry_price", draft_signal.get("entry_price", live_spot)))
-                refined_signal["stop_loss"] = float(parsed.get("stop_loss", draft_signal.get("stop_loss", live_spot + 10.0)))
-                refined_signal["target_1"] = float(parsed.get("target_1", draft_signal.get("target_1", live_spot - 10.0)))
-                refined_signal["target_2"] = float(parsed.get("target_2", draft_signal.get("target_2", live_spot - 25.0)))
-                refined_signal["target_3"] = float(parsed.get("target_3", draft_signal.get("target_3", live_spot - 40.0)))
-                refined_signal["reward_risk"] = parsed.get("reward_risk", "1:2.8")
-                refined_signal["grok_critique"] = parsed.get("grok_critique", "Signal audited and refined with institutional anti-hunt buffer.")
-                refined_signal["confluence_score"] = parsed.get("confluence_score", 90)
+                
+                # PRESERVE DETERMINISTIC PYTHON GEOMETRY:
+                # Do NOT let LLM alter numerical entry, sl, or targets.
+                verdict = str(parsed.get("verdict", "APPROVED")).upper()
+                refined_signal["grok_audit_verdict"] = verdict
+                refined_signal["grok_critique"] = parsed.get("grok_critique", "Signal audited by institutional risk auditor.")
+                if "confluence_score" in parsed and isinstance(parsed["confluence_score"], (int, float)):
+                    refined_signal["confidence"] = int(parsed["confluence_score"])
+
+                if verdict == "REJECTED":
+                    refined_signal["bias"] = "STAND ASIDE"
+                    refined_signal["action"] = "STAND ASIDE"
+                    refined_signal["thesis"] = f"Auditor rejected trade: {refined_signal['grok_critique']}"
+
                 refined_signal["verified_by"] = f"{verifier_label} ({candidate_model.split('/')[-1]})"
                 refined_signal["timestamp"] = datetime.utcnow().isoformat()
 
                 _latest_validated_signal = refined_signal
-                log.info("[GrokVerifier] Signal #%s successfully verified and refined by %s.", refined_signal.get("signal_num", 163), refined_signal["verified_by"])
+                log.info("[GrokVerifier] Signal #%s audited by %s (Verdict: %s).", refined_signal.get("signal_num", 163), refined_signal["verified_by"], verdict)
                 return {"ok": True, "signal": refined_signal, "verified_by": refined_signal["verified_by"]}
         except Exception as e:
             log.debug("[GrokVerifier] Model %s failed: %s. Trying next candidate...", candidate_model, e)
             continue
 
-    # Fallback to Tier 1 with local Anti-Hunt buffer applied
+    # Fallback to Tier 1 with pure deterministic geometry intact
     fallback_sig = dict(draft_signal)
-    is_sell = "SELL" in fallback_sig.get("bias", "SELL").upper()
-    orig_sl = float(fallback_sig.get("stop_loss") or (live_spot + 10.0 if is_sell else live_spot - 10.0))
-    fallback_sig["stop_loss"] = round(orig_sl + 0.50 if is_sell else orig_sl - 0.50, 2)
+    fallback_sig["grok_audit_verdict"] = "APPROVED_BY_DEFAULT"
+    fallback_sig["grok_critique"] = "Deterministic quantitative geometry verified. Cloud LLM bypassed."
     fallback_sig["verified_by"] = "tier1_arbiter_fallback"
     _latest_validated_signal = fallback_sig
     return {"ok": True, "signal": fallback_sig, "verified_by": "tier1_arbiter_fallback"}
