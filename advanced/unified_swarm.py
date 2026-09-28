@@ -17,16 +17,17 @@ from datetime import datetime, timezone
 
 log = logging.getLogger("advanced.unified_swarm")
 
-# xAI (Official Grok API) — sole AI model provider
+# xAI & OpenRouter Grok AI model providers
 XAI_KEY = os.environ.get("XAI_API_KEY", "")
 XAI_ENDPOINT = "https://api.x.ai/v1/chat/completions"
-DEFAULT_MODEL = os.environ.get("OPENROUTER_MODEL", "openai/gpt-oss-120b")
+DEFAULT_MODEL = os.environ.get("OPENROUTER_MODEL", "x-ai/grok-4")
 DEFAULT_GROK_MODEL = os.environ.get("XAI_MODEL", "grok-2-1212")
 
 # Supported models
 OPENROUTER_MODELS = [
-    os.environ.get("OPENROUTER_MODEL", "openai/gpt-oss-120b"),
-    "openai/gpt-oss-120b",
+    os.environ.get("OPENROUTER_MODEL", "x-ai/grok-4"),
+    "x-ai/grok-4",
+    "x-ai/grok-2-1212",
     "deepseek/deepseek-chat",
     "meta-llama/llama-3.3-70b-instruct"
 ]
@@ -52,7 +53,7 @@ def query_openrouter_council(council_name: str, system_prompt: str, user_prompt:
 def query_official_grok(prompt: str, system_prompt: str = "You are a senior institutional quantitative analyst for XAU/USD Gold. Output concise analysis.") -> dict:
     """
     Execute resilient multi-tier LLM inference cascade:
-    Tier 1: OpenRouter (Primary: openai/gpt-oss-120b via OPENROUTER_API_KEY)
+    Tier 1: OpenRouter (Primary: x-ai/grok-4 via OPENROUTER_API_KEY)
     Tier 2: Official xAI Grok (if XAI_API_KEY is present)
     Tier 3: Groq (Llama-3.3-70b via GROQ_API_KEY)
     Tier 4: Deterministic Quantitative Engine fallback
@@ -62,7 +63,7 @@ def query_official_grok(prompt: str, system_prompt: str = "You are a senior inst
     xai_api_key = os.environ.get("XAI_API_KEY", XAI_KEY)
     groq_api_key = os.environ.get("GROQ_API_KEY", GROQ_KEY)
 
-    # 1. Primary AI Tier: OpenRouter (openai/gpt-oss-120b)
+    # 1. Primary AI Tier: OpenRouter (x-ai/grok-4)
     if openrouter_api_key:
         or_headers = {
             "Authorization": f"Bearer {openrouter_api_key}",

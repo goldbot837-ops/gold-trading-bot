@@ -62,11 +62,12 @@ def verify_and_refine_signal(draft_signal: dict, live_spot: float, macro_context
         api_key = openrouter_key
         target_endpoint = "https://openrouter.ai/api/v1/chat/completions"
         target_models = [
-            os.environ.get("OPENROUTER_MODEL", "openai/gpt-oss-120b"),
-            "openai/gpt-oss-120b"
+            os.environ.get("OPENROUTER_MODEL", "x-ai/grok-4"),
+            "x-ai/grok-4",
+            "x-ai/grok-2-1212"
         ]
         auth_header = f"Bearer {openrouter_key}"
-        verifier_label = "gpt_oss_supreme_auditor"
+        verifier_label = "grok_supreme_auditor"
     elif xai_key:
         api_key = xai_key
         target_endpoint = GROK_ENDPOINT
